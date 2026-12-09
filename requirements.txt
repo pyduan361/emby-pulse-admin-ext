@@ -1,8 +1,13 @@
-fastapi
-uvicorn
-requests
-jinja2
-python-multipart
-itsdangerous
-aiofiles
+# 说明：必须锁定 fastapi/starlette 主版本。
+# starlette 1.0+ 移除了 TemplateResponse(name, context) 旧签名，
+# 会导致本项目所有页面 500（TypeError: unhashable type: 'dict'）。
+fastapi==0.115.6
+uvicorn==0.34.0
+requests==2.32.3
+jinja2==3.1.4
+python-multipart==0.0.20
+itsdangerous==2.2.0
+aiofiles==24.1.0
 pycryptodome==3.20.0
+# 报表图片生成依赖（缺失时"报表生成"功能会被禁用）
+pillow==11.1.0
