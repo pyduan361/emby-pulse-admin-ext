@@ -153,6 +153,11 @@
                 
                 <div class="flex flex-col space-y-5">
                     <div>
+                        <label class="block text-[11px] font-bold text-gray-500 dark:text-gray-400 mb-2 uppercase tracking-wider pl-1">开放注册名额 (0 = 不限)</label>
+                        <input type="number" id="reg_limit" min="0" step="1" class="w-full px-4 py-3 rounded-xl border border-transparent bg-gray-100 hover:bg-gray-200 dark:bg-[#2C2C2E] dark:hover:bg-[#3A3A3C] text-[13px] font-mono text-gray-800 dark:text-gray-100 focus:bg-white dark:focus:bg-black/30 focus:ring-2 focus:ring-emerald-500/50 outline-none transition-all placeholder-gray-400" placeholder="例如 1000">
+                        <div class="text-[10px] text-gray-500 mt-1.5 pl-1">机器人 /start 面板里的「总注册限制」取这个数，「可注册席位」= 名额 − Emby 现有用户数。填 0 表示不限。</div>
+                    </div>
+                    <div>
                         <label class="block text-[11px] font-bold text-gray-500 dark:text-gray-400 mb-2 uppercase tracking-wider pl-1">客户端引导链接 (可选)</label>
                         <input type="text" id="client_download_url" class="w-full px-4 py-3 rounded-xl border border-transparent bg-gray-100 hover:bg-gray-200 dark:bg-[#2C2C2E] dark:hover:bg-[#3A3A3C] text-[13px] font-mono text-gray-800 dark:text-gray-100 focus:bg-white dark:focus:bg-black/30 focus:ring-2 focus:ring-emerald-500/50 outline-none transition-all placeholder-gray-400" placeholder="https://emby.media/download.html">
                     </div>
@@ -376,6 +381,7 @@ async function loadSettings() {
 
         document.getElementById('notify_user_login').checked = d.notify_user_login || false;
         document.getElementById('notify_item_deleted').checked = d.notify_item_deleted || false;
+        document.getElementById('reg_limit').value = (d.reg_limit === undefined || d.reg_limit === null) ? 0 : d.reg_limit;
 
         const srvType = d.server_type || 'emby';
         const srvRadio = document.querySelector(`input[name="server_type"][value="${srvType}"]`);
@@ -599,7 +605,8 @@ async function saveSettings() {
         pulse_url: document.getElementById('pulse_url').value,
         playback_data_mode: document.querySelector('input[name="playback_data_mode"]:checked')?.value || 'sqlite',
         notify_user_login: document.getElementById('notify_user_login').checked,
-        notify_item_deleted: document.getElementById('notify_item_deleted').checked
+        notify_item_deleted: document.getElementById('notify_item_deleted').checked,
+        reg_limit: parseInt(document.getElementById('reg_limit').value, 10) || 0
     };
 
     const btnBtn = document.getElementById('top-save-btn');

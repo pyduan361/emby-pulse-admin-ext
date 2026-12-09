@@ -580,6 +580,21 @@ def _free_seats() -> int:
         return 0
 
 
+def _reg_quota() -> tuple:
+    """返回 (总注册限制文案, 可注册席位)。
+
+    reg_limit 由管理员在「设置 → 开放注册名额」或 /reglimit 设置，0 表示不限。
+    设了名额就按 名额 − Emby 现有用户数 算剩余；没设名额则退回邀请码剩余席位。
+    """
+    try:
+        limit = int(cfg.get("reg_limit") or 0)
+    except Exception:
+        limit = 0
+    if limit > 0:
+        return str(limit), max(0, limit - _emby_user_total())
+    return "不限", _free_seats()
+
+
 def _panel_text(cid) -> str:
     """首屏面板：身份、积分、注册状态、席位。不含任何他人信息。"""
     b = get_binding(cid)
@@ -601,15 +616,16 @@ def _panel_text(cid) -> str:
         state = f"正常（{_e(username)}）"
 
     who = f"，{_e(username)}" if bound else ""
+    limit_txt, seats = _reg_quota()
     return (
         f"🎬 <b>欢迎进入用户面板！</b>{who}\n"
         f"━━━━━━━━━━━━━━\n"
         f"🆔 用户のID | <code>{_e(str(cid))}</code>\n"
         f"🪪 当前状态 | {state}\n"
-        f"🍒 积分影迹币 | <b>{points}</b>\n"
+        f"🍒 积分茉莉币 | <b>{points}</b>\n"
         f"🔘 注册状态 | {bound}\n"
-        f"💰 总注册限制 | {_emby_user_total()}\n"
-        f"🎟 可注册席位 | {_free_seats()}"
+        f"💰 总注册限制 | {limit_txt}\n"
+        f"🎟 可注册席位 | {seats}"
     )
 
 
@@ -714,6 +730,14 @@ def cmd_register(bot, cid, args, platform="tg"):
     if len(password) < 6:
         return _say(bot, cid, "❌ 密码至少 6 位", platform)
 
+    limit_txt, seats = _reg_quota()
+    if limit_txt != "不限" and seats <= 0:
+        return _say(
+            bot, cid,
+            f"❌ 注册名额已满（开放名额 {limit_txt}），暂时无法开通新账号。\n请联系管理员。",
+            platform,
+        )
+
     inv = query_db("SELECT * FROM invitations WHERE code = ?", (code,), one=True)
     if not inv:
         return _say(bot, cid, "❌ 邀请码无效", platform)
@@ -791,7 +815,7 @@ def _bind_help(bot, cid, platform="tg"):
 def _reg_code_hint(bot, cid, platform="tg"):
     """「使用注册码」：有码的走 /register，一步建号。"""
     b = get_binding(cid)
-    seats = _free_seats()
+    _, seats = _reg_quota()
     if b:
         return _say(
             bot, cid,
@@ -805,8 +829,8 @@ def _reg_code_hint(bot, cid, platform="tg"):
         return _say(
             bot, cid,
             "🎟 <b>使用注册码</b>\n\n"
-            "注册码需要由管理员发放，当前系统里<b>没有可用席位</b>。\n\n"
-            "请向管理员索取注册码，拿到后直接发：\n"
+            "注册码由管理员发放，当前<b>没有可用的注册码</b>。\n\n"
+            "请向管理员索取，拿到后直接发：\n"
             "<code>/register 邀请码 用户名 密码</code>\n\n"
             "例：<code>/register A1B2C3 zhangsan 12345678</code>",
             platform,

@@ -177,16 +177,19 @@ async def poll_emby_tasks():
                                     conn.close()
                                 except: pass
 
-                                if notify_enabled:
-                                    now_str = (datetime.datetime.utcnow() + datetime.timedelta(hours=8)).strftime("%Y-%m-%d %H:%M:%S")
-                                    if status == "Completed":
-                                        try: add_sys_notification("system", f"任务完成: {display_name}", f"Emby 后台作业正常执行完毕", "/tasks")
-                                        except: pass
+                                # 站内通知始终记录（面板「通知」里可回查），
+                                # 只有 TG/企微推送受 task_config.enable_notify 控制
+                                now_str = (datetime.datetime.utcnow() + datetime.timedelta(hours=8)).strftime("%Y-%m-%d %H:%M:%S")
+                                if status == "Completed":
+                                    try: add_sys_notification("system", f"任务完成: {display_name}", f"Emby 后台作业正常执行完毕", "/tasks")
+                                    except: pass
+                                    if notify_enabled:
                                         try: bot.send_message("sys_notify", f"✅ <b>任务执行完成</b>\n\n📌 <b>任务</b>: {display_name}\n⏱️ <b>时间</b>: {now_str}\n📊 <b>状态</b>: 成功", platform="all")
                                         except: pass
-                                    elif status == "Failed":
-                                        try: add_sys_notification("system", f"任务失败: {display_name}", f"Emby 后台作业执行异常，请检查", "/tasks")
-                                        except: pass
+                                elif status == "Failed":
+                                    try: add_sys_notification("system", f"任务失败: {display_name}", f"Emby 后台作业执行异常，请检查", "/tasks")
+                                    except: pass
+                                    if notify_enabled:
                                         try: bot.send_message("sys_notify", f"❌ <b>任务执行失败</b>\n\n📌 <b>任务</b>: {display_name}\n⏱️ <b>时间</b>: {now_str}\n⚠️ <b>警告</b>: 运行异常，请前往后台检查 Emby 日志", platform="all")
                                         except: pass
                         

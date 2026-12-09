@@ -504,6 +504,51 @@ def cmd_adminhelp(bot, cid, args, platform):
     _say(bot, cid, HELP_TEXT, platform)
 
 
+def cmd_reglimit(bot, cid, args, platform):
+    """查看/设置开放注册名额。/reglimit 1000 设置，/reglimit 0 取消限制。"""
+    from app.core.config import save_config
+    from app.services import bot_user
+
+    total = bot_user._emby_user_total()
+    if not args:
+        limit_txt, seats = bot_user._reg_quota()
+        return _say(
+            bot, cid,
+            f"🎟 <b>开放注册名额</b>\n"
+            f"━━━━━━━━━━━━━━\n"
+            f"当前限制：<b>{limit_txt}</b>\n"
+            f"Emby 现有用户：<b>{total}</b>\n"
+            f"剩余席位：<b>{seats}</b>\n\n"
+            f"设置名额：<code>/reglimit 1000</code>\n"
+            f"取消限制：<code>/reglimit 0</code>\n\n"
+            f"会员发 /start 时看到的「总注册限制 / 可注册席位」就是这两个数。",
+            platform,
+        )
+
+    raw = args[0].replace(",", "").strip()
+    if not raw.isdigit():
+        return _say(bot, cid, "用法：<code>/reglimit 1000</code>（0 表示不限）", platform)
+
+    n = int(raw)
+    cfg["reg_limit"] = n
+    save_config()
+
+    if n <= 0:
+        return _say(
+            bot, cid,
+            f"✅ 已取消名额限制。\n当前 Emby 用户 <b>{total}</b> 个，注册不再受名额约束。",
+            platform,
+        )
+    seats = max(0, n - total)
+    warn = "\n⚠️ 名额已满，现在没人能注册了。" if seats == 0 else ""
+    _say(
+        bot, cid,
+        f"✅ 开放注册名额已设为 <b>{n}</b>\n"
+        f"已注册 <b>{total}</b> 个，剩余席位 <b>{seats}</b>{warn}",
+        platform,
+    )
+
+
 _HANDLERS: dict[str, Callable] = {
     "new": cmd_new,
     "create": cmd_new,
@@ -531,6 +576,7 @@ _HANDLERS: dict[str, Callable] = {
     "unbanclient": cmd_unbanclient,
     "why": cmd_why,
     "invite": cmd_invite,
+    "reglimit": cmd_reglimit,
     "adminhelp": cmd_adminhelp,
 }
 
@@ -578,5 +624,6 @@ ADMIN_COMMANDS_META = [
     {"command": "banclient", "description": "⛔ 禁客户端"},
     {"command": "sessions", "description": "🟢 当前播放"},
     {"command": "why", "description": "🔎 禁播诊断"},
+    {"command": "reglimit", "description": "🎟 开放注册名额"},
     {"command": "adminhelp", "description": "🛠 管理菜单"},
 ]

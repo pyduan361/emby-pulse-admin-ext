@@ -26,6 +26,7 @@ class SettingsModel(BaseModel):
 # 🔥 新增风控全局字段
     enable_risk_control: Optional[bool] = False         # 全局风控总开关
     default_max_concurrent: Optional[int] = 2           # 全局默认允许并发数
+    reg_limit: Optional[int] = 0                        # 开放注册名额，0 = 不限
 
 class BotSettingsModel(BaseModel):
     tg_bot_token: str
