@@ -482,7 +482,10 @@ HELP_TEXT = (
     "/ban 用户名 / /unban 用户名 — 停用 / 恢复\n"
     "/cap 用户名 数字 — 并发上限\n"
     "/vip 用户名 on|off — VIP 标记\n"
-    "/invite 天数 [数量] — 生成邀请码\n\n"
+    "/invite 天数 [数量] — 生成邀请码\n"
+    "/reglimit 数字 — 开放注册名额，0 表示不限\n"
+    "/rebind — 待审批换绑列表\n"
+    "/rebind ok|no 编号 — 同意 / 拒绝换绑\n\n"
     "<b>设备与禁播</b>\n"
     "/devices 用户名 — 设备列表\n"
     "/bandev 用户名 序号 — 封禁单台设备\n"
@@ -498,6 +501,69 @@ HELP_TEXT = (
     "/why 用户名 — 诊断为什么还能播\n"
     "/adminhelp — 本菜单"
 )
+
+
+def cmd_rebind(bot, cid, args, platform):
+    """换绑审批：/rebind 查看待办，/rebind ok 3 同意，/rebind no 3 拒绝。"""
+    import sqlite3 as _sqlite3
+
+    from app.core.database import DB_PATH, query_db
+    from app.services import bot_user
+
+    T = bot_user.REBIND_TABLE
+    bot_user.ensure_rebind_schema()
+
+    if args and args[0].lower() in ("ok", "no", "yes", "pass", "reject"):
+        if len(args) < 2 or not str(args[1]).isdigit():
+            return _say(bot, cid, "用法：<code>/rebind ok 3</code> 或 <code>/rebind no 3</code>", platform)
+        rid = int(args[1])
+        approve = args[0].lower() in ("ok", "yes", "pass")
+
+        row = query_db(f"SELECT * FROM {T} WHERE id = ?", (rid,), one=True)
+        if not row:
+            return _say(bot, cid, f"❌ 申请 #{rid} 不存在", platform)
+        if row["status"] != "pending":
+            return _say(bot, cid, f"ℹ️ 申请 #{rid} 已处理过（{row['status']}）", platform)
+
+        target = row["chat_id"]
+        old_name = row["old_username"] or ""
+        if approve:
+            bot_user._drop_binding(target)
+            status, tail = "approved", "✅ 已同意换绑"
+            user_msg = (
+                f"✅ <b>换绑申请已通过</b>\n\n"
+                f"原账号 <b>{_e(old_name)}</b> 已与你的 TG 解绑。\n\n"
+                f"现在可以发：<code>/bind 新用户名 密码</code>"
+            )
+        else:
+            status, tail = "rejected", "❌ 已拒绝换绑"
+            user_msg = (
+                f"❌ <b>换绑申请未通过</b>\n\n"
+                f"你与 <b>{_e(old_name)}</b> 的绑定保持不变。"
+            )
+
+        conn = _sqlite3.connect(DB_PATH, timeout=15)
+        conn.execute(
+            f"UPDATE {T} SET status = ?, handled_at = ?, handled_by = ? WHERE id = ?",
+            (status, bot_user._now(), str(cid), rid),
+        )
+        conn.commit()
+        conn.close()
+        try:
+            bot.send_message(target, user_msg, platform="tg")
+        except Exception as e:
+            logger.warning(f"[换绑] 通知用户 {target} 失败: {e}")
+        return _say(bot, cid, f"{tail} #{rid}（<b>{_e(old_name)}</b>），已通知用户。", platform)
+
+    rows = query_db(f"SELECT * FROM {T} WHERE status = 'pending' ORDER BY id DESC LIMIT 10") or []
+    if not rows:
+        return _say(bot, cid, "✅ 当前没有待审批的换绑申请。", platform)
+
+    lines = [f"🔁 <b>待审批换绑</b>（{len(rows)} 条）", "━━━━━━━━━━━━━━"]
+    for r in rows:
+        lines.append(f"#{r['id']}  <b>{_e(r['old_username'] or '')}</b>  TG <code>{r['chat_id']}</code>  {r['created_at']}")
+    lines += ["", "同意：<code>/rebind ok 编号</code>", "拒绝：<code>/rebind no 编号</code>"]
+    _say(bot, cid, "\n".join(lines), platform)
 
 
 def cmd_adminhelp(bot, cid, args, platform):
@@ -577,6 +643,7 @@ _HANDLERS: dict[str, Callable] = {
     "why": cmd_why,
     "invite": cmd_invite,
     "reglimit": cmd_reglimit,
+    "rebind": cmd_rebind,
     "adminhelp": cmd_adminhelp,
 }
 
@@ -625,5 +692,6 @@ ADMIN_COMMANDS_META = [
     {"command": "sessions", "description": "🟢 当前播放"},
     {"command": "why", "description": "🔎 禁播诊断"},
     {"command": "reglimit", "description": "🎟 开放注册名额"},
+    {"command": "rebind", "description": "🔁 换绑审批"},
     {"command": "adminhelp", "description": "🛠 管理菜单"},
 ]
