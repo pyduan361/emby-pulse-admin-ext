@@ -19,6 +19,7 @@ from __future__ import annotations
 import datetime
 import html
 import logging
+import os
 import random
 import sqlite3
 import traceback
@@ -108,23 +109,41 @@ def _say(bot, cid, text: str, platform="tg", keyboard=None):
         logger.warning(f"[用户命令] 发送失败: {e}")
 
 
+_BANNER_CANDIDATES = (
+    "/app/assets/start_banner.png",
+    os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "assets", "start_banner.png"),
+)
+
+
+def _banner_path():
+    for p in _BANNER_CANDIDATES:
+        if os.path.exists(p):
+            return p
+    return None
+
+
+def _say_photo(bot, cid, caption: str, platform="tg", keyboard=None):
+    """优先发带图的面板；图缺失或发送失败时退回纯文本，不影响功能。"""
+    path = _banner_path()
+    if platform == "tg" and path and hasattr(bot, "send_photo"):
+        try:
+            with open(path, "rb") as f:
+                bot.send_photo(cid, f, caption, parse_mode="HTML", reply_markup=keyboard, platform=platform)
+            return
+        except Exception as e:
+            logger.warning(f"[用户命令] 图片面板发送失败，退回文本: {e}")
+    _say(bot, cid, caption, platform, keyboard)
+
+
 def _menu(user_name: str = "", bound: bool = True) -> dict:
-    """主菜单。未绑定时只给「绑定账号」和「帮助」。"""
-    if not bound:
-        return {
-            "inline_keyboard": [
-                [{"text": "🔗 绑定账号", "callback_data": "u_bind_help"}],
-                [{"text": "❓ 使用帮助", "callback_data": "u_help"}],
-            ]
-        }
+    """主菜单，五个按钮，与 /start 面板一致。"""
     return {
         "inline_keyboard": [
-            [{"text": "👤 我的信息", "callback_data": "u_me"},
-             {"text": "🎬 最新入库", "callback_data": "u_latest"}],
-            [{"text": "🔥 7天热播", "callback_data": "u_hot"},
-             {"text": "✅ 每日签到", "callback_data": "u_checkin"}],
-            [{"text": "🎯 我的求片", "callback_data": "u_requests"},
-             {"text": "❓ 使用帮助", "callback_data": "u_help"}],
+            [{"text": "🎟 使用注册码", "callback_data": "u_reg_code"},
+             {"text": "👑 创建账户", "callback_data": "u_create"}],
+            [{"text": "🔴 换绑TG", "callback_data": "u_rebind"},
+             {"text": "⚪ 绑定TG", "callback_data": "u_bind_help"}],
+            [{"text": "🔴 签到", "callback_data": "u_checkin"}],
         ]
     }
 
@@ -529,27 +548,73 @@ def cmd_requests(bot, cid, args, platform="tg"):
 # 绑定 / 解绑
 # ==============================================================
 
-def cmd_start(bot, cid, args, platform="tg"):
+_stats_cache = {"at": 0.0, "users": 0}
+
+
+def _emby_user_total() -> int:
+    """Emby 用户总数。列表接口返回体较大（几百 KB），缓存 120 秒。"""
+    import time as _t
+    if _t.time() - _stats_cache["at"] < 120 and _stats_cache["users"]:
+        return _stats_cache["users"]
+    try:
+        r = requests.get(f"{_emby_base()}/emby/Users", headers=_emby_headers(), timeout=12)
+        if r.status_code == 200:
+            _stats_cache["users"] = len(r.json() or [])
+            _stats_cache["at"] = _t.time()
+    except Exception:
+        pass
+    return _stats_cache["users"]
+
+
+def _free_seats() -> int:
+    """可注册席位 = 未过期的邀请码剩余可用次数之和。"""
+    try:
+        row = query_db(
+            "SELECT COALESCE(SUM(CASE WHEN COALESCE(max_uses,1) - COALESCE(used_count,0) > 0 "
+            "THEN COALESCE(max_uses,1) - COALESCE(used_count,0) ELSE 0 END), 0) AS n "
+            "FROM invitations",
+            one=True,
+        )
+        return int((row["n"] if row and "n" in row.keys() else 0) or 0)
+    except Exception:
+        return 0
+
+
+def _panel_text(cid) -> str:
+    """首屏面板：身份、积分、注册状态、席位。不含任何他人信息。"""
     b = get_binding(cid)
-    if b:
-        _say(
-            bot, cid,
-            f"👋 欢迎回来，<b>{_e(b['username'])}</b>！\n\n"
-            f"EmbyPulse 用户自助服务\n选择你需要的服务：",
-            platform, _menu(b["username"], True),
-        )
+    bound = bool(b)
+    username = b["username"] if bound else ""
+    points = 0
+    expired = False
+    if bound:
+        row = _user_row(b["user_id"])
+        if row and "points" in row.keys():
+            points = row["points"] or 0
+        _, _, expired = _expire_info(b["user_id"])
+
+    if not bound:
+        state = "未注册"
+    elif expired:
+        state = f"已过期（{_e(username)}）"
     else:
-        _say(
-            bot, cid,
-            "👋 <b>欢迎使用 EmbyPulse</b>\n\n"
-            "首次使用请先绑定你的 Emby 账号：\n"
-            "<code>/bind 用户名 密码</code>\n\n"
-            "例：<code>/bind zhangsan 123456</code>\n"
-            "密码只用于一次性验证，不会保存。\n\n"
-            "还没有账号？可以用邀请码注册：\n"
-            "<code>/register 邀请码 用户名 密码</code>",
-            platform, _menu("", False),
-        )
+        state = f"正常（{_e(username)}）"
+
+    who = f"，{_e(username)}" if bound else ""
+    return (
+        f"🎬 <b>欢迎进入用户面板！</b>{who}\n"
+        f"━━━━━━━━━━━━━━\n"
+        f"🆔 用户のID | <code>{_e(str(cid))}</code>\n"
+        f"🪪 当前状态 | {state}\n"
+        f"🍒 积分影迹币 | <b>{points}</b>\n"
+        f"🔘 注册状态 | {bound}\n"
+        f"💰 总注册限制 | {_emby_user_total()}\n"
+        f"🎟 可注册席位 | {_free_seats()}"
+    )
+
+
+def cmd_start(bot, cid, args, platform="tg"):
+    _say_photo(bot, cid, _panel_text(cid), platform, _menu("", bool(get_binding(cid))))
 
 
 def cmd_bind(bot, cid, args, platform="tg"):
@@ -723,10 +788,89 @@ def _bind_help(bot, cid, platform="tg"):
     )
 
 
+def _reg_code_hint(bot, cid, platform="tg"):
+    """「使用注册码」：有码的走 /register，一步建号。"""
+    b = get_binding(cid)
+    seats = _free_seats()
+    if b:
+        return _say(
+            bot, cid,
+            f"ℹ️ 你当前已绑定 <b>{_e(b['username'])}</b>。\n\n"
+            f"想再开一个新账号，请先用 <code>/unbind</code> 解绑本号，\n"
+            f"再发 <code>/register 邀请码 用户名 密码</code>。\n\n"
+            f"（一个 Telegram 号只对应一个 Emby 账号，避免到期与配额对不上）",
+            platform,
+        )
+    if seats <= 0:
+        return _say(
+            bot, cid,
+            "🎟 <b>使用注册码</b>\n\n"
+            "注册码需要由管理员发放，当前系统里<b>没有可用席位</b>。\n\n"
+            "请向管理员索取注册码，拿到后直接发：\n"
+            "<code>/register 邀请码 用户名 密码</code>\n\n"
+            "例：<code>/register A1B2C3 zhangsan 12345678</code>",
+            platform,
+        )
+    _say(
+        bot, cid,
+        "🎟 <b>使用注册码</b>\n\n"
+        "直接发这一条即可建号：\n"
+        "<code>/register 邀请码 用户名 密码</code>\n\n"
+        "例：<code>/register A1B2C3 zhangsan 12345678</code>\n\n"
+        "• 密码至少 6 位，就是你在 Emby 客户端登录用的密码\n"
+        "• 建好后自动绑定当前 Telegram 号，无需再 /bind",
+        platform,
+    )
+
+
+def _create_hint(bot, cid, platform="tg"):
+    """「创建账户」：没有码的人怎么走，指向网页注册页。"""
+    b = get_binding(cid)
+    if b:
+        return _say(
+            bot, cid,
+            f"ℹ️ 你已经有账号了：<b>{_e(b['username'])}</b>\n\n"
+            f"用 /me 看到期时间，用 /quota 看并发配额。",
+            platform,
+        )
+    base = (cfg.get("panel_url") or "").rstrip("/")
+    web_line = (
+        f"② 手机浏览器打开注册页填表\n{base}/invite/你的邀请码"
+        if base else
+        "② 手机浏览器打开注册页填表\n（地址形如 面板地址/invite/你的邀请码）"
+    )
+    _say(
+        bot, cid,
+        "👑 <b>创建账户</b>\n\n"
+        "开通新账号需要一枚注册码，请先找管理员要。\n\n"
+        "拿到码后，两种方式都行：\n"
+        "① 直接在 Telegram 发\n"
+        "<code>/register 邀请码 用户名 密码</code>\n\n"
+        f"{web_line}\n\n"
+        "注册成功后自动绑定本 Telegram 号，之后用 /me 查看到期时间。",
+        platform,
+    )
+
+
+def _rebind(bot, cid, platform="tg"):
+    """「换绑TG」：解绑当前账号，方便换成别的 Emby 号。"""
+    b = get_binding(cid)
+    if not b:
+        return _bind_help(bot, cid, platform)
+    _drop_binding(cid)
+    _say(
+        bot, cid,
+        f"🔴 已解绑 <b>{_e(b['username'])}</b>。\n\n"
+        f"现在发这条可以绑定其它 Emby 账号：\n"
+        f"<code>/bind 用户名 密码</code>\n\n"
+        f"⚠️ 只是解绑 Telegram 与账号的关联，你的 Emby 账号本身和到期时间不受影响。",
+        platform, _menu("", False),
+    )
+
+
 # ==============================================================
 # 分发
 # ==============================================================
-
 _HANDLERS = {
     "start": cmd_start,
     "help": cmd_help,
@@ -803,6 +947,12 @@ def handle_callback(cq, bot) -> bool:
         cmd_help(bot, cid, [], "tg")
     elif action == "bind_help":
         _bind_help(bot, cid, "tg")
+    elif action == "reg_code":
+        _reg_code_hint(bot, cid, "tg")
+    elif action == "create":
+        _create_hint(bot, cid, "tg")
+    elif action == "rebind":
+        _rebind(bot, cid, "tg")
     else:
         return False
     return True
