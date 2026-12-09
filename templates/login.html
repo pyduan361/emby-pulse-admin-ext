@@ -90,19 +90,20 @@
             <img src="/static/img/logo-app.png" alt="EmbyPulse Logo" class="w-16 h-16 md:w-[76px] md:h-[76px] object-cover mx-auto mb-3 md:mb-4 rounded-[18px] md:rounded-[22px] shadow-lg border border-white/60 dark:border-white/10 bg-white dark:bg-[#1C1C1E]">
             <h1 class="text-[24px] md:text-[28px] font-black tracking-tight text-gray-900 dark:text-white mb-1 md:mb-1.5">EmbyPulse</h1>
             <p class="text-[12px] md:text-[13px] text-gray-600 dark:text-gray-300 font-bold tracking-widest">您的专属私域流媒体管家</p>
+            <p class="text-[11px] text-gray-500 dark:text-gray-400 font-medium mt-2">管理员登录进管理后台 · 会员登录进用户中心</p>
         </div>
 
         <form id="login-form" class="space-y-4 md:space-y-5" onsubmit="handleLogin(event)">
             
             <div>
-                <label class="block text-[11px] font-bold text-gray-600 dark:text-gray-400 mb-2 pl-1 uppercase tracking-wider">系统账号</label>
+                <label class="block text-[11px] font-bold text-gray-600 dark:text-gray-400 mb-2 pl-1 uppercase tracking-wider">账号</label>
                 <div class="flex items-center bg-white/70 dark:bg-black/30 border border-gray-200 dark:border-white/10 rounded-[16px] focus-within:ring-2 focus-within:ring-brand-500/50 focus-within:border-brand-500 focus-within:bg-white dark:focus-within:bg-black/50 transition-all shadow-sm group overflow-hidden">
                     <div class="pl-4 pr-2 text-gray-400 group-focus-within:text-brand-500 transition-colors flex items-center justify-center">
                         <i class="fa-solid fa-user text-[14px]"></i>
                     </div>
                     <input type="text" id="username" required autocomplete="username"
                         class="flex-1 bg-transparent border-none py-3.5 pr-4 text-gray-900 dark:text-white placeholder-gray-500 focus:outline-none focus:ring-0 text-[14px] font-medium"
-                        placeholder="请输入 Emby 管理员账号">
+                        placeholder="Emby 账号（管理员或会员）">
                 </div>
             </div>
 
@@ -120,7 +121,7 @@
 
             <button type="submit" id="submit-btn"
                 class="w-full bg-brand-600 hover:bg-brand-500 text-white font-bold py-3.5 rounded-[16px] shadow-[0_8px_20px_rgba(79,70,229,0.3)] dark:shadow-[0_8px_20px_rgba(79,70,229,0.4)] transform transition-all hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] flex items-center justify-center gap-2 mt-6 border border-brand-500">
-                <span id="btn-text" class="text-[15px] tracking-wide">登录大盘</span>
+                <span id="btn-text" class="text-[15px] tracking-wide">登录</span>
                 <i id="btn-icon" class="fa-solid fa-arrow-right-to-bracket text-[14px] opacity-80"></i>
             </button>
         </form>
@@ -213,12 +214,12 @@
                     btn.classList.replace('bg-brand-600', 'bg-emerald-500');
                     btn.classList.replace('border-brand-500', 'border-emerald-400');
                     btn.classList.replace('shadow-[0_8px_20px_rgba(79,70,229,0.3)]', 'shadow-[0_8px_20px_rgba(16,185,129,0.3)]');
-                    setTimeout(() => window.location.href = '/', 400);
+                    setTimeout(() => window.location.href = (json.redirect || '/'), 400);
                 } else {
                     throw new Error(json.message);
                 }
             } catch (err) {
-                btnText.innerText = "登录大盘";
+                btnText.innerText = "登录";
                 btnIcon.className = "fa-solid fa-arrow-right-to-bracket text-[14px] opacity-80";
                 btn.disabled = false;
                 btn.classList.remove('opacity-80', 'cursor-not-allowed', 'scale-[0.98]');

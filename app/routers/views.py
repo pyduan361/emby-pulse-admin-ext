@@ -144,12 +144,17 @@ async def get_service_worker():
 
 @router.get("/", response_class=HTMLResponse)
 async def index(request: Request):
-    if not check_login(request): return RedirectResponse("/login")
-    return templates.TemplateResponse("index.html", get_common_vars(request, "dashboard"))
+    if check_login(request):
+        return templates.TemplateResponse("index.html", get_common_vars(request, "dashboard"))
+    # 普通会员登录后不该看到后台，直接送进用户中心
+    if request.session.get("req_user"):
+        return RedirectResponse("/request")
+    return RedirectResponse("/login")
 
 @router.get("/login", response_class=HTMLResponse)
 async def login_page(request: Request):
     if check_login(request): return RedirectResponse("/")
+    if request.session.get("req_user"): return RedirectResponse("/request")
     return templates.TemplateResponse("login.html", {"request": request, "version": APP_VERSION})
 
 @router.get("/invite/{code}", response_class=HTMLResponse)

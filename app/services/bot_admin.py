@@ -488,7 +488,7 @@ HELP_TEXT = (
     "/coins 用户名 ±数量 [原因] — 加/减茉莉币\n"
     "/coinsall 数量 [原因] — 全员发币\n"
     "/renewall 天数 — 全员续期（后台执行）\n"
-    "/reglimit 数字 — 开放注册名额，0 表示不限\n"
+    "/reglimit 数字 — 注册人数上限，0 表示不限（真正的开关是面板里的自由注册 / 定时注册）\n"
     "/rebind — 待审批换绑列表\n"
     "/rebind ok|no 编号 — 同意 / 拒绝换绑\n\n"
     "<b>设备与禁播</b>\n"
@@ -504,6 +504,8 @@ HELP_TEXT = (
     "/sessions — 当前播放会话\n"
     "/kick 序号 — 踢掉某路播放\n"
     "/why 用户名 — 诊断为什么还能播\n"
+    "/stats — 今日播放大盘（/weekly /monthly /yearly 同族）\n"
+    "/check — Emby 连通性与测速\n"
     "/adminhelp — 本菜单"
 )
 
@@ -577,12 +579,17 @@ def cmd_adminhelp(bot, cid, args, platform):
 
 def cmd_coins(bot, cid, args, platform):
     """加/减茉莉币（对应 Sakura 的 /score 与 /coins）。"""
+    if not args:
+        # 管理员单发 /coins 一般是查自己余额，别把他挡在用法提示上
+        from app.services import bot_user
+        return bot_user.cmd_coins(bot, cid, [], platform)
     if len(args) < 2:
         return _say(
             bot, cid,
             "用法：<code>/coins 用户名 +100 原因</code>\n"
             "例：<code>/coins zhangsan +50 活动奖励</code>\n"
-            "扣币：<code>/coins zhangsan -30 违规扣减</code>",
+            "扣币：<code>/coins zhangsan -30 违规扣减</code>\n\n"
+            "只看自己的余额：发 <code>/coins</code>。",
             platform,
         )
     key = args[0]
@@ -779,6 +786,18 @@ _HANDLERS: dict[str, Callable] = {
 }
 
 
+def _can_manage_cmd(cid) -> bool:
+    """管理命令的放行口径，和按钮面板保持一致：
+    TG 白名单管理员，或绑定的 Emby 账号本身是管理员。"""
+    if is_admin(cid):
+        return True
+    try:
+        from app.services.bot_user import _emby_admin
+        return bool(_emby_admin(cid))
+    except Exception:
+        return False
+
+
 def handle_command(text: str, cid, platform: str, bot) -> bool:
     """返回 True 表示这条消息已被管理命令消费。"""
     raw = (text or "").strip()
@@ -797,9 +816,9 @@ def handle_command(text: str, cid, platform: str, bot) -> bool:
         _say(bot, cid, "⛔ 未配置管理员 chat_id，管理命令已禁用。请在面板「机器人设置」里填写你的 chat_id。", platform)
         return True
 
-    if not is_admin(cid):
-        logger.warning(f"[管理命令] 拒绝非管理员 {cid} 执行 /{cmd}")
-        _say(bot, cid, "⛔ 无权限", platform)
+    if not _can_manage_cmd(cid):
+        logger.warning(f"[管理命令] 拒绝无权限用户 {cid} 执行 /{cmd}")
+        _say(bot, cid, "⛔ 无权限。发 /whoami 看自己的 ID，或绑定 Emby 管理员账号。", platform)
         return True
 
     try:
@@ -815,16 +834,18 @@ def handle_command(text: str, cid, platform: str, bot) -> bool:
 ADMIN_COMMANDS_META = [
     {"command": "new", "description": "🆕 一键开户"},
     {"command": "users", "description": "👥 账号总览"},
+    {"command": "stats", "description": "📊 今日播放大盘"},
+    {"command": "check", "description": "🩺 连通性检测"},
     {"command": "reset", "description": "🔑 重置密码"},
     {"command": "renew", "description": "📅 续期"},
-    {"command": "coins", "description": "🍒 加减茉莉币"},
+    {"command": "coins", "description": "🍒 茉莉币（查/加减）"},
     {"command": "renewall", "description": "📆 全员续期"},
     {"command": "devices", "description": "📱 设备列表"},
     {"command": "noplay", "description": "🚫 开关播放权限"},
     {"command": "banclient", "description": "⛔ 禁客户端"},
     {"command": "sessions", "description": "🟢 当前播放"},
     {"command": "why", "description": "🔎 禁播诊断"},
-    {"command": "reglimit", "description": "🎟 开放注册名额"},
+    {"command": "reglimit", "description": "🎟 注册人数上限"},
     {"command": "rebind", "description": "🔁 换绑审批"},
     {"command": "adminhelp", "description": "🛠 管理菜单"},
 ]

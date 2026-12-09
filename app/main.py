@@ -132,9 +132,87 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(lifespan=lifespan)
 
-# 中间件
-# Cookie 安全开关：仅当 10307 与 10308 都走 HTTPS 时才打开，
-# 否则浏览器不会在 http 下回传 Secure Cookie，用户门户会登录不上。
+# ==============================================================================
+# 单入口角色守卫：同一个网址，管理员看后台，会员只看用户中心
+# ==============================================================================
+from starlette.middleware.base import BaseHTTPMiddleware
+from fastapi.responses import JSONResponse, RedirectResponse
+
+
+def _path_in(path: str, prefixes) -> bool:
+    """前缀匹配要按路径边界来，否则 /request 会顺带放行 /requests_admin。"""
+    for p in prefixes:
+        if path == p or path.startswith(p + "/"):
+            return True
+    return False
+
+
+# 普通会员能碰的路径：只有用户中心那套
+_MEMBER_PATHS = (
+    "/request",
+    "/request_login",
+    "/api/requests",
+    "/api/proxy/user_image",
+    "/api/register",
+    "/api/login",
+    "/static",
+    "/invite",
+    "/logout",
+    "/favicon.ico",
+    "/manifest.json",
+    "/sw.js",
+)
+
+# 没登录也能碰的路径：登录页、注册页、用户中心登录接口、静态资源
+_PUBLIC_PATHS = (
+    "/login",
+    "/api/login",
+    "/api/register",
+    "/api/wallpaper",
+    "/request",
+    "/request_login",
+    "/api/requests",
+    "/api/proxy/user_image",
+    "/invite",
+    "/static",
+    "/favicon.ico",
+    "/manifest.json",
+    "/sw.js",
+)
+
+
+class RoleGate(BaseHTTPMiddleware):
+    async def dispatch(self, request, call_next):
+        path = request.url.path
+
+        # 1) 管理员：全放行
+        if request.session.get("user"):
+            return await call_next(request)
+
+        # 2) 会员：只放行用户中心，越界就送回 /request
+        if request.session.get("req_user"):
+            if _path_in(path, _MEMBER_PATHS):
+                return await call_next(request)
+            if path.startswith("/api/"):
+                return JSONResponse(
+                    {"status": "error", "message": "无权访问该接口（会员账号仅限用户中心）"},
+                    status_code=403,
+                )
+            return RedirectResponse("/request", status_code=302)
+
+        # 3) 未登录
+        if _path_in(path, _PUBLIC_PATHS):
+            return await call_next(request)
+        if path.startswith("/api/"):
+            return JSONResponse({"status": "error", "message": "未登录"}, status_code=401)
+        return RedirectResponse("/login", status_code=302)
+
+
+# 中间件顺序：后加的在最外层。Session 必须最外层先解析 cookie，守卫才能读到身份。
+app.add_middleware(RoleGate)
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+# Cookie 安全开关：仅当面板走 HTTPS 时才打开，
+# 否则浏览器不会在 http 下回传 Secure Cookie，会员会登录不上。
 COOKIE_SECURE = os.getenv("COOKIE_SECURE", "0").strip().lower() in ("1", "true", "yes", "on")
 app.add_middleware(
     SessionMiddleware,
@@ -143,7 +221,6 @@ app.add_middleware(
     same_site="lax",
     https_only=COOKIE_SECURE,
 )
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 
 # 静态文件
 app.mount("/static", StaticFiles(directory="static"), name="static")

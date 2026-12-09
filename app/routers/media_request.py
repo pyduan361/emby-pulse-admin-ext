@@ -159,6 +159,14 @@ def request_system_login(data: RequestLoginModel, request: Request):
         if res.status_code == 200:
             user_info = res.json().get("User", {})
             request.session["req_user"] = {"Id": user_info.get("Id"), "Name": user_info.get("Name")}
+            # 同一个入口：管理员从用户中心登录，也直接拿到后台权限
+            if user_info.get("Policy", {}).get("IsAdministrator"):
+                request.session["user"] = {
+                    "id": user_info.get("Id"),
+                    "name": user_info.get("Name"),
+                    "is_admin": True,
+                    "server_id": res.json().get("ServerId"),
+                }
             guard.record_success(request, data.username)
             return {"status": "success"}
         guard.record_failure(request, data.username)
@@ -188,7 +196,9 @@ def check_auth(request: Request):
 
 @router.post("/api/requests/logout")
 def request_system_logout(request: Request):
+    # 单入口之后会员和管理员共用一份 session，退出就一起退干净
     request.session.pop("req_user", None)
+    request.session.pop("user", None)
     return {"status": "success"}
 
 @router.get("/api/requests/item_info")
@@ -381,8 +391,18 @@ async def submit_media_request(request: Request):
         existing = c.fetchone()
         if existing:
             conn.close()
-            status_map = {0: "处理中", 1: "下载中", 2: "已完成", 3: "已拒绝", 4: "待手动处理"}
+            status_map = {0: "待处理", 1: "已通过待下载", 2: "已入库", 3: "已拒绝", 4: "已接单，正在上片"}
             return {"status": "error", "message": f"该资源工单已存在，当前状态：{status_map.get(existing[0], '未知')}"}
+
+        # 🔥 求片额度：-1 = 不限；0 = 已用尽
+        c.execute("SELECT req_quota FROM users_meta WHERE user_id = ?", (uid,))
+        q_row = c.fetchone()
+        quota = -1
+        if q_row and q_row[0] is not None:
+            quota = int(q_row[0])
+        if quota == 0:
+            conn.close()
+            return {"status": "error", "message": "你的求片额度已用完，请联系管理员追加额度后再来。"}
 
         if enable_cost and req_cost > 0:
             new_points = current_points - req_cost
@@ -395,6 +415,10 @@ async def submit_media_request(request: Request):
                   
         c.execute("INSERT OR IGNORE INTO request_users (tmdb_id, user_id, username, season) VALUES (?, ?, ?, ?)",
                   (tmdb_id, uid, uname, season))
+
+        # 扣一次额度（-1 表示不限，不扣）
+        if quota > 0:
+            c.execute("UPDATE users_meta SET req_quota = ? WHERE user_id = ?", (quota - 1, uid))
         
         conn.commit()
         conn.close()
@@ -405,8 +429,15 @@ async def submit_media_request(request: Request):
             msg = f"🎬 <b>收到新求片心愿</b>\n\n👤 <b>用户：</b>{uname}\n📺 <b>内容：</b>{title} ({year}){season_str}\n\n请及时前往后台审批处理。"
             
             admin_url = cfg.get("pulse_url") or cfg.get_main_public_url() or "http://127.0.0.1:10307"
+            mp_on = bool(str(cfg.get("moviepilot_url") or "").strip() and str(cfg.get("moviepilot_token") or "").strip())
+            if mp_on:
+                first = [{"text": "🚀 推送 MP", "callback_data": f"req_approve_{tmdb_id}"},
+                         {"text": "✋ 手动接单", "callback_data": f"req_manual_{tmdb_id}"}]
+            else:
+                first = [{"text": "✋ 我来上片", "callback_data": f"req_manual_{tmdb_id}"},
+                         {"text": "✅ 已上片完成", "callback_data": f"req_finish_{tmdb_id}"}]
             keyboard = {"inline_keyboard": [
-                [{"text": "🚀 推送 MP", "callback_data": f"req_approve_{tmdb_id}"}, {"text": "✋ 手动接单", "callback_data": f"req_manual_{tmdb_id}"}],
+                first,
                 [{"text": "❌ 拒绝求片", "callback_data": f"req_reject_menu_{tmdb_id}"}, {"text": "💻 网页审批", "url": f"{admin_url.rstrip('/')}/requests_admin"}]
             ]}
             
@@ -466,7 +497,10 @@ def batch_manage_action(data: BulkAdminActionModel, request: Request):
                 if row["media_type"] == "tv": payload["season"] = sn
                 try: requests.post(f"{mp_url.rstrip('/')}/api/v1/subscribe/", json=payload, headers={"X-API-KEY": mp_token.strip().strip("'\"")}, timeout=10)
                 except: pass
-            execute_sql("UPDATE media_requests SET status = 1 WHERE tmdb_id = ? AND season = ?", (tid, sn))
+                execute_sql("UPDATE media_requests SET status = 1 WHERE tmdb_id = ? AND season = ?", (tid, sn))
+            else:
+                # 没配 MoviePilot 就是手动上片：直接当接单，别停在「待下载」
+                execute_sql("UPDATE media_requests SET status = 4 WHERE tmdb_id = ? AND season = ?", (tid, sn))
             
         elif data.action == "manual":
             execute_sql("UPDATE media_requests SET status = 4 WHERE tmdb_id = ? AND season = ?", (tid, sn))

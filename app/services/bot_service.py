@@ -62,6 +62,7 @@ class SystemDaemon:
         self.library_thread = None
         self.last_check_min = -1
         self.last_sync_min = -1
+        self.notifier = None  # 由 Orchestrator 注入，定时注册结束播报要用
         bus.subscribe("webhook.received", self.on_webhook_event)
         
     def start(self):
@@ -247,6 +248,11 @@ class SystemDaemon:
         while self.running:
             try:
                 now = datetime.datetime.now()
+                # 定时注册：每 5 秒算一次，到点/名额满自动关闭并播报（不依赖任务对象，重启也算得准）
+                try:
+                    bot_user.tick_timing(self.notifier)
+                except Exception as e:
+                    logger.warning(f"[定时注册] tick 失败: {e}")
                 if now.minute != self.last_check_min:
                     self.last_check_min = now.minute
                     if now.hour == 9 and now.minute == 0:
@@ -288,6 +294,11 @@ class SystemDaemon:
             admin_ops.disable_expired()
         except Exception as e:
             logger.warning(f"[到期清扫] 执行失败: {e}")
+
+
+def _mp_on() -> bool:
+    """是否配了 MoviePilot。没配就按「手动上片」流程给按钮，不摆无效的推送按钮。"""
+    return bool(str(cfg.get("moviepilot_url") or "").strip() and str(cfg.get("moviepilot_token") or "").strip())
 
 
 class NotificationBot:
@@ -1120,8 +1131,14 @@ class NotificationBot:
             
             elif action == "back":
                 tid = parts[2]; admin_url = cfg.get("pulse_url") or "http://127.0.0.1:10307"
+                if _mp_on():
+                    first = [{"text": "🚀 推送 MP", "callback_data": f"req_approve_{tid}"},
+                             {"text": "✋ 手动接单", "callback_data": f"req_manual_{tid}"}]
+                else:
+                    first = [{"text": "✋ 我来上片", "callback_data": f"req_manual_{tid}"},
+                             {"text": "✅ 已上片完成", "callback_data": f"req_finish_{tid}"}]
                 keyboard = {"inline_keyboard": [
-                    [{"text": "🚀 推送 MP", "callback_data": f"req_approve_{tid}"}, {"text": "✋ 手动接单", "callback_data": f"req_manual_{tid}"}],
+                    first,
                     [{"text": "❌ 拒绝求片", "callback_data": f"req_reject_menu_{tid}"}, {"text": "💻 网页审批", "url": f"{admin_url}/requests_admin"}]
                 ]}
                 try: requests.post(f"https://api.telegram.org/bot{token}/editMessageReplyMarkup", json={"chat_id": cid, "message_id": mid, "reply_markup": keyboard}, proxies=proxies, timeout=5)
@@ -1136,7 +1153,7 @@ class NotificationBot:
             else:
                 action_db = action
 
-            rows = query_db("SELECT season, title, media_type, year FROM media_requests WHERE tmdb_id = ? AND status = 0", (tid,))
+            rows = query_db("SELECT season, title, media_type, year FROM media_requests WHERE tmdb_id = ? AND status IN (0, 4)", (tid,))
             if not rows:
                 try: requests.post(f"https://api.telegram.org/bot{token}/editMessageReplyMarkup", json={"chat_id": cid, "message_id": mid, "reply_markup": {"inline_keyboard": []}}, proxies=proxies, timeout=5)
                 except: pass
@@ -1144,17 +1161,24 @@ class NotificationBot:
                 
             if action_db == "approve":
                 mp_url = cfg.get("moviepilot_url"); mp_token = cfg.get("moviepilot_token")
-                for r in rows:
-                    if mp_url and mp_token:
+                if not _mp_on():
+                    # 没配 MP 就直接当接单处理，别再摆一个点不通的推送
+                    for r in rows: query_db("UPDATE media_requests SET status = 4 WHERE tmdb_id = ? AND season = ?", (tid, r['season']))
+                    action_text = "🖐 已接单：请手动上片，完成后点「已上片」"
+                else:
+                    for r in rows:
                         payload = { "name": r["title"], "tmdbid": int(tid), "year": str(r["year"]), "type": "电影" if r["media_type"]=="movie" else "电视剧" }
                         if r["media_type"] == "tv": payload["season"] = r['season']
                         try: requests.post(f"{mp_url.rstrip('/')}/api/v1/subscribe/", json=payload, headers={"X-API-KEY": mp_token.strip().strip("'\"")}, timeout=10)
                         except: pass
-                    query_db("UPDATE media_requests SET status = 1 WHERE tmdb_id = ? AND season = ?", (tid, r['season']))
-                action_text = "✅ 已审批：推送 MP 自动下载"
+                        query_db("UPDATE media_requests SET status = 1 WHERE tmdb_id = ? AND season = ?", (tid, r['season']))
+                    action_text = "✅ 已审批：推送 MP 自动下载"
             elif action_db == "manual":
                 for r in rows: query_db("UPDATE media_requests SET status = 4 WHERE tmdb_id = ? AND season = ?", (tid, r['season']))
-                action_text = "✅ 已审批：管理员手动接单"
+                action_text = "✅ 已接单：手动上片，好了点「已上片完成」"
+            elif action_db == "finish":
+                for r in rows: query_db("UPDATE media_requests SET status = 2 WHERE tmdb_id = ? AND season = ?", (tid, r['season']))
+                action_text = "✅ 已标记入库"
             elif action_db == "reject":
                 for r in rows: query_db("UPDATE media_requests SET status = 3, reject_reason = ? WHERE tmdb_id = ? AND season = ?", (reject_reason, tid, r['season']))
                 action_text = f"❌ 已拒绝 ({reject_reason})"
@@ -1175,13 +1199,46 @@ class NotificationBot:
     def _set_commands(self):
         token = cfg.get("tg_bot_token")
         if not token: return
-        # 会员命令（所有人可见）+ 资源搜索 + 管理员命令
-        cmds = list(bot_user.USER_COMMANDS_META)
-        cmds.append({"command": "search", "description": "🔍 搜索资源"})
-        # 🔥 管理命令单独下发，Telegram 客户端输入 / 就能看到
-        cmds += bot_admin.ADMIN_COMMANDS_META
-        try: requests.post(f"https://api.telegram.org/bot{token}/setMyCommands", json={"commands": cmds}, proxies=self._get_proxies(), timeout=10)
-        except: pass
+        # 会员命令：所有人输入 / 都能看到，里面不含任何管理命令
+        base = list(bot_user.USER_COMMANDS_META)
+        base.append({"command": "search", "description": "🔍 搜索资源"})
+        url = f"https://api.telegram.org/bot{token}/setMyCommands"
+        proxies = self._get_proxies()
+
+        def push(payload, tag):
+            """TG 偶尔 connection reset，重试三次再放弃。"""
+            for attempt in range(3):
+                try:
+                    r = requests.post(url, json=payload, proxies=proxies, timeout=15)
+                    if r.status_code == 200:
+                        return True
+                except Exception:
+                    pass
+                time.sleep(0.6 * (attempt + 1))
+            logger.warning(f"[命令表] {tag} 下发失败（已重试 3 次）")
+            return False
+
+        ok_user = push({"commands": base}, "会员菜单")
+
+        # 管理员：按私聊 scope 单独再下发一套（会员 + 管理），同名命令以管理口径为准
+        overlay = {c["command"]: c for c in bot_admin.ADMIN_COMMANDS_META}
+        cmds = [overlay.get(c["command"], c) for c in base]
+        seen = {c["command"] for c in cmds}
+        cmds += [c for c in bot_admin.ADMIN_COMMANDS_META if c["command"] not in seen]
+        ids = bot_admin.admin_ids()
+        ok_n = 0
+        for aid in ids:
+            try:
+                cid_int = int(str(aid).strip())
+            except (TypeError, ValueError):
+                logger.warning(f"[命令表] 白名单里的 {aid} 不是数字 ID，跳过专属菜单")
+                continue
+            if push({"commands": cmds, "scope": {"type": "chat", "chat_id": cid_int}}, f"管理员 {aid} 专属菜单"):
+                ok_n += 1
+        logger.info(
+            f"📋 [命令表] 会员 {len(base)} 条（{'已下发' if ok_user else '下发失败'}）；"
+            f"管理员 {len(cmds)} 条，成功 {ok_n}/{len(ids)} 人"
+        )
 
     def _handle_message(self, text, cid, platform="tg"):
         text = (text or "").strip()
@@ -1210,7 +1267,7 @@ class NotificationBot:
         # 这些命令汇总的是所有人的播放数据，早期实现对所有 chat_id 开放，
         # 等于把服务器运营数据直接暴露给任意用户。
         admin_only = ("/stats", "/weekly", "/monthly", "/yearly", "/now", "/recent", "/check")
-        if text.startswith(admin_only) and not bot_admin.is_admin(cid):
+        if text.startswith(admin_only) and not bot_admin._can_manage_cmd(cid):
             return self.send_message(
                 cid, "⛔ 该命令仅管理员可用。\n发 /help 查看会员命令。", platform=platform
             )
@@ -1554,6 +1611,7 @@ class EmbyPulseOrchestrator:
     def __init__(self):
         self.daemon = SystemDaemon()
         self.notifier = NotificationBot()
+        self.daemon.notifier = self.notifier
         
     def start(self):
         self.daemon.start()

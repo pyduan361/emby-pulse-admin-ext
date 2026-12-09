@@ -47,6 +47,14 @@
         </div>
         
         <div class="flex gap-2.5 flex-wrap md:flex-nowrap">
+            <button onclick="syncFromEmby(this)" class="flex-1 md:flex-none flex items-center justify-center gap-2 bg-sky-50 hover:bg-sky-100 dark:bg-sky-500/10 dark:hover:bg-sky-500/20 text-sky-600 dark:text-sky-400 px-4 py-2.5 rounded-xl transition-colors shadow-sm font-semibold text-[13px] border border-sky-200/50 dark:border-sky-500/20">
+                <i class="fa-solid fa-cloud-arrow-down"></i>
+                <span>从 Emby 导入</span>
+            </button>
+            <button onclick="exportUsersCsv()" class="flex-1 md:flex-none flex items-center justify-center gap-2 bg-violet-50 hover:bg-violet-100 dark:bg-violet-500/10 dark:hover:bg-violet-500/20 text-violet-600 dark:text-violet-400 px-4 py-2.5 rounded-xl transition-colors shadow-sm font-semibold text-[13px] border border-violet-200/50 dark:border-violet-500/20">
+                <i class="fa-solid fa-file-arrow-down"></i>
+                <span>导出 CSV</span>
+            </button>
             <button onclick="openInviteManageModal()" class="flex-1 md:flex-none flex items-center justify-center gap-2 bg-gray-100 hover:bg-gray-200 dark:bg-[#2C2C2E] dark:hover:bg-[#3A3A3C] text-gray-700 dark:text-gray-200 px-4 py-2.5 rounded-xl transition-colors shadow-sm font-semibold text-[13px]">
                 <i class="fa-solid fa-list-check"></i>
                 <span>邀请管理</span>
@@ -85,10 +93,22 @@
         </div>
     </div>
 
+    <div class="flex flex-wrap items-center gap-2 mt-1" id="filter-chips">
+        <button data-chip="all"      onclick="setFilter('all')"      class="filter-chip px-3.5 py-1.5 rounded-full text-[12px] font-bold bg-white dark:bg-[#1C1C1E] border border-gray-200 dark:border-white/10 text-gray-600 dark:text-gray-300 transition-all">全部 <span class="opacity-60" id="chip-n-all">0</span></button>
+        <button data-chip="bound"    onclick="setFilter('bound')"    class="filter-chip px-3.5 py-1.5 rounded-full text-[12px] font-bold bg-white dark:bg-[#1C1C1E] border border-gray-200 dark:border-white/10 text-gray-600 dark:text-gray-300 transition-all">🔗 已绑定 TG <span class="opacity-60" id="chip-n-bound">0</span></button>
+        <button data-chip="unbound"  onclick="setFilter('unbound')"  class="filter-chip px-3.5 py-1.5 rounded-full text-[12px] font-bold bg-white dark:bg-[#1C1C1E] border border-gray-200 dark:border-white/10 text-gray-600 dark:text-gray-300 transition-all">🔓 未绑定 <span class="opacity-60" id="chip-n-unbound">0</span></button>
+        <button data-chip="valid"    onclick="setFilter('valid')"    class="filter-chip px-3.5 py-1.5 rounded-full text-[12px] font-bold bg-white dark:bg-[#1C1C1E] border border-gray-200 dark:border-white/10 text-gray-600 dark:text-gray-300 transition-all">✅ 会员有效 <span class="opacity-60" id="chip-n-valid">0</span></button>
+        <button data-chip="expiring" onclick="setFilter('expiring')" class="filter-chip px-3.5 py-1.5 rounded-full text-[12px] font-bold bg-white dark:bg-[#1C1C1E] border border-gray-200 dark:border-white/10 text-gray-600 dark:text-gray-300 transition-all">⏰ 7天内到期 <span class="opacity-60" id="chip-n-expiring">0</span></button>
+        <button data-chip="expired"  onclick="setFilter('expired')"  class="filter-chip px-3.5 py-1.5 rounded-full text-[12px] font-bold bg-white dark:bg-[#1C1C1E] border border-gray-200 dark:border-white/10 text-gray-600 dark:text-gray-300 transition-all">⛔ 已过期 <span class="opacity-60" id="chip-n-expired">0</span></button>
+        <button data-chip="disabled" onclick="setFilter('disabled')" class="filter-chip px-3.5 py-1.5 rounded-full text-[12px] font-bold bg-white dark:bg-[#1C1C1E] border border-gray-200 dark:border-white/10 text-gray-600 dark:text-gray-300 transition-all">🚫 已禁用 <span class="opacity-60" id="chip-n-disabled">0</span></button>
+        <button data-chip="vip"      onclick="setFilter('vip')"      class="filter-chip px-3.5 py-1.5 rounded-full text-[12px] font-bold bg-white dark:bg-[#1C1C1E] border border-gray-200 dark:border-white/10 text-gray-600 dark:text-gray-300 transition-all">👑 VIP <span class="opacity-60" id="chip-n-vip">0</span></button>
+        <button data-chip="admin"    onclick="setFilter('admin')"    class="filter-chip px-3.5 py-1.5 rounded-full text-[12px] font-bold bg-white dark:bg-[#1C1C1E] border border-gray-200 dark:border-white/10 text-gray-600 dark:text-gray-300 transition-all">🛡️ 管理员 <span class="opacity-60" id="chip-n-admin">0</span></button>
+    </div>
+
     <div class="flex flex-col md:flex-row gap-3 mt-2">
         <div class="relative flex-1">
             <i class="fa-solid fa-search absolute left-4 top-3.5 text-gray-400"></i>
-            <input type="text" id="search-input" name="search_prevent_autofill" autocomplete="off" oninput="renderUsers()" placeholder="搜索用户名或备注..." class="w-full bg-white dark:bg-[#1C1C1E] border border-gray-200/80 dark:border-white/10 rounded-xl pl-11 pr-4 py-3 focus:ring-2 focus:ring-brand-500 outline-none text-[13px] font-medium dark:text-white transition-all shadow-sm">
+            <input type="text" id="search-input" name="search_prevent_autofill" autocomplete="off" oninput="renderUsers()" placeholder="搜索用户名 / 备注 / TG 名 / TG ID..." class="w-full bg-white dark:bg-[#1C1C1E] border border-gray-200/80 dark:border-white/10 rounded-xl pl-11 pr-4 py-3 focus:ring-2 focus:ring-brand-500 outline-none text-[13px] font-medium dark:text-white transition-all shadow-sm">
         </div>
         <select id="sort-select" onchange="renderUsers()" class="bg-white dark:bg-[#1C1C1E] border border-gray-200/80 dark:border-white/10 rounded-xl px-4 py-3 text-[13px] font-medium text-gray-700 dark:text-gray-200 focus:ring-2 focus:ring-brand-500 outline-none cursor-pointer shadow-sm min-w-[220px]">
             <option value="default">排序: 智能推荐 (管理员>VIP>备注)</option>
@@ -107,6 +127,9 @@
                             <input type="checkbox" id="selectAll-desktop" onchange="toggleSelectAll(this)" class="w-4 h-4 rounded text-brand-500 focus:ring-brand-500 cursor-pointer">
                         </th>
                         <th class="px-2 py-4">用户信息</th>
+                        <th class="px-4 py-4">TG 绑定</th>
+                        <th class="px-4 py-4">求片</th>
+                        <th class="px-4 py-4">播放策略</th>
                         <th class="px-6 py-4">并发限制</th>
                         <th class="px-6 py-4">账号状态</th>
                         <th class="px-6 py-4">有效期至</th>
@@ -146,6 +169,21 @@
         </button>
         <button onclick="batchAction('disable')" class="flex items-center gap-1.5 px-2.5 md:px-3 py-2 bg-amber-50 dark:bg-amber-900/20 hover:bg-amber-100 dark:hover:bg-amber-900/40 text-amber-600 dark:text-amber-400 rounded-xl text-xs md:text-[13px] font-bold transition whitespace-nowrap border border-transparent hover:border-amber-200 dark:hover:border-amber-800/50 active:scale-95">
             <i class="fa-solid fa-pause"></i><span>禁用</span>
+        </button>
+        <button onclick="batchAction('vip_on')" class="flex items-center gap-1.5 px-2.5 md:px-3 py-2 bg-purple-50 dark:bg-purple-900/20 hover:bg-purple-100 dark:hover:bg-purple-900/40 text-purple-600 dark:text-purple-400 rounded-xl text-xs md:text-[13px] font-bold transition whitespace-nowrap border border-transparent hover:border-purple-200 dark:hover:border-purple-800/50 active:scale-95">
+            <i class="fa-solid fa-crown"></i><span>VIP 开</span>
+        </button>
+        <button onclick="batchAction('vip_off')" class="flex items-center gap-1.5 px-2.5 md:px-3 py-2 bg-gray-50 dark:bg-gray-800/40 hover:bg-gray-100 dark:hover:bg-gray-800/70 text-gray-600 dark:text-gray-300 rounded-xl text-xs md:text-[13px] font-bold transition whitespace-nowrap border border-transparent hover:border-gray-200 dark:hover:border-gray-700 active:scale-95">
+            <i class="fa-solid fa-crown"></i><span>VIP 关</span>
+        </button>
+        <button onclick="batchPoints()" class="flex items-center gap-1.5 px-2.5 md:px-3 py-2 bg-sky-50 dark:bg-sky-900/20 hover:bg-sky-100 dark:hover:bg-sky-900/40 text-sky-600 dark:text-sky-400 rounded-xl text-xs md:text-[13px] font-bold transition whitespace-nowrap border border-transparent hover:border-sky-200 dark:hover:border-sky-800/50 active:scale-95">
+            <i class="fa-solid fa-coins"></i><span>加积分</span>
+        </button>
+        <button onclick="batchQuota()" class="flex items-center gap-1.5 px-2.5 md:px-3 py-2 bg-teal-50 dark:bg-teal-900/20 hover:bg-teal-100 dark:hover:bg-teal-900/40 text-teal-600 dark:text-teal-400 rounded-xl text-xs md:text-[13px] font-bold transition whitespace-nowrap border border-transparent hover:border-teal-200 dark:hover:border-teal-800/50 active:scale-95">
+            <i class="fa-solid fa-ticket"></i><span>求片额度</span>
+        </button>
+        <button onclick="exportSelectedCsv()" class="flex items-center gap-1.5 px-2.5 md:px-3 py-2 bg-violet-50 dark:bg-violet-900/20 hover:bg-violet-100 dark:hover:bg-violet-900/40 text-violet-600 dark:text-violet-400 rounded-xl text-xs md:text-[13px] font-bold transition whitespace-nowrap border border-transparent hover:border-violet-200 dark:hover:border-violet-800/50 active:scale-95">
+            <i class="fa-solid fa-file-arrow-down"></i><span>导出</span>
         </button>
         <button onclick="batchAction('delete')" class="flex items-center justify-center w-8 h-8 md:w-9 md:h-9 bg-red-50 dark:bg-red-900/20 hover:bg-red-100 dark:hover:bg-red-900/40 text-red-500 rounded-xl transition ml-0.5 shrink-0 active:scale-95 border border-transparent hover:border-red-200 dark:hover:border-red-800/50" title="批量删除">
             <i class="fa-solid fa-trash text-xs md:text-[13px]"></i>
@@ -671,29 +709,69 @@ function setFilter(filter) {
     updateStickyBar(); 
 }
 
+function syncChips() {
+    document.querySelectorAll('#filter-chips .filter-chip').forEach(b => {
+        const on = b.dataset.chip === currentFilter;
+        b.style.borderColor = on ? '#6366f1' : '';
+        b.style.color = on ? '#4f46e5' : '';
+        b.style.background = on ? 'rgba(99,102,241,0.10)' : '';
+        b.style.fontWeight = on ? '800' : '';
+    });
+}
+
 function renderUsers() {
     const desktopBody = document.getElementById('user-list-body-desktop'); 
     const mobileBody = document.getElementById('user-list-body-mobile');
-    const searchQ = document.getElementById('search-input').value.toLowerCase(); 
+    const searchQ = document.getElementById('search-input').value.toLowerCase().trim(); 
     const sortOpt = document.getElementById('sort-select').value;
     
+    const nValid = users.filter(u => u.StatusCat === 'normal' || u.StatusCat === 'expiring').length;
+    const nExpiring = users.filter(u => u.StatusCat === 'expiring').length;
+    const nExpired = users.filter(u => u.StatusCat === 'expired').length;
+    const nDisabled = users.filter(u => u.StatusCat === 'disabled').length;
+    const nVip = users.filter(u => u.IsVIP).length;
+    const nBound = users.filter(u => !!u.TgChatId).length;
+    const nAdmin = users.filter(u => u.IsAdmin).length;
+
     document.getElementById('stat-total').innerText = users.length;
-    document.getElementById('stat-vip').innerText = users.filter(u => u.IsVIP).length;
-    document.getElementById('stat-active').innerText = users.filter(u => u.StatusCat === 'normal' || u.StatusCat === 'expiring').length;
-    document.getElementById('stat-expiring').innerText = users.filter(u => u.StatusCat === 'expiring').length;
-    document.getElementById('stat-error').innerText = users.filter(u => u.StatusCat === 'disabled' || u.StatusCat === 'expired').length;
+    document.getElementById('stat-vip').innerText = nVip;
+    document.getElementById('stat-active').innerText = nValid;
+    document.getElementById('stat-expiring').innerText = nExpiring;
+    document.getElementById('stat-error').innerText = nDisabled + nExpired;
+
+    const setN = (id, v) => { const el = document.getElementById(id); if (el) el.innerText = v; };
+    setN('chip-n-all', users.length);
+    setN('chip-n-bound', nBound);
+    setN('chip-n-unbound', users.length - nBound);
+    setN('chip-n-valid', nValid);
+    setN('chip-n-expiring', nExpiring);
+    setN('chip-n-expired', nExpired);
+    setN('chip-n-disabled', nDisabled);
+    setN('chip-n-vip', nVip);
+    setN('chip-n-admin', nAdmin);
+    syncChips();
 
     let filtered = users.filter(u => {
-        const matchName = u.Name.toLowerCase().includes(searchQ);
         const remarkVal = u.remark || u.Remark || "";
-        const matchRemark = remarkVal.toLowerCase().includes(searchQ);
+        const tgName = (u.TgName || "").toLowerCase();
+        const tgId = String(u.TgChatId || "");
+        const matchSearch = !searchQ
+            || u.Name.toLowerCase().includes(searchQ)
+            || remarkVal.toLowerCase().includes(searchQ)
+            || tgName.includes(searchQ)
+            || tgId.includes(searchQ);
+        if (!matchSearch) return false;
 
-        if (searchQ && !(matchName || matchRemark)) return false;
-        // 🔥 加入 VIP 维度的筛选拦截
         if (currentFilter === 'vip' && !u.IsVIP) return false;
         if (currentFilter === 'active' && !(u.StatusCat === 'normal' || u.StatusCat === 'expiring')) return false;
+        if (currentFilter === 'valid' && !(u.StatusCat === 'normal' || u.StatusCat === 'expiring')) return false;
         if (currentFilter === 'expiring' && u.StatusCat !== 'expiring') return false;
+        if (currentFilter === 'expired' && u.StatusCat !== 'expired') return false;
+        if (currentFilter === 'disabled' && u.StatusCat !== 'disabled') return false;
         if (currentFilter === 'error' && !(u.StatusCat === 'disabled' || u.StatusCat === 'expired')) return false;
+        if (currentFilter === 'bound' && !u.TgChatId) return false;
+        if (currentFilter === 'unbound' && u.TgChatId) return false;
+        if (currentFilter === 'admin' && !u.IsAdmin) return false;
         return true;
     });
 
@@ -735,6 +813,14 @@ function renderUsers() {
         const remarkVal = u.remark || u.Remark || "";
         const remarkHtml = remarkVal ? `<span class="text-[12px] font-normal text-gray-400 dark:text-gray-500 ml-1.5 truncate max-w-[120px] inline-block align-bottom" title="${remarkVal}">(${remarkVal})</span>` : '';
 
+        // 求片额度：-1 不限
+        const reqQuota = (u.ReqQuota === undefined || u.ReqQuota === null) ? -1 : Number(u.ReqQuota);
+        const quotaHtml = reqQuota < 0
+            ? '<span class="text-[10px] text-emerald-500 font-bold">额度不限</span>'
+            : (reqQuota === 0
+                ? '<span class="text-[10px] text-rose-500 font-bold">额度 0 · 已用完</span>'
+                : `<span class="text-[10px] text-gray-400">额度剩 <b class="text-gray-600 dark:text-gray-300">${reqQuota}</b> 次</span>`);
+
         // 🔥 新增并发计算逻辑
         let concurrentText = "";
         let concurrentTextMob = "";
@@ -760,8 +846,26 @@ function renderUsers() {
                         <div>
                             <div class="font-bold text-gray-900 dark:text-white text-[14px] flex items-center">${u.Name} ${vipBadge} ${remarkHtml}</div>
                             ${u.IsAdmin ? '<span class="text-[9px] font-bold bg-yellow-100 text-yellow-800 dark:bg-yellow-500/20 dark:text-yellow-400 px-1.5 py-0.5 rounded mt-0.5 block w-fit">ADMIN</span>' : ''}
+                            ${u.CreatedAt ? `<div class="text-[10px] text-gray-400 font-mono mt-0.5">注册 ${String(u.CreatedAt).slice(0,10)}</div>` : ''}
                         </div>
                     </div>
+                </td>
+                <td class="px-4 py-4 text-[12px] whitespace-nowrap">
+                    ${u.TgChatId
+                        ? `<span class="inline-flex flex-col leading-tight"><span class="text-sky-600 dark:text-sky-400 font-bold">${u.TgName ? '@' + u.TgName : '已绑定'}</span><span class="text-[10px] text-gray-400 font-mono">${u.TgChatId}</span></span>`
+                        : '<span class="text-gray-300 dark:text-gray-600">未绑定</span>'}
+                </td>
+                <td class="px-4 py-4 text-[12px] whitespace-nowrap">
+                    ${u.RequestCount > 0
+                        ? `<span class="font-bold text-gray-600 dark:text-gray-300">${u.RequestCount}</span><span class="text-gray-400 text-[11px]"> 条</span>`
+                        : '<span class="text-gray-300 dark:text-gray-600">—</span>'}
+                    <div class="mt-0.5">${quotaHtml}</div>
+                </td>
+                <td class="px-4 py-4 text-[12px] whitespace-nowrap">
+                    ${u.EnableVideoTranscoding
+                        ? '<span class="px-2 py-0.5 rounded bg-sky-50 dark:bg-sky-500/10 text-sky-600 dark:text-sky-400 text-[11px] font-bold">转码开</span>'
+                        : '<span class="px-2 py-0.5 rounded bg-gray-100 dark:bg-white/5 text-gray-500 dark:text-gray-400 text-[11px] font-bold">仅直连</span>'}
+                    ${u.EnableDownloading ? '' : '<span class="ml-1 px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-500/10 text-amber-600 dark:text-amber-400 text-[10px] font-bold">禁下载</span>'}
                 </td>
                 <td class="px-6 py-4 text-[12px] whitespace-nowrap">${concurrentText}</td>
                 <td class="px-6 py-4 whitespace-nowrap">${badge}</td>
@@ -769,7 +873,8 @@ function renderUsers() {
                 <td class="px-6 py-4 text-[12px] text-gray-500 whitespace-nowrap">${u.LastLoginDate ? new Date(u.LastLoginDate).toLocaleDateString() : '从未'}</td>
                 <td class="px-6 py-4 text-right whitespace-nowrap">
                     <button onclick="openEditUserModal('${u.Id}')" class="text-brand-500 font-bold transition-all px-3 py-1.5 bg-brand-50 dark:bg-brand-500/10 rounded-lg hover:bg-brand-100">配置</button>
-                    <button onclick="deleteUser('${u.Id}')" class="text-red-500 font-medium opacity-60 hover:opacity-100 transition-all ml-2 px-2 py-1.5">注销</button>
+                    <button onclick="toggleUserDisabled('${u.Id}', ${u.IsDisabled ? 'true' : 'false'})" class="font-medium opacity-70 hover:opacity-100 transition-all ml-1 px-2 py-1.5 ${u.IsDisabled ? 'text-green-600' : 'text-amber-600'}">${u.IsDisabled ? '启用' : '禁用'}</button>
+                    <button onclick="deleteUser('${u.Id}')" class="text-red-500 font-medium opacity-60 hover:opacity-100 transition-all ml-1 px-2 py-1.5">注销</button>
                 </td>
             </tr>`;
 
@@ -786,6 +891,8 @@ function renderUsers() {
                                     <span>到期: ${u.ExpireDate||'永久'}</span>
                                     <span class="text-gray-300 dark:text-gray-600">|</span>
                                     <span>并发: ${concurrentTextMob}</span>
+                                    <span class="text-gray-300 dark:text-gray-600">|</span>
+                                    <span>求片额度: ${reqQuota < 0 ? '不限' : reqQuota + ' 次'}</span>
                                 </div>
                             </div>
                         </div>
@@ -864,11 +971,125 @@ async function batchAction(actionName) {
             headers: {'Content-Type': 'application/json'}, 
             body: JSON.stringify({ user_ids: Array.from(selectedUsers), action: actionName }) 
         });
-        if ((await res.json()).status === 'success') { 
+        const json = await res.json();
+        if (json.status === 'success') { 
             selectedUsers.clear(); 
             loadUsers(); 
-        } 
-    } catch(e) {}
+        } else {
+            alert(json.message || '操作失败');
+        }
+    } catch(e) { alert('网络异常'); }
+}
+
+async function toggleUserDisabled(uid, isDisabled) {
+    const action = isDisabled ? 'enable' : 'disable';
+    if (!confirm(isDisabled ? '确认启用这个账号？' : '确认禁用这个账号？')) return;
+    try {
+        const res = await fetch('/api/manage/users/batch', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({ user_ids: [uid], action })
+        });
+        const json = await res.json();
+        if (json.status === 'success') loadUsers();
+        else alert(json.message || '操作失败');
+    } catch(e) { alert('网络异常'); }
+}
+
+async function batchPoints() {
+    if (selectedUsers.size === 0) return;
+    const v = prompt(`给选中的 ${selectedUsers.size} 个用户加/减积分，输入正负整数：\n例如 100 或 -50`, '100');
+    if (v === null) return;
+    const delta = parseInt(v, 10);
+    if (!delta) return alert('请输入非 0 整数');
+    try {
+        const res = await fetch('/api/manage/users/batch', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({ user_ids: Array.from(selectedUsers), action: 'points_add', value: String(delta) })
+        });
+        const json = await res.json();
+        if (json.status === 'success') {
+            selectedUsers.clear();
+            loadUsers();
+        } else alert(json.message || '操作失败');
+    } catch(e) { alert('网络异常'); }
+}
+
+async function batchQuota() {
+    if (selectedUsers.size === 0) return alert('先勾选用户');
+    const v = prompt(
+        `给选中的 ${selectedUsers.size} 个用户调整求片额度：\n\n` +
+        `· 输入 10        → 追加 10 次（原本「不限」的用户会直接变成 10 次）\n` +
+        `· 输入 -3        → 扣减 3 次\n` +
+        `· 输入 =20       → 直接设为 20 次\n` +
+        `· 输入 =0        → 禁止求片\n` +
+        `· 输入 =-1       → 改回不限`,
+        '10'
+    );
+    if (v === null) return;
+    let raw = String(v).trim();
+    if (!raw) return alert('请输入数字');
+    const isSet = raw.startsWith('=');
+    if (isSet) raw = raw.slice(1).trim();
+    const n = parseInt(raw, 10);
+    if (isNaN(n)) return alert('请输入整数');
+    if (!isSet && n === 0) return alert('追加模式下请输入非 0 的整数；要清零请用 =0');
+    try {
+        const res = await fetch('/api/manage/users/batch', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({
+                user_ids: Array.from(selectedUsers),
+                action: isSet ? 'req_quota_set' : 'req_quota_add',
+                value: String(n)
+            })
+        });
+        const json = await res.json();
+        if (json.status === 'success') {
+            selectedUsers.clear();
+            loadUsers();
+        } else alert(json.message || '操作失败');
+    } catch(e) { alert('网络异常'); }
+}
+
+function exportUsersCsv() {
+    window.location.href = '/api/manage/users/export';
+}
+
+function exportSelectedCsv() {
+    if (selectedUsers.size === 0) return alert('先勾选用户');
+    const rows = [['用户名', 'EmbyID', '到期日', 'VIP', '状态', 'TG绑定', 'TG用户名', '求片数', '积分', '备注']];
+    users.filter(u => selectedUsers.has(u.Id)).forEach(u => {
+        rows.push([
+            u.Name, u.Id, u.ExpireDate || '永久', u.IsVIP ? '是' : '否',
+            u.StatusCat === 'disabled' ? '已禁用' : (u.StatusCat === 'expired' ? '已过期' : '正常'),
+            u.TgChatId ? '是' : '否', u.TgName || '', u.RequestCount || 0, u.Points || 0,
+            (u.remark || u.Remark || '')
+        ]);
+    });
+    const csv = '\ufeff' + rows.map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `users-selected-${new Date().toISOString().slice(0,10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+}
+
+async function syncFromEmby(btn) {
+    if (!confirm('把 Emby 里有、本地还没登记的账号补登记一遍？（不动已有数据）')) return;
+    const old = btn ? btn.innerHTML : '';
+    if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin"></i> <span>同步中</span>'; }
+    try {
+        const res = await fetch('/api/manage/users/sync', { method: 'POST' });
+        const json = await res.json();
+        if (json.status === 'success') {
+            alert(`同步完成：Emby 共 ${json.total} 个账号，本次新登记 ${json.added} 个。`);
+            loadUsers();
+        } else alert(json.message || '同步失败');
+    } catch(e) { alert('网络异常'); }
+    if (btn) { btn.disabled = false; btn.innerHTML = old; }
 }
 
 function openBatchRenewModal() { 

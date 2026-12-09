@@ -141,8 +141,14 @@ def get_user_points_info(request: Request):
         try: store_items = json.loads(config.get('store_items', '[]'))
         except: store_items = []
         config['store_items'] = store_items
+        # 求片额度：-1 = 不限
+        try:
+            qrow = c.execute("SELECT req_quota FROM users_meta WHERE user_id = ?", (user['Id'],)).fetchone()
+            req_quota = -1 if (not qrow or qrow[0] is None) else int(qrow[0])
+        except Exception:
+            req_quota = -1
         conn.close()
-        return {"status": "success", "data": {"points": points, "has_checked_in": has_checked_in, "config": config}}
+        return {"status": "success", "data": {"points": points, "has_checked_in": has_checked_in, "config": config, "req_quota": req_quota}}
     except Exception as e: return {"status": "error", "message": str(e)}
 
 # 🔥 新增：用户自己的流水查账 API

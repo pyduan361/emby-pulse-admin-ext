@@ -52,6 +52,7 @@
                                 <span x-text="isLoadingPoints ? '...' : points"></span>
                                 <span class="text-xs font-bold opacity-80">Pts</span>
                             </div>
+                            <div class="text-[10px] font-bold opacity-90 mt-1" x-text="reqQuota < 0 ? '求片额度：不限' : (reqQuota === 0 ? '求片额度：已用完' : '求片额度：剩 ' + reqQuota + ' 次')"></div>
                         </div>
                         <div class="relative z-10">
                             <button @click.stop="checkIn($event)" :disabled="hasCheckedIn || isCheckingIn" 
@@ -284,12 +285,13 @@
     document.addEventListener('alpine:init', () => {
         Alpine.data('pointsEngine', () => ({
             points: 0, hasCheckedIn: false, config: {}, isLoadingPoints: true, isCheckingIn: false, storeModalOpen: false, isRedeeming: false,
+            reqQuota: -1,
             showMyLogs: false, myLogs: [],
             checkinReward: 0, showRewardBubble: false,
             
             initPoints() {
                 fetch('/api/user/points/info').then(r=>r.json()).then(res => {
-                    if(res.status === 'success') { this.points = res.data.points; this.hasCheckedIn = res.data.has_checked_in; this.config = res.data.config; }
+                    if(res.status === 'success') { this.points = res.data.points; this.hasCheckedIn = res.data.has_checked_in; this.config = res.data.config; this.reqQuota = (res.data.req_quota === undefined || res.data.req_quota === null) ? -1 : res.data.req_quota; }
                     this.isLoadingPoints = false;
                 }).catch(e => this.isLoadingPoints = false);
             },

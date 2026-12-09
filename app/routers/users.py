@@ -19,6 +19,13 @@ try:
 except Exception:
     pass
 
+# 🔥 求片额度字段：-1 = 不限（默认），>=0 = 剩余可求片次数
+try:
+    query_db("ALTER TABLE users_meta ADD COLUMN req_quota INTEGER DEFAULT -1")
+    logging.getLogger("uvicorn").info("✅ 数据库无损升级：已成功添加求片额度(req_quota)字段")
+except Exception:
+    pass
+
 # ==========================================
 # 🔥 重新定义全部数据接收模型 (脱离外部模型，防止 422 和 AttributeError 报错)
 # ==========================================
@@ -136,13 +143,28 @@ def api_manage_users(request: Request):
         emby_users = res.json()
         meta_rows = query_db("SELECT * FROM users_meta")
         meta_map = {r['user_id']: dict(r) for r in meta_rows} if meta_rows else {}
-        
+
+        # TG 绑定 / 求片数：列表页要显示，顺手一次查出来
+        tg_map = {}
+        try:
+            for r in query_db("SELECT chat_id, user_id, username, bound_at FROM tg_bindings") or []:
+                tg_map[r["user_id"]] = dict(r)
+        except Exception:
+            pass
+        req_map = {}
+        try:
+            for r in query_db("SELECT user_id, COUNT(*) AS n FROM request_users GROUP BY user_id") or []:
+                req_map[r["user_id"]] = int(r["n"] or 0)
+        except Exception:
+            pass
+
         final_list = []
         for u in emby_users:
             uid = u['Id']
             meta = meta_map.get(uid, {})
             policy = u.get('Policy', {})
-            
+            tg = tg_map.get(uid, {})
+
             final_list.append({
                 "Id": uid, "Name": u['Name'], "LastLoginDate": u.get('LastLoginDate'),
                 "IsDisabled": policy.get('IsDisabled', False), "IsAdmin": policy.get('IsAdministrator', False),
@@ -155,7 +177,14 @@ def api_manage_users(request: Request):
                 "MaxParentalRating": policy.get('MaxParentalRating'),
                 "MaxConcurrent": meta.get('max_concurrent'),
                 "IsVIP": bool(meta.get('is_vip', 0)),
-                "Remark": meta.get('remark', '') 
+                "Remark": meta.get('remark', ''),
+                "TgChatId": tg.get('chat_id'),
+                "TgName": tg.get('username'),
+                "TgBoundAt": tg.get('bound_at'),
+                "RequestCount": req_map.get(uid, 0),
+                "ReqQuota": -1 if meta.get('req_quota') is None else int(meta.get('req_quota')),
+                "CreatedAt": meta.get('created_at') or u.get('DateCreated'),
+                "Points": meta.get('points', 0) or 0,
             })
         return {"status": "success", "data": final_list, "emby_url": public_host}
     except Exception as e: return {"status": "error", "message": str(e)}
@@ -363,7 +392,7 @@ def api_manage_users_batch(data: BatchActionModelLocal, request: Request):
                     media_api.post(f"/Users/{uid}/Policy", json=p)
             elif data.action == "renew":
                 new_date = None
-                if data.value.startswith('+'):
+                if data.value and data.value.startswith('+'):
                     days_to_add = int(data.value[1:])
                     row = query_db("SELECT expire_date FROM users_meta WHERE user_id = ?", (uid,), one=True)
                     current_expire = row['expire_date'] if row and row['expire_date'] else None
@@ -379,6 +408,60 @@ def api_manage_users_batch(data: BatchActionModelLocal, request: Request):
                 exist = query_db("SELECT 1 FROM users_meta WHERE user_id = ?", (uid,), one=True)
                 if exist: query_db("UPDATE users_meta SET expire_date = ? WHERE user_id = ?", (new_date, uid))
                 else: query_db("INSERT INTO users_meta (user_id, expire_date, created_at) VALUES (?, ?, ?)", (uid, new_date, datetime.datetime.now().isoformat()))
+            elif data.action in ("vip_on", "vip_off"):
+                v = 1 if data.action == "vip_on" else 0
+                exist = query_db("SELECT 1 FROM users_meta WHERE user_id = ?", (uid,), one=True)
+                if exist:
+                    query_db("UPDATE users_meta SET is_vip = ? WHERE user_id = ?", (v, uid))
+                else:
+                    query_db(
+                        "INSERT INTO users_meta (user_id, is_vip, created_at) VALUES (?, ?, ?)",
+                        (uid, v, datetime.datetime.now().isoformat()),
+                    )
+            elif data.action == "points_add":
+                try:
+                    delta = int(str(data.value or "0").strip())
+                except ValueError:
+                    delta = 0
+                if delta:
+                    exist = query_db("SELECT 1 FROM users_meta WHERE user_id = ?", (uid,), one=True)
+                    if exist:
+                        query_db(
+                            "UPDATE users_meta SET points = COALESCE(points, 0) + ? WHERE user_id = ?",
+                            (delta, uid),
+                        )
+                    else:
+                        query_db(
+                            "INSERT INTO users_meta (user_id, points, created_at) VALUES (?, ?, ?)",
+                            (uid, max(0, delta), datetime.datetime.now().isoformat()),
+                        )
+            elif data.action in ("req_quota_add", "req_quota_set"):
+                # 求片额度：-1 = 不限；>=0 = 剩余次数
+                try:
+                    n = int(str(data.value if data.value is not None else "0").strip())
+                except ValueError:
+                    n = 0
+                row = query_db("SELECT req_quota FROM users_meta WHERE user_id = ?", (uid,), one=True)
+                cur = -1
+                try:
+                    if row and row["req_quota"] is not None:
+                        cur = int(row["req_quota"])
+                except Exception:
+                    cur = -1
+                if data.action == "req_quota_set":
+                    newq = n
+                else:
+                    # 不限(-1) 的用户追加 N 次 → 直接设为 N 次
+                    newq = n if cur < 0 else cur + n
+                newq = max(-1, newq)
+                exist = query_db("SELECT 1 FROM users_meta WHERE user_id = ?", (uid,), one=True)
+                if exist:
+                    query_db("UPDATE users_meta SET req_quota = ? WHERE user_id = ?", (newq, uid))
+                else:
+                    query_db(
+                        "INSERT INTO users_meta (user_id, req_quota, created_at) VALUES (?, ?, ?)",
+                        (uid, newq, datetime.datetime.now().isoformat()),
+                    )
             elif data.action == "apply_template":
                 p_res = media_api.get(f"/Users/{uid}", timeout=5)
                 if p_res.status_code == 200:
@@ -398,6 +481,82 @@ def api_manage_users_batch(data: BatchActionModelLocal, request: Request):
 
         return {"status": "success", "message": f"成功操作了 {len(data.user_ids)} 个用户"}
     except Exception as e: return {"status": "error", "message": str(e)}
+
+@router.post("/api/manage/users/sync")
+def api_manage_users_sync(request: Request):
+    """从 Emby 导入：把 Emby 里有、本地 users_meta 里没有的账号补登记一遍。"""
+    if not request.session.get("user"): return {"status": "error"}
+    try:
+        res = media_api.get("/Users", timeout=8)
+        if res.status_code != 200:
+            return {"status": "error", "message": "Emby 无法连接"}
+        emby_users = res.json() or []
+        existing = {r["user_id"] for r in (query_db("SELECT user_id FROM users_meta") or [])}
+        now = datetime.datetime.now().isoformat()
+        added = 0
+        for u in emby_users:
+            uid = u.get("Id")
+            if not uid or uid in existing:
+                continue
+            # 用 Emby 的建号时间当注册时间，导入后不至于全是今天
+            born = u.get("DateCreated") or now
+            query_db(
+                "INSERT OR IGNORE INTO users_meta (user_id, expire_date, created_at) VALUES (?, NULL, ?)",
+                (uid, born),
+            )
+            added += 1
+        return {"status": "success", "added": added, "total": len(emby_users)}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
+
+@router.get("/api/manage/users/export")
+def api_manage_users_export(request: Request):
+    """导出全部用户为 CSV（带 BOM，Excel 直接打开不乱码）。"""
+    if not request.session.get("user"): return {"status": "error"}
+    try:
+        res = media_api.get("/Users", timeout=8)
+        emby_users = res.json() if res.status_code == 200 else []
+        meta_map = {r["user_id"]: dict(r) for r in (query_db("SELECT * FROM users_meta") or [])}
+        tg_map = {r["user_id"]: dict(r) for r in (query_db("SELECT chat_id, user_id, username FROM tg_bindings") or [])}
+        req_map = {r["user_id"]: int(r["n"] or 0)
+                   for r in (query_db("SELECT user_id, COUNT(*) AS n FROM request_users GROUP BY user_id") or [])}
+
+        import csv as _csv
+        import io as _io
+        buf = _io.StringIO()
+        w = _csv.writer(buf)
+        w.writerow(["用户名", "EmbyID", "到期日", "VIP", "并发", "状态", "TG绑定", "TG用户名", "求片数", "积分", "备注", "注册时间", "最后登录"])
+        for u in emby_users:
+            uid = u.get("Id")
+            m = meta_map.get(uid, {})
+            t = tg_map.get(uid, {})
+            policy = u.get("Policy", {}) or {}
+            if policy.get("IsDisabled"):
+                state = "已禁用"
+            elif m.get("expire_date") and str(m["expire_date"]) < datetime.date.today().strftime("%Y-%m-%d"):
+                state = "已过期"
+            else:
+                state = "正常"
+            w.writerow([
+                u.get("Name", ""), uid, m.get("expire_date") or "永久",
+                "是" if m.get("is_vip") else "否",
+                m.get("max_concurrent") if m.get("max_concurrent") is not None else "",
+                state, "是" if t.get("chat_id") else "否", t.get("username") or "",
+                req_map.get(uid, 0), m.get("points") or 0, m.get("remark") or "",
+                str(m.get("created_at") or "")[:19], str(u.get("LastLoginDate") or "")[:19],
+            ])
+
+        body = "\ufeff" + buf.getvalue()
+        fname = f"users-{datetime.date.today().isoformat()}.csv"
+        return Response(
+            content=body.encode("utf-8"),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+        )
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
 
 @router.get("/api/users")
 def api_get_users():

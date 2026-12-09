@@ -142,18 +142,33 @@ async def api_login(data: LoginModel, request: Request):
         res = requests.post(url, json=payload, headers=headers, timeout=10)
         
         if res.status_code == 200:
-            user_info = res.json().get("User", {})
-            if not user_info.get("Policy", {}).get("IsAdministrator", False):
-                return JSONResponse(content={"status": "error", "message": "权限不足：仅限 Emby 管理员登录"})
-            
-            request.session["user"] = {
-                "id": user_info.get("Id"),
-                "name": user_info.get("Name"),
-                "is_admin": True,
-                "server_id": res.json().get("ServerId") 
-            }
+            j = res.json()
+            user_info = j.get("User", {})
+            uid = user_info.get("Id")
+            uname = user_info.get("Name")
+            is_admin = bool(user_info.get("Policy", {}).get("IsAdministrator", False))
+
+            # 同一个入口：管理员进后台，普通会员进用户中心。
+            # 管理员顺手把 req_user 也写进去，点「用户中心」不用再登一次。
+            if is_admin:
+                request.session["user"] = {
+                    "id": uid,
+                    "name": uname,
+                    "is_admin": True,
+                    "server_id": j.get("ServerId"),
+                }
+                request.session["req_user"] = {"Id": uid, "Name": uname}
+            else:
+                request.session.pop("user", None)
+                request.session["req_user"] = {"Id": uid, "Name": uname}
+
             guard.record_success(request, data.username)
-            return JSONResponse(content={"status": "success"})
+            return JSONResponse(content={
+                "status": "success",
+                "role": "admin" if is_admin else "member",
+                "redirect": "/" if is_admin else "/request",
+                "name": uname,
+            })
         
         elif res.status_code == 401:
             guard.record_failure(request, data.username)

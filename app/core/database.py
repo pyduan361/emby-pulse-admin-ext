@@ -52,6 +52,9 @@ def init_db():
         # 到期日、并发、VIP 已有的基础上，补一个「到期后是否已停用」标记，避免重复打 API
         try: c.execute("ALTER TABLE users_meta ADD COLUMN remark TEXT DEFAULT ''")
         except: pass
+        # 求片额度：-1 = 不限（默认，保持原有行为），>=0 = 剩余可求片次数
+        try: c.execute("ALTER TABLE users_meta ADD COLUMN req_quota INTEGER DEFAULT -1")
+        except: pass
 
         conn.commit()
         conn.close()

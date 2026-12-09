@@ -23,6 +23,7 @@ import logging
 import math
 import os
 import random
+import re
 import sqlite3
 import threading
 import time
@@ -191,8 +192,9 @@ def _start_kb(cid, bound=None) -> dict:
     if bound:
         rows = [
             [("👥 用户功能", "p_members"), ("🌐 服务器状态", "u_status")],
-            [("🎯 签到", "u_checkin"), ("🏪 兑换商店", "p_store")],
-            [("🍒 我的茉莉币", "u_coins"), ("🏆 观看排行", "u_rank")],
+            [("🎬 求片", "u_requests"), ("🎯 签到", "u_checkin")],
+            [("🏪 兑换商店", "p_store"), ("🍒 我的茉莉币", "u_coins")],
+            [("🏆 观看排行", "u_rank")],
         ]
     else:
         rows = [
@@ -720,79 +722,111 @@ def cmd_hot(bot, cid, args, platform="tg"):
     _say(bot, cid, "\n".join(lines), platform)
 
 
-def cmd_status(bot, cid, args, platform="tg"):
-    """只暴露聚合数字，不给任何用户名。
+_STATUS_CACHE = {"at": 0.0, "data": None}
 
-    注意：Emby /Sessions 返回的是「所有已连接过的设备会话」，包含大量历史、
-    离线设备，直接用 len() 会得到几百这种明显失真的数字（实测 355）。
-    在线人数取「最近 5 分钟内有活动」的会话去重才接近真实。
+
+def _status_snapshot() -> dict:
+    """并发拉 Emby，结果缓存 45 秒。
+
+    以前是串行 4 个请求，其中 /emby/Items?Recursive=true 会在大库上扫全表，
+    实测点一次「服务器状态」要等 6~10 秒。现在：
+      · 媒体数量改走 /Items/Counts（Emby 内部只计数，不返回条目，快一个数量级）
+      · 三个 HTTP + 一个本地查询并发跑，总耗时取最慢那个
+      · 45 秒内复用上次结果，连点不会重复打 Emby
     """
-    playing = 0
-    version = ""
-    online = 0
+    now = time.time()
+    cached = _STATUS_CACHE["data"]
+    if cached and now - _STATUS_CACHE["at"] < 45:
+        return cached
 
-    try:
-        info = requests.get(f"{_emby_base()}/emby/System/Info", headers=_emby_headers(), timeout=10).json()
-        version = info.get("Version", "")
-    except Exception:
-        pass
+    host = _emby_base()
+    out = {
+        "ok": bool(host), "online": 0, "playing": 0, "today": 0,
+        "movies": 0, "series": 0, "episodes": 0, "version": "",
+    }
 
-    try:
-        sessions = requests.get(f"{_emby_base()}/emby/Sessions", headers=_emby_headers(), timeout=12).json()
+    def _counts():
+        try:
+            d = requests.get(f"{host}/emby/Items/Counts", headers=_emby_headers(), timeout=8).json() or {}
+            out["movies"] = int(d.get("MovieCount") or 0)
+            out["series"] = int(d.get("SeriesCount") or 0)
+            out["episodes"] = int(d.get("EpisodeCount") or 0)
+        except Exception as e:
+            logger.warning(f"[状态] 媒体计数失败: {e}")
+
+    def _sessions():
+        try:
+            sessions = requests.get(f"{host}/emby/Sessions", headers=_emby_headers(), timeout=8).json()
+        except Exception as e:
+            logger.warning(f"[状态] 会话查询失败: {e}")
+            return
         now_utc = datetime.datetime.utcnow()
-        active_uids = set()
+        active = set()
         for s in sessions or []:
             if s.get("NowPlayingItem"):
-                playing += 1
+                out["playing"] += 1
             uid = s.get("UserId")
             if not uid:
                 continue
-            la = s.get("LastActivityDate") or ""
             try:
                 # 形如 2026-12-09T12:30:00.0000000Z，只取到秒
-                ts = datetime.datetime.strptime(la[:19], "%Y-%m-%dT%H:%M:%S")
+                ts = datetime.datetime.strptime((s.get("LastActivityDate") or "")[:19], "%Y-%m-%dT%H:%M:%S")
                 if (now_utc - ts).total_seconds() <= 300:
-                    active_uids.add(uid)
+                    active.add(uid)
             except Exception:
                 continue
-        online = len(active_uids)
-    except Exception as e:
-        logger.warning(f"[用户命令] 会话查询失败: {e}")
+        out["online"] = len(active)
 
-    today_plays = 0
-    try:
-        r = query_db(
-            "SELECT COUNT(*) AS c FROM PlaybackActivity "
-            "WHERE DateCreated >= date('now','localtime')", one=True
-        )
-        if r:
-            today_plays = (r["c"] if "c" in r.keys() else r[0]) or 0
-    except Exception:
-        pass
+    def _version():
+        try:
+            info = requests.get(f"{host}/emby/System/Info", headers=_emby_headers(), timeout=8).json()
+            out["version"] = info.get("Version", "") or ""
+        except Exception:
+            pass
 
-    total_items = 0
-    try:
-        r = requests.get(
-            f"{_emby_base()}/emby/Items",
-            params={"Recursive": "true", "IncludeItemTypes": "Movie,Series", "api_key": cfg.get("emby_api_key")},
-            timeout=15,
-        )
-        if r.status_code == 200:
-            total_items = r.json().get("TotalRecordCount", 0)
-    except Exception:
-        pass
+    def _today():
+        try:
+            r = query_db(
+                "SELECT COUNT(*) AS c FROM PlaybackActivity "
+                "WHERE DateCreated >= date('now','localtime')", one=True
+            )
+            if r:
+                out["today"] = int((r["c"] if "c" in r.keys() else r[0]) or 0)
+        except Exception:
+            pass
 
-    _say(
-        bot, cid,
-        f"📡 <b>服务器状态</b>\n"
-        f"━━━━━━━━━━━━━━\n"
-        f"当前在线：<b>{online}</b> 人（近 5 分钟活跃）\n"
-        f"正在播放：<b>{playing}</b> 路\n"
-        f"今日播放：<b>{today_plays}</b> 次\n"
-        f"影片总数：<b>{total_items}</b> 部\n"
-        f"服务版本：{_e(version) or '未知'}",
-        platform,
-    )
+    jobs = [_today] if not host else [_counts, _sessions, _version, _today]
+    threads = [threading.Thread(target=f, daemon=True) for f in jobs]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=9)
+
+    _STATUS_CACHE["at"] = now
+    _STATUS_CACHE["data"] = out
+    return out
+
+
+def cmd_status(bot, cid, args, platform="tg"):
+    """只暴露聚合数字，不给任何用户名。"""
+    d = _status_snapshot()
+    if not d["ok"]:
+        return _say(bot, cid, "❌ 未配置 Emby 地址", platform, _start_kb(cid))
+
+    lines = [
+        "📡 <b>服务器状态</b>",
+        "━━━━━━━━━━━━━━",
+        f"当前在线：<b>{d['online']}</b> 人（近 5 分钟活跃）",
+        f"正在播放：<b>{d['playing']}</b> 路",
+        f"今日播放：<b>{d['today']}</b> 次",
+        "",
+        f"🎬 电影：<b>{d['movies']}</b> 部",
+        f"📺 剧集：<b>{d['series']}</b> 部（{d['episodes']} 集）",
+    ]
+    # 版本号属于运维信息，只对管理员显示
+    if _can_manage(cid) and d["version"]:
+        lines.append(f"⚙️ 服务版本：{_e(d['version'])}")
+    _say(bot, cid, "\n".join(lines), platform, _start_kb(cid))
 
 
 # ==============================================================
@@ -1160,39 +1194,488 @@ def cmd_count(bot, cid, args, platform="tg"):
 # 求片
 # ==============================================================
 
-def cmd_requests(bot, cid, args, platform="tg"):
-    if not _require_bind(bot, cid, platform):
-        return
-    b = get_binding(cid)
-    uid = b["user_id"]
-    try:
-        rows = query_db(
-            "SELECT r.title, r.season, r.status, r.created_at, r.reject_reason "
-            "FROM media_requests r JOIN request_users u ON u.tmdb_id = r.tmdb_id AND u.season = r.season "
-            "WHERE u.user_id = ? ORDER BY r.created_at DESC LIMIT 10",
-            (uid,),
-        ) or []
-    except Exception:
-        rows = []
+# status 语义与网页 /requests_admin 完全一致
+_REQ_STATUS = {0: "⏳ 待处理", 1: "📥 已通过（待下载）", 2: "✅ 已入库", 3: "❌ 已拒绝", 4: "🖐 已接单，正在上片"}
 
+
+def _req_kb(cid) -> dict:
+    return {"inline_keyboard": [
+        [_btn("➕ 我要求片", "p_req_new"), _btn("🔄 刷新进度", "p_req")],
+        [_btn("♻️ 回主界面", "p_home")],
+    ]}
+
+
+def _req_quota(user_id) -> int:
+    """求片额度：-1 = 不限（默认），>=0 = 剩余可求片次数。"""
+    try:
+        row = query_db("SELECT req_quota FROM users_meta WHERE user_id = ?", (str(user_id),), one=True)
+    except Exception:
+        return -1
+    if not row:
+        return -1
+    try:
+        v = row["req_quota"]
+    except Exception:
+        return -1
+    return -1 if v is None else int(v)
+
+
+def _req_quota_txt(left: int) -> str:
+    return "♾ 不限" if left < 0 else f"{left} 次"
+
+
+def _my_req_rows(cid, limit=10):
+    b = get_binding(cid)
+    if not b:
+        return []
+    try:
+        return query_db(
+            "SELECT r.tmdb_id, r.title, r.season, r.status, r.created_at, r.reject_reason, r.media_type "
+            "FROM media_requests r JOIN request_users u ON u.tmdb_id = r.tmdb_id AND u.season = r.season "
+            "WHERE u.user_id = ? ORDER BY r.created_at DESC LIMIT ?",
+            (b["user_id"], limit),
+        ) or []
+    except Exception as e:
+        logger.warning(f"[求片] 读我的求片失败: {e}")
+        return []
+
+
+def _req_panel(cid) -> tuple:
+    rows = _my_req_rows(cid)
+    lines = ["🎯 <b>我的求片</b>", "━━━━━━━━━━━━━━"]
+    _b = get_binding(cid)
+    if _b:
+        lines.append(f"🎟 我的求片额度：<b>{_req_quota_txt(_req_quota(_b['user_id']))}</b>")
+        lines.append("")
     if not rows:
-        return _say(
-            bot, cid,
-            "🎯 <b>我的求片</b>\n\n暂无求片记录。\n可在用户中心提交："
-            + (cfg.get("user_portal_url") or "见群公告"),
-            platform,
+        lines.append("还没有求片记录。")
+        lines.append("")
+        lines.append("库里找不到想看的？点 <b>➕ 我要求片</b>，发个片名，")
+        lines.append("我从 TMDB 搜出条目，你点一下确认，管理员上完片会通知你。")
+    for r in rows:
+        title = str(r["title"] or "")
+        season = int((r["season"] if "season" in r.keys() else 0) or 0)
+        status = int((r["status"] if "status" in r.keys() else 0) or 0)
+        if season > 0:
+            title = f"{title} 第{season}季"
+        line = f"• {_e(title)} — {_REQ_STATUS.get(status, '未知')}"
+        if status == 3 and "reject_reason" in r.keys() and r["reject_reason"]:
+            line += f"\n  <i>{_e(str(r['reject_reason']))}</i>"
+        lines.append(line)
+    return "\n".join(lines), _req_kb(cid)
+
+
+def _norm_name(s: str) -> str:
+    """片名归一化：去空格、标点、大小写，只留字母数字汉字。"""
+    s = str(s or "").strip().lower()
+    return re.sub(r"[\s\-_:：·,，.。!！?？'\"()（）\[\]【】+&]", "", s)
+
+
+def _lib_has_tmdb(tmdb) -> dict:
+    """库里是否已有这个 TMDB 条目（只算电影/剧集，排除人物）。"""
+    host = _emby_base()
+    if not host or not tmdb:
+        return {}
+    try:
+        r = requests.get(
+            f"{host}/emby/Items",
+            params={
+                "AnyProviderIdEquals": f"tmdb.{tmdb}", "Recursive": "true",
+                "IncludeItemTypes": "Movie,Series", "Limit": 1,
+                "Fields": "ProviderIds,ProductionYear", "api_key": cfg.get("emby_api_key"),
+            },
+            timeout=10,
+        )
+        items = (r.json() or {}).get("Items") or []
+        if items:
+            it = items[0]
+            return {
+                "name": it.get("Name") or "",
+                "year": it.get("ProductionYear") or "",
+                "kind": "series" if it.get("Type") == "Series" else "movie",
+            }
+    except Exception as e:
+        logger.warning(f"[求片] TMDB id 查库失败: {e}")
+    return {}
+
+
+def _lib_has_title(title: str, year: str = "") -> dict:
+    """片名兜底：库里条目没写 TMDB id 时也能挡住。
+
+    只认同名（归一化后完全一致）且年份相差 ≤1 的条目，
+    避免《沙丘》把《沙丘2》判成「已有」。
+    """
+    host = _emby_base()
+    if not host or not title:
+        return {}
+    try:
+        r = requests.get(
+            f"{host}/emby/Items",
+            params={
+                "SearchTerm": title, "Recursive": "true",
+                "IncludeItemTypes": "Movie,Series", "Limit": 12,
+                "Fields": "ProviderIds,ProductionYear", "api_key": cfg.get("emby_api_key"),
+            },
+            timeout=10,
+        )
+        items = (r.json() or {}).get("Items") or []
+    except Exception as e:
+        logger.warning(f"[求片] 片名查库失败: {e}")
+        return {}
+
+    target = _norm_name(title)
+    try:
+        ty = int(str(year)[:4])
+    except Exception:
+        ty = 0
+    for it in items:
+        name = str(it.get("Name") or "")
+        if _norm_name(name) != target:
+            continue
+        iy = int(it.get("ProductionYear") or 0)
+        if ty and iy and abs(iy - ty) > 1:
+            continue
+        return {
+            "name": name, "year": iy or "",
+            "kind": "series" if it.get("Type") == "Series" else "movie",
+        }
+    return {}
+
+
+# 搜出来的候选先缓存，点按钮时按序号取（callback_data 只塞一个数字，避开 64 字节上限）
+_REQ_CAND = {}
+_REQ_CAND_TTL = 600
+
+
+def _tmdb_search(name: str, limit: int = 5, year: str = "") -> list:
+    """用 Emby 服务端的 TMDB 元数据提供方做远程搜索，拿真实 TMDB id。
+
+    不依赖面板里的 tmdb_api_key —— Emby 自身配了 TMDB provider，
+    `/Items/RemoteSearch/Movie|Series` 返回的 ProviderIds.Tmdb 就是真实 id。
+    """
+    host = _emby_base().rstrip("/")
+    key = cfg.get("emby_api_key")
+    if not host or not name:
+        return []
+
+    out = []
+    for path, kind in (("/emby/Items/RemoteSearch/Movie", "movie"),
+                       ("/emby/Items/RemoteSearch/Series", "tv")):
+        try:
+            r = requests.post(
+                f"{host}{path}",
+                params={"api_key": key},
+                json={"SearchInfo": {"Name": name, "IncludePeople": False, "IncludeOverview": True}},
+                timeout=12,
+            )
+            if r.status_code != 200:
+                logger.warning(f"[求片] TMDB 搜索 {path} HTTP {r.status_code}")
+                continue
+            for it in (r.json() or []):
+                tid = str(((it.get("ProviderIds") or {}).get("Tmdb")) or "").strip()
+                title = str(it.get("Name") or "").strip()
+                if not tid.isdigit() or not title:
+                    continue
+                out.append({
+                    "tmdb": tid,
+                    "title": title,
+                    "year": str(it.get("ProductionYear") or ""),
+                    "kind": kind,
+                    "image": it.get("ImageUrl") or "",
+                    "overview": str(it.get("Overview") or "")[:90],
+                })
+        except Exception as e:
+            logger.warning(f"[求片] TMDB 搜索失败 {path}: {e}")
+
+    low = _norm_name(name)
+    out.sort(key=lambda x: (
+        0 if _norm_name(x["title"]) == low else 1,
+        0 if (year and x["year"] == year) else 1,
+        -int(x["year"] or 0),
+    ))
+    seen, uniq = set(), []
+    for x in out:
+        if x["tmdb"] in seen:
+            continue
+        seen.add(x["tmdb"])
+        uniq.append(x)
+    return uniq[:limit]
+
+
+def _notify_new_request(tid, season, title, username, kind="movie"):
+    """把新求片推给管理员。没配 MoviePilot 就按「手动上片」给按钮。"""
+    mp_on = bool(str(cfg.get("moviepilot_url") or "").strip() and str(cfg.get("moviepilot_token") or "").strip())
+    web = _admin_web_url()
+
+    if mp_on:
+        first = [_btn("🚀 推送 MP", f"a_req_ok:{tid}_{season}"),
+                 _btn("🖐 我来上片", f"a_req_take:{tid}_{season}")]
+        tail = "🚀 已配 MoviePilot，点左边自动下。"
+    else:
+        first = [_btn("🖐 我来上片", f"a_req_take:{tid}_{season}"),
+                 _btn("✅ 已上片完成", f"a_req_done:{tid}_{season}")]
+        tail = "🖐 手动上片模式：下好片点「✅ 已上片完成」，用户会收到通知。"
+
+    kbd = [first, [_btn("✖️ 拒绝", f"a_req_no:{tid}_{season}")]]
+    if web:
+        kbd.append([_view_btn("💻 网页工单大厅", f"{web}/requests_admin")])
+
+    text = (
+        "🎯 <b>收到新求片</b>\n"
+        "━━━━━━━━━━━━━━\n"
+        f"👤 用户：{_e(username)}\n"
+        f"📺 内容：<b>{_e(title)}</b>"
+        f"{f' 第{season}季' if season else ('（整部剧）' if kind == 'tv' else '')}\n"
+        f"🆔 TMDB：<code>tmdb.{tid}</code>\n\n"
+        f"{tail}"
+    )
+    for aid in _admin_ids():
+        try:
+            _send_raw(aid, text, {"inline_keyboard": kbd})
+        except Exception as e:
+            logger.warning(f"[求片] 通知管理员 {aid} 失败: {e}")
+
+
+def _send_raw(cid, text, keyboard=None):
+    """绕过 bot 对象直接打 TG（后台任务里没有 bot 实例时用）。"""
+    token = cfg.get("tg_bot_token")
+    if not token:
+        return
+    body = {"chat_id": cid, "text": text, "parse_mode": "HTML",
+            "disable_web_page_preview": True}
+    if keyboard:
+        body["reply_markup"] = keyboard
+    requests.post(f"https://api.telegram.org/bot{token}/sendMessage", json=body, timeout=10)
+
+
+def _submit_request(bot, cid, platform, title, kind="movie"):
+    """用户输入片名 → 走 TMDB 搜候选，让他点选真实条目。
+
+    不再接受「自己敲个名字就当求片」：所有求片必须落到真实 TMDB id 上，
+    这样管理员才知道要上哪部，网页工单也能和 TMDB 对上。
+    """
+    b = get_binding(cid)
+    if not b:
+        return _require_bind(bot, cid, platform)
+
+    title = (title or "").strip()[:80]
+    if len(title) < 2:
+        return _ask(
+            bot, cid, platform, "request",
+            "🎯 片名至少两个字，再发一次。\n可带年份，如 <code>沙丘2 2024</code>。",
         )
 
-    stat_map = {0: "⏳ 待处理", 1: "📥 已推送到下载器", 3: "❌ 已拒绝", 4: "👌 已接单"}
-    lines = ["🎯 <b>我的求片</b>", "━━━━━━━━━━━━━━"]
-    for r in rows:
-        title = r["title"] if "title" in r.keys() else ""
-        season = r["season"] if "season" in r.keys() else 0
-        status = r["status"] if "status" in r.keys() else 0
-        if season and int(season) > 0:
-            title = f"{title} 第{season}季"
-        lines.append(f"• {_e(title)} — {stat_map.get(int(status or 0), '未知')}")
-    _say(bot, cid, "\n".join(lines), platform)
+    # 「片名 2024」这种写法，把年份拆出来当排序权重
+    want_year = ""
+    m = re.search(r"\s((?:19|20)\d{2})$", title)
+    if m:
+        want_year = m.group(1)
+        title = title[:m.start()].strip() or title
+
+    items = _tmdb_search(title, year=want_year)
+    if not items:
+        return _say(
+            bot, cid,
+            f"🔎 <b>TMDB 没搜到</b>《{_e(title)}》\n\n"
+            "换个片名或加年份再试：\n"
+            "<code>沙丘2 2024</code>　<code>漫长的季节</code>",
+            platform,
+            {"inline_keyboard": [[_btn("🔁 重新搜索", "p_req_new"), _btn("♻️ 回主界面", "p_home")]]},
+        )
+
+    _REQ_CAND[str(cid)] = {"at": time.time(), "items": items}
+    _panel_send(bot, cid, platform, _req_candidates(title, items))
+
+
+def _req_candidates(name, items) -> tuple:
+    lines = [
+        f"🔎 <b>TMDB 搜索：{_e(name)}</b>",
+        "━━━━━━━━━━━━━━",
+        "点一个提交（条目来自 TMDB，不是随便敲个名字）：",
+        "",
+    ]
+    rows = []
+    for i, x in enumerate(items):
+        icon = "📺" if x.get("kind") == "tv" else "🎬"
+        year = f"（{x['year']}）" if x.get("year") else ""
+        lines.append(f"{i + 1}. {icon} <b>{_e(x['title'])}</b>{year}")
+        if x.get("overview"):
+            lines.append(f"　　<i>{_e(x['overview'][:60])}</i>")
+        rows.append([_btn(f"{i + 1}. {icon} {x['title']}{year}"[:56], f"p_req_pick:{i}")])
+    rows.append([_btn("🔁 换个片名再搜", "p_req_new"), _btn("♻️ 回主界面", "p_home")])
+    return "\n".join(lines), {"inline_keyboard": rows}
+
+
+def _req_pick(bot, cid, platform, idx: int):
+    """用户点了某条 TMDB 候选。剧集要先问季数。"""
+    st = _REQ_CAND.get(str(cid))
+    if not st or time.time() - st.get("at", 0) > _REQ_CAND_TTL:
+        return _say(
+            bot, cid, "⏳ 这版候选过期了，重新搜一次片名。", platform,
+            {"inline_keyboard": [[_btn("🔁 重新搜索", "p_req_new"), _btn("♻️ 回主界面", "p_home")]]},
+        )
+    items = st.get("items") or []
+    if not (0 <= idx < len(items)):
+        return _say(bot, cid, "❌ 选项无效，重新搜一次。", platform, _req_kb(cid))
+
+    item = items[idx]
+    if item.get("kind") == "tv":
+        _pending_set(
+            cid, "req_season",
+            tmdb=item["tmdb"], title=item["title"],
+            year=item.get("year", ""), image=item.get("image", ""),
+        )
+        year = item.get("year") or ""
+        return _say(
+            bot, cid,
+            f"📺 <b>{_e(item['title'])}</b>{f'（{year}）' if year else ''}\n\n"
+            "要哪一季？回数字 <code>1</code> / <code>2</code> / …，整部剧都要回 <code>0</code>。",
+            platform,
+            {"inline_keyboard": [[_btn("❌ 取消", "p_cancel")]]},
+        )
+    _submit_tmdb(bot, cid, platform, item, 0)
+
+
+def _flow_req_season(bot, cid, platform, text, extra):
+    raw = (text or "").strip()
+    if not re.fullmatch(r"\d{1,2}", raw) or int(raw) > 30:
+        _pending_set(cid, "req_season", **(extra or {}))
+        return _say(
+            bot, cid,
+            "🔢 请回数字：第几季（<code>1</code> / <code>2</code> …），整部剧都要回 <code>0</code>。",
+            platform, {"inline_keyboard": [[_btn("❌ 取消", "p_cancel")]]},
+        )
+    item = {
+        "tmdb": (extra or {}).get("tmdb"),
+        "title": (extra or {}).get("title"),
+        "year": (extra or {}).get("year", ""),
+        "image": (extra or {}).get("image", ""),
+        "kind": "tv",
+    }
+    _submit_tmdb(bot, cid, platform, item, int(raw))
+
+
+def _submit_tmdb(bot, cid, platform, item, season: int = 0):
+    """落到真实 TMDB id 上建单。库里已有就回绝。"""
+    b = get_binding(cid)
+    if not b:
+        return _require_bind(bot, cid, platform)
+
+    tid = str(item.get("tmdb") or "").strip()
+    title = str(item.get("title") or "").strip()
+    year = str(item.get("year") or "")
+    kind = "tv" if item.get("kind") == "tv" else "movie"
+    season = int(season or 0)
+    if not tid.isdigit() or not title:
+        return _say(bot, cid, "❌ 这个条目没有 TMDB 信息，重新搜一次。", platform, _req_kb(cid))
+
+    # ① 库里已有 → 直接回绝（先按 TMDB id 精确查，再按片名兜底）
+    lib = _lib_has_tmdb(tid) or _lib_has_title(title, year)
+    if lib:
+        nm = lib.get("name") or title
+        y = lib.get("year") or ""
+        icon = "📺" if lib.get("kind") == "series" else "🎬"
+        return _say(
+            bot, cid,
+            "🚫 <b>库里已经有了，不接这个求片</b>\n\n"
+            f"{icon} <b>{_e(str(nm))}</b>{f'（{y}）' if y else ''}\n\n"
+            "在 Emby 里搜索片名就能看，不用求。",
+            platform, _req_kb(cid),
+        )
+
+    # ② 已经有人求过同一部
+    dup = query_db(
+        "SELECT status FROM media_requests WHERE tmdb_id = ? AND season = ?",
+        (int(tid), season), one=True,
+    )
+    if dup:
+        st = _REQ_STATUS.get(int(dup["status"] or 0), "处理中")
+        mine = query_db(
+            "SELECT 1 AS x FROM request_users WHERE tmdb_id = ? AND user_id = ? AND season = ?",
+            (int(tid), b["user_id"], season), one=True,
+        )
+        if mine:
+            return _say(
+                bot, cid,
+                f"ℹ️ 你之前求过《{_e(title)}》，当前状态：{st}\n\n不用重复提交。",
+                platform, _req_kb(cid),
+            )
+        query_db(
+            "INSERT OR IGNORE INTO request_users (tmdb_id, user_id, username, season) VALUES (?, ?, ?, ?)",
+            (int(tid), b["user_id"], b["username"], season),
+        )
+        return _say(
+            bot, cid,
+            "✅ <b>已登记到这条求片</b>\n\n"
+            f"《{_e(title)}》别人已经求过，当前状态：{st}\n上好片会一起通知你。",
+            platform, _req_kb(cid),
+        )
+
+    # ③ 建单前校验求片额度（-1 不限；0 已用尽）
+    left = _req_quota(b["user_id"])
+    if left == 0:
+        return _say(
+            bot, cid,
+            "🚫 <b>你的求片额度已用完</b>\n\n"
+            "找管理员追加额度后再来求片；已经提交过的片子会在上片后通知你。",
+            platform, _req_kb(cid),
+        )
+
+    # ③ 建单
+    try:
+        query_db(
+            "INSERT OR IGNORE INTO media_requests "
+            "(tmdb_id, media_type, title, year, poster_path, status, season) "
+            "VALUES (?, ?, ?, ?, ?, 0, ?)",
+            (int(tid), kind, title, year, item.get("image") or "", season),
+        )
+        query_db(
+            "INSERT OR IGNORE INTO request_users (tmdb_id, user_id, username, season) VALUES (?, ?, ?, ?)",
+            (int(tid), b["user_id"], b["username"], season),
+        )
+    except Exception as e:
+        logger.error(f"[求片] 落库失败: {e}")
+        return _say(bot, cid, f"❌ 提交失败：{_e(e)}", platform, _req_kb(cid))
+
+    # 扣一次额度（-1 不限则不扣）
+    if left > 0:
+        try:
+            query_db("UPDATE users_meta SET req_quota = ? WHERE user_id = ?", (left - 1, b["user_id"]))
+        except Exception as e:
+            logger.warning(f"[求片] 扣额度失败: {e}")
+
+    _notify_new_request(int(tid), season, title, b["username"], kind)
+
+    icon = "📺" if kind == "tv" else "🎬"
+    season_txt = f"　第 {season} 季" if season else ("　整部剧" if kind == "tv" else "")
+    web = _admin_web_url()
+    tail = f"\n进度：{web}/request" if web else "\n进度随时发 /requests 查。"
+    if left > 0:
+        tail += f"\n剩余额度：<b>{left - 1}</b> 次"
+    _say(
+        bot, cid,
+        f"✅ <b>求片已提交</b>\n\n"
+        f"{icon} <b>{_e(title)}</b>{f'（{year}）' if year else ''}{season_txt}\n"
+        f"TMDB ID：<code>{tid}</code>{tail}",
+        platform, _req_kb(cid),
+    )
+
+
+def _flow_request(bot, cid, platform, text):
+    title = (text or "").strip()
+    if not title:
+        return _ask(bot, cid, platform, "request", "🎯 请输入片名（电影或剧集都行）：")
+    _submit_request(bot, cid, platform, title)
+
+
+def cmd_requests(bot, cid, args, platform="tg"):
+    """我的求片 + 提交入口（片名会先经 TMDB 搜索确认条目）。"""
+    if args:
+        # /requests 沙丘  → 直接提交
+        return _submit_request(bot, cid, platform, " ".join(args))
+    if not _require_bind(bot, cid, platform):
+        return
+    _panel_send(bot, cid, platform, _req_panel(cid))
 
 
 # ==============================================================
@@ -1234,9 +1717,14 @@ def _free_seats() -> int:
 def _reg_quota() -> tuple:
     """返回 (总注册限制文案, 可注册席位)。
 
+    优先级：定时注册的限额 > reg_limit > 邀请码剩余席位。
     reg_limit 由管理员在「设置 → 开放注册名额」或 /reglimit 设置，0 表示不限。
-    设了名额就按 名额 − Emby 现有用户数 算剩余；没设名额则退回邀请码剩余席位。
     """
+    if _timing_on():
+        t = _timing_total()
+        if t > 0:
+            return str(t), max(0, t - _emby_user_total())
+        return "不限", _free_seats()
     try:
         limit = int(cfg.get("reg_limit") or 0)
     except Exception:
@@ -1273,15 +1761,25 @@ def _panel_text(cid) -> str:
         "🎬 <b>欢迎进入用户面板！</b>"
     )
     limit_txt, seats = _reg_quota()
-    return (
+    timing = _timing_left()
+    timing_line = f"⏳ 限时注册 | 🟢 剩 {_fmt_left(timing)}\n" if timing else ""
+    seat_txt = "不限" if (limit_txt == "不限" and _reg_allowed()) else seats
+    base = (
         f"{greet}\n"
         f"━━━━━━━━━━━━━━\n"
         f"🆔 用户のID | <code>{_e(str(cid))}</code>\n"
         f"🪪 当前状态 | {state}\n"
-        f"🍒 茉莉币余额 | <b>{points}</b>\n"
-        f"🔘 注册状态 | {bound}\n"
+        f"🍒 茉莉币余额 | <b>{points}</b>"
+    )
+    # 已经绑定的人不再关心注册名额，那些行只留给未注册的人
+    if bound:
+        return base
+    return (
+        f"{base}\n"
+        f"🔘 注册状态 | 未注册\n"
+        f"{timing_line}"
         f"💰 总注册限制 | {limit_txt}\n"
-        f"🎟 可注册席位 | {seats}"
+        f"🎟 可注册席位 | {seat_txt}"
     )
 
 
@@ -1481,11 +1979,55 @@ def cmd_help(bot, cid, args, platform="tg"):
         "<code>/requests</code> 我的求片\n"
         "<code>/register 邀请码 用户名 密码</code> 注册新账号\n"
         "<code>/cancel</code> 取消进行中的操作\n"
-        "<code>/unbind</code> 解绑\n\n"
-        "💡 主面板里点按钮就能兑换续期、注册码、解封，不用记命令。\n"
-        "管理员另有专属命令，发 <code>/adminhelp</code> 查看。",
+        "<code>/unbind</code> 解绑\n"
+        "<code>/whoami</code> 查自己的 ID 和权限\n\n"
+        "💡 主面板里点按钮就能兑换续期、注册码、解封，不用记命令。",
         platform,
     )
+    if _can_manage(cid):
+        _say(
+            bot, cid,
+            "👮 <b>你是管理员</b>\n\n"
+            "发 <code>/start</code>，最下面一行就是「👮 管理菜单」，"
+            "开关注册、发码、用户管理、求片审核全在里面。\n"
+            "要用命令就发 <code>/adminhelp</code>。",
+            platform,
+        )
+
+
+def cmd_whoami(bot, cid, args, platform="tg"):
+    """回显自己的会话 ID 与权限，用来排查「为什么我看不到管理菜单」。"""
+    from app.services.bot_admin import admin_ids
+    ids = admin_ids()
+    is_adm = str(cid).strip() in ids
+    bound = get_binding(cid)
+    try:
+        emby_adm = bool(bound) and _emby_admin(cid)
+    except Exception:
+        emby_adm = False
+    can_manage = is_adm or emby_adm
+
+    lines = [
+        "🪪 <b>你的身份</b>",
+        "━━━━━━━━━━━━━━",
+        f"接入平台 | <b>{_e(platform)}</b>",
+        f"会话 ID | <code>{_e(str(cid))}</code>",
+        f"TG 白名单管理员 | {'✅ 是' if is_adm else '❌ 不是'}",
+        f"Emby 绑定 | {('✅ ' + _e(bound['username'])) if bound else '❌ 未绑定'}",
+        f"Emby 管理员 | {'✅ 是' if emby_adm else '❌ 不是'}",
+        "",
+        f"管理菜单 | {'✅ 可见（发 /start 看最下面一行）' if can_manage else '❌ 不可见'}",
+    ]
+    if not can_manage:
+        lines += [
+            "",
+            "想开管理权限，二选一：",
+            "① 打开网页面板 → 「机器人」→ Admin Chat ID，把上面的会话 ID 填进去（多个用英文逗号）；",
+            "② 用 Emby 管理员账号 <code>/bind 用户名 密码</code> 绑定一次，也能进管理菜单。",
+        ]
+    if ids:
+        lines += ["", f"当前白名单：<code>{_e(', '.join(ids))}</code>"]
+    _say(bot, cid, "\n".join(lines), platform, _start_kb(cid))
 
 
 def _bind_help(bot, cid, platform="tg"):
@@ -1632,6 +2174,125 @@ def _set_conf(**kv):
         cfg.save()
     except Exception as e:
         logger.warning(f"[面板] 配置保存失败: {e}")
+
+
+# ---------------- 定时注册（对齐 Sakura 的 open_timing） ----------------
+# 只存结束时间戳，不做「定时任务翻转开关」，好处是重启、掉线、跨进程都算得准：
+#   timing_end   —— 结束时间戳，0 = 未开启
+#   timing_total —— 本轮总人数上限，0 = 不限
+#   timing_base  —— 开启瞬间的 Emby 用户数，用来算「本轮新增」
+# 定时注册期间不碰 open_reg（自由注册开关），两者的放行条件是「或」的关系，
+# 这样定时结束不会误关管理员本来就开着的自由注册。
+
+def _timing_end() -> float:
+    try:
+        return float(cfg.get("timing_end") or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _timing_total() -> int:
+    try:
+        return int(cfg.get("timing_total") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _timing_base() -> int:
+    try:
+        return int(cfg.get("timing_base") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _timing_left() -> int:
+    """剩余秒数，0 表示没开或已过期。"""
+    end = _timing_end()
+    if not end:
+        return 0
+    return max(0, int(end - time.time()))
+
+
+def _timing_on() -> bool:
+    return _timing_left() > 0
+
+
+def _fmt_left(sec: int) -> str:
+    sec = max(0, int(sec))
+    m, s = divmod(sec, 60)
+    h, m = divmod(m, 60)
+    if h:
+        return f"{h} 小时 {m} 分"
+    if m:
+        return f"{m} 分"
+    return f"{s} 秒"
+
+
+def _reg_allowed() -> bool:
+    """能不能自助建号：自由注册开着，或定时注册进行中。"""
+    return _open_reg_on() or _timing_on()
+
+
+_timing_lock = threading.Lock()
+
+
+def _start_timing(minutes: int, total: int) -> None:
+    _set_conf(
+        timing_end=int(time.time() + minutes * 60),
+        timing_total=int(total),
+        timing_base=_emby_user_total(),
+    )
+
+
+def _timing_report_text(info: dict) -> str:
+    total = info.get("total") or 0
+    left = info.get("left", -1)
+    tail = "本轮不限人数" if total <= 0 else f"剩余可注册 <b>{max(0, left)}</b>"
+    return (
+        f"⏳ <b>定时注册已结束</b>（{info.get('reason') or '时间到'}）\n"
+        "━━━━━━━━━━━━━━\n"
+        f"🎫 总注册限制 | {total if total > 0 else '不限'}\n"
+        f"🍉 目前席位 | {info.get('now', 0)}\n"
+        f"🥝 本轮新增 | <b>{info.get('new', 0)}</b>\n"
+        f"🍋 {tail}"
+    )
+
+
+def _stop_timing(bot=None, reason="时间到", notify=True) -> dict:
+    """结束定时注册，返回统计。重复调用安全（返回空 dict）。"""
+    with _timing_lock:
+        if not _timing_end():
+            return {}
+        total, base = _timing_total(), _timing_base()
+        now_total = _emby_user_total()
+        _set_conf(timing_end=0, timing_total=0, timing_base=0)
+    info = {
+        "total": total,
+        "base": base,
+        "now": now_total,
+        "new": max(0, now_total - base),
+        "left": (max(0, total - now_total) if total > 0 else -1),
+        "reason": reason,
+    }
+    logger.info(f"[定时注册] 结束（{reason}）：新增 {info['new']}，现有 {now_total}")
+    if notify and bot is not None:
+        try:
+            _notify_admins(bot, _timing_report_text(info))
+        except Exception as e:
+            logger.warning(f"[定时注册] 结束播报失败: {e}")
+    return info
+
+
+def tick_timing(bot=None) -> dict:
+    """由后台线程每几秒调一次：到点或名额满就自动结束并播报。"""
+    if not _timing_end():
+        return {}
+    if _timing_left() > 0:
+        total = _timing_total()
+        if total > 0 and _emby_user_total() >= total:
+            return _stop_timing(bot, "名额已满")
+        return {}
+    return _stop_timing(bot, "时间到")
 
 
 def _notify_admins(bot, text, keyboard=None):
@@ -2004,6 +2665,7 @@ def _panel_send(bot, cid, platform, panel):
 
 def _admin_panel(cid) -> tuple:
     open_on = _open_reg_on()
+    timing_left = _timing_left()
     limit = int(cfg.get("reg_limit") or 0)
     days = int(cfg.get("open_days") or 30)
     total = _emby_user_total()
@@ -2017,18 +2679,25 @@ def _admin_panel(cid) -> tuple:
     try:
         pending_req = query_db("SELECT COUNT(*) AS n FROM media_requests WHERE status = 0", one=True)
         req_n = int((pending_req["n"] if pending_req and "n" in pending_req.keys() else 0) or 0)
+        taken_req = query_db("SELECT COUNT(*) AS n FROM media_requests WHERE status = 4", one=True)
+        req_t = int((taken_req["n"] if taken_req and "n" in taken_req.keys() else 0) or 0)
     except Exception:
-        req_n = 0
+        req_n, req_t = 0, 0
 
+    timing_txt = (
+        f"🟢 剩 {_fmt_left(timing_left)}（上限 {_timing_total() or '不限'}）"
+        if timing_left else "🔴 未开启"
+    )
     text = (
         f"⚙️ <b>管理菜单</b>{who}\n"
         f"━━━━━━━━━━━━━━\n"
         f"⭕ 自由注册 | {'🟢 已开启' if open_on else '🔴 已关闭'}\n"
+        f"⏳ 定时注册 | {timing_txt}\n"
         f"🤖 注册天数 | {days} 天\n"
         f"⭕ 注册限制 | {'不限' if limit <= 0 else limit}\n"
         f"🎟 空闲席位 | {seats}\n"
         f"👥 现有用户 | {total}\n"
-        f"🎯 待审求片 | {req_n}"
+        f"🎬 求片 | 待审 {req_n} / 待上片 {req_t}"
     )
     rows = [
         [("⭕ 注册状态", "p_a_open"), ("🎟 生成注册码", "p_a_gen")],
@@ -2043,27 +2712,41 @@ def _admin_panel(cid) -> tuple:
 
 def _admin_open_panel() -> tuple:
     open_on = _open_reg_on()
+    timing_left = _timing_left()
     limit = int(cfg.get("reg_limit") or 0)
     days = int(cfg.get("open_days") or 30)
     total = _emby_user_total()
     seats = _free_seats()
 
+    timing_line = (
+        f"定时注册：<b>🟢 剩 {_fmt_left(timing_left)}</b>"
+        f"（上限 {_timing_total() or '不限'}，本轮已进 {max(0, total - _timing_base())} 人）"
+        if timing_left else
+        "定时注册：<b>🔴 未开启</b>"
+    )
     text = (
         "⭕ <b>注册状态设置</b>\n"
         "━━━━━━━━━━━━━━\n"
         f"自由注册：<b>{'🟢 已开启' if open_on else '🔴 已关闭'}</b>\n"
+        f"{timing_line}\n"
         f"注册天数：<b>{days}</b> 天\n"
         f"注册限制：<b>{'不限' if limit <= 0 else limit}</b>\n"
         f"现有用户：{total}　空闲邀请码席位：{seats}\n\n"
         "· <b>自由注册</b>：开启后，未注册的人点「👑 创建账户」回一句"
         "「用户名 密码」就能直接开通，不用邀请码。\n"
-        "· <b>注册限制</b>：总数上限，0 表示不限；到顶后自动停开。\n"
-        "· <b>注册天数</b>：自助建号默认给多少天。"
+        "· <b>定时注册</b>：限时又限量，到点或名额满自动关闭并播报；"
+        f"点一下设置，例 <code>30 50</code>。\n"
+        "· <b>注册限制</b>：总数上限，0 表示不限；到顶后自动停开。"
+    )
+    timing_btn = (
+        f"⏳ 定时注册（剩 {_fmt_left(timing_left)}）"
+        if timing_left else "⏳ 定时注册"
     )
     rows = [
         [(("🔴 关闭自由注册" if open_on else "🟢 开启自由注册"), "p_a_open_toggle")],
-        [(f"🤖 注册天数（{days} 天）", "p_a_days"),
-         (f"⭕ 注册限制（{'不限' if limit <= 0 else limit}）", "p_a_limit")],
+        [(timing_btn, "p_a_timing"),
+         (f"🤖 天数（{days} 天）", "p_a_days")],
+        [(f"⭕ 限制（{'不限' if limit <= 0 else limit}）", "p_a_limit")],
         [("♻️ 返回管理菜单", "p_admin")],
     ]
     return text, {"inline_keyboard": [[_btn(t, d) for t, d in r] for r in rows]}
@@ -2191,6 +2874,59 @@ def _admin_limit_flow(bot, cid, platform, text):
     admin_ops.audit("改注册限制", str(n), f"by {cid}")
     tail = "不限" if n <= 0 else f"上限 <b>{n}</b> 人"
     _say(bot, cid, f"✅ 注册限制已设为 {tail}。", platform, _admin_open_panel()[1])
+
+
+def _admin_timing_flow(bot, cid, platform, text):
+    """解析「30 50」= 30 分钟、总人数上限 50（总数口径，含现有用户）。"""
+    s = (text or "").replace("，", " ").replace(",", " ").replace("　", " ").strip()
+    parts = [p for p in s.split() if p]
+    tip = (
+        "🦄 <b>定时注册</b>\n\n"
+        "请回两个数字：<b>时长（分钟）</b> + <b>总人数</b>\n"
+        "例：<code>30 50</code> = 开 30 分钟，总数最多 50 人\n"
+        "<code>60 0</code> = 开 60 分钟，不限人数\n\n"
+        "到点或名额满会自动关闭并播报；开着的时候再点一次按钮可提前结束。"
+    )
+    if len(parts) < 2:
+        return _admin_ask(bot, cid, platform, "a_timing", tip)
+    try:
+        minutes, total = int(parts[0]), int(parts[1])
+    except ValueError:
+        return _admin_ask(bot, cid, platform, "a_timing", tip)
+    if minutes < 1 or minutes > 1440:
+        return _admin_ask(bot, cid, platform, "a_timing", "时长给 1–1440 分钟，例 <code>30 50</code>。")
+    if total < 0 or total > 100000:
+        return _admin_ask(bot, cid, platform, "a_timing", "总人数给 0–100000，<code>0</code> 表示不限。")
+
+    existing = _emby_user_total()
+    if total > 0 and total <= existing:
+        return _admin_ask(
+            bot, cid, platform, "a_timing",
+            f"现有 <b>{existing}</b> 人，总数 {total} 已经满了。\n"
+            f"至少设 <code>{existing + 1}</code>，或写 <code>0</code> 不限。",
+        )
+
+    if _timing_on():
+        _stop_timing(bot, "被新的设置替换", notify=False)
+    _start_timing(minutes, total)
+
+    from app.services import admin_ops
+    admin_ops.audit("开启定时注册", f"{minutes}min/{total or '不限'}", f"by {cid}")
+    tail = "不限" if total <= 0 else f"{total} 人（还能进 {max(0, total - existing)}）"
+    _say(
+        bot, cid,
+        f"✅ <b>定时注册已开启</b>\n\n"
+        f"⏳ 时长 | {minutes} 分钟\n"
+        f"🎫 总数上限 | {tail}\n"
+        f"🍉 现有用户 | {existing}\n\n"
+        "到点自动关闭并播报；想提前结束就再点一次「⏳ 定时注册」。",
+        platform, _admin_open_panel()[1],
+    )
+    _notify_admins(
+        bot,
+        f"⏳ <b>定时注册已开启</b>\n\n操作人：<code>{_e(str(cid))}</code>\n"
+        f"时长 {minutes} 分钟 / 上限 {tail}",
+    )
 
 
 # -------- 生成注册码 --------
@@ -2520,68 +3256,238 @@ def _admin_now_panel() -> tuple:
 
 
 # -------- 求片审核 --------
+# 与网页「工单大厅 /requests_admin」共用 media_requests / request_users 两张表：
+#   status 0=待审 1=已通过 2=已入库 3=已拒绝 4=手动接单
+# 所以 Bot 这边点通过/拒绝，网页刷新就能看到；网页那边操作，Bot 面板也是同一份数据。
+
+_REQ_REJECT_REASONS = ["影片未上映", "剧集未开播", "未找到可用资源", "质量太差等待洗版"]
+
+
+def _admin_web_url() -> str:
+    try:
+        u = cfg.get("pulse_url") or cfg.get_main_public_url() or ""
+    except Exception:
+        u = ""
+    return (u or "").rstrip("/")
+
+
+def _mp_subscribe(row) -> tuple:
+    """把一条求片推给 MoviePilot 订阅（与网页审批同一套接口）。返回 (ok, 说明)。"""
+    url = str(cfg.get("moviepilot_url") or "").strip()
+    token = str(cfg.get("moviepilot_token") or "").strip().strip("'\"")
+    if not url or not token:
+        return False, "未配置 MoviePilot，只标记为已通过"
+    mtype = row["media_type"] if "media_type" in row.keys() else "movie"
+    payload = {
+        "name": row["title"],
+        "tmdbid": int(row["tmdb_id"]),
+        "year": str(row["year"] or ""),
+        "type": "电影" if mtype == "movie" else "电视剧",
+    }
+    season = int((row["season"] if "season" in row.keys() else 0) or 0)
+    if mtype == "tv" and season:
+        payload["season"] = season
+    try:
+        r = requests.post(
+            f"{url.rstrip('/')}/api/v1/subscribe/",
+            json=payload, headers={"X-API-KEY": token}, timeout=12,
+        )
+        if r.status_code < 400:
+            return True, "已推送 MoviePilot 自动下载"
+        return False, f"MoviePilot 返回 {r.status_code}"
+    except Exception as e:
+        return False, f"MoviePilot 连接失败（{e}）"
+
+
+def _req_short(title, season) -> str:
+    s = str(title or "?")
+    s = (s[:5] + "…") if len(s) > 5 else s
+    return f"{s}·S{int(season)}" if int(season or 0) > 0 else s
+
+
+def _tmdb_link(tmdb_id, media_type="movie") -> str:
+    kind = "tv" if str(media_type or "") in ("tv", "series") else "movie"
+    return f"https://www.themoviedb.org/{kind}/{tmdb_id}"
+
 
 def _admin_req_panel() -> tuple:
+    """两段：待审（0）+ 待上片（4）。没配 MP 时按钮就是「接单 / 已上片」。"""
     try:
-        rows = query_db(
+        fresh = query_db(
             "SELECT tmdb_id, title, year, season, media_type, created_at "
-            "FROM media_requests WHERE status = 0 ORDER BY created_at DESC LIMIT 6"
+            "FROM media_requests WHERE status = 0 ORDER BY created_at DESC LIMIT 3"
         ) or []
+        taken = query_db(
+            "SELECT tmdb_id, title, year, season, media_type, created_at "
+            "FROM media_requests WHERE status = 4 ORDER BY updated_at DESC LIMIT 3"
+        ) or []
+        n0 = query_db("SELECT COUNT(*) AS n FROM media_requests WHERE status = 0", one=True)
+        n4 = query_db("SELECT COUNT(*) AS n FROM media_requests WHERE status = 4", one=True)
+        n0 = int((n0["n"] if n0 and "n" in n0.keys() else 0) or 0)
+        n4 = int((n4["n"] if n4 and "n" in n4.keys() else 0) or 0)
     except Exception:
-        rows = []
-    lines = ["🎯 <b>求片审核</b>", "━━━━━━━━━━━━━━"]
-    if not rows:
-        lines.append("没有待处理的求片。")
-    for r in rows:
-        title = r["title"] if "title" in r.keys() else ""
-        season = int((r["season"] if "season" in r.keys() else 0) or 0)
-        year = r["year"] if "year" in r.keys() else ""
-        at = str(r["created_at"] if "created_at" in r.keys() else "")[:16].replace("T", " ")
-        nm = f"{title} 第{season}季" if season else str(title)
-        lines.append(f"• <b>{_e(str(nm))}</b> {('(' + _e(str(year)) + ')') if year else ''}\n  <i>{_e(at)}</i>")
+        fresh, taken, n0, n4 = [], [], 0, 0
+
+    mp_on = bool(str(cfg.get("moviepilot_url") or "").strip() and str(cfg.get("moviepilot_token") or "").strip())
+
+    lines = [
+        "🎯 <b>求片审核</b>",
+        "━━━━━━━━━━━━━━",
+        f"待审 <b>{n0}</b> 条　待上片 <b>{n4}</b> 条",
+        f"模式：{'🚀 MoviePilot 自动下载' if mp_on else '🖐 手动上片'}",
+    ]
+    if not fresh and not taken:
+        lines.append("")
+        lines.append("现在没有待处理的求片。")
+
+    if fresh:
+        lines.append("")
+        lines.append("<b>待审</b>")
+        for r in fresh:
+            title = str(r["title"] or "")
+            sea = int((r["season"] if "season" in r.keys() else 0) or 0)
+            year = r["year"] if "year" in r.keys() else ""
+            nm = f"{title} 第{sea}季" if sea else title
+            lines.append(f"• {_e(nm)}{(' (' + _e(str(year)) + ')') if year else ''}")
+
+    if taken:
+        lines.append("")
+        lines.append("<b>待上片</b>")
+        for r in taken:
+            title = str(r["title"] or "")
+            sea = int((r["season"] if "season" in r.keys() else 0) or 0)
+            nm = f"{title} 第{sea}季" if sea else title
+            lines.append(f"• {_e(nm)}")
 
     rows_kb = []
-    for r in rows[:4]:
-        tid = r["tmdb_id"] if "tmdb_id" in r.keys() else 0
-        sea = int((r["season"] if "season" in r.keys() else 0) or 0)
-        nm = (r["title"] if "title" in r.keys() else "?") or "?"
-        short = str(nm)[:6] + ("第%d季" % sea if sea else "")
-        rows_kb.append([(f"✅ {short}", f"a_req_ok:{tid}_{sea}"), (f"✖️ {short}", f"a_req_no:{tid}_{sea}")])
-    rows_kb.append([("♻️ 返回管理菜单", "p_admin")])
-    return "\n".join(lines), {"inline_keyboard": [[_btn(t, d) for t, d in r] for r in rows_kb]}
+    for r in fresh:
+        tid = r["tmdb_id"]; sea = int((r["season"] if "season" in r.keys() else 0) or 0)
+        mt = r["media_type"] if "media_type" in r.keys() else "movie"
+        short = _req_short(r["title"], sea)
+        if mp_on:
+            rows_kb.append([
+                _btn(f"🚀 {short}", f"a_req_ok:{tid}_{sea}"),
+                _btn(f"🖐 {short}", f"a_req_take:{tid}_{sea}"),
+                _btn("✖️", f"a_req_no:{tid}_{sea}"),
+                _view_btn("🔗", _tmdb_link(tid, mt)),
+            ])
+        else:
+            rows_kb.append([
+                _btn(f"🖐 接单 {short}", f"a_req_take:{tid}_{sea}"),
+                _btn(f"✖️ 拒绝", f"a_req_no:{tid}_{sea}"),
+                _view_btn("🔗", _tmdb_link(tid, mt)),
+            ])
+
+    for r in taken:
+        tid = r["tmdb_id"]; sea = int((r["season"] if "season" in r.keys() else 0) or 0)
+        mt = r["media_type"] if "media_type" in r.keys() else "movie"
+        rows_kb.append([
+            _btn(f"✅ 已上片 {_req_short(r['title'], sea)}", f"a_req_done:{tid}_{sea}"),
+            _view_btn("🔗", _tmdb_link(tid, mt)),
+        ])
+
+    rows_kb.append([_btn("🔄 刷新", "p_a_req")])
+    web = _admin_web_url()
+    if web:
+        rows_kb.append([_view_btn("💻 网页工单大厅", f"{web}/requests_admin")])
+    rows_kb.append([_btn("♻️ 返回管理菜单", "p_admin")])
+    return "\n".join(lines), {"inline_keyboard": rows_kb}
 
 
-def _admin_req_do(bot, cid, platform, ok: bool, tmdb_id, season):
+def _admin_req_reject_menu(tmdb_id, season) -> tuple:
+    text = (
+        "✖️ <b>拒绝求片</b>\n\n"
+        "选一个理由，会写进工单备注并通知用户："
+    )
+    rows = []
+    for i, why in enumerate(_REQ_REJECT_REASONS):
+        rows.append([_btn(why, f"a_req_x:{tmdb_id}_{season}_{i}")])
+    rows.append([_btn("♻️ 返回列表", "p_a_req")])
+    return text, {"inline_keyboard": rows}
+
+
+def _admin_req_do(bot, cid, platform, mode: str, tmdb_id, season, reason=None):
+    """mode: approve(推 MP) / take(接单) / done(已上片) / reject(拒绝)。
+
+    没配 MoviePilot 时不存在「推送」这一步，approve 自动降级成接单。
+    """
     try:
         tid = int(tmdb_id)
         sea = int(season or 0)
     except (TypeError, ValueError):
         return _panel_send(bot, cid, platform, _admin_req_panel())
-    query_db(
-        "UPDATE media_requests SET status = ?, updated_at = CURRENT_TIMESTAMP "
+
+    row = query_db(
+        "SELECT tmdb_id, title, year, season, media_type FROM media_requests "
         "WHERE tmdb_id = ? AND season = ?",
-        (1 if ok else 3, tid, sea),
+        (tid, sea), one=True,
     )
-    from app.services import admin_ops
-    admin_ops.audit("求片审核", f"tmdb={tid} s={sea}", "通过" if ok else "拒绝", source="bot")
+    if not row:
+        return _panel_send(bot, cid, platform, _admin_req_panel())
+
+    name = str(row["title"] or "")
+    if sea:
+        name += f" 第{sea}季"
+
+    mp_on = bool(str(cfg.get("moviepilot_url") or "").strip() and str(cfg.get("moviepilot_token") or "").strip())
+    if mode == "approve" and not mp_on:
+        mode = "take"
+
+    if mode == "approve":
+        pushed, note = _mp_subscribe(row)
+        if pushed:
+            st, head = 1, "🚀 已推送下载"
+            user_head = "📥 你的求片已通过，正在自动下载"
+        else:
+            st, head = 4, f"⚠️ 推送失败（{note}），已转为接单"
+            user_head = "🖐 你的求片已接单，管理员正在上片"
+    elif mode == "take":
+        st, head, note = 4, "🖐 已接单，记得上好片点「已上片」", "已接单，手动上片"
+        user_head = "🖐 你的求片已接单，管理员正在上片"
+    elif mode == "done":
+        st, head, note = 2, "✅ 已标记入库", "已上片入库"
+        user_head = "✅ 你的求片已入库，可以去看了"
+    else:
+        why = reason or "管理员拒绝"
+        st, head, note = 3, f"✖️ 已拒绝（{why}）", f"已拒绝：{why}"
+        user_head = f"❌ 你的求片被拒绝（{why}）"
+
     try:
-        row = query_db(
-            "SELECT u.user_id, r.title FROM media_requests r "
-            "JOIN request_users u ON u.tmdb_id = r.tmdb_id AND u.season = r.season "
-            "WHERE r.tmdb_id = ? AND r.season = ?",
-            (tid, sea), one=True,
-        )
-        if row:
-            chat = chat_of_user(row["user_id"])
+        if st == 3:
+            query_db(
+                "UPDATE media_requests SET status = 3, reject_reason = ?, "
+                "updated_at = CURRENT_TIMESTAMP WHERE tmdb_id = ? AND season = ?",
+                (reason or "管理员拒绝", tid, sea),
+            )
+        else:
+            query_db(
+                "UPDATE media_requests SET status = ?, updated_at = CURRENT_TIMESTAMP "
+                "WHERE tmdb_id = ? AND season = ?",
+                (st, tid, sea),
+            )
+    except Exception as e:
+        logger.error(f"[求片] 更新状态失败: {e}")
+
+    try:
+        from app.services import admin_ops
+        admin_ops.audit("求片审核", f"tmdb={tid} s={sea}", note, source="bot")
+    except Exception:
+        pass
+
+    # 通知所有求过这部的人（同一部可能有多个用户点过）
+    try:
+        rows_u = query_db(
+            "SELECT user_id FROM request_users WHERE tmdb_id = ? AND season = ?", (tid, sea)
+        ) or []
+        for ru in rows_u:
+            chat = chat_of_user(ru["user_id"])
             if chat:
-                bot.send_message(
-                    chat,
-                    f"{'✅ 你的求片已通过' if ok else '❌ 你的求片被拒绝了'}：<b>{_e(str(row['title']))}</b>",
-                    platform="tg",
-                )
+                bot.send_message(chat, f"{user_head}：<b>{_e(name)}</b>", platform="tg")
     except Exception as e:
         logger.warning(f"[求片] 通知用户失败: {e}")
-    _panel_send(bot, cid, platform, _admin_req_panel())
+
+    txt, kb = _admin_req_panel()
+    _say(bot, cid, f"{head}：<b>{_e(name)}</b>\n\n{txt}", platform, kb)
 
 
 # -------- 白名单（永久账号） --------
@@ -2789,12 +3695,11 @@ def _flow_passwd(bot, cid, platform, text):
 
 
 def _flow_create(bot, cid, platform, text):
-    """未注册用户直接建号（仅在管理员开放名额时可用）。"""
+    """未注册用户直接建号（自由注册开着，或定时注册进行中）。"""
     if get_binding(cid):
         return _say(bot, cid, "ℹ️ 你已经绑定账号了，一个 Telegram 号只能绑一个。", platform, _start_kb(cid))
 
-    limit_txt, seats = _reg_quota()
-    if limit_txt == "不限" or seats <= 0:
+    if not _reg_allowed():
         return _say(
             bot, cid,
             "🔒 <b>当前未开放自助建号</b>\n\n"
@@ -2803,12 +3708,24 @@ def _flow_create(bot, cid, platform, text):
             platform, _start_kb(cid),
         )
 
+    limit_txt, seats = _reg_quota()
+    # 「不限」= 管理员明确放开人数（定时注册传 0 / reg_limit=0），此时不看邀请码剩余席位
+    if limit_txt != "不限" and seats <= 0:
+        when = f"剩 {_fmt_left(_timing_left())}" if _timing_on() else "名额已满"
+        return _say(
+            bot, cid,
+            f"🔒 <b>本轮名额已经用完</b>（{when}）\n\n"
+            "等管理员再开放，或找他要一枚注册码。",
+            platform, _start_kb(cid),
+        )
+    seat_txt = "不限" if limit_txt == "不限" else seats
+
     parts = (text or "").split()
     if len(parts) < 2:
         return _ask(
             bot, cid, platform, "create",
             f"👑 <b>创建账户</b>\n\n"
-            f"当前还剩 <b>{seats}</b> 个名额。\n\n"
+            f"当前还剩 <b>{seat_txt}</b> 个名额。\n\n"
             f"请回一句话：<code>用户名 密码</code>\n"
             f"例：<code>zhangsan pulse2026</code>\n\n"
             f"<b>密码要求</b>\n{describe_rules()}",
@@ -2997,8 +3914,12 @@ def handle_pending(text, cid, platform, bot) -> bool:
             _flow_passwd(bot, cid, platform, text)
         elif action == "create":
             _flow_create(bot, cid, platform, text)
+        elif action == "request":
+            _flow_request(bot, cid, platform, text)
+        elif action == "req_season":
+            _flow_req_season(bot, cid, platform, text, st.get("extra") or {})
         elif action.startswith("a_"):
-            if not _is_admin(cid):
+            if not _can_manage(cid):
                 return False
             if action == "a_gen":
                 _admin_gen_flow(bot, cid, platform, text)
@@ -3006,6 +3927,8 @@ def handle_pending(text, cid, platform, bot) -> bool:
                 _admin_days_flow(bot, cid, platform, text)
             elif action == "a_limit":
                 _admin_limit_flow(bot, cid, platform, text)
+            elif action == "a_timing":
+                _admin_timing_flow(bot, cid, platform, text)
             elif action == "a_price":
                 _admin_price_flow(bot, cid, platform, text, (st.get("extra") or {}).get("kind"))
             else:
@@ -3089,6 +4012,8 @@ _HANDLERS = {
     "hot": cmd_hot,
     "checkin": cmd_checkin,
     "requests": cmd_requests,
+    "request": cmd_requests,
+    "req": cmd_requests,
     "register": cmd_register,
     "coins": cmd_coins,
     "balance": cmd_coins,
@@ -3098,11 +4023,12 @@ _HANDLERS = {
     "count": cmd_count,
     "myinfo": cmd_me,
     "cancel": cmd_cancel,
+    "whoami": cmd_whoami,
     # 管理端也用 /invite，这里不重复注册，避免冲突
 }
 
 # 这些命令是所有会员都能用的（不需要绑定）
-PUBLIC_CMDS = {"start", "help", "bind", "register", "status", "latest", "hot", "unbind", "count", "cancel"}
+PUBLIC_CMDS = {"start", "help", "bind", "register", "status", "latest", "hot", "unbind", "count", "cancel", "whoami"}
 
 
 def handle_command(text: str, cid, platform: str, bot) -> bool:
@@ -3138,6 +4064,21 @@ def _admin_cb(sub: str, cid, bot, platform="tg"):
         _panel_send(bot, cid, platform, _admin_open_panel())
     elif sub == "open_toggle":
         _admin_toggle_open(bot, cid, platform)
+    elif sub == "timing":
+        if _timing_on():
+            info = _stop_timing(bot, "管理员提前结束", notify=False)
+            from app.services import admin_ops
+            admin_ops.audit("结束定时注册", f"新增 {info.get('new', 0)}", f"by {cid}")
+            _say(bot, cid, _timing_report_text(info), platform, _admin_open_panel()[1])
+        else:
+            _admin_ask(
+                bot, cid, platform, "a_timing",
+                "🦄 <b>定时注册</b>\n\n"
+                "回两个数字：<b>时长（分钟）</b> + <b>总人数</b>\n"
+                "例：<code>30 50</code> = 开 30 分钟，总数最多 50 人\n"
+                "<code>60 0</code> = 开 60 分钟，不限人数\n\n"
+                "到点或名额满自动关闭并播报；开着时再点按钮可提前结束。",
+            )
     elif sub == "days":
         days = int(cfg.get("open_days") or 30)
         _admin_ask(
@@ -3216,11 +4157,34 @@ def _admin_cb(sub: str, cid, bot, platform="tg"):
     elif sub == "req":
         _pending_clear(cid)
         _panel_send(bot, cid, platform, _admin_req_panel())
-    elif sub.startswith("req_ok:") or sub.startswith("req_no:"):
-        ok = sub.startswith("req_ok:")
+    elif sub.startswith("req_ok:"):
         payload = sub.split(":", 1)[1]
         tid, sea = (payload.split("_") + ["0"])[:2]
-        _admin_req_do(bot, cid, platform, ok, tid, sea)
+        _admin_req_do(bot, cid, platform, "approve", tid, sea)
+    elif sub.startswith("req_take:"):
+        payload = sub.split(":", 1)[1]
+        tid, sea = (payload.split("_") + ["0"])[:2]
+        _admin_req_do(bot, cid, platform, "take", tid, sea)
+    elif sub.startswith("req_done:"):
+        payload = sub.split(":", 1)[1]
+        tid, sea = (payload.split("_") + ["0"])[:2]
+        _admin_req_do(bot, cid, platform, "done", tid, sea)
+    elif sub.startswith("req_no:"):
+        payload = sub.split(":", 1)[1]
+        tid, sea = (payload.split("_") + ["0"])[:2]
+        _pending_clear(cid)
+        _panel_send(bot, cid, platform, _admin_req_reject_menu(tid, sea))
+    elif sub.startswith("req_x:"):
+        payload = sub.split(":", 1)[1]
+        bits = payload.split("_")
+        tid = bits[0] if bits else "0"
+        sea = bits[1] if len(bits) > 1 else "0"
+        idx = bits[2] if len(bits) > 2 else "0"
+        try:
+            why = _REQ_REJECT_REASONS[int(idx)]
+        except (ValueError, IndexError):
+            why = "管理员拒绝"
+        _admin_req_do(bot, cid, platform, "reject", tid, sea, reason=why)
     else:
         logger.info(f"[面板] 未知管理动作 a_{sub}")
         _say(bot, cid, "该按钮已失效，点「⚙️ 管理菜单」刷新。", platform, _admin_panel(cid)[1])
@@ -3234,6 +4198,26 @@ def _handle_panel_cb(action: str, cid, bot, platform="tg"):
     elif action == "members":
         _pending_clear(cid)
         _panel_send(bot, cid, platform, _member_panel(cid))
+    elif action == "req":
+        _pending_clear(cid)
+        if not get_binding(cid):
+            return _require_bind(bot, cid, platform)
+        _panel_send(bot, cid, platform, _req_panel(cid))
+    elif action == "req_new":
+        if not get_binding(cid):
+            return _require_bind(bot, cid, platform)
+        _ask(bot, cid, platform, "request",
+             "🎬 <b>我要求片</b>\n\n"
+             "先把片名发给我（电影或剧集都行），我会去 TMDB 搜出真实条目，\n"
+             "你点一下再确认提交。\n"
+             "例：<code>沙丘2 2024</code>　<code>漫长的季节</code>")
+    elif action.startswith("req_pick:"):
+        _pending_clear(cid)
+        try:
+            idx = int(action.split(":", 1)[1])
+        except (ValueError, IndexError):
+            idx = -1
+        _req_pick(bot, cid, platform, idx)
     elif action == "store":
         _pending_clear(cid)
         _panel_send(bot, cid, platform, _store_panel(cid))
@@ -3243,7 +4227,7 @@ def _handle_panel_cb(action: str, cid, bot, platform="tg"):
     elif action == "server":
         cmd_status(bot, cid, [], platform)
     elif action == "admin":
-        if _is_admin(cid):
+        if _can_manage(cid):
             _pending_clear(cid)
             _panel_send(bot, cid, platform, _admin_panel(cid))
         else:
@@ -3251,7 +4235,7 @@ def _handle_panel_cb(action: str, cid, bot, platform="tg"):
     elif action == "noop":
         pass
     elif action.startswith("a_"):
-        if not _is_admin(cid):
+        if not _can_manage(cid):
             return _say(bot, cid, "❌ 你不是管理员。", platform)
         _admin_cb(action[2:], cid, bot, platform)
     elif action == "buy_renew":
@@ -3356,7 +4340,9 @@ def handle_callback(cq, bot) -> bool:
     elif action == "status":
         cmd_status(bot, cid, [], "tg")
     else:
-        return False
+        # 旧消息里的按钮（面板改版后残留）不能点了没反应
+        logger.info(f"[面板] 未识别的会员按钮 u_{action}")
+        _say(bot, cid, "该按钮已过期，发 <code>/start</code> 或点下面的主界面刷新。", "tg", _cancel_kb())
     return True
 
 
@@ -3375,8 +4361,9 @@ USER_COMMANDS_META = [
     {"command": "store", "description": "🛒 茉莉币商城"},
     {"command": "rank", "description": "🏆 观看排行榜"},
     {"command": "count", "description": "📚 媒体库统计"},
-    {"command": "requests", "description": "🎯 我的求片"},
+    {"command": "requests", "description": "🎬 求片 / 我的求片进度"},
     {"command": "register", "description": "📝 注册账号"},
+    {"command": "whoami", "description": "🪪 我的ID与权限"},
     {"command": "cancel", "description": "❎ 取消当前操作"},
     {"command": "help", "description": "❓ 帮助"},
 ]
