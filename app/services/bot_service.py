@@ -327,7 +327,10 @@ class NotificationBot:
         if cfg.get("tg_bot_token"):
             self.poll_thread = threading.Thread(target=self._polling_loop, daemon=True)
             self.poll_thread.start()
-        logger.info("🤖 Notification Bot Started")
+            _t = str(cfg.get("tg_bot_token") or "")
+            logger.info(f"🤖 Notification Bot Started（TG 轮询线程已启动，token 尾号 …{_t[-4:]}）")
+        else:
+            logger.warning("⚠️ Notification Bot：未配置 tg_bot_token，TG 轮询线程未启动")
 
     def stop(self): self.running = False
 
@@ -1034,8 +1037,14 @@ class NotificationBot:
                             cid = str(cq["message"]["chat"]["id"])
                             if admin_ids and cid not in admin_ids: continue
                             threading.Thread(target=self._handle_callback, args=(cq,)).start()
-                else: time.sleep(5)
-            except: time.sleep(5)
+                else:
+                    logger.warning(f"[Bot轮询] HTTP {res.status_code} - {res.text[:200]}")
+                    time.sleep(5)
+            # 异常必须落日志：原先的裸 except 会把「token 失效 / 网络不通 / 证书错误」
+            # 全部静默吞掉，表现为「日志说已就绪、但 bot 完全不回话」，无法排查。
+            except Exception as e:
+                logger.warning(f"[Bot轮询] 异常 {type(e).__name__}: {str(e)[:200]}")
+                time.sleep(5)
 
     def _handle_callback(self, cq):
         data = cq.get("data", ""); cid = str(cq["message"]["chat"]["id"])
