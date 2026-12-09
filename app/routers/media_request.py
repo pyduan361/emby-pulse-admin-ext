@@ -8,6 +8,7 @@ from typing import Optional, List
 
 from app.core.config import cfg, REPORT_COVER_URL
 from app.core.database import DB_PATH, query_db, add_sys_notification
+from app.core import guard
 # 🔥 补回丢失的这一行：引入基础数据模型
 from app.schemas.models import MediaRequestSubmitModel as BaseSubmitModel
 from app.services.bot_service import bot
@@ -146,6 +147,10 @@ class BulkFeedbackActionModel(BaseModel):
 
 @router.post("/api/requests/auth")
 def request_system_login(data: RequestLoginModel, request: Request):
+    locked, remain = guard.is_locked(request, data.username)
+    if locked:
+        return {"status": "error", "message": f"尝试次数过多，请 {guard.describe(remain)}后再试"}
+
     host = cfg.get("emby_host")
     if not host: return {"status": "error", "message": "未配置 Emby 服务器"}
     headers = {"X-Emby-Authorization": 'MediaBrowser Client="EmbyPulse", Device="Web", DeviceId="PulseRequestApp", Version="2.0"'}
@@ -154,7 +159,9 @@ def request_system_login(data: RequestLoginModel, request: Request):
         if res.status_code == 200:
             user_info = res.json().get("User", {})
             request.session["req_user"] = {"Id": user_info.get("Id"), "Name": user_info.get("Name")}
+            guard.record_success(request, data.username)
             return {"status": "success"}
+        guard.record_failure(request, data.username)
         return {"status": "error", "message": "账号或密码错误"}
     except Exception as e: return {"status": "error", "message": f"连接失败: {str(e)}"}
 

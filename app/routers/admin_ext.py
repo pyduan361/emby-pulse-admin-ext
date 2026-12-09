@@ -22,8 +22,13 @@ logger = logging.getLogger("uvicorn")
 
 
 def _guard(request: Request):
-    if not request.session.get("user"):
+    user = request.session.get("user")
+    if not user:
         raise OpError("未登录")
+    # 纵深防御：后台会话只应属于管理员。即便将来有人给普通用户开了后台登录，
+    # 这里也不会把建号/删号/封设备的能力顺带放出去。
+    if not user.get("is_admin"):
+        raise OpError("无权限：仅限管理员")
 
 
 def _ok(data=None, **kw):

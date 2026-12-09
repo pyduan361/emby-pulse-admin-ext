@@ -133,7 +133,16 @@ async def lifespan(app: FastAPI):
 app = FastAPI(lifespan=lifespan)
 
 # 中间件
-app.add_middleware(SessionMiddleware, secret_key=SECRET_KEY, max_age=86400*7)
+# Cookie 安全开关：仅当 10307 与 10308 都走 HTTPS 时才打开，
+# 否则浏览器不会在 http 下回传 Secure Cookie，用户门户会登录不上。
+COOKIE_SECURE = os.getenv("COOKIE_SECURE", "0").strip().lower() in ("1", "true", "yes", "on")
+app.add_middleware(
+    SessionMiddleware,
+    secret_key=SECRET_KEY,
+    max_age=86400 * 7,
+    same_site="lax",
+    https_only=COOKIE_SECURE,
+)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 
 # 静态文件

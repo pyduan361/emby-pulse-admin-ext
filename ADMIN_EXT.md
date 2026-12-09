@@ -193,3 +193,20 @@ templates/layout.html         侧边栏与移动端菜单加入口
 - **只在假 Emby 上验证过逻辑**：`admin_ops` 与 `bot_admin` 跑了 25 项断言（开户、封设备、
   禁播、诊断、续期、删号、客户端封禁、审计），但真实 Emby 的字段差异需要你第一次
   跑 `/why` 和 `/devices` 时确认。
+
+---
+
+## 八、安全加固（对外多用户部署）
+
+面板是「一个人管、多个人用」，所以顺手补了三处对外服务的薄弱点：
+
+| 项 | 改动 | 为什么 |
+|---|---|---|
+| 会话密钥 | `SECRET_KEY` 不再有硬编码默认值，改为 环境变量 → `config/secret.key` → 随机生成落盘 | 旧默认值 `embypulse_secret_key_2026` 写在公开源码里，任何用户可据此伪造管理员 Cookie |
+| 登录限流 | 新增 `app/core/guard.py`，后台 `/api/login` 与门户 `/api/requests/auth` 共用 | 公网入口可被暴力破解；按「IP+账号」计数，避免反代下误伤全站 |
+| 鉴权纵深 | `admin_ext._guard()` 除校验登录态，还校验 `is_admin` | 普通用户的 `req_user` 会话与后台 `user` 会话虽已隔离，但不该只依赖这一层 |
+
+Cookie 额外加了 `same_site=lax`，并把 `Secure` 属性做成 `COOKIE_SECURE` 开关
+（默认关，因为 10308 门户常走明文 http，开了会导致用户登录不上）。
+
+部署要点见 [DEPLOY.md](DEPLOY.md) 第 8 节。

@@ -5,6 +5,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from app.core.config import cfg
 from app.core.database import DB_PATH, query_db
+from app.core import guard
 from app.schemas.models import LoginModel, UserRegisterModel
 
 router = APIRouter()
@@ -120,6 +121,10 @@ async def api_register(data: UserRegisterModel):
 @router.post("/api/login")
 async def api_login(data: LoginModel, request: Request):
     try:
+        locked, remain = guard.is_locked(request, data.username)
+        if locked:
+            return JSONResponse(content={"status": "error", "message": f"尝试次数过多，请 {guard.describe(remain)}后再试"})
+
         host = cfg.get("emby_host")
         if not host: 
             return JSONResponse(content={"status": "error", "message": "请先在 config.yaml 配置 EMBY_HOST"})
@@ -141,9 +146,12 @@ async def api_login(data: LoginModel, request: Request):
                 "is_admin": True,
                 "server_id": res.json().get("ServerId") 
             }
+            guard.record_success(request, data.username)
             return JSONResponse(content={"status": "success"})
         
-        elif res.status_code == 401: return JSONResponse(content={"status": "error", "message": "账号或密码错误"})
+        elif res.status_code == 401:
+            guard.record_failure(request, data.username)
+            return JSONResponse(content={"status": "error", "message": "账号或密码错误"})
         else: return JSONResponse(content={"status": "error", "message": f"Emby 连接失败: {res.status_code}"})
             
     except Exception as e: return JSONResponse(content={"status": "error", "message": f"登录异常: {str(e)}"})

@@ -104,11 +104,15 @@ services:
       - DB_PATH=/emby-data/playback_reporting.db
       - EMBY_HOST=http://127.0.0.1:8096
       - EMBY_API_KEY=
-      # ⚠️ 必须改！留空会用源码里的硬编码密钥，见第 8 节
+      # 会话签名密钥：留空则首次启动自动生成随机值并保存到 /app/config/secret.key
+      # 想显式指定就填 openssl rand -hex 32 的结果
       - SECRET_KEY=
+      # 仅当 10307 与 10308 都走 HTTPS 时才设为 1；明文 http 下必须保持 0
+      - COOKIE_SECURE=0
 ```
 
-生成一个随机密钥填进 `SECRET_KEY`：
+`SECRET_KEY` 留空即可（首次启动自动生成并保存到 `/app/config/secret.key`）。
+想显式指定，用下面这条生成：
 
 ```bash
 openssl rand -hex 32
@@ -218,21 +222,88 @@ curl -s -o /dev/null -w "门户 %{http_code}\n" http://127.0.0.1:10308/
 
 ---
 
-## 8. 安全：三件必须做的事
+## 8. 安全：对外多用户服务怎么配
 
-**① `SECRET_KEY` 一定要改。** 源码默认值是硬编码的 `embypulse_secret_key_2026`，
-谁看过这个仓库都能拿它伪造一个管理员会话 Cookie，直接绕过登录进 `/admin_ext`。
-面板只要碰公网就必须设。
+这个面板的设计是「一个人管、多个人用」，三个入口的角色完全不同：
 
-**② 面板端口不要直接暴露公网。** 10307/10308 是管理面，建议只在内网或经反代加认证后访问。
-你的 Emby 公网入口（9532 → 8096）是另一回事，面板不需要跟它同域。
+| 端口 | 用途 | 谁访问 | 暴露建议 |
+|---|---|---|---|
+| 10307 | 管理后台（仪表盘 + 账号与设备） | 只有你 | 内网，或反代加一道认证。**不要裸奔公网** |
+| 10308 | 用户求片门户（`/request`） | 所有用户 | 可以对公网，建议套 HTTPS |
+| 9532 → 8096 | Emby 本体 | 所有用户 | 你现有的反代，保持不动 |
 
-**③ 收掉 Emby 8096 的直连。** 这是「禁播不生效」的根因之一：
-只要客户端还能直连 8096，绕过反代，那一切基于反代/网关的拦截都是摆设。
-Docker 装的 Emby 把 `-p 8096:8096` 改成 `-p 127.0.0.1:8096:8096` 再重建即可，客户端照旧走 9532。
+10308 那层 ASGI 做了路径白名单，只放行 `/request`、`/request_login`、`/static`、`/api`，
+其余一律 404。所以用户门户即使公开，也摸不到 `/admin_ext`。
 
-> 本版的 `/lockdev`、`/noplay`、`/banclient` 走的是 **Emby 原生策略**，不依赖反代，
-> 即使不收端口也生效。但如果你还在用反代做 UA 拦截，那一条必须收端口。
+### 8.1 会话密钥（源码已改，不再是弱默认值）
+
+旧版是写死的 `embypulse_secret_key_2026`，而仓库是公开的——
+**任何用过你面板的用户，都能拿这个值伪造管理员会话 Cookie，直接进后台建号删号封设备。**
+单用户时只是隐患，对外多用户就是真实可利用的漏洞。
+
+现在改成三级回退：`SECRET_KEY` 环境变量 → `config/secret.key` → 首次启动随机生成并落盘。
+代码里不再有硬编码默认值。
+
+由此多一条部署约束：**`/app/config` 必须挂载**。密钥就存在那儿，不挂的话每次重建容器都换新密钥，
+表现是「全站用户包括你自己被强制退出登录」。
+
+### 8.2 反代：只给后台加一道认证
+
+Caddy：
+
+```
+admin.example.com {
+    basic_auth {
+        you $2a$14$把htpasswd生成的哈希填这里
+    }
+    reverse_proxy 127.0.0.1:10307
+}
+
+pulse.example.com {
+    reverse_proxy 127.0.0.1:10308
+}
+```
+
+Nginx：
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name admin.example.com;
+    auth_basic "restricted";
+    auth_basic_user_file /etc/nginx/.htpasswd;
+    location / {
+        proxy_pass http://127.0.0.1:10307;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Real-IP $remote_addr;
+    }
+}
+```
+
+`X-Forwarded-For` / `X-Real-IP` 别省：登录限流靠它取真实 IP，不透传的话所有请求都算成反代地址。
+
+### 8.3 登录限流（本次新增）
+
+后台 `/api/login` 和用户门户 `/api/requests/auth` 都加了失败计数：
+同一 **IP + 账号**，5 分钟内失败 5 次，锁 5 分钟。纯内存，不动数据库。
+
+按「IP+账号」而不是按 IP 统计，是因为面板挂在反代后面时所有人共用一个来源 IP，
+按 IP 一刀切会把正常用户一起锁死。
+
+### 8.4 `COOKIE_SECURE` 别乱开
+
+设为 `1` 后 Cookie 带 `Secure`，只能经 HTTPS 回传。
+**只给 10307 配了 HTTPS、10308 还是 http 的话不要开**——用户会一直登不上门户。
+两个端口都套上 HTTPS 再打开。
+
+### 8.5 收掉 Emby 8096 的直连
+
+这是「禁播不生效」的根因之一：只要客户端还能直连 8096 绕过反代，
+所有基于反代的拦截都是摆设。Docker 装的 Emby 把 `-p 8096:8096` 改成
+`-p 127.0.0.1:8096:8096` 再重建，客户端照旧走 9532。
+
+> 本版的 `/lockdev`、`/noplay`、`/banclient` 走的是 **Emby 原生策略**，不依赖反代，不收端口也生效。
+> 但你要是还在用反代做 UA 拦截，那一条必须收。
 
 ---
 
@@ -288,7 +359,10 @@ cp /volume1/docker/emby/data/playback_reporting.db /somewhere/backup-$(date +%F)
 | 面板全空、图表无数据 | 没装 Playback Reporting 插件 | Emby 后台装插件，播一次视频 |
 | 建号报错 / 到期日存不住 | `/emby-data` 挂成 `:ro` | 改 `:rw` 后重建 |
 | 容器重建后配置清零 | `/app/config` 没挂 | 按第 3 节补挂载 |
-| `/admin_ext` 提示未登录但已登录面板 | `SECRET_KEY` 每次重建都不同（未设环境变量） | 固定 `SECRET_KEY` |
+| 每次重建后所有人（含自己）被踢下线 | `/app/config` 没挂，`secret.key` 每次都重新生成 | 挂载 `/app/config`，或显式设 `SECRET_KEY` |
+| 登录提示「尝试次数过多」 | 触发了登录限流（5 次失败锁 5 分钟） | 等 5 分钟；或重启容器清空内存计数 |
+| 用户门户能开但登录后立刻失效 | 10308 是 http 却开了 `COOKIE_SECURE=1` | 改回 0，或给 10308 也配 HTTPS |
+| `/admin_ext` 提示未登录但面板已登录 | 重建后密钥变了（`/app/config` 未挂载） | 挂载 `/app/config` 或固定 `SECRET_KEY` |
 | 机器人命令无响应 | `tg_chat_id` 为空（本版会静默拒绝） | 填上自己的 Telegram 数字 ID |
 | 机器人回「无权限」 | 你的 TG ID 不在 `tg_chat_id` 里 | 追加 ID，逗号分隔 |
 | `/lockdev` 提示只关了一半 | 你的 Emby 版本没有 `EnabledDevices` 字段 | 以 `/noplay` 为主 |

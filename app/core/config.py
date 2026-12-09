@@ -120,7 +120,44 @@ class ConfigManager:
 
 cfg = ConfigManager()
 templates = Jinja2Templates(directory="templates")
-SECRET_KEY = os.getenv("SECRET_KEY", "embypulse_secret_key_2026")
+def _load_secret_key() -> str:
+    """会话签名密钥。
+
+    优先级：环境变量 SECRET_KEY > config/secret.key > 首次启动随机生成并落盘。
+    绝不再使用写死的默认值——源码是公开的，固定密钥等于任何人都能伪造管理员会话。
+    """
+    env_key = (os.getenv("SECRET_KEY") or "").strip()
+    if env_key:
+        return env_key
+
+    key_file = os.path.join(CONFIG_DIR, "secret.key")
+    try:
+        if os.path.exists(key_file):
+            with open(key_file, "r", encoding="utf-8") as f:
+                saved = f.read().strip()
+            if len(saved) >= 32:
+                return saved
+    except Exception as e:
+        print(f"⚠️ [安全] 读取 secret.key 失败：{e}")
+
+    import secrets as _secrets
+    new_key = _secrets.token_hex(32)
+    try:
+        with open(key_file, "w", encoding="utf-8") as f:
+            f.write(new_key)
+        try:
+            os.chmod(key_file, 0o600)
+        except Exception:
+            pass
+        print(f"🔑 [安全] 未设置 SECRET_KEY，已生成随机密钥并保存到 {key_file}")
+        print("   重启不会导致登录态失效；如需多实例共享会话，请显式设置 SECRET_KEY 环境变量")
+    except Exception as e:
+        print(f"⚠️ [安全] 无法写入 {key_file}（{e}），本次启动使用临时密钥，重启后需重新登录")
+        print("   建议挂载 /app/config 或显式设置 SECRET_KEY 环境变量")
+    return new_key
+
+
+SECRET_KEY = _load_secret_key()
 PORT = 10307
 DB_PATH = os.getenv("DB_PATH", "/emby-data/playback_reporting.db")
 
