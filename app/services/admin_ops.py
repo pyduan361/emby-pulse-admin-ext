@@ -194,6 +194,9 @@ def create_user(
         if _norm(u.get("Name")) == _norm(name):
             raise OpError(f"账号「{name}」已存在")
 
+    # 模板先校验，避免建完号才发现模板名写错、留下没有元数据的孤儿账号
+    tpl_user = resolve_user(template) if template else None
+
     password = password or _gen_password()
 
     try:
