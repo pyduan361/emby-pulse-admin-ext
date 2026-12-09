@@ -1,0 +1,336 @@
+{% extends "layout.html" %}
+
+{% block title %}账号与设备 - EmbyPulse{% endblock %}
+
+{% block head %}
+<style>
+    .ext-modal { display: none; }
+    .ext-modal.open { display: flex; }
+    .badge { display:inline-flex; align-items:center; gap:4px; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:700; }
+    .badge-ok { background:rgba(34,197,94,.12); color:#16a34a; }
+    .badge-off { background:rgba(239,68,68,.12); color:#dc2626; }
+    .badge-warn { background:rgba(234,179,8,.15); color:#ca8a04; }
+    .badge-mute { background:rgba(107,114,128,.12); color:#6b7280; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="p-4 md:p-8 max-w-7xl mx-auto pb-32">
+
+    <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-7">
+        <div>
+            <h1 class="text-[22px] font-black text-gray-900 dark:text-white">账号与设备</h1>
+            <p class="text-[13px] text-gray-500 dark:text-gray-400 mt-1">开户、禁播、设备白名单与客户端封禁，操作与 Telegram 命令完全等价</p>
+        </div>
+        <div class="flex items-center gap-2">
+            <button onclick="loadAll()" class="px-4 py-2.5 rounded-xl bg-white dark:bg-apple-cardDark border border-gray-200 dark:border-white/10 text-[13px] font-bold text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-white/5 transition">
+                <i class="fa-solid fa-rotate mr-1.5"></i>刷新
+            </button>
+            <button onclick="openNewUser()" class="px-4 py-2.5 rounded-xl bg-brand-500 text-white text-[13px] font-bold hover:opacity-90 transition">
+                <i class="fa-solid fa-user-plus mr-1.5"></i>开户
+            </button>
+        </div>
+    </div>
+
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-7">
+        <div class="bg-white dark:bg-apple-cardDark border border-gray-100 dark:border-white/5 rounded-2xl p-5">
+            <div class="text-[12px] font-bold text-gray-400 mb-1">账号总数</div>
+            <div class="text-[26px] font-black text-gray-900 dark:text-white" id="stat-users">-</div>
+        </div>
+        <div class="bg-white dark:bg-apple-cardDark border border-gray-100 dark:border-white/5 rounded-2xl p-5">
+            <div class="text-[12px] font-bold text-gray-400 mb-1">正在播放</div>
+            <div class="text-[26px] font-black text-emerald-500" id="stat-playing">-</div>
+        </div>
+        <div class="bg-white dark:bg-apple-cardDark border border-gray-100 dark:border-white/5 rounded-2xl p-5">
+            <div class="text-[12px] font-bold text-gray-400 mb-1">已封客户端</div>
+            <div class="text-[26px] font-black text-red-500" id="stat-blocked">-</div>
+        </div>
+        <div class="bg-white dark:bg-apple-cardDark border border-gray-100 dark:border-white/5 rounded-2xl p-5">
+            <div class="text-[12px] font-bold text-gray-400 mb-1">并发自动处置</div>
+            <div class="text-[18px] font-black text-gray-700 dark:text-gray-200 mt-1.5" id="stat-auto">-</div>
+        </div>
+    </div>
+
+    <!-- 正在播放 -->
+    <div class="bg-white dark:bg-apple-cardDark border border-gray-100 dark:border-white/5 rounded-[24px] overflow-hidden mb-7">
+        <div class="px-6 py-4 border-b border-gray-100 dark:border-white/5 flex items-center justify-between">
+            <h2 class="text-[15px] font-black text-gray-900 dark:text-white"><i class="fa-solid fa-tower-broadcast text-emerald-500 mr-2"></i>正在播放</h2>
+            <span class="text-[12px] text-gray-400" id="sessions-tip"></span>
+        </div>
+        <div id="sessions-body" class="divide-y divide-gray-50 dark:divide-white/5"></div>
+    </div>
+
+    <!-- 账号 -->
+    <div class="bg-white dark:bg-apple-cardDark border border-gray-100 dark:border-white/5 rounded-[24px] overflow-hidden mb-7">
+        <div class="px-6 py-4 border-b border-gray-100 dark:border-white/5 flex items-center justify-between gap-3">
+            <h2 class="text-[15px] font-black text-gray-900 dark:text-white"><i class="fa-solid fa-users text-brand-500 mr-2"></i>账号列表</h2>
+            <input id="user-search" oninput="renderUsers()" placeholder="搜索用户名" class="w-40 md:w-56 px-3 py-2 rounded-xl bg-gray-50 dark:bg-black/20 border border-gray-200 dark:border-white/10 text-[13px] outline-none focus:border-brand-400">
+        </div>
+        <div class="overflow-x-auto">
+            <table class="w-full text-[13px]">
+                <thead class="text-gray-400 text-[12px]">
+                    <tr class="border-b border-gray-100 dark:border-white/5">
+                        <th class="text-left px-6 py-3 font-bold">用户</th>
+                        <th class="text-left px-3 py-3 font-bold">到期</th>
+                        <th class="text-left px-3 py-3 font-bold">状态</th>
+                        <th class="text-left px-3 py-3 font-bold">播放</th>
+                        <th class="text-left px-3 py-3 font-bold">设备</th>
+                        <th class="text-right px-6 py-3 font-bold">操作</th>
+                    </tr>
+                </thead>
+                <tbody id="users-body" class="divide-y divide-gray-50 dark:divide-white/5"></tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- 客户端封禁 -->
+    <div class="bg-white dark:bg-apple-cardDark border border-gray-100 dark:border-white/5 rounded-[24px] overflow-hidden">
+        <div class="px-6 py-4 border-b border-gray-100 dark:border-white/5">
+            <h2 class="text-[15px] font-black text-gray-900 dark:text-white"><i class="fa-solid fa-ban text-red-500 mr-2"></i>客户端封禁</h2>
+            <p class="text-[12px] text-gray-400 mt-1">按客户端名匹配，后台每 15 秒扫描踢出。换设备、重装都拦不住新 DeviceId，彻底封禁请用设备白名单。</p>
+        </div>
+        <div class="p-6">
+            <div class="flex gap-2 mb-4">
+                <input id="client-input" placeholder="客户端名，如 Infuse / SenPlayer" class="flex-1 px-4 py-2.5 rounded-xl bg-gray-50 dark:bg-black/20 border border-gray-200 dark:border-white/10 text-[13px] outline-none focus:border-brand-400">
+                <button onclick="banClient()" class="px-5 py-2.5 rounded-xl bg-red-500 text-white text-[13px] font-bold hover:opacity-90">封禁</button>
+            </div>
+            <div id="clients-body" class="flex flex-wrap gap-2"></div>
+        </div>
+    </div>
+</div>
+
+<!-- 设备弹窗 -->
+<div id="device-modal" class="ext-modal fixed inset-0 z-[200] items-center justify-center bg-black/40 backdrop-blur-sm p-4">
+    <div class="bg-white dark:bg-apple-cardDark rounded-[24px] w-full max-w-2xl max-h-[80vh] overflow-hidden flex flex-col shadow-2xl">
+        <div class="px-6 py-4 border-b border-gray-100 dark:border-white/5 flex items-center justify-between">
+            <h3 class="text-[15px] font-black text-gray-900 dark:text-white" id="device-title">设备</h3>
+            <button onclick="closeModal('device-modal')" class="w-8 h-8 rounded-full hover:bg-gray-100 dark:hover:bg-white/10"><i class="fa-solid fa-xmark text-gray-500"></i></button>
+        </div>
+        <div class="p-6 overflow-y-auto" id="device-body"></div>
+        <div class="px-6 py-4 border-t border-gray-100 dark:border-white/5 flex justify-between items-center">
+            <label class="flex items-center gap-2 text-[13px] text-gray-500">
+                <input type="checkbox" id="device-lock" onchange="toggleLock()" class="w-4 h-4">
+                <span>白名单模式（只允许勾选的设备）</span>
+            </label>
+            <button onclick="closeModal('device-modal')" class="px-4 py-2 rounded-xl bg-gray-100 dark:bg-white/10 text-[13px] font-bold">关闭</button>
+        </div>
+    </div>
+</div>
+
+<!-- 开户弹窗 -->
+<div id="newuser-modal" class="ext-modal fixed inset-0 z-[200] items-center justify-center bg-black/40 backdrop-blur-sm p-4">
+    <div class="bg-white dark:bg-apple-cardDark rounded-[24px] w-full max-w-md overflow-hidden shadow-2xl">
+        <div class="px-6 py-4 border-b border-gray-100 dark:border-white/5 flex items-center justify-between">
+            <h3 class="text-[15px] font-black text-gray-900 dark:text-white">新建账号</h3>
+            <button onclick="closeModal('newuser-modal')" class="w-8 h-8 rounded-full hover:bg-gray-100 dark:hover:bg-white/10"><i class="fa-solid fa-xmark text-gray-500"></i></button>
+        </div>
+        <div class="p-6 space-y-3">
+            <input id="nu-name" placeholder="用户名" class="w-full px-4 py-2.5 rounded-xl bg-gray-50 dark:bg-black/20 border border-gray-200 dark:border-white/10 text-[13px] outline-none focus:border-brand-400">
+            <div class="grid grid-cols-2 gap-3">
+                <input id="nu-days" placeholder="有效天数（留空=长期）" type="number" class="w-full px-4 py-2.5 rounded-xl bg-gray-50 dark:bg-black/20 border border-gray-200 dark:border-white/10 text-[13px] outline-none focus:border-brand-400">
+                <input id="nu-cap" placeholder="并发上限（可空）" type="number" class="w-full px-4 py-2.5 rounded-xl bg-gray-50 dark:bg-black/20 border border-gray-200 dark:border-white/10 text-[13px] outline-none focus:border-brand-400">
+            </div>
+            <input id="nu-pw" placeholder="密码（留空自动生成）" class="w-full px-4 py-2.5 rounded-xl bg-gray-50 dark:bg-black/20 border border-gray-200 dark:border-white/10 text-[13px] outline-none focus:border-brand-400">
+            <div id="nu-result" class="hidden text-[13px] bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 rounded-xl p-3 font-mono break-all"></div>
+        </div>
+        <div class="px-6 py-4 border-t border-gray-100 dark:border-white/5 flex justify-end gap-2">
+            <button onclick="closeModal('newuser-modal')" class="px-4 py-2 rounded-xl bg-gray-100 dark:bg-white/10 text-[13px] font-bold">取消</button>
+            <button onclick="createUser()" class="px-5 py-2 rounded-xl bg-brand-500 text-white text-[13px] font-bold">创建</button>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let USERS = [], CLIENTS = [], CUR_USER = null;
+
+function toast(msg, bad) {
+    const d = document.createElement('div');
+    d.className = 'fixed bottom-6 left-1/2 -translate-x-1/2 z-[300] px-5 py-3 rounded-2xl text-[13px] font-bold shadow-2xl ' +
+        (bad ? 'bg-red-500 text-white' : 'bg-gray-900 text-white');
+    d.textContent = msg;
+    document.body.appendChild(d);
+    setTimeout(() => d.remove(), 2600);
+}
+
+async function api(path, method, body) {
+    const opt = { method: method || 'GET', headers: { 'Content-Type': 'application/json' } };
+    if (body) opt.body = JSON.stringify(body);
+    const r = await fetch(path, opt);
+    const j = await r.json();
+    if (j.status !== 'success') throw new Error(j.message || '操作失败');
+    return j.data;
+}
+
+function openModal(id) { document.getElementById(id).classList.add('open'); }
+function closeModal(id) { document.getElementById(id).classList.remove('open'); }
+
+async function loadAll() {
+    try {
+        const o = await api('/api/ext/overview');
+        document.getElementById('stat-users').textContent = o.users;
+        document.getElementById('stat-playing').textContent = o.playing;
+        document.getElementById('stat-blocked').textContent = o.blocked_clients;
+        document.getElementById('stat-auto').textContent =
+            o.risk_auto_action === 'ban' ? '自动封禁' : (o.risk_auto_action === 'kick' ? '自动中断' : '仅告警');
+    } catch (e) { console.warn(e); }
+
+    try { USERS = await api('/api/ext/users'); renderUsers(); } catch (e) { toast(e.message, true); }
+    try { CLIENTS = await api('/api/ext/clients'); renderClients(); } catch (e) {}
+    loadSessions();
+}
+
+async function loadSessions() {
+    const box = document.getElementById('sessions-body');
+    try {
+        const rows = (await api('/api/ext/sessions')).filter(s => s.playing);
+        document.getElementById('sessions-tip').textContent = rows.length ? rows.length + ' 路' : '';
+        if (!rows.length) {
+            box.innerHTML = '<div class="px-6 py-10 text-center text-[13px] text-gray-400">当前没人观看</div>';
+            return;
+        }
+        box.innerHTML = rows.map(s => `
+            <div class="px-6 py-3.5 flex items-center justify-between gap-3">
+                <div class="min-w-0">
+                    <div class="text-[13px] font-bold text-gray-800 dark:text-gray-100 truncate">${esc(s.user)} · ${esc(s.device)}</div>
+                    <div class="text-[12px] text-gray-400 truncate">${esc(s.client)} · ${esc(s.item)}</div>
+                </div>
+                <button onclick="kick('${s.id}')" class="shrink-0 px-3 py-1.5 rounded-lg bg-red-50 dark:bg-red-500/10 text-red-600 dark:text-red-400 text-[12px] font-bold hover:bg-red-100">踢出</button>
+            </div>`).join('');
+    } catch (e) { box.innerHTML = '<div class="px-6 py-6 text-center text-[13px] text-red-500">' + esc(e.message) + '</div>'; }
+}
+
+function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function renderUsers() {
+    const kw = (document.getElementById('user-search').value || '').toLowerCase();
+    const rows = USERS.filter(u => !kw || (u.name || '').toLowerCase().includes(kw));
+    const body = document.getElementById('users-body');
+    if (!rows.length) { body.innerHTML = '<tr><td colspan="6" class="px-6 py-10 text-center text-[13px] text-gray-400">没有匹配的账号</td></tr>'; return; }
+
+    body.innerHTML = rows.map(u => `
+        <tr class="hover:bg-gray-50/60 dark:hover:bg-white/5">
+            <td class="px-6 py-3">
+                <div class="font-bold text-gray-800 dark:text-gray-100">${esc(u.name)}</div>
+                ${u.admin ? '<span class="badge badge-warn mt-1">管理员</span>' : ''}
+                ${u.is_vip ? '<span class="badge badge-warn mt-1">VIP</span>' : ''}
+            </td>
+            <td class="px-3 py-3 text-gray-500">${u.expire ? esc(u.expire) : '<span class="text-gray-300">长期</span>'}</td>
+            <td class="px-3 py-3">${u.disabled ? '<span class="badge badge-off">停用</span>' : '<span class="badge badge-ok">启用</span>'}</td>
+            <td class="px-3 py-3">${u.playback ? '<span class="badge badge-ok">允许</span>' : '<span class="badge badge-off">关闭</span>'}</td>
+            <td class="px-3 py-3 text-gray-500">${u.allow_all_devices ? '不限' : '白名单 ' + u.enabled_devices}</td>
+            <td class="px-6 py-3 text-right whitespace-nowrap">
+                <button onclick="showDevices('${u.id}','${esc(u.name)}')" class="px-2.5 py-1.5 rounded-lg bg-gray-100 dark:bg-white/10 text-[12px] font-bold hover:bg-gray-200 dark:hover:bg-white/15">设备</button>
+                <button onclick="togglePlay('${esc(u.name)}', ${u.playback})" class="px-2.5 py-1.5 rounded-lg bg-gray-100 dark:bg-white/10 text-[12px] font-bold hover:bg-gray-200 dark:hover:bg-white/15">${u.playback ? '禁播' : '恢复'}</button>
+                <button onclick="toggleBan('${esc(u.name)}', ${u.disabled})" class="px-2.5 py-1.5 rounded-lg bg-gray-100 dark:bg-white/10 text-[12px] font-bold hover:bg-gray-200 dark:hover:bg-white/15">${u.disabled ? '启用' : '停用'}</button>
+            </td>
+        </tr>`).join('');
+}
+
+function renderClients() {
+    const box = document.getElementById('clients-body');
+    if (!CLIENTS.length) { box.innerHTML = '<span class="text-[13px] text-gray-400">暂无封禁</span>'; return; }
+    box.innerHTML = CLIENTS.map(c => `
+        <span class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-red-50 dark:bg-red-500/10 text-red-600 dark:text-red-400 text-[12px] font-bold">
+            ${esc(c.name)}
+            <button onclick="unbanClient('${esc(c.name)}')" class="hover:text-red-800"><i class="fa-solid fa-xmark"></i></button>
+        </span>`).join('');
+}
+
+async function kick(id) {
+    try { await api('/api/ext/kick', 'POST', { session_id: id }); toast('已踢出'); loadAll(); }
+    catch (e) { toast(e.message, true); }
+}
+
+async function togglePlay(user, playback) {
+    try { await api('/api/ext/playback', 'POST', { user, allowed: !playback }); toast(playback ? '已关闭播放权限' : '已恢复播放'); loadAll(); }
+    catch (e) { toast(e.message, true); }
+}
+
+async function toggleBan(user, disabled) {
+    try { await api('/api/ext/user/disable', 'POST', { user, disabled: !disabled }); toast(disabled ? '已启用' : '已停用'); loadAll(); }
+    catch (e) { toast(e.message, true); }
+}
+
+async function showDevices(uid, name) {
+    CUR_USER = uid;
+    document.getElementById('device-title').textContent = name + ' 的设备';
+    document.getElementById('device-body').innerHTML = '<div class="text-center text-gray-400 text-[13px] py-8">加载中…</div>';
+    openModal('device-modal');
+    try {
+        const d = await api('/api/ext/devices/' + encodeURIComponent(name));
+        document.getElementById('device-lock').checked = !d.state.allow_all;
+        if (!d.devices.length) { document.getElementById('device-body').innerHTML = '<div class="text-center text-gray-400 text-[13px] py-8">没有设备记录</div>'; return; }
+        document.getElementById('device-body').innerHTML = d.devices.map(x => `
+            <div class="flex items-center justify-between gap-3 py-2.5 border-b border-gray-50 dark:border-white/5 last:border-0">
+                <div class="min-w-0">
+                    <div class="text-[13px] font-bold text-gray-800 dark:text-gray-100 truncate">${esc(x.name)}</div>
+                    <div class="text-[12px] text-gray-400 truncate">${esc(x.app)} · ${esc((x.last_activity || '').slice(0, 10))}</div>
+                </div>
+                <button onclick="toggleDevice('${esc(name)}','${esc(x.id)}', ${x.allowed})"
+                    class="shrink-0 px-3 py-1.5 rounded-lg text-[12px] font-bold ${x.allowed ? 'bg-red-50 dark:bg-red-500/10 text-red-600' : 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-600'}">
+                    ${x.allowed ? '封禁' : '放行'}
+                </button>
+            </div>`).join('');
+    } catch (e) { document.getElementById('device-body').innerHTML = '<div class="text-center text-red-500 text-[13px] py-8">' + esc(e.message) + '</div>'; }
+}
+
+async function toggleDevice(user, deviceId, allowed) {
+    try {
+        await api(allowed ? '/api/ext/device/ban' : '/api/ext/device/allow', 'POST', { user, device_id: deviceId });
+        toast(allowed ? '已封禁该设备' : '已放行该设备');
+        showDevices(null, user); loadAll();
+    } catch (e) { toast(e.message, true); }
+}
+
+async function toggleLock() {
+    const locked = document.getElementById('device-lock').checked;
+    try {
+        await api('/api/ext/device/lock', 'POST', { user: document.getElementById('device-title').textContent.replace(' 的设备', ''), locked });
+        toast(locked ? '已开启白名单，当前全部设备不可用' : '已解除设备限制');
+        loadAll();
+    } catch (e) { toast(e.message, true); }
+}
+
+async function banClient() {
+    const v = document.getElementById('client-input').value.trim();
+    if (!v) return;
+    try { await api('/api/ext/clients/ban', 'POST', { name: v }); document.getElementById('client-input').value = ''; toast('已封禁 ' + v); loadAll(); }
+    catch (e) { toast(e.message, true); }
+}
+
+async function unbanClient(name) {
+    try { await api('/api/ext/clients/' + encodeURIComponent(name), 'DELETE'); toast('已解封'); loadAll(); }
+    catch (e) { toast(e.message, true); }
+}
+
+function openNewUser() {
+    document.getElementById('nu-result').classList.add('hidden');
+    ['nu-name', 'nu-days', 'nu-cap', 'nu-pw'].forEach(id => document.getElementById(id).value = '');
+    openModal('newuser-modal');
+}
+
+async function createUser() {
+    const name = document.getElementById('nu-name').value.trim();
+    if (!name) return toast('请填用户名', true);
+    const body = {
+        name,
+        days: parseInt(document.getElementById('nu-days').value) || null,
+        max_concurrent: parseInt(document.getElementById('nu-cap').value) || null,
+        password: document.getElementById('nu-pw').value.trim() || null,
+    };
+    try {
+        const r = await api('/api/ext/user/new', 'POST', body);
+        const box = document.getElementById('nu-result');
+        box.classList.remove('hidden');
+        box.innerHTML = '创建成功<br>用户名：' + esc(r.name) + '<br>密码：' + esc(r.password) + '<br>到期：' + esc(r.expire || '长期');
+        loadAll();
+    } catch (e) { toast(e.message, true); }
+}
+
+document.addEventListener('DOMContentLoaded', loadAll);
+</script>
+{% endblock %}

@@ -58,6 +58,67 @@ def log_risk_action(user_id: str, username: str, action: str, reason: str):
         logger.error(f"[风控] 记录日志失败: {e}")
 
 # ==========================================
+# ⚡ 自动处置：并发越界不再只是告警
+# ==========================================
+def _parse_ts(s):
+    """Emby 的 LastActivityDate 是 2026-12-09T03:48:47.0000000Z 这种格式。"""
+    if not s:
+        return 0
+    try:
+        t = str(s).replace("Z", "")
+        t = t.split(".")[0]
+        return time.mktime(time.strptime(t, "%Y-%m-%dT%H:%M:%S"))
+    except Exception:
+        return 0
+
+
+def auto_enforce(uid: str, username: str, sessions: list, limit: int) -> dict:
+    """按配置自动处置越界行为。
+
+    risk_auto_action:
+      off  - 只告警（默认，等于原版行为）
+      kick - 保留最早的 limit 路，踢掉后来居上的
+      ban  - 直接停用账号并踢下线
+
+    返回 {"action": ..., "kicked": n} 便于上层提示。
+    """
+    action = str(cfg.get("risk_auto_action", "off") or "off").lower()
+    if action not in ("kick", "ban"):
+        return {"action": "off", "kicked": 0}
+
+    if action == "ban":
+        if ban_user(uid):
+            log_risk_action(uid, username, "ban", f"并发越界自动封禁（{len(sessions)}/{limit}）")
+            add_sys_notification(
+                notify_type="risk",
+                title=f"⚡ 已自动封禁: {username}",
+                message=f"并发 {len(sessions)} 超过限额 {limit}，系统已停用账号并中断播放。",
+                action_url="/risk",
+            )
+            return {"action": "ban", "kicked": len(sessions)}
+        logger.warning(f"[风控] 自动封禁 {username} 失败")
+        return {"action": "ban", "kicked": 0}
+
+    # kick：按最后活动时间升序，保留最早的 limit 路，其余踢掉
+    ordered = sorted(sessions, key=lambda s: _parse_ts(s.get("LastActivityDate")))
+    victims = ordered[limit:]
+    kicked = 0
+    for s in victims:
+        if kick_session(s.get("Id", ""), f"并发越界自动中断（限额 {limit}）"):
+            kicked += 1
+
+    if kicked:
+        log_risk_action(uid, username, "kick", f"并发越界自动中断 {kicked} 路（{len(sessions)}/{limit}）")
+        add_sys_notification(
+            notify_type="risk",
+            title=f"⚡ 已自动中断: {username}",
+            message=f"并发 {len(sessions)} 超过限额 {limit}，系统保留了 {limit} 路，中断 {kicked} 路。",
+            action_url="/risk",
+        )
+    return {"action": "kick", "kicked": kicked}
+
+
+# ==========================================
 # 👁️ 天眼：零延迟实时扫描
 # ==========================================
 def get_user_concurrent_limit(user_id: str) -> int:
@@ -144,6 +205,11 @@ def scan_playbacks_and_alert():
                         "limit": limit,
                         "devices_info": devices_text
                     })
+                    # ⚡ 告警之后按配置自动处置，off 时等于原版行为
+                    try:
+                        auto_enforce(uid, username, user_sessions, limit)
+                    except Exception as e:
+                        logger.error(f"[风控] 自动处置异常: {e}")
                 else:
                     if state_changed:
                         logger.info(f"⚠️ [风控防抖] {username} 的这批设备已在处置中，忽略重复报警...")

@@ -22,6 +22,8 @@ from app.routers import media_request
 from app.routers import points
 # 🔥 引入所有路由
 from app.routers import views, auth, users, stats, bot as bot_router, system, proxy, report, webhook, insight, tasks, history, calendar, search, clients, gaps, risk,notifications
+from app.routers import admin_ext
+from app.services.admin_ops import start_enforcer
 
 # 初始化目录和数据库
 if not os.path.exists("static"): os.makedirs("static")
@@ -105,12 +107,15 @@ async def lifespan(app: FastAPI):
     threading.Thread(target=start_10308_server, daemon=True).start()
     # 🔥 唤醒风控天眼
     start_risk_monitor()
+    # 🔥 客户端封禁守护 + 到期自动停用
+    start_enforcer()
     
     # 🔥 拿掉 sleep，把面板一口气打印完，绝对整齐！
     print("\n" + "="*55)
     print("🚀 [系统启动] EmbyPulse 双引擎初始化成功！")
     print("🤖 [消息通知] 机器人模块已就绪")
     print("👁️ [风险管控] 并发天眼已开启，时刻监控越界行为！")
+    print("🛡️ [管理增强] 开户/改密/设备白名单/客户端封禁已就绪（/adminhelp）")
     print(f"🌍 [核心后台] 管理员仪表盘运行在端口: {PORT}")
     print("🎈 [用户中心] 独立求片门户运行在端口: 10308")
     print("✅ [系统状态] 物理隔离架构已启动，安全防护中！")
@@ -158,6 +163,7 @@ app.include_router(dedupe.router)
 app.include_router(notify_rules.router)
 app.include_router(system_tools.router)
 app.include_router(points.router)
+app.include_router(admin_ext.router)  # 🔥 管理增强 API
 
 if __name__ == "__main__":
     import uvicorn

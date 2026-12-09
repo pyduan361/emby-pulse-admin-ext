@@ -46,6 +46,13 @@ def init_db():
         # 👇 新增：系统全局通知表
         c.execute('''CREATE TABLE IF NOT EXISTS sys_notifications (id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT, title TEXT, message TEXT, is_read INTEGER DEFAULT 0, action_url TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)''')
 
+        # 🔥 管理增强：客户端封禁表与操作审计表
+        c.execute('''CREATE TABLE IF NOT EXISTS blocked_clients (name TEXT PRIMARY KEY, created_at TEXT, note TEXT)''')
+        c.execute('''CREATE TABLE IF NOT EXISTS admin_audit (id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT, target TEXT, detail TEXT, source TEXT, created_at TEXT)''')
+        # 到期日、并发、VIP 已有的基础上，补一个「到期后是否已停用」标记，避免重复打 API
+        try: c.execute("ALTER TABLE users_meta ADD COLUMN remark TEXT DEFAULT ''")
+        except: pass
+
         conn.commit()
         conn.close()
         print("✅ 数据库结构初始化完成.")

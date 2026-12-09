@@ -186,6 +186,11 @@ async def users_page(request: Request):
     if not check_login(request): return RedirectResponse("/login")
     return templates.TemplateResponse("users.html", get_common_vars(request, "users"))
 
+@router.get("/admin_ext", response_class=HTMLResponse)
+async def admin_ext_page(request: Request):
+    if not check_login(request): return RedirectResponse("/login")
+    return templates.TemplateResponse("admin_ext.html", get_common_vars(request, "admin_ext"))
+
 @router.get("/settings", response_class=HTMLResponse)
 @router.get("/system", response_class=HTMLResponse)
 async def system_page(request: Request):

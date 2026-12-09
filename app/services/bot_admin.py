@@ -1,0 +1,582 @@
+"""Telegram 管理命令层。
+
+挂载方式：由 bot_service.NotificationBot._handle_message 在分发链最前面调用
+`handle_command(text, cid, platform, self)`，命中返回 True 即消费掉这条消息。
+
+只做「解析参数 + 渲染回复」，真正的动作全部走 admin_ops，
+保证 Telegram 与 REST 两条入口的行为完全一致。
+"""
+
+from __future__ import annotations
+
+import html
+import logging
+import traceback
+from typing import Callable, Optional
+
+from app.core.config import cfg
+from app.services import admin_ops
+from app.services.admin_ops import OpError
+
+logger = logging.getLogger("uvicorn")
+
+MAX_LIST = 30
+
+
+# ==============================================================
+# 权限
+# ==============================================================
+
+def admin_ids() -> list:
+    raw = str(cfg.get("tg_chat_id", "") or "")
+    return [c.strip() for c in raw.replace("，", ",").split(",") if c.strip()]
+
+
+def is_admin(cid) -> bool:
+    ids = admin_ids()
+    if not ids:
+        return False
+    return str(cid).strip() in ids
+
+
+def _say(bot, cid, text: str, platform="tg"):
+    try:
+        bot.send_message(cid, text, platform=platform)
+    except Exception as e:
+        logger.warning(f"[管理命令] 发送失败: {e}")
+
+
+def _e(s) -> str:
+    return html.escape(str(s or ""), quote=False)
+
+
+# ==============================================================
+# 格式化
+# ==============================================================
+
+def _fmt_account(u: dict, meta: dict) -> str:
+    name = _e(u.get("Name"))
+    flags = []
+    if (u.get("Policy") or {}).get("IsDisabled"):
+        flags.append("🚫停用")
+    if meta.get("is_vip"):
+        flags.append("💎VIP")
+    exp = meta.get("expire_date")
+    tail = f" | 到期 {exp}" if exp else " | 长期"
+    if meta.get("max_concurrent") is not None:
+        tail += f" | 并发{meta['max_concurrent']}"
+    flag_str = (" " + " ".join(flags)) if flags else ""
+    return f"• {name}{flag_str}{tail}"
+
+
+def _device_rows(devices: list) -> list:
+    devices = sorted(devices, key=lambda d: str(d.get("LastActivityDate") or ""), reverse=True)
+    return devices
+
+
+# ==============================================================
+# 命令实现
+# ==============================================================
+
+def cmd_new(bot, cid, args, platform):
+    if not args:
+        return _say(bot, cid, "用法：<code>/new 用户名 [天数] [密码]</code>\n例：<code>/new zhangsan 30</code>", platform)
+
+    name = args[0]
+    days = None
+    password = None
+
+    if len(args) >= 2:
+        try:
+            days = int(args[1])
+        except ValueError:
+            # 第二个参数不是数字，当作密码
+            password = args[1]
+    if len(args) >= 3:
+        password = args[2]
+
+    try:
+        r = admin_ops.create_user(name, days=days, password=password)
+    except OpError as e:
+        return _say(bot, cid, f"❌ {_e(e)}", platform)
+
+    msg = (
+        f"✅ <b>开户成功</b>\n\n"
+        f"👤 用户名：<code>{_e(r['name'])}</code>\n"
+        f"🔑 密码：<code>{_e(r['password'])}</code>\n"
+        f"📅 到期：{_e(r['expire']) if r['expire'] else '长期有效'}\n"
+    )
+    if r["max_concurrent"] is not None:
+        msg += f"🎚 并发上限：{r['max_concurrent']}\n"
+    msg += "\n密码请立即转发给用户，聊天记录里撤回也不影响账号。"
+    _say(bot, cid, msg, platform)
+
+
+def cmd_reset(bot, cid, args, platform):
+    if not args:
+        return _say(bot, cid, "用法：<code>/reset 用户名 [新密码]</code>", platform)
+    try:
+        r = admin_ops.reset_password(args[0], args[1] if len(args) > 1 else None)
+    except OpError as e:
+        return _say(bot, cid, f"❌ {_e(e)}", platform)
+    _say(bot, cid, f"✅ <b>{_e(r['name'])}</b> 的密码已重置\n🔑 <code>{_e(r['password'])}</code>", platform)
+
+
+def cmd_renew(bot, cid, args, platform):
+    if len(args) < 2:
+        return _say(bot, cid, "用法：<code>/renew 用户名 天数</code>", platform)
+    try:
+        r = admin_ops.renew_user(args[0], int(args[1]))
+    except ValueError:
+        return _say(bot, cid, "❌ 天数必须是数字", platform)
+    except OpError as e:
+        return _say(bot, cid, f"❌ {_e(e)}", platform)
+    _say(bot, cid, f"✅ <b>{_e(r['name'])}</b> 已续期 {r['days']} 天\n📅 新到期：{_e(r['expire'])}", platform)
+
+
+def cmd_expire(bot, cid, args, platform):
+    if len(args) < 2:
+        return _say(bot, cid, "用法：<code>/expire 用户名 2026-12-31</code>\n清除：<code>/expire 用户名 clear</code>", platform)
+    try:
+        r = admin_ops.set_expire(args[0], args[1])
+    except OpError as e:
+        return _say(bot, cid, f"❌ {_e(e)}", platform)
+    _say(bot, cid, f"✅ <b>{_e(r['name'])}</b> 到期日 → {_e(r['expire']) or '长期'}", platform)
+
+
+def cmd_users(bot, cid, args, platform):
+    kw = args[0] if args else ""
+    try:
+        users = admin_ops.list_emby_users()
+    except OpError as e:
+        return _say(bot, cid, f"❌ {_e(e)}", platform)
+
+    if kw:
+        users = [u for u in users if kw.lower() in str(u.get("Name", "")).lower()]
+    users = sorted(users, key=lambda u: str(u.get("Name", "")).lower())
+
+    if not users:
+        return _say(bot, cid, "没有匹配的账号", platform)
+
+    shown = users[:MAX_LIST]
+    lines = [_fmt_account(u, admin_ops.get_meta(u.get("Id"))) for u in shown]
+    head = f"👥 <b>账号总览</b>（{len(users)} 个）\n"
+    tail = f"\n\n仅显示前 {MAX_LIST} 个，用 <code>/users 关键词</code> 过滤" if len(users) > MAX_LIST else ""
+    _say(bot, cid, head + "\n".join(lines) + tail, platform)
+
+
+def cmd_user(bot, cid, args, platform):
+    if not args:
+        return _say(bot, cid, "用法：<code>/user 用户名</code>", platform)
+    try:
+        u = admin_ops.resolve_user(args[0])
+        st = admin_ops.get_device_state(u["Id"])
+        meta = admin_ops.get_meta(u["Id"])
+        devices = admin_ops.list_devices(u["Id"])
+    except OpError as e:
+        return _say(bot, cid, f"❌ {_e(e)}", platform)
+
+    policy = u.get("Policy") or {}
+    device_rule = "不限设备" if st["allow_all"] else "白名单 %d 台" % len(st["enabled"])
+    cap = meta.get("max_concurrent")
+    msg = [
+        f"👤 <b>{_e(u.get('Name'))}</b>",
+        f"ID：<code>{_e(u.get('Id'))}</code>",
+        f"状态：{'🚫 停用' if st['disabled'] else '✅ 启用'}",
+        f"播放权限：{'✅ 允许' if st['playback'] else '🚫 已关闭'}",
+        f"设备限制：{device_rule}",
+        f"到期：{_e(meta.get('expire_date')) or '长期'}",
+        f"并发上限：{cap if cap is not None else '默认'}",
+        f"VIP：{'💎 是' if meta.get('is_vip') else '否'}",
+        f"设备数：{len(devices)}",
+        f"管理员：{'是' if policy.get('IsAdministrator') else '否'}",
+    ]
+    _say(bot, cid, "\n".join(msg), platform)
+
+
+def cmd_ban(bot, cid, args, platform):
+    if not args:
+        return _say(bot, cid, "用法：<code>/ban 用户名</code>", platform)
+    try:
+        r = admin_ops.set_disabled(args[0], True)
+    except OpError as e:
+        return _say(bot, cid, f"❌ {_e(e)}", platform)
+    _say(bot, cid, f"🚫 <b>{_e(r['name'])}</b> 已停用（保留账号与数据）", platform)
+
+
+def cmd_unban(bot, cid, args, platform):
+    if not args:
+        return _say(bot, cid, "用法：<code>/unban 用户名</code>", platform)
+    try:
+        r = admin_ops.set_disabled(args[0], False)
+    except OpError as e:
+        return _say(bot, cid, f"❌ {_e(e)}", platform)
+    _say(bot, cid, f"✅ <b>{_e(r['name'])}</b> 已恢复启用", platform)
+
+
+def cmd_del(bot, cid, args, platform):
+    if len(args) < 2 or args[1].lower() not in ("confirm", "确认"):
+        who = args[0] if args else "用户名"
+        return _say(
+            bot, cid,
+            f"⚠️ 删除不可恢复，账号与观看记录一起消失。\n确认请发：<code>/del {_e(who)} confirm</code>",
+            platform,
+        )
+    try:
+        r = admin_ops.delete_user(args[0])
+    except OpError as e:
+        return _say(bot, cid, f"❌ {_e(e)}", platform)
+    _say(bot, cid, f"🗑 <b>{_e(r['name'])}</b> 已删除", platform)
+
+
+def cmd_cap(bot, cid, args, platform):
+    if len(args) < 2:
+        return _say(bot, cid, "用法：<code>/cap 用户名 并发数</code>", platform)
+    try:
+        r = admin_ops.set_concurrent(args[0], int(args[1]))
+    except ValueError:
+        return _say(bot, cid, "❌ 并发数必须是数字", platform)
+    except OpError as e:
+        return _say(bot, cid, f"❌ {_e(e)}", platform)
+    _say(bot, cid, f"🎚 <b>{_e(r['name'])}</b> 并发上限 → {r['max_concurrent']}", platform)
+
+
+def cmd_vip(bot, cid, args, platform):
+    if len(args) < 2:
+        return _say(bot, cid, "用法：<code>/vip 用户名 on|off</code>", platform)
+    on = args[1].lower() in ("on", "1", "true", "是")
+    try:
+        r = admin_ops.set_vip(args[0], on)
+    except OpError as e:
+        return _say(bot, cid, f"❌ {_e(e)}", platform)
+    _say(bot, cid, f"💎 <b>{_e(r['name'])}</b> VIP → {'开' if on else '关'}", platform)
+
+
+def cmd_devices(bot, cid, args, platform):
+    if not args:
+        return _say(bot, cid, "用法：<code>/devices 用户名</code>", platform)
+    try:
+        u = admin_ops.resolve_user(args[0])
+        devices = _device_rows(admin_ops.list_devices(u["Id"]))
+        st = admin_ops.get_device_state(u["Id"])
+    except OpError as e:
+        return _say(bot, cid, f"❌ {_e(e)}", platform)
+
+    if not devices:
+        return _say(bot, cid, f"<b>{_e(u.get('Name'))}</b> 没有设备记录", platform)
+
+    allowed = set(st["enabled"])
+    lines = [
+        f"📱 <b>{_e(u.get('Name'))}</b> 的设备（{len(devices)} 台）",
+        f"模式：{'不限设备' if st['allow_all'] else '白名单（只允许下列标记 ✅ 的）'}",
+        "",
+    ]
+    for i, d in enumerate(devices[:MAX_LIST], 1):
+        mark = "✅" if st["allow_all"] or str(d.get("Id")) in allowed else "⛔"
+        name = d.get("Name") or d.get("DeviceName") or "未命名"
+        app = d.get("AppName") or ""
+        last = str(d.get("LastActivityDate") or "")[:10]
+        lines.append(f"{mark} {i}. {_e(name)} · {_e(app)} {last}")
+    lines.append("\n封禁：<code>/bandev 用户名 序号</code>　放行：<code>/allowdev 用户名 序号</code>")
+    _say(bot, cid, "\n".join(lines), platform)
+
+
+def _pick_device(key: str, idx: str):
+    u = admin_ops.resolve_user(key)
+    devices = _device_rows(admin_ops.list_devices(u["Id"]))
+    if not devices:
+        raise OpError("该用户没有设备记录")
+    try:
+        n = int(idx)
+    except ValueError:
+        raise OpError("序号必须是数字")
+    if n < 1 or n > len(devices):
+        raise OpError(f"序号超出范围（1-{len(devices)}）")
+    return u, devices[n - 1]
+
+
+def cmd_bandev(bot, cid, args, platform):
+    if len(args) < 2:
+        return _say(bot, cid, "用法：<code>/bandev 用户名 序号</code>", platform)
+    try:
+        u, d = _pick_device(args[0], args[1])
+        r = admin_ops.ban_device(u["Id"], str(d.get("Id")))
+    except OpError as e:
+        return _say(bot, cid, f"❌ {_e(e)}", platform)
+    _say(
+        bot, cid,
+        f"🚫 已封禁设备 <b>{_e(d.get('Name'))}</b>\n"
+        f"白名单模式已开启，当前允许 {r['allowed']} 台设备\n"
+        f"该设备重装 App 会生成新 ID，同样进不来。",
+        platform,
+    )
+
+
+def cmd_allowdev(bot, cid, args, platform):
+    if len(args) < 2:
+        return _say(bot, cid, "用法：<code>/allowdev 用户名 序号</code>", platform)
+    try:
+        u, d = _pick_device(args[0], args[1])
+        r = admin_ops.allow_device(u["Id"], str(d.get("Id")))
+    except OpError as e:
+        return _say(bot, cid, f"❌ {_e(e)}", platform)
+    _say(bot, cid, f"✅ 已放行设备 <b>{_e(d.get('Name'))}</b>（白名单共 {r['allowed']} 台）", platform)
+
+
+def cmd_lockdev(bot, cid, args, platform):
+    if len(args) < 2:
+        return _say(bot, cid, "用法：<code>/lockdev 用户名 on|off</code>", platform)
+    on = args[1].lower() in ("on", "1", "true", "开")
+    try:
+        if on:
+            r = admin_ops.lock_all_devices(args[0])
+            _say(bot, cid, f"🔒 <b>{_e(r['name'])}</b> 已开启白名单模式，当前 0 台设备允许\n用 <code>/devices</code> 看列表，<code>/allowdev</code> 逐个放行", platform)
+        else:
+            r = admin_ops.allow_all_devices(args[0])
+            _say(bot, cid, f"🔓 <b>{_e(r['name'])}</b> 已解除设备限制（任何设备可连）", platform)
+    except OpError as e:
+        return _say(bot, cid, f"❌ {_e(e)}", platform)
+
+
+def cmd_noplay(bot, cid, args, platform):
+    if len(args) < 2:
+        return _say(bot, cid, "用法：<code>/noplay 用户名 on|off</code>\non=禁止播放", platform)
+    forbid = args[1].lower() in ("on", "1", "true", "是")
+    try:
+        r = admin_ops.set_playback(args[0], not forbid)
+    except OpError as e:
+        return _say(bot, cid, f"❌ {_e(e)}", platform)
+    if forbid:
+        _say(bot, cid, f"🚫 <b>{_e(r['name'])}</b> 的播放权限已关闭（还能登录看片库，但起播会失败）", platform)
+    else:
+        _say(bot, cid, f"✅ <b>{_e(r['name'])}</b> 的播放权限已恢复", platform)
+
+
+def cmd_sessions(bot, cid, args, platform):
+    try:
+        sessions = admin_ops.playing_sessions()
+    except OpError as e:
+        return _say(bot, cid, f"❌ {_e(e)}", platform)
+
+    if not sessions:
+        return _say(bot, cid, "📭 当前没有人在播放", platform)
+
+    sessions = sorted(sessions, key=lambda s: str(s.get("UserName") or "").lower())
+    lines = [f"🟢 <b>正在播放</b>（{len(sessions)} 路）", ""]
+    for i, s in enumerate(sessions[:MAX_LIST], 1):
+        item = (s.get("NowPlayingItem") or {}).get("Name", "未知")
+        lines.append(
+            f"{i}. {_e(s.get('UserName'))} · {_e(s.get('DeviceName'))} · {_e(s.get('Client'))}\n"
+            f"    ▶ {_e(item)}"
+        )
+    lines.append("\n踢出：<code>/kick 序号</code>")
+    _say(bot, cid, "\n".join(lines), platform)
+
+
+def cmd_kick(bot, cid, args, platform):
+    if not args:
+        return _say(bot, cid, "用法：<code>/kick 序号</code>（序号见 /sessions）", platform)
+    try:
+        sessions = sorted(admin_ops.playing_sessions(), key=lambda s: str(s.get("UserName") or "").lower())
+    except OpError as e:
+        return _say(bot, cid, f"❌ {_e(e)}", platform)
+
+    try:
+        n = int(args[0])
+    except ValueError:
+        return _say(bot, cid, "❌ 序号必须是数字", platform)
+    if n < 1 or n > len(sessions):
+        return _say(bot, cid, f"❌ 序号超出范围（1-{len(sessions)}）", platform)
+
+    s = sessions[n - 1]
+    ok = admin_ops.kick_session(s.get("Id", ""), "管理员手动踢出")
+    if ok:
+        _say(bot, cid, f"✅ 已踢出 {_e(s.get('UserName'))} 的 {_e(s.get('DeviceName'))}", platform)
+    else:
+        _say(bot, cid, "❌ 踢出失败，可能是播放已自行结束", platform)
+
+
+def cmd_clients(bot, cid, args, platform):
+    rows = admin_ops.list_blocked_clients()
+    if not rows:
+        return _say(bot, cid, "当前没有封禁的客户端\n封禁：<code>/banclient Infuse</code>", platform)
+    lines = ["⛔ <b>已封禁客户端</b>", ""]
+    for r in rows:
+        lines.append(f"• {_e(r['name'])}　{_e(str(r.get('created_at'))[:16])}")
+    lines.append("\n解封：<code>/unbanclient 名称</code>")
+    _say(bot, cid, "\n".join(lines), platform)
+
+
+def cmd_banclient(bot, cid, args, platform):
+    if not args:
+        return _say(bot, cid, "用法：<code>/banclient Infuse</code>\n按客户端名封禁，后台每 15 秒扫描并踢出", platform)
+    name = " ".join(args)
+    try:
+        r = admin_ops.ban_client(name)
+    except OpError as e:
+        return _say(bot, cid, f"❌ {_e(e)}", platform)
+    _say(
+        bot, cid,
+        f"⛔ 已封禁客户端 <b>{_e(r['name'])}</b>\n立即踢出 {r['kicked']} 路播放\n"
+        f"后续每 15 秒扫描一次，换设备也拦。\n注意：这是按客户端名匹配，属于事后中断。",
+        platform,
+    )
+
+
+def cmd_unbanclient(bot, cid, args, platform):
+    if not args:
+        return _say(bot, cid, "用法：<code>/unbanclient Infuse</code>", platform)
+    try:
+        r = admin_ops.unban_client(" ".join(args))
+    except OpError as e:
+        return _say(bot, cid, f"❌ {_e(e)}", platform)
+    _say(bot, cid, f"✅ 已解封客户端 <b>{_e(r['name'])}</b>", platform)
+
+
+def cmd_why(bot, cid, args, platform):
+    if not args:
+        return _say(bot, cid, "用法：<code>/why 用户名</code> —— 诊断他为什么还能播", platform)
+    try:
+        d = admin_ops.diagnose(args[0])
+    except OpError as e:
+        return _say(bot, cid, f"❌ {_e(e)}", platform)
+
+    lines = [f"🔎 <b>{_e(d['user'])}</b> 播放能力诊断", ""]
+    lines += [f"• {_e(r)}" for r in d["reasons"]]
+    if d["sessions"]:
+        lines.append("\n当前正在播放：")
+        for s in d["sessions"]:
+            lines.append(f"  ▶ {_e(s['device'])} · {_e(s['client'])} · {_e(s['item'])}")
+        lines.append("\n如果播放权限已关闭却还在播，说明会话是关闭前建立的，用 <code>/kick</code> 断掉即可。")
+    else:
+        lines.append("\n当前没有他正在播放的会话。")
+    _say(bot, cid, "\n".join(lines), platform)
+
+
+def cmd_invite(bot, cid, args, platform):
+    if not args:
+        return _say(bot, cid, "用法：<code>/invite 天数 [数量]</code>", platform)
+    try:
+        days = int(args[0])
+        count = int(args[1]) if len(args) > 1 else 1
+    except ValueError:
+        return _say(bot, cid, "❌ 天数和数量必须是数字", platform)
+    try:
+        codes = admin_ops.gen_invites(days, count)
+    except OpError as e:
+        return _say(bot, cid, f"❌ {_e(e)}", platform)
+    body = "\n".join(f"<code>{c}</code>" for c in codes)
+    _say(bot, cid, f"🎟 <b>邀请码</b>（{days} 天 × {len(codes)} 个）\n\n{body}", platform)
+
+
+HELP_TEXT = (
+    "🛠 <b>管理指令</b>\n\n"
+    "<b>账号</b>\n"
+    "/new 用户名 [天数] [密码] — 一键开户\n"
+    "/reset 用户名 [新密码] — 重置密码\n"
+    "/renew 用户名 天数 — 续期并自动解停\n"
+    "/expire 用户名 日期|clear — 指定到期日\n"
+    "/users [关键词] — 账号总览\n"
+    "/user 用户名 — 单账号详情\n"
+    "/del 用户名 confirm — 删除账号\n"
+    "/ban 用户名 / /unban 用户名 — 停用 / 恢复\n"
+    "/cap 用户名 数字 — 并发上限\n"
+    "/vip 用户名 on|off — VIP 标记\n"
+    "/invite 天数 [数量] — 生成邀请码\n\n"
+    "<b>设备与禁播</b>\n"
+    "/devices 用户名 — 设备列表\n"
+    "/bandev 用户名 序号 — 封禁单台设备\n"
+    "/allowdev 用户名 序号 — 放行单台设备\n"
+    "/lockdev 用户名 on|off — 白名单模式开关\n"
+    "/noplay 用户名 on|off — 开关播放权限\n"
+    "/banclient 客户端名 — 按播放器封禁\n"
+    "/unbanclient 客户端名 — 解封客户端\n"
+    "/clients — 已封客户端列表\n\n"
+    "<b>现场</b>\n"
+    "/sessions — 当前播放会话\n"
+    "/kick 序号 — 踢掉某路播放\n"
+    "/why 用户名 — 诊断为什么还能播\n"
+    "/adminhelp — 本菜单"
+)
+
+
+def cmd_adminhelp(bot, cid, args, platform):
+    _say(bot, cid, HELP_TEXT, platform)
+
+
+_HANDLERS: dict[str, Callable] = {
+    "new": cmd_new,
+    "create": cmd_new,
+    "reset": cmd_reset,
+    "renew": cmd_renew,
+    "expire": cmd_expire,
+    "users": cmd_users,
+    "user": cmd_user,
+    "ban": cmd_ban,
+    "unban": cmd_unban,
+    "del": cmd_del,
+    "delete": cmd_del,
+    "cap": cmd_cap,
+    "vip": cmd_vip,
+    "devices": cmd_devices,
+    "bandev": cmd_bandev,
+    "allowdev": cmd_allowdev,
+    "lockdev": cmd_lockdev,
+    "noplay": cmd_noplay,
+    "sessions": cmd_sessions,
+    "now_playing": cmd_sessions,
+    "kick": cmd_kick,
+    "clients": cmd_clients,
+    "banclient": cmd_banclient,
+    "unbanclient": cmd_unbanclient,
+    "why": cmd_why,
+    "invite": cmd_invite,
+    "adminhelp": cmd_adminhelp,
+}
+
+
+def handle_command(text: str, cid, platform: str, bot) -> bool:
+    """返回 True 表示这条消息已被管理命令消费。"""
+    raw = (text or "").strip()
+    if not raw.startswith("/"):
+        return False
+
+    parts = raw.split()
+    cmd = parts[0][1:].split("@")[0].lower()  # 兼容 /new@MyBot
+    args = parts[1:]
+
+    handler = _HANDLERS.get(cmd)
+    if not handler:
+        return False
+
+    if not admin_ids():
+        _say(bot, cid, "⛔ 未配置管理员 chat_id，管理命令已禁用。请在面板「机器人设置」里填写你的 chat_id。", platform)
+        return True
+
+    if not is_admin(cid):
+        logger.warning(f"[管理命令] 拒绝非管理员 {cid} 执行 /{cmd}")
+        _say(bot, cid, "⛔ 无权限", platform)
+        return True
+
+    try:
+        handler(bot, cid, args, platform)
+    except OpError as e:
+        _say(bot, cid, f"❌ {_e(e)}", platform)
+    except Exception as e:
+        logger.error(f"[管理命令] /{cmd} 执行异常: {e}\n{traceback.format_exc()}")
+        _say(bot, cid, f"❌ 执行出错：{_e(e)}", platform)
+    return True
+
+
+ADMIN_COMMANDS_META = [
+    {"command": "new", "description": "🆕 一键开户"},
+    {"command": "users", "description": "👥 账号总览"},
+    {"command": "reset", "description": "🔑 重置密码"},
+    {"command": "renew", "description": "📅 续期"},
+    {"command": "devices", "description": "📱 设备列表"},
+    {"command": "noplay", "description": "🚫 开关播放权限"},
+    {"command": "banclient", "description": "⛔ 禁客户端"},
+    {"command": "sessions", "description": "🟢 当前播放"},
+    {"command": "why", "description": "🔎 禁播诊断"},
+    {"command": "adminhelp", "description": "🛠 管理菜单"},
+]

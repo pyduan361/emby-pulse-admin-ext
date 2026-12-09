@@ -1,0 +1,723 @@
+"""管理操作层（Admin Operations）。
+
+把 Emby 侧的「用户 / 设备 / 播放权限」管理收敛成一组纯函数，不依赖 Telegram。
+机器人命令与 REST API 都调用这一层，保证两条入口行为完全一致。
+
+设计原则：
+1. 所有写操作都基于「读全量 Policy -> 改字段 -> 整份回写」，
+   Emby 的 POST /Users/{id}/Policy 是覆盖式写入，只提交局部字段会清空其余权限。
+2. 任何失败都抛 OpError，由上层决定怎么提示，不静默吞掉。
+3. 设备封禁走 Emby 原生 EnableAllDevices / EnabledDevices，
+   新设备生成的 DeviceId 不在白名单内，天然进不来，重装 App 也绕不过。
+"""
+
+from __future__ import annotations
+
+import datetime
+import logging
+import random
+import re
+import secrets
+import sqlite3
+import string
+import threading
+import time
+from typing import Any, Optional
+
+from app.core.config import cfg, DB_PATH
+from app.core.database import query_db
+from app.core.media_adapter import media_api
+
+logger = logging.getLogger("uvicorn")
+
+
+class OpError(Exception):
+    """可预期的业务错误，消息直接面向用户展示。"""
+
+
+# ==============================================================
+# 基础工具
+# ==============================================================
+
+_user_cache: list = []
+_user_cache_at: float = 0.0
+_USER_CACHE_TTL = 15
+
+
+def _gen_password(length: int = 10) -> str:
+    alphabet = string.ascii_letters + string.digits
+    # 去掉容易看错的 0/O/1/l/I
+    alphabet = "".join(c for c in alphabet if c not in "0O1lI")
+    return "".join(random.choice(alphabet) for _ in range(length))
+
+
+def _today() -> datetime.date:
+    return datetime.date.today()
+
+
+def today_str() -> str:
+    """今天的 YYYY-MM-DD，供接口层复用。"""
+    return _today().strftime("%Y-%m-%d")
+
+
+def _norm(s: Any) -> str:
+    return str(s or "").strip().lower()
+
+
+def _require_media_server():
+    if not cfg.get("emby_host") or not cfg.get("emby_api_key"):
+        raise OpError("媒体服务器未配置完整（emby_host / emby_api_key）")
+
+
+def audit(action: str, target: str, detail: str = "", source: str = "bot"):
+    """写审计日志，失败不影响主流程。"""
+    try:
+        query_db(
+            "INSERT INTO admin_audit (action, target, detail, source, created_at) VALUES (?,?,?,?,?)",
+            (action, target, detail, source, datetime.datetime.now().isoformat(timespec="seconds")),
+        )
+    except Exception as e:
+        logger.warning(f"[管理] 审计写入失败: {e}")
+
+
+# ==============================================================
+# 用户读取
+# ==============================================================
+
+def list_emby_users(force: bool = False) -> list:
+    """带短时缓存的用户列表，避免连续命令把 Emby 打满。"""
+    global _user_cache, _user_cache_at
+    now = time.time()
+    if not force and _user_cache and (now - _user_cache_at) < _USER_CACHE_TTL:
+        return _user_cache
+
+    _require_media_server()
+    try:
+        res = media_api.get("/Users", timeout=10)
+    except Exception as e:
+        raise OpError(f"连接媒体服务器失败: {e}")
+    if res.status_code != 200:
+        raise OpError(f"读取用户列表失败 (HTTP {res.status_code})")
+
+    _user_cache = res.json() or []
+    _user_cache_at = now
+    return _user_cache
+
+
+def resolve_user(key: str) -> dict:
+    """按 UserId / 精确用户名 / 唯一模糊匹配 找到用户。"""
+    key = (key or "").strip()
+    if not key:
+        raise OpError("请提供用户名")
+
+    users = list_emby_users()
+
+    for u in users:
+        if u.get("Id") == key:
+            return u
+    for u in users:
+        if _norm(u.get("Name")) == _norm(key):
+            return u
+
+    cands = [u for u in users if _norm(key) in _norm(u.get("Name"))]
+    if len(cands) == 1:
+        return cands[0]
+    if len(cands) > 1:
+        names = "、".join(u.get("Name", "?") for u in cands[:8])
+        raise OpError(f"「{key}」匹配到多个用户：{names}\n请写完整用户名")
+    raise OpError(f"找不到用户「{key}」")
+
+
+def get_meta(user_id: str) -> dict:
+    row = query_db("SELECT * FROM users_meta WHERE user_id = ?", (user_id,), one=True)
+    return dict(row) if row else {}
+
+
+def _policy(user_id: str) -> dict:
+    res = media_api.get(f"/Users/{user_id}", timeout=10)
+    if res.status_code != 200:
+        raise OpError(f"读取用户策略失败 (HTTP {res.status_code})")
+    return res.json().get("Policy", {}) or {}
+
+
+def _save_policy(user_id: str, policy: dict) -> bool:
+    res = media_api.post(f"/Users/{user_id}/Policy", json=policy, timeout=10)
+    if res.status_code not in (200, 204):
+        raise OpError(f"写入用户策略失败 (HTTP {res.status_code})")
+    return True
+
+
+def _find_admin_user() -> Optional[dict]:
+    try:
+        for u in list_emby_users():
+            if (u.get("Policy") or {}).get("IsAdministrator"):
+                return u
+    except Exception:
+        pass
+    return None
+
+
+# ==============================================================
+# 账号：新建 / 删除 / 改密 / 续期 / 启停
+# ==============================================================
+
+# 克隆策略时必须剔除的危险字段（防止新号拿到管理员权限）
+_DANGEROUS = {"IsAdministrator", "IsDisabled", "LoginAttemptsBeforeLockout", "IsHidden"}
+
+
+def _clone_policy(src: dict) -> dict:
+    out = {k: v for k, v in (src or {}).items() if k not in _DANGEROUS}
+    out["IsAdministrator"] = False
+    out["IsDisabled"] = False
+    out["LoginAttemptsBeforeLockout"] = -1
+    return out
+
+
+def create_user(
+    name: str,
+    days: Optional[int] = None,
+    password: Optional[str] = None,
+    max_concurrent: Optional[int] = None,
+    template: Optional[str] = None,
+    is_vip: bool = False,
+) -> dict:
+    """开户。返回 AccountResult 字典，含明文密码（仅此一次）。"""
+    name = (name or "").strip()
+    if not name:
+        raise OpError("用户名不能为空")
+    if len(name) > 32:
+        raise OpError("用户名过长（上限 32 字符）")
+    if re.search(r"[\s/\\\"'<>]", name):
+        raise OpError("用户名不能包含空格、引号或斜杠")
+
+    for u in list_emby_users():
+        if _norm(u.get("Name")) == _norm(name):
+            raise OpError(f"账号「{name}」已存在")
+
+    password = password or _gen_password()
+
+    try:
+        res = media_api.post("/Users/New", json={"Name": name}, timeout=15)
+    except Exception as e:
+        raise OpError(f"创建失败: {e}")
+    if res.status_code != 200:
+        raise OpError(f"创建失败 (HTTP {res.status_code}): {res.text[:200]}")
+
+    uid = (res.json() or {}).get("Id")
+    if not uid:
+        raise OpError("创建失败：接口未返回用户 Id")
+
+    # 1) 密码
+    _set_password(uid, password)
+
+    # 2) 策略：优先克隆指定模板，否则克隆管理员（去危险字段）
+    try:
+        if template:
+            src_user = resolve_user(template)
+        else:
+            src_user = _find_admin_user()
+        if src_user:
+            src_policy = src_user.get("Policy") or _policy(src_user["Id"])
+            _save_policy(uid, _clone_policy(src_policy))
+    except OpError:
+        raise
+    except Exception as e:
+        logger.warning(f"[管理] 克隆策略失败，保留 Emby 默认策略: {e}")
+
+    # 3) 到期 / 并发 / VIP
+    expire = (_today() + datetime.timedelta(days=days)).strftime("%Y-%m-%d") if days else None
+    _upsert_meta(uid, expire_date=expire, max_concurrent=max_concurrent, is_vip=1 if is_vip else 0)
+
+    list_emby_users(force=True)
+    audit("create_user", name, f"days={days} max={max_concurrent} vip={is_vip}")
+
+    return {
+        "id": uid,
+        "name": name,
+        "password": password,
+        "expire": expire,
+        "max_concurrent": max_concurrent,
+        "is_vip": is_vip,
+    }
+
+
+def _upsert_meta(user_id: str, **fields):
+    exist = query_db("SELECT 1 FROM users_meta WHERE user_id = ?", (user_id,), one=True)
+    if exist:
+        sets, vals = [], []
+        for k, v in fields.items():
+            if v is not None:
+                sets.append(f"{k} = ?")
+                vals.append(v)
+        if sets:
+            vals.append(user_id)
+            query_db(f"UPDATE users_meta SET {', '.join(sets)} WHERE user_id = ?", tuple(vals))
+    else:
+        query_db(
+            "INSERT INTO users_meta (user_id, expire_date, max_concurrent, is_vip, created_at) VALUES (?,?,?,?,?)",
+            (
+                user_id,
+                fields.get("expire_date"),
+                fields.get("max_concurrent"),
+                1 if fields.get("is_vip") else 0,
+                datetime.datetime.now().isoformat(timespec="seconds"),
+            ),
+        )
+
+
+def _set_password(user_id: str, new_pw: str) -> bool:
+    """管理员重置密码。Emby 4.x 允许 API Key 调用时不校验 CurrentPw。"""
+    payloads = [
+        {"Id": user_id, "NewPw": new_pw},
+        {"Id": user_id, "CurrentPw": "", "NewPw": new_pw},
+        {"CurrentPw": "", "NewPw": new_pw, "ResetPassword": False},
+    ]
+    last = None
+    for body in payloads:
+        try:
+            res = media_api.post(f"/Users/{user_id}/Password", json=body, timeout=10)
+            if res.status_code in (200, 204):
+                return True
+            last = f"HTTP {res.status_code} {res.text[:120]}"
+        except Exception as e:
+            last = str(e)
+    raise OpError(f"密码设置失败: {last}")
+
+
+def reset_password(key: str, new_pw: Optional[str] = None) -> dict:
+    user = resolve_user(key)
+    pw = new_pw or _gen_password()
+    _set_password(user["Id"], pw)
+    audit("reset_password", user.get("Name", key))
+    return {"id": user["Id"], "name": user.get("Name"), "password": pw}
+
+
+def renew_user(key: str, days: int) -> dict:
+    if days <= 0:
+        raise OpError("续期天数必须大于 0")
+    user = resolve_user(key)
+    meta = get_meta(user["Id"])
+
+    base = _today()
+    cur = meta.get("expire_date")
+    if cur:
+        try:
+            d = datetime.datetime.strptime(str(cur)[:10], "%Y-%m-%d").date()
+            if d > base:
+                base = d
+        except ValueError:
+            pass
+
+    new_expire = (base + datetime.timedelta(days=days)).strftime("%Y-%m-%d")
+    _upsert_meta(user["Id"], expire_date=new_expire)
+
+    # 若之前因到期被禁用，一并解停
+    policy = _policy(user["Id"])
+    if policy.get("IsDisabled"):
+        policy["IsDisabled"] = False
+        policy["LoginAttemptsBeforeLockout"] = -1
+        _save_policy(user["Id"], policy)
+
+    audit("renew", user.get("Name", key), f"+{days} -> {new_expire}")
+    return {"name": user.get("Name"), "expire": new_expire, "days": days}
+
+
+def set_expire(key: str, date_str: str) -> dict:
+    user = resolve_user(key)
+    if _norm(date_str) in ("clear", "none", "0", "-"):
+        _upsert_meta(user["Id"], expire_date="")
+        audit("set_expire", user.get("Name", key), "cleared")
+        return {"name": user.get("Name"), "expire": None}
+    try:
+        d = datetime.datetime.strptime(date_str, "%Y-%m-%d").date()
+    except ValueError:
+        raise OpError("日期格式应为 YYYY-MM-DD")
+    _upsert_meta(user["Id"], expire_date=d.strftime("%Y-%m-%d"))
+    audit("set_expire", user.get("Name", key), d.strftime("%Y-%m-%d"))
+    return {"name": user.get("Name"), "expire": d.strftime("%Y-%m-%d")}
+
+
+def set_disabled(key: str, disabled: bool) -> dict:
+    """启停账号。读全量策略后整份回写，避免清空其他权限。"""
+    user = resolve_user(key)
+    policy = _policy(user["Id"])
+    policy["IsDisabled"] = bool(disabled)
+    if not disabled:
+        policy["LoginAttemptsBeforeLockout"] = -1
+    _save_policy(user["Id"], policy)
+
+    if disabled:
+        kick_user_sessions(user["Id"], reason="账号已被管理员停用")
+
+    audit("disable" if disabled else "enable", user.get("Name", key))
+    return {"name": user.get("Name"), "disabled": bool(disabled)}
+
+
+def delete_user(key: str) -> dict:
+    user = resolve_user(key)
+    uid = user["Id"]
+    if (user.get("Policy") or {}).get("IsAdministrator"):
+        raise OpError("拒绝删除管理员账号")
+
+    try:
+        kick_user_sessions(uid, reason="账号已被删除")
+    except Exception:
+        pass
+
+    res = media_api.delete(f"/Users/{uid}", timeout=10)
+    if res.status_code not in (200, 204):
+        raise OpError(f"删除失败 (HTTP {res.status_code})")
+
+    query_db("DELETE FROM users_meta WHERE user_id = ?", (uid,))
+    list_emby_users(force=True)
+    audit("delete_user", user.get("Name", key))
+    return {"name": user.get("Name")}
+
+
+def set_vip(key: str, on: bool) -> dict:
+    user = resolve_user(key)
+    _upsert_meta(user["Id"], is_vip=1 if on else 0)
+    audit("set_vip", user.get("Name", key), str(on))
+    return {"name": user.get("Name"), "vip": bool(on)}
+
+
+def set_concurrent(key: str, n: int) -> dict:
+    if n < 0:
+        raise OpError("并发数不能为负")
+    user = resolve_user(key)
+    _upsert_meta(user["Id"], max_concurrent=n)
+    audit("set_concurrent", user.get("Name", key), str(n))
+    return {"name": user.get("Name"), "max_concurrent": n}
+
+
+# ==============================================================
+# 会话 / 设备
+# ==============================================================
+
+def list_sessions() -> list:
+    _require_media_server()
+    try:
+        res = media_api.get("/Sessions", timeout=10)
+    except Exception as e:
+        raise OpError(f"读取会话失败: {e}")
+    if res.status_code != 200:
+        raise OpError(f"读取会话失败 (HTTP {res.status_code})")
+    return res.json() or []
+
+
+def playing_sessions() -> list:
+    return [s for s in list_sessions() if s.get("NowPlayingItem")]
+
+
+def kick_session(session_id: str, reason: str = "管理员强制中止播放") -> bool:
+    try:
+        res = media_api.post(f"/Sessions/{session_id}/Playing/Stop", timeout=8)
+        ok = res.status_code in (200, 204)
+    except Exception as e:
+        logger.warning(f"[管理] 踢出会话失败 {session_id}: {e}")
+        ok = False
+    if ok:
+        audit("kick_session", session_id, reason)
+    return ok
+
+
+def kick_user_sessions(user_id: str, reason: str = "管理员操作") -> int:
+    n = 0
+    try:
+        for s in list_sessions():
+            if s.get("UserId") == user_id and s.get("NowPlayingItem"):
+                if kick_session(s.get("Id", ""), reason):
+                    n += 1
+    except Exception:
+        pass
+    return n
+
+
+def list_devices(user_id: str) -> list:
+    """读取某用户用过的设备。"""
+    _require_media_server()
+    try:
+        res = media_api.get("/Devices", params={"UserId": user_id}, timeout=10)
+    except Exception as e:
+        raise OpError(f"读取设备失败: {e}")
+    if res.status_code != 200:
+        raise OpError(f"读取设备失败 (HTTP {res.status_code})")
+
+    items = res.json()
+    if isinstance(items, dict):  # 部分版本返回 {Items: [...]}
+        items = items.get("Items", [])
+    return items or []
+
+
+def get_device_state(user_id: str) -> dict:
+    """返回 {allow_all, enabled: [deviceId], playback: bool}"""
+    policy = _policy(user_id)
+    return {
+        "allow_all": bool(policy.get("EnableAllDevices", True)),
+        "enabled": [str(x) for x in (policy.get("EnabledDevices") or [])],
+        "playback": bool(policy.get("EnableMediaPlayback", True)),
+        "disabled": bool(policy.get("IsDisabled", False)),
+    }
+
+
+def allow_all_devices(key: str) -> dict:
+    user = resolve_user(key)
+    policy = _policy(user["Id"])
+    policy["EnableAllDevices"] = True
+    policy["EnabledDevices"] = []
+    _save_policy(user["Id"], policy)
+    audit("allow_all_devices", user.get("Name", key))
+    return {"name": user.get("Name")}
+
+
+def lock_all_devices(key: str) -> dict:
+    """开启白名单模式并清空名单：等于「一台都不许连」，用 allowdev 逐个放行。"""
+    user = resolve_user(key)
+    policy = _policy(user["Id"])
+    policy["EnableAllDevices"] = False
+    policy["EnabledDevices"] = []
+    _save_policy(user["Id"], policy)
+    kick_user_sessions(user["Id"], reason="设备白名单已开启")
+    audit("lock_all_devices", user.get("Name", key))
+    return {"name": user.get("Name")}
+
+
+def ban_device(key: str, device_id: str) -> dict:
+    """把设备移出白名单并强制开启白名单模式。"""
+    user = resolve_user(key)
+    policy = _policy(user["Id"])
+    enabled = [str(x) for x in (policy.get("EnabledDevices") or []) if str(x) != str(device_id)]
+    policy["EnabledDevices"] = enabled
+    policy["EnableAllDevices"] = False
+    _save_policy(user["Id"], policy)
+
+    for s in list_sessions():
+        if s.get("UserId") == user["Id"] and s.get("DeviceId") == device_id:
+            kick_session(s.get("Id", ""), "设备已被封禁")
+            break
+
+    audit("ban_device", user.get("Name", key), str(device_id))
+    return {"name": user.get("Name"), "allowed": len(enabled)}
+
+
+def allow_device(key: str, device_id: str) -> dict:
+    user = resolve_user(key)
+    policy = _policy(user["Id"])
+    enabled = [str(x) for x in (policy.get("EnabledDevices") or [])]
+    if str(device_id) not in enabled:
+        enabled.append(str(device_id))
+    policy["EnabledDevices"] = enabled
+    policy["EnableAllDevices"] = False
+    _save_policy(user["Id"], policy)
+    audit("allow_device", user.get("Name", key), str(device_id))
+    return {"name": user.get("Name"), "allowed": len(enabled)}
+
+
+def set_playback(key: str, allowed: bool) -> dict:
+    """剥夺 / 恢复播放权限。这是 Emby 原生开关，客户端连起播都做不到。"""
+    user = resolve_user(key)
+    policy = _policy(user["Id"])
+    policy["EnableMediaPlayback"] = bool(allowed)
+    _save_policy(user["Id"], policy)
+    if not allowed:
+        kick_user_sessions(user["Id"], reason="播放权限已被关闭")
+    audit("playback_on" if allowed else "playback_off", user.get("Name", key))
+    return {"name": user.get("Name"), "allowed": bool(allowed)}
+
+
+# ==============================================================
+# 客户端封禁（按客户端名，反应式踢出）
+# ==============================================================
+
+def list_blocked_clients() -> list:
+    rows = query_db("SELECT name, created_at, note FROM blocked_clients ORDER BY created_at DESC")
+    return [dict(r) for r in rows] if rows else []
+
+
+def ban_client(name: str, note: str = "") -> dict:
+    name = (name or "").strip()
+    if not name:
+        raise OpError("请提供客户端名称")
+    query_db(
+        "INSERT OR REPLACE INTO blocked_clients (name, created_at, note) VALUES (?,?,?)",
+        (name, datetime.datetime.now().isoformat(timespec="seconds"), note),
+    )
+    audit("ban_client", name, note)
+    kicked = enforce_client_bans()
+    return {"name": name, "kicked": kicked}
+
+
+def unban_client(name: str) -> dict:
+    name = (name or "").strip()
+    query_db("DELETE FROM blocked_clients WHERE lower(name) = lower(?)", (name,))
+    audit("unban_client", name)
+    return {"name": name}
+
+
+def _blocked_set() -> set:
+    try:
+        rows = query_db("SELECT name FROM blocked_clients")
+        return {_norm(r["name"]) for r in rows} if rows else set()
+    except Exception:
+        return set()
+
+
+def enforce_client_bans() -> int:
+    """扫描当前会话，命中被封客户端名的立即中断播放。返回踢出的数量。"""
+    blocked = _blocked_set()
+    if not blocked:
+        return 0
+
+    n = 0
+    try:
+        for s in playing_sessions():
+            client = _norm(s.get("Client"))
+            device = _norm(s.get("DeviceName"))
+            if any(b and (b == client or b in client or b in device) for b in blocked):
+                if kick_session(s.get("Id", ""), f"客户端 {s.get('Client')} 已被封禁"):
+                    n += 1
+    except Exception as e:
+        logger.warning(f"[管理] 客户端封禁扫描异常: {e}")
+    return n
+
+
+def start_enforcer(interval: int = 15):
+    """客户端封禁守护线程 + 到期清扫。"""
+
+    def loop():
+        tick = 0
+        while True:
+            try:
+                enforce_client_bans()
+            except Exception:
+                pass
+
+            tick += interval
+            if tick >= 300:  # 每 5 分钟扫一次到期账号
+                tick = 0
+                try:
+                    disable_expired()
+                except Exception as e:
+                    logger.warning(f"[管理] 到期清扫异常: {e}")
+
+            time.sleep(interval)
+
+    t = threading.Thread(target=loop, daemon=True, name="AdminEnforcer")
+    t.start()
+    logger.info("🛡️ [管理增强] 客户端封禁守护 + 到期清扫已启动")
+    return t
+
+
+def disable_expired() -> int:
+    """把已过期的账号真正停用。
+
+    上游实现向 Policy 接口只 POST 了 {"IsDisabled": True}，
+    Emby 是覆盖式写入，这样会把其余策略字段一起清空，这里修正为整份回写。
+    """
+    rows = query_db(
+        "SELECT user_id, expire_date FROM users_meta WHERE expire_date IS NOT NULL AND expire_date != ''"
+    )
+    if not rows:
+        return 0
+
+    today = _today().strftime("%Y-%m-%d")
+    n = 0
+    for r in rows:
+        if str(r["expire_date"])[:10] >= today:
+            continue
+        uid = r["user_id"]
+        try:
+            policy = _policy(uid)
+            if policy.get("IsDisabled"):
+                continue
+            policy["IsDisabled"] = True
+            _save_policy(uid, policy)
+            kick_user_sessions(uid, reason="账号到期自动停用")
+            query_db("UPDATE users_meta SET risk_level = 'expired' WHERE user_id = ?", (uid,))
+            audit("auto_disable_expired", uid, str(r["expire_date"]), source="daemon")
+            n += 1
+        except Exception as e:
+            logger.warning(f"[管理] 停用到期账号 {uid} 失败: {e}")
+    if n:
+        logger.info(f"⏳ [管理增强] 已自动停用 {n} 个到期账号")
+    return n
+
+
+# ==============================================================
+# 诊断：为什么他还能播？
+# ==============================================================
+
+def diagnose(key: str) -> dict:
+    user = resolve_user(key)
+    uid = user["Id"]
+    meta = get_meta(uid)
+    state = get_device_state(uid)
+
+    reasons: list = []
+    if state["disabled"]:
+        reasons.append("账号当前是停用状态，理论上登录就会失败")
+    else:
+        reasons.append("账号是启用状态")
+
+    if not state["playback"]:
+        reasons.append("播放权限（EnableMediaPlayback）已关闭，客户端无法起播")
+    else:
+        reasons.append("播放权限是开着的 —— 这是他能播的直接原因之一")
+
+    if state["allow_all"]:
+        reasons.append("设备限制未开启（EnableAllDevices=true），任何设备都能连")
+    else:
+        reasons.append(f"设备白名单已开启，当前允许 {len(state['enabled'])} 台设备")
+
+    expire = meta.get("expire_date")
+    if expire:
+        overdue = str(expire)[:10] < _today().strftime("%Y-%m-%d")
+        reasons.append(f"到期日 {expire}（{'已过期' if overdue else '未到期'}）")
+    else:
+        reasons.append("没有设置到期日")
+
+    blocked = _blocked_set()
+    if blocked:
+        reasons.append("被禁客户端：" + "、".join(sorted(blocked)))
+
+    sessions = []
+    try:
+        for s in playing_sessions():
+            if s.get("UserId") == uid:
+                sessions.append(
+                    {
+                        "device": s.get("DeviceName"),
+                        "client": s.get("Client"),
+                        "item": (s.get("NowPlayingItem") or {}).get("Name"),
+                    }
+                )
+    except Exception:
+        pass
+
+    return {
+        "user": user.get("Name"),
+        "id": uid,
+        "state": state,
+        "reasons": reasons,
+        "sessions": sessions,
+        "meta": meta,
+    }
+
+
+# ==============================================================
+# 邀请码
+# ==============================================================
+
+def gen_invites(days: int, count: int = 1, template_user_id: Optional[str] = None) -> list:
+    count = max(1, min(int(count), 20))
+    codes = []
+    now = datetime.datetime.now().isoformat(timespec="seconds")
+    for _ in range(count):
+        code = secrets.token_hex(3)
+        query_db(
+            "INSERT INTO invitations (code, days, created_at, template_user_id) VALUES (?,?,?,?)",
+            (code, days, now, template_user_id),
+        )
+        codes.append(code)
+    audit("gen_invites", f"{count} 个", f"days={days}")
+    return codes

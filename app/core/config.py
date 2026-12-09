@@ -60,7 +60,11 @@ DEFAULT_CONFIG = {
     "moviepilot_url": "",
     "moviepilot_token": "",
     "pulse_url": "",
-    "server_type": "emby" 
+    "server_type": "emby",
+    # 🔥 管理增强：并发越界的自动处置策略 off / kick / ban
+    "risk_auto_action": "off",
+    # 未单独设置并发上限时的兜底值
+    "default_max_concurrent": 2
 }
 
 class ConfigManager:

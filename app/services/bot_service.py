@@ -15,6 +15,8 @@ from app.core.config import cfg, REPORT_COVER_URL, FALLBACK_IMAGE_URL
 from app.core.database import query_db, get_base_filter, add_sys_notification, DB_PATH
 from app.services.report_service import report_gen, HAS_PIL
 from app.core.event_bus import bus
+from app.services import bot_admin
+from app.services import admin_ops
 
 # 禁用 HTTPS 测速时的无用警告
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
@@ -279,16 +281,12 @@ class SystemDaemon:
         except Exception as e: pass
 
     def _check_user_expiration(self):
+        # 🔥 修复：原实现向 Policy 接口只 POST {"IsDisabled": true}，
+        # Emby 是覆盖式写入，会把其余策略字段一并清空。改为整份回写。
         try:
-            users = query_db("SELECT user_id, expire_date FROM users_meta WHERE expire_date IS NOT NULL AND expire_date != ''")
-            if not users: return
-            today = datetime.datetime.now().strftime("%Y-%m-%d")
-            key = cfg.get("emby_api_key"); host = cfg.get("emby_host")
-            for u in users:
-                if u['expire_date'] < today:
-                    try: requests.post(f"{host}/emby/Users/{u['user_id']}/Policy?api_key={key}", json={"IsDisabled": True})
-                    except: pass
-        except: pass
+            admin_ops.disable_expired()
+        except Exception as e:
+            logger.warning(f"[到期清扫] 执行失败: {e}")
 
 
 class NotificationBot:
@@ -1163,11 +1161,23 @@ class NotificationBot:
         token = cfg.get("tg_bot_token")
         if not token: return
         cmds = [{"command": "search", "description": "🔍 搜索资源"}, {"command": "stats", "description": "📊 今日日报"}, {"command": "weekly", "description": "📅 本周周报"}, {"command": "monthly", "description": "🗓️ 本月月报"}, {"command": "yearly", "description": "📜 年度总结"}, {"command": "now", "description": "🟢 正在播放"}, {"command": "latest", "description": "🆕 最近入库"}, {"command": "recent", "description": "📜 最近播放记录"}, {"command": "check", "description": "📡 系统探针"}, {"command": "help", "description": "🤖 帮助菜单"}]
+        # 🔥 管理命令单独下发，Telegram 客户端输入 / 就能看到
+        cmds += bot_admin.ADMIN_COMMANDS_META
         try: requests.post(f"https://api.telegram.org/bot{token}/setMyCommands", json={"commands": cmds}, proxies=self._get_proxies(), timeout=10)
         except: pass
 
     def _handle_message(self, text, cid, platform="tg"):
-        text = text.strip()
+        text = (text or "").strip()
+
+        # 🔥 管理命令优先：命中即消费，未命中落回原有分发链
+        if bot_admin.handle_command(text, cid, platform, self):
+            return
+
+        # 兼容 /stats@MyBot 这类带用户名的下发形式
+        if text.startswith("/") and "@" in text.split()[0]:
+            head, _, rest = text.partition(" ")
+            text = (head.split("@")[0] + (" " + rest if rest else "")).strip()
+
         if text.startswith("/search"): self._cmd_search(cid, text, platform)
         elif text.startswith("/stats"): self._cmd_stats(cid, 'day', platform)
         elif text.startswith("/weekly"): self._cmd_stats(cid, 'week', platform)
