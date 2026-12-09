@@ -1192,6 +1192,12 @@ class NotificationBot:
             head, _, rest = text.partition(" ")
             text = (head.split("@")[0] + (" " + rest if rest else "")).strip()
 
+        # 0) 面板「待输入」：用户点了按钮，正等着他回一句话。
+        #    必须排在命令分发之前——他回的是纯文本，命令层不认，
+        #    漏了这步会出现「点了兑换、回了时长、bot 毫无反应」。
+        if bot_user.handle_pending(text, cid, platform, self):
+            return
+
         # 1) 管理员命令优先：命中即消费，未命中落回后续分发链
         if bot_admin.handle_command(text, cid, platform, self):
             return

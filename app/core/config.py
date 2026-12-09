@@ -64,7 +64,11 @@ DEFAULT_CONFIG = {
     # 🔥 管理增强：并发越界的自动处置策略 off / kick / ban
     "risk_auto_action": "off",
     # 未单独设置并发上限时的兜底值
-    "default_max_concurrent": 2
+    "default_max_concurrent": 2,
+    # 开放注册：>0 表示最多允许这么多用户，0 表示不限（但需邀请码）
+    "reg_limit": 0,
+    # 自助建号 / 邀请码默认时长（天）
+    "open_days": 30
 }
 
 class ConfigManager:

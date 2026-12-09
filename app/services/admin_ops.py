@@ -711,16 +711,41 @@ def diagnose(key: str) -> dict:
 # 邀请码
 # ==============================================================
 
-def gen_invites(days: int, count: int = 1, template_user_id: Optional[str] = None) -> list:
+_invite_cols_ready = False
+
+
+def ensure_invite_cols() -> bool:
+    """给 invitations 补 created_by（记录这枚码是谁用茉莉币换的）。"""
+    global _invite_cols_ready
+    if _invite_cols_ready:
+        return True
+    _invite_cols_ready = True
+    try:
+        conn = sqlite3.connect(DB_PATH, timeout=15)
+        cols = [r[1] for r in conn.execute("PRAGMA table_info(invitations)").fetchall()]
+        if cols and "created_by" not in cols:
+            conn.execute("ALTER TABLE invitations ADD COLUMN created_by TEXT")
+            conn.commit()
+            logger.info("[邀请码] invitations.created_by 已添加")
+        conn.close()
+    except Exception as e:
+        logger.warning(f"[邀请码] 表结构升级失败: {e}")
+    return True
+
+
+def gen_invites(days: int, count: int = 1, template_user_id: Optional[str] = None,
+                created_by: Optional[str] = None) -> list:
     count = max(1, min(int(count), 20))
     codes = []
+    ensure_invite_cols()
     now = datetime.datetime.now().isoformat(timespec="seconds")
     for _ in range(count):
         code = secrets.token_hex(3)
         query_db(
-            "INSERT INTO invitations (code, days, created_at, template_user_id) VALUES (?,?,?,?)",
-            (code, days, now, template_user_id),
+            "INSERT INTO invitations (code, days, created_at, template_user_id, created_by) "
+            "VALUES (?,?,?,?,?)",
+            (code, days, now, template_user_id, created_by),
         )
         codes.append(code)
-    audit("gen_invites", f"{count} 个", f"days={days}")
+    audit("gen_invites", f"{count} 个", f"days={days} by={created_by or 'admin'}")
     return codes

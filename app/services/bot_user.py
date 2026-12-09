@@ -20,9 +20,12 @@ import datetime
 import html
 import json
 import logging
+import math
 import os
 import random
 import sqlite3
+import threading
+import time
 import traceback
 
 import requests
@@ -172,19 +175,43 @@ def _say_photo(bot, cid, caption: str, platform="tg", keyboard=None):
     _say(bot, cid, caption, platform, keyboard)
 
 
-def _menu(user_name: str = "", bound: bool = True) -> dict:
-    """主菜单：原五个按钮保持不变，末尾加一行茉莉币入口。"""
-    return {
-        "inline_keyboard": [
-            [{"text": "🎟 使用注册码", "callback_data": "u_reg_code"},
-             {"text": "👑 创建账户", "callback_data": "u_create"}],
-            [{"text": "🔴 换绑TG", "callback_data": "u_rebind"},
-             {"text": "⚪ 绑定TG", "callback_data": "u_bind_help"}],
-            [{"text": "🔴 签到", "callback_data": "u_checkin"}],
-            [{"text": "🛒 茉莉币商城", "callback_data": "u_store"},
-             {"text": "🍒 我的茉莉币", "callback_data": "u_coins"}],
+def _btn(text: str, data: str) -> dict:
+    return {"text": text, "callback_data": data}
+
+
+def _view_btn(text: str, url: str) -> dict:
+    return {"text": text, "url": url}
+
+
+def _start_kb(cid, bound=None) -> dict:
+    """主面板按钮：未注册 / 已注册两套，对齐 Sakura_embyboss 的 judge_start_ikb。"""
+    if bound is None:
+        bound = bool(get_binding(cid))
+
+    if bound:
+        rows = [
+            [("👥 用户功能", "p_members"), ("🌐 服务器状态", "u_status")],
+            [("🎯 签到", "u_checkin"), ("🛒 兑换商店", "p_store")],
+            [("🍒 我的茉莉币", "u_coins"), ("🏆 观看排行", "u_rank")],
         ]
-    }
+    else:
+        # 未注册：保持原截图里那五个按钮不动，只在下面多一行入口
+        rows = [
+            [("🎟 使用注册码", "u_reg_code"), ("👑 创建账户", "u_create")],
+            [("🔴 换绑TG", "u_rebind"), ("⚪ 绑定TG", "u_bind_help")],
+            [("🔴 签到", "u_checkin")],
+            [("🛒 兑换商店", "p_store"), ("🍒 我的茉莉币", "u_coins")],
+        ]
+    if _is_admin(cid):
+        rows.append([("👮 管理菜单", "p_admin")])
+    return {"inline_keyboard": [[_btn(t, d) for t, d in r] for r in rows]}
+
+
+def _menu(user_name: str = "", bound: bool = True, cid=None) -> dict:
+    """兼容旧签名。真实分支以库里绑定记录为准，bound 仅在拿不到 cid 时兜底。"""
+    if cid is None:
+        return _start_kb("0", bound=bound)
+    return _start_kb(cid)
 
 
 def _emby_headers() -> dict:
@@ -1241,10 +1268,15 @@ def _panel_text(cid) -> str:
     else:
         state = f"正常（{_e(username)}）"
 
-    who = f"，{_e(username)}" if bound else ""
+    # 已绑定时把名字接在标题后面，未绑定就只留一句欢迎
+    greet = (
+        f"🎬 <b>欢迎回来</b>，{_e(username)}"
+        if bound else
+        "🎬 <b>欢迎进入用户面板！</b>"
+    )
     limit_txt, seats = _reg_quota()
     return (
-        f"🎬 <b>欢迎进入用户面板！</b>{who}\n"
+        f"{greet}\n"
         f"━━━━━━━━━━━━━━\n"
         f"🆔 用户のID | <code>{_e(str(cid))}</code>\n"
         f"🪪 当前状态 | {state}\n"
@@ -1256,7 +1288,7 @@ def _panel_text(cid) -> str:
 
 
 def cmd_start(bot, cid, args, platform="tg"):
-    _say_photo(bot, cid, _panel_text(cid), platform, _menu("", bool(get_binding(cid))))
+    _say_photo(bot, cid, _panel_text(cid), platform, _start_kb(cid))
 
 
 def cmd_bind(bot, cid, args, platform="tg"):
@@ -1288,7 +1320,7 @@ def cmd_bind(bot, cid, args, platform="tg"):
             bot, cid,
             f"⚠️ 你当前已绑定 <b>{_e(old['username'])}</b>，不能直接绑另一个账号。\n\n"
             f"{tip}",
-            platform, _menu("", True),
+            platform, _start_kb(cid),
         )
 
     _save_binding(cid, uid, real_name)
@@ -1300,7 +1332,7 @@ def cmd_bind(bot, cid, args, platform="tg"):
         f"✅ <b>绑定成功</b>\n\n"
         f"账号：<b>{_e(real_name)}</b>（{role}）\n"
         f"现在可以查看到期时间、配额、签到和求片进度了。",
-        platform, _menu(real_name, True),
+        platform, _start_kb(cid),
     )
 
 
@@ -1421,7 +1453,7 @@ def cmd_register(bot, cid, args, platform="tg"):
         f"有效期：<b>{days}</b> 天\n"
         f"已自动为你绑定。\n\n"
         f"现在可以在 Emby 客户端登录观看了。",
-        platform, _menu(username, True),
+        platform, _start_kb(cid),
     )
 
 
@@ -1434,7 +1466,7 @@ def cmd_help(bot, cid, args, platform="tg"):
         bot, cid,
         "❓ <b>用户命令</b>\n"
         "━━━━━━━━━━━━━━\n"
-        "<code>/start</code> 主菜单\n"
+        "<code>/start</code> 主面板（按钮操作）\n"
         "<code>/bind 用户名 密码</code> 绑定 Emby 账号\n"
         "<code>/me</code> 我的账号信息\n"
         "<code>/mydevices</code> 观看记录与常用设备\n"
@@ -1445,12 +1477,14 @@ def cmd_help(bot, cid, args, platform="tg"):
         "<code>/hot</code> 近 7 天热播\n"
         "<code>/checkin</code> 每日签到领茉莉币\n"
         "<code>/coins</code> 我的茉莉币与流水\n"
-        "<code>/store</code> 茉莉币商城（续期 / 注册码）\n"
+        "<code>/store</code> 商城货架（也可用 /start → 兑换商店）\n"
         "<code>/rank</code> 近 30 天观看榜\n"
         "<code>/count</code> 媒体库统计\n"
         "<code>/requests</code> 我的求片\n"
         "<code>/register 邀请码 用户名 密码</code> 注册新账号\n"
+        "<code>/cancel</code> 取消进行中的操作\n"
         "<code>/unbind</code> 解绑\n\n"
+        "💡 主面板里点按钮就能兑换续期、注册码、解封，不用记命令。\n"
         "管理员另有专属命令，发 <code>/adminhelp</code> 查看。",
         platform,
     )
@@ -1588,7 +1622,7 @@ def _apply_rebind(bot, cid, platform="tg", reason=""):
             bot, cid,
             f"🔴 已解绑 <b>{_e(b['username'])}</b>（管理员操作，直接生效）。\n\n"
             f"现在可以发 <code>/bind 用户名 密码</code> 绑定新账号。",
-            platform, _menu("", False),
+            platform, _start_kb(cid),
         )
 
     if _pending_rebind(cid):
@@ -1717,6 +1751,593 @@ def _rebind(bot, cid, platform="tg"):
 
 
 # ==============================================================
+# 多级面板 + 输入状态机
+#
+# 参考 Sakura_embyboss 的 judge_start_ikb / members_ikb / store_ikb
+# 以及它的 chat.ask(120s)。那边是 pyrogram + asyncio，可以用 await 真的
+# 阻塞等一条消息；这里是长轮询 + 单线程依次分发，所以用等价实现：
+#   点按钮 → 记一条 120 秒有效的「待输入」状态 → 用户下一条纯文本被
+#   handle_pending() 截获并处理 → 处理完立即清除，超时自动失效。
+# 任何以 / 开头的消息都会先清掉待输入状态，保证命令永远能打断流程。
+# ==============================================================
+
+_PLAN_DAYS = {"月": 30, "季": 90, "半年": 180, "年": 365}
+_PLAN_ALIAS = {
+    "1": "月", "30": "月", "一月": "月",
+    "3": "季", "90": "季", "三月": "季",
+    "6": "半年", "180": "半年", "半年": "半年",
+    "12": "年", "365": "年", "一年": "年",
+}
+
+_PENDING: dict = {}
+_PENDING_TTL = 120
+_pending_lock = threading.Lock()
+_invite_schema_ready = False
+
+
+def ensure_invite_schema():
+    """给 invitations 补 created_by，用于「查询我的注册码」。"""
+    global _invite_schema_ready
+    if _invite_schema_ready:
+        return
+    _invite_schema_ready = True
+    try:
+        from app.services.admin_ops import ensure_invite_cols
+        ensure_invite_cols()
+    except Exception as e:
+        logger.warning(f"[面板] invitations 升级失败: {e}")
+
+
+def _pending_set(cid, action: str, **extra):
+    with _pending_lock:
+        _PENDING[str(cid)] = {"action": action, "at": time.time(), "extra": extra}
+
+
+def _pending_get(cid):
+    key = str(cid)
+    with _pending_lock:
+        st = _PENDING.get(key)
+        if not st:
+            return None
+        if time.time() - st["at"] > _PENDING_TTL:
+            _PENDING.pop(key, None)
+            return None
+        return st
+
+
+def _pending_clear(cid):
+    with _pending_lock:
+        _PENDING.pop(str(cid), None)
+
+
+def _ask(bot, cid, platform, action: str, text: str, **extra):
+    """进入待输入状态并提示用户该怎么回。"""
+    _pending_set(cid, action, **extra)
+    _say(bot, cid, text, platform, {"inline_keyboard": [[_btn("❌ 取消", "p_cancel")]]})
+
+
+def _cancel_kb() -> dict:
+    return {"inline_keyboard": [[_btn("♻️ 回主界面", "p_home")]]}
+
+
+# ---------------- 定价 ----------------
+
+def _unit_price(kind: str) -> int:
+    """每 30 天的茉莉币单价。
+
+    优先读面板 point_config 的独立键（renew_price / invite_price …），
+    没有再按商城里同类商品折算，最后才用内置默认值。
+    """
+    conf = _point_conf()
+    key = {"renew": "renew_price", "invite": "invite_price",
+           "unban": "unban_price", "whitelist": "whitelist_price"}.get(kind, f"{kind}_price")
+    raw = str(conf.get(key) or "").strip()
+    if raw.isdigit():
+        return int(raw)
+    for it in _store_items():
+        t = str(it.get("type") or "")
+        try:
+            cost = int(it.get("cost") or 0)
+            val = max(1, int(it.get("val") or 30))
+        except Exception:
+            continue
+        if kind == "renew" and t == "renew":
+            return int(round(cost / val * 30))
+        if kind == "invite" and (t == "invite" or str(it.get("id")) == "invite_code"):
+            return int(round(cost / val * 30))
+    return {"renew": 500, "invite": 2000, "unban": 300, "whitelist": 5000}.get(kind, 0)
+
+
+def _price(kind: str, days: int, count: int = 1) -> int:
+    blocks = max(1, int(math.ceil(int(days) / 30.0)))
+    return _unit_price(kind) * blocks * max(1, int(count))
+
+
+def _whitelist_on() -> bool:
+    return str(_point_conf().get("enable_whitelist", "0")) == "1"
+
+
+def _parse_plan(text: str):
+    """把「月 1」「季」「12」解析成 (档位, 数量)。档位非法返回 (None, 0)。"""
+    raw = (text or "").replace("，", " ").replace(",", " ").split()
+    if not raw:
+        return None, 0
+    head = raw[0]
+    if head not in _PLAN_DAYS:
+        head = _PLAN_ALIAS.get(head, head)
+    if head not in _PLAN_DAYS:
+        return None, 0
+    count = 1
+    if len(raw) > 1 and raw[1].isdigit():
+        count = max(1, min(int(raw[1]), 5))
+    return head, count
+
+
+# ---------------- 面板 ----------------
+
+def _member_panel(cid) -> tuple:
+    b = get_binding(cid)
+    if not b:
+        # 兜底：没绑定就直接给主面板，别让「用户功能」把未注册的人卡住
+        return (_panel_text(cid), _start_kb(cid))
+    uid = b["user_id"]
+    name = b["username"]
+    exp, left, expired = _expire_info(uid)
+    if exp in ("未设置", "未设置（长期）"):
+        exp_line = "长期有效"
+    elif expired:
+        exp_line = f"{exp}（已过期 {-left if left else 0} 天）"
+    else:
+        exp_line = f"{exp}（还剩 {left} 天）" if left is not None else exp
+    bal = _points_balance(uid)
+    text = (
+        f"👥 <b>用户功能</b>\n"
+        f"━━━━━━━━━━━━━━\n"
+        f"👤 账号：<b>{_e(name)}</b>\n"
+        f"📅 有效期：{_e(exp_line)}\n"
+        f"🍒 茉莉币：<b>{bal}</b>\n"
+        f"━━━━━━━━━━━━━━\n"
+        f"点下面的按钮操作，红色状态代表需要注意。"
+    )
+    rows = [
+        [("🛒 兑换商店", "p_store"), ("🔑 重置密码", "p_pass")],
+        [("💠 我的设备", "u_devices"), ("📊 我的配额", "u_quota")],
+        [("🎬 显示/隐藏账号", "p_toggle"), ("🍒 我的茉莉币", "u_coins")],
+        [("♻️ 回主界面", "p_home")],
+    ]
+    return text, {"inline_keyboard": [[_btn(t, d) for t, d in r] for r in rows]}
+
+
+def _store_panel(cid) -> tuple:
+    if not _points_on():
+        return ("⚠️ 茉莉币系统当前未开启，请联系管理员。", _cancel_kb())
+    ensure_invite_schema()
+    b = get_binding(cid)
+    uid = b["user_id"] if b else None
+    bal = _points_balance(uid) if uid else 0
+
+    u_renew = _unit_price("renew")
+    u_invite = _unit_price("invite")
+    u_unban = _unit_price("unban")
+
+    lines = [
+        "🛒 <b>兑换商店</b>",
+        "━━━━━━━━━━━━━━",
+        f"我的余额：<b>{bal}</b> 币",
+        "",
+        f"📅 续期 <b>{u_renew}</b> 币/月",
+        f"🎟 注册码 <b>{u_invite}</b> 币/月",
+        f"🔥 解封 <b>{u_unban}</b> 币",
+    ]
+    if _whitelist_on():
+        lines.append(f"♾️ 白名单 <b>{_unit_price('whitelist')}</b> 币")
+    lines += ["", "点一项开始，中途发 /cancel 取消。"]
+
+    rows = [
+        [("📅 兑换续期", "p_buy_renew"), ("🎟 兑换注册码", "p_buy_invite")],
+        [("🔥 兑换解封", "p_unban")],
+    ]
+    if _whitelist_on():
+        rows[1].append(("♾️ 兑换白名单", "p_whitelist"))
+    rows.append([("🔍 查询我的注册码", "p_codes"), ("🗂 全部商品", "u_store")])
+    rows.append([("♻️ 回主界面", "p_home")])
+    return "\n".join(lines), {"inline_keyboard": [[_btn(t, d) for t, d in r] for r in rows]}
+
+
+def _panel_send(bot, cid, platform, panel):
+    text, kb = panel
+    _say(bot, cid, text, platform, kb)
+
+
+# ---------------- 兑换流程 ----------------
+
+def _flow_renew(bot, cid, platform, text):
+    b = get_binding(cid)
+    if not b:
+        return _say(bot, cid, "🔒 请先绑定账号再续期。", platform, _start_kb(cid))
+    uid, uname = b["user_id"], b["username"]
+
+    exp, _left, _expired = _expire_info(uid)
+    if exp in ("未设置", "未设置（长期）") or any(k in str(exp) for k in ("2099", "3000", "永久")):
+        return _say(bot, cid, "ℹ️ 你的账号是<b>长期有效</b>，不需要续期。", platform, _cancel_kb())
+
+    plan, _cnt = _parse_plan(text)
+    if not plan:
+        return _ask(
+            bot, cid, platform, "renew",
+            "📅 <b>兑换续期</b>\n\n"
+            "请回一句话，告诉我要续多久：\n"
+            "<code>月</code> / <code>季</code> / <code>半年</code> / <code>年</code>\n\n"
+            "例：<code>季</code> = 90 天",
+        )
+    days = _PLAN_DAYS[plan]
+    cost = _price("renew", days, 1)
+    bal = _points_balance(uid)
+    if bal < cost:
+        return _say(
+            bot, cid,
+            f"❌ <b>余额不足</b>\n\n续 {plan}（{days} 天）需要 <b>{cost}</b> 币，你只有 <b>{bal}</b> 币。\n"
+            f"发 /checkin 每天领币。",
+            platform, _cancel_kb(),
+        )
+
+    from app.services import admin_ops
+    try:
+        r = admin_ops.renew_user(uname, days)
+    except Exception as e:
+        return _say(bot, cid, f"❌ 续期失败：{_e(e)}\n本次未扣币。", platform, _cancel_kb())
+
+    new_bal = _add_points(uid, uname, -cost, f"兑换商店: 续期 {days} 天 (至 {r['expire']})")
+    _say(
+        bot, cid,
+        f"🎉 <b>续期成功</b>\n\n"
+        f"📅 时长：{plan}（{days} 天）\n"
+        f"⏳ 新到期：<b>{_e(r['expire'])}</b>\n"
+        f"💰 花费 {cost} 币，余额 <b>{new_bal}</b>",
+        platform, _cancel_kb(),
+    )
+    _notify_admins(bot, f"🎁 <b>商店兑换</b>\n\n👤 {_e(uname)}\n📅 续期 {days} 天 → {_e(r['expire'])}\n💰 {cost} 币")
+
+
+def _flow_invite(bot, cid, platform, text):
+    b = get_binding(cid)
+    if not b:
+        return _say(bot, cid, "🔒 请先绑定账号再兑换注册码。", platform, _start_kb(cid))
+    uid, uname = b["user_id"], b["username"]
+
+    plan, count = _parse_plan(text)
+    if not plan:
+        return _ask(
+            bot, cid, platform, "invite",
+            "🎟 <b>兑换注册码</b>\n\n"
+            "请回一句话：<b>时长</b> + <b>数量</b>（最多 5 个）\n\n"
+            "<code>月 1</code> — 1 个 30 天的码\n"
+            "<code>季 2</code> — 2 个 90 天的码\n"
+            "<code>年</code> — 1 个 365 天的码",
+        )
+    days = _PLAN_DAYS[plan]
+    cost = _price("invite", days, count)
+    bal = _points_balance(uid)
+    if bal < cost:
+        return _say(
+            bot, cid,
+            f"❌ <b>余额不足</b>\n\n{plan} × {count} 个需要 <b>{cost}</b> 币，你只有 <b>{bal}</b> 币。\n"
+            f"减少数量或先签到攒币。",
+            platform, _cancel_kb(),
+        )
+
+    from app.services import admin_ops
+    try:
+        codes = admin_ops.gen_invites(days, count, created_by=uname)
+    except Exception as e:
+        return _say(bot, cid, f"❌ 发码失败：{_e(e)}\n本次未扣币，请联系管理员。", platform, _cancel_kb())
+    if not codes:
+        return _say(bot, cid, "❌ 发码失败（返回为空），本次未扣币。", platform, _cancel_kb())
+
+    new_bal = _add_points(uid, uname, -cost, f"兑换商店: 注册码 {plan}×{count}")
+    base = (cfg.get("panel_url") or "").rstrip("/")
+    lines = [
+        "🎉 <b>兑换成功</b>",
+        "",
+        f"📅 时长：{days} 天　数量：{count}",
+        f"💰 花费 {cost} 币，余额 <b>{new_bal}</b>",
+        "",
+        "<b>你的注册码</b>",
+    ]
+    for c in codes:
+        lines.append(f"• <code>{_e(c)}</code>")
+    if base:
+        lines += ["", f"注册页：{base}/invite/{codes[0]}"]
+    lines += ["", "给朋友发：<code>/register 注册码 用户名 密码</code>"]
+    _say(bot, cid, "\n".join(lines), platform, _cancel_kb())
+    _notify_admins(
+        bot,
+        f"🎁 <b>商店兑换</b>\n\n👤 {_e(uname)}\n🎟 注册码 {plan}×{count}（{days} 天）\n"
+        f"💰 {cost} 币\n码：{', '.join(codes)}",
+    )
+
+
+def _flow_passwd(bot, cid, platform, text):
+    parts = (text or "").split()
+    if len(parts) < 2:
+        return _ask(
+            bot, cid, platform, "passwd",
+            "🔑 <b>重置密码</b>\n\n"
+            "请回一句话：<code>旧密码 新密码</code>\n"
+            "例：<code>old12345 new2026</code>",
+        )
+    cmd_passwd(bot, cid, parts, platform)
+
+
+def _flow_create(bot, cid, platform, text):
+    """未注册用户直接建号（仅在管理员开放名额时可用）。"""
+    if get_binding(cid):
+        return _say(bot, cid, "ℹ️ 你已经绑定账号了，一个 Telegram 号只能绑一个。", platform, _start_kb(cid))
+
+    limit_txt, seats = _reg_quota()
+    if limit_txt == "不限" or seats <= 0:
+        return _say(
+            bot, cid,
+            "🔒 <b>当前未开放自助建号</b>\n\n"
+            "开通账号需要一枚注册码，请找管理员索取。\n\n"
+            "拿到码后发：<code>/register 注册码 用户名 密码</code>",
+            platform, _start_kb(cid),
+        )
+
+    parts = (text or "").split()
+    if len(parts) < 2:
+        return _ask(
+            bot, cid, platform, "create",
+            f"👑 <b>创建账户</b>\n\n"
+            f"当前还剩 <b>{seats}</b> 个名额。\n\n"
+            f"请回一句话：<code>用户名 密码</code>\n"
+            f"例：<code>zhangsan pulse2026</code>\n\n"
+            f"<b>密码要求</b>\n{describe_rules()}",
+        )
+
+    username, password = parts[0], " ".join(parts[1:])
+    ok, why = check_password(password, username)
+    if not ok:
+        return _ask(
+            bot, cid, platform, "create",
+            f"❌ <b>密码不符合要求</b>\n\n{_e(why)}\n\n"
+            f"<b>密码要求</b>\n{describe_rules()}\n\n"
+            f"重新发送：<code>用户名 密码</code>",
+        )
+
+    days = int(cfg.get("open_days") or 30)
+    ok, res = _create_emby_user(username, password, days)
+    if not ok:
+        return _ask(
+            bot, cid, platform, "create",
+            f"❌ 创建失败：{_e(res)}\n\n换个用户名再发一次：<code>用户名 密码</code>",
+        )
+
+    _save_binding(cid, res, username)
+    _say(
+        bot, cid,
+        f"🎉 <b>开通成功</b>\n\n"
+        f"👤 账号：<b>{_e(username)}</b>\n"
+        f"📅 有效期：<b>{days}</b> 天\n"
+        f"已自动绑定本 Telegram 号。\n\n"
+        f"现在可以在 Emby 客户端登录了。",
+        platform, _start_kb(cid),
+    )
+    _notify_admins(bot, f"🆕 <b>自助建号</b>\n\n👤 {_e(username)}\n📅 {days} 天\nTG：<code>{_e(str(cid))}</code>")
+
+
+def _flow_unban(bot, cid, platform):
+    """兑换解封：仅针对被停用的账号。"""
+    b = get_binding(cid)
+    if not b:
+        return _say(bot, cid, "🔒 请先绑定账号。", platform, _start_kb(cid))
+    uid, uname = b["user_id"], b["username"]
+
+    from app.services import admin_ops
+    users = admin_ops.list_emby_users()
+    me = next((u for u in users if str(u.get("Id")) == str(uid)), None)
+    if not me:
+        return _say(bot, cid, "❌ 在 Emby 里没找到你的账号，请联系管理员。", platform, _cancel_kb())
+    disabled = bool((me.get("Policy") or {}).get("IsDisabled"))
+
+    _, _, expired = _expire_info(uid)
+    if not disabled:
+        tip = "你的账号当前<b>状态正常</b>，不需要解封。"
+        if expired:
+            tip += "\n\n不过到期日已经过了，用「📅 兑换续期」才能恢复观看。"
+        return _say(bot, cid, f"ℹ️ {tip}", platform, _cancel_kb())
+    if expired:
+        return _say(
+            bot, cid,
+            "ℹ️ 你的账号是<b>到期被停用</b>的，解封没用，续期会自动恢复。\n\n"
+            "请用「📅 兑换续期」，别白花这笔币。",
+            platform, _cancel_kb(),
+        )
+
+    cost = _price("unban", 30, 1)
+    bal = _points_balance(uid)
+    if bal < cost:
+        return _say(
+            bot, cid,
+            f"❌ <b>余额不足</b>\n\n解封需要 <b>{cost}</b> 币，你只有 <b>{bal}</b> 币。",
+            platform, _cancel_kb(),
+        )
+    try:
+        admin_ops.set_disabled(uname, False)
+    except Exception as e:
+        return _say(bot, cid, f"❌ 解封失败：{_e(e)}\n本次未扣币。", platform, _cancel_kb())
+
+    new_bal = _add_points(uid, uname, -cost, "兑换商店: 解封账号")
+    _say(
+        bot, cid,
+        f"🎉 <b>解封成功</b>\n\n账号 <b>{_e(uname)}</b> 已恢复使用。\n"
+        f"💰 花费 {cost} 币，余额 <b>{new_bal}</b>",
+        platform, _cancel_kb(),
+    )
+    _notify_admins(bot, f"🎁 <b>商店兑换</b>\n\n👤 {_e(uname)}\n🔥 自助解封\n💰 {cost} 币")
+
+
+def _flow_whitelist(bot, cid, platform):
+    """兑换白名单：按长期账号处理（expire_date=2099-12-31 + is_vip）。"""
+    b = get_binding(cid)
+    if not b:
+        return _say(bot, cid, "🔒 请先绑定账号。", platform, _start_kb(cid))
+    uid, uname = b["user_id"], b["username"]
+
+    exp, _left, _expired = _expire_info(uid)
+    if exp in ("未设置", "未设置（长期）") or "2099" in str(exp):
+        return _say(bot, cid, "ℹ️ 你已经是长期账号了，不需要再兑换白名单。", platform, _cancel_kb())
+
+    cost = _price("whitelist", 30, 1)
+    bal = _points_balance(uid)
+    if bal < cost:
+        return _say(
+            bot, cid,
+            f"❌ <b>余额不足</b>\n\n白名单需要 <b>{cost}</b> 币，你只有 <b>{bal}</b> 币。",
+            platform, _cancel_kb(),
+        )
+
+    from app.services import admin_ops
+    try:
+        admin_ops.set_expire(uname, "2099-12-31")
+        admin_ops.set_vip(uname, True)
+        admin_ops.set_disabled(uname, False)
+    except Exception as e:
+        return _say(bot, cid, f"❌ 兑换失败：{_e(e)}\n本次未扣币。", platform, _cancel_kb())
+
+    new_bal = _add_points(uid, uname, -cost, "兑换商店: 白名单（长期）")
+    _say(
+        bot, cid,
+        f"🎉 <b>白名单已开通</b>\n\n账号 <b>{_e(uname)}</b> 现在是<b>长期有效</b>，不再到期。\n"
+        f"💰 花费 {cost} 币，余额 <b>{new_bal}</b>",
+        platform, _cancel_kb(),
+    )
+    _notify_admins(bot, f"🎁 <b>商店兑换</b>\n\n👤 {_e(uname)}\n♾️ 白名单（长期）\n💰 {cost} 币")
+
+
+def _flow_codes(bot, cid, platform):
+    """查询我用茉莉币换过的注册码。"""
+    b = get_binding(cid)
+    if not b:
+        return _say(bot, cid, "🔒 请先绑定账号。", platform, _start_kb(cid))
+    uname = b["username"]
+    ensure_invite_schema()
+    rows = query_db(
+        "SELECT code, days, used_count, max_uses, created_at FROM invitations "
+        "WHERE created_by = ? ORDER BY created_at DESC LIMIT 10",
+        (uname,),
+    ) or []
+    if not rows:
+        return _say(
+            bot, cid,
+            "🔍 <b>我的注册码</b>\n\n你还没有兑换过注册码。\n\n"
+            "在「🛒 兑换商店 → 🎟 兑换注册码」里用茉莉币换。",
+            platform, _cancel_kb(),
+        )
+    lines = ["🔍 <b>我的注册码</b>（最近 10 条）", "━━━━━━━━━━━━━━"]
+    for r in rows:
+        used = int(r["used_count"] or 0)
+        mx = int(r["max_uses"] or 1)
+        left = max(0, mx - used)
+        flag = "✅ 可用" if left > 0 else "⌛ 已用完"
+        lines.append(
+            f"• <code>{_e(r['code'])}</code>  {r['days'] or 30}天  "
+            f"{used}/{mx}  {flag}"
+        )
+    lines += ["", "分享给朋友：<code>/register 注册码 用户名 密码</code>"]
+    _say(bot, cid, "\n".join(lines), platform, _cancel_kb())
+
+
+# ---------------- 待输入消息接管 ----------------
+
+def handle_pending(text, cid, platform, bot) -> bool:
+    """返回 True 表示这条消息已被面板流程消费。
+
+    由 bot_service._handle_message 在命令分发之前调用。
+    """
+    st = _pending_get(cid)
+    if not st:
+        return False
+    raw = (text or "").strip()
+    if raw.startswith("/"):
+        # 命令永远优先，顺手把半截流程作废，避免下一条普通聊天被误吃。
+        # /cancel 例外：留给 cmd_cancel 自己清，这样它能如实回一句「已取消」。
+        head = raw[1:].split()[0].split("@")[0].lower() if len(raw) > 1 else ""
+        if head != "cancel":
+            _pending_clear(cid)
+        return False
+
+    _pending_clear(cid)
+    action = st.get("action")
+    try:
+        if action == "renew":
+            _flow_renew(bot, cid, platform, text)
+        elif action == "invite":
+            _flow_invite(bot, cid, platform, text)
+        elif action == "passwd":
+            _flow_passwd(bot, cid, platform, text)
+        elif action == "create":
+            _flow_create(bot, cid, platform, text)
+        else:
+            return False
+    except Exception as e:
+        logger.error(f"[面板] {action} 处理异常: {e}\n{traceback.format_exc()}")
+        _say(bot, cid, f"❌ 处理失败：{_e(e)}", platform, _cancel_kb())
+    return True
+
+
+def cmd_cancel(bot, cid, args, platform="tg"):
+    """打断任何进行中的按钮流程。"""
+    if _pending_get(cid):
+        _pending_clear(cid)
+        return _say(bot, cid, "❎ 已取消当前操作。", platform, _start_kb(cid))
+    _say(bot, cid, "当前没有进行中的操作。", platform, _start_kb(cid))
+
+
+def _flow_toggle_view(bot, cid, platform):
+    """显示/隐藏账号：先展示当前状态 + 确认按钮。"""
+    b = get_binding(cid)
+    if not b:
+        return _say(bot, cid, "🔒 请先绑定账号。", platform, _start_kb(cid))
+    from app.services import admin_ops
+    users = admin_ops.list_emby_users()
+    me = next((u for u in users if str(u.get("Id")) == str(b["user_id"])), None)
+    if not me:
+        return _say(bot, cid, "❌ 在 Emby 里没找到你的账号。", platform, _cancel_kb())
+    disabled = bool((me.get("Policy") or {}).get("IsDisabled"))
+    if disabled:
+        text = (
+            "🎬 <b>账号当前：已隐藏</b>\n\n"
+            "隐藏状态下无法登录观看。点下面按钮恢复。"
+        )
+        rows = [[("✅ 恢复显示", "p_toggle:on")], [("♻️ 回主界面", "p_home")]]
+    else:
+        text = (
+            "🎬 <b>账号当前：正常显示</b>\n\n"
+            "隐藏后你自己也登不上，需要管理员或点按钮才能恢复。\n"
+            "确认要隐藏吗？"
+        )
+        rows = [[("✖️ 确认隐藏", "p_toggle:off")], [("♻️ 回主界面", "p_home")]]
+    return _say(bot, cid, text, platform, {"inline_keyboard": [[_btn(t, d) for t, d in r] for r in rows]})
+
+
+def _flow_toggle_do(bot, cid, platform, on: bool):
+    b = get_binding(cid)
+    if not b:
+        return _say(bot, cid, "🔒 请先绑定账号。", platform, _start_kb(cid))
+    from app.services import admin_ops
+    try:
+        admin_ops.set_disabled(b["username"], not on)
+    except Exception as e:
+        return _say(bot, cid, f"❌ 操作失败：{_e(e)}", platform, _cancel_kb())
+    _say(
+        bot, cid,
+        ("✅ 账号已恢复显示，可以登录了。" if on else "✖️ 账号已隐藏，需要时再点恢复。"),
+        platform, _start_kb(cid),
+    )
+
+
+# ==============================================================
 # 分发
 # ==============================================================
 _HANDLERS = {
@@ -1744,11 +2365,12 @@ _HANDLERS = {
     "rank": cmd_rank,
     "count": cmd_count,
     "myinfo": cmd_me,
+    "cancel": cmd_cancel,
     # 管理端也用 /invite，这里不重复注册，避免冲突
 }
 
 # 这些命令是所有会员都能用的（不需要绑定）
-PUBLIC_CMDS = {"start", "help", "bind", "register", "status", "latest", "hot", "unbind", "count"}
+PUBLIC_CMDS = {"start", "help", "bind", "register", "status", "latest", "hot", "unbind", "count", "cancel"}
 
 
 def handle_command(text: str, cid, platform: str, bot) -> bool:
@@ -1777,12 +2399,74 @@ def handle_command(text: str, cid, platform: str, bot) -> bool:
     return True
 
 
+def _handle_panel_cb(action: str, cid, bot, platform="tg"):
+    """多级面板按钮（p_ 前缀）。"""
+    if action == "home":
+        _pending_clear(cid)
+        cmd_start(bot, cid, [], platform)
+    elif action == "members":
+        _pending_clear(cid)
+        _panel_send(bot, cid, platform, _member_panel(cid))
+    elif action == "store":
+        _pending_clear(cid)
+        _panel_send(bot, cid, platform, _store_panel(cid))
+    elif action == "cancel":
+        _pending_clear(cid)
+        _say(bot, cid, "❎ 已取消，发 /start 回主界面。", platform, _cancel_kb())
+    elif action == "server":
+        cmd_status(bot, cid, [], platform)
+    elif action == "admin":
+        from app.services import bot_admin
+        if _is_admin(cid):
+            bot_admin.cmd_adminhelp(bot, cid, [], platform)
+        else:
+            _say(bot, cid, "❌ 你不是管理员。", platform)
+    elif action == "buy_renew":
+        _ask(
+            bot, cid, platform, "renew",
+            "📅 <b>兑换续期</b>\n\n"
+            "请回一句话，告诉我要续多久：\n"
+            "<code>月</code> / <code>季</code> / <code>半年</code> / <code>年</code>\n\n"
+            f"价格：{_unit_price('renew')} 币/月",
+        )
+    elif action == "buy_invite":
+        _ask(
+            bot, cid, platform, "invite",
+            "🎟 <b>兑换注册码</b>\n\n"
+            "请回一句话：<b>时长</b> + <b>数量</b>（最多 5 个）\n\n"
+            "<code>月 1</code> — 1 个 30 天的码\n"
+            "<code>季 2</code> — 2 个 90 天的码\n\n"
+            f"价格：{_unit_price('invite')} 币/月/个",
+        )
+    elif action == "pass":
+        _ask(
+            bot, cid, platform, "passwd",
+            "🔑 <b>重置密码</b>\n\n"
+            "请回一句话：<code>旧密码 新密码</code>\n"
+            "例：<code>old12345 pulse2026</code>\n\n"
+            f"<b>新密码要求</b>\n{describe_rules()}",
+        )
+    elif action == "codes":
+        _flow_codes(bot, cid, platform)
+    elif action == "unban":
+        _flow_unban(bot, cid, platform)
+    elif action == "whitelist":
+        _flow_whitelist(bot, cid, platform)
+    elif action == "toggle":
+        _flow_toggle_view(bot, cid, platform)
+    elif action.startswith("toggle:"):
+        _flow_toggle_do(bot, cid, platform, action.split(":", 1)[1] == "on")
+    else:
+        logger.info(f"[面板] 未知动作 p_{action}")
+        _say(bot, cid, "该按钮已失效，发 /start 刷新面板。", platform, _cancel_kb())
+
+
 def handle_callback(cq, bot) -> bool:
     """处理菜单按钮回调。返回 True 表示已消费。"""
     data = (cq.get("data") or "")
     if data.startswith("rb_"):
         return _handle_rebind_callback(cq, bot)
-    if not data.startswith("u_"):
+    if not (data.startswith("u_") or data.startswith("p_")):
         return False
 
     cid = str(cq["message"]["chat"]["id"])
@@ -1793,6 +2477,14 @@ def handle_callback(cq, bot) -> bool:
         )
     except Exception:
         pass
+
+    if data.startswith("p_"):
+        try:
+            _handle_panel_cb(data[2:], cid, bot)
+        except Exception as e:
+            logger.error(f"[面板] 回调 {data} 异常: {e}\n{traceback.format_exc()}")
+            _say(bot, cid, f"❌ 操作失败：{_e(e)}", "tg")
+        return True
 
     action = data[2:]
     if action.startswith("buy:"):
@@ -1820,9 +2512,16 @@ def handle_callback(cq, bot) -> bool:
     elif action == "reg_code":
         _reg_code_hint(bot, cid, "tg")
     elif action == "create":
-        _create_hint(bot, cid, "tg")
+        _pending_clear(cid)
+        _flow_create(bot, cid, "tg", "")
     elif action == "rebind":
         _rebind(bot, cid, "tg")
+    elif action == "devices":
+        cmd_mydevices(bot, cid, [], "tg")
+    elif action == "quota":
+        cmd_quota(bot, cid, [], "tg")
+    elif action == "status":
+        cmd_status(bot, cid, [], "tg")
     else:
         return False
     return True
@@ -1845,5 +2544,6 @@ USER_COMMANDS_META = [
     {"command": "count", "description": "📚 媒体库统计"},
     {"command": "requests", "description": "🎯 我的求片"},
     {"command": "register", "description": "📝 注册账号"},
+    {"command": "cancel", "description": "❎ 取消当前操作"},
     {"command": "help", "description": "❓ 帮助"},
 ]
