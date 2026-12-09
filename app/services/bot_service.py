@@ -1029,14 +1029,15 @@ class NotificationBot:
                 if res.status_code == 200:
                     for u in res.json().get("result", []):
                         self.offset = u["update_id"] + 1
+                        # 不要在这里按 tg_chat_id 过滤发送者。
+                        # bot 现在同时服务管理员和普通会员，前置过滤会让
+                        # 非管理员的消息根本进不到命令层（表现为「会员发命令毫无反应」）。
+                        # 权限判断交给 bot_admin（白名单）与 bot_user（绑定校验）各自把关。
                         if "message" in u:
-                            cid = str(u["message"]["chat"]["id"]) 
-                            if admin_ids and cid not in admin_ids: continue
+                            cid = str(u["message"]["chat"]["id"])
                             self._handle_message(u["message"].get("text", ""), cid, platform="tg")
                         elif "callback_query" in u:
                             cq = u["callback_query"]
-                            cid = str(cq["message"]["chat"]["id"])
-                            if admin_ids and cid not in admin_ids: continue
                             threading.Thread(target=self._handle_callback, args=(cq,)).start()
                 else:
                     logger.warning(f"[Bot轮询] HTTP {res.status_code} - {res.text[:200]}")
