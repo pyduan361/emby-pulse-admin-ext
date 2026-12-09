@@ -7,7 +7,7 @@
 
 规则（任一不满足即拒绝）：
 1. 长度 8–64，且不含空格
-2. 大写 / 小写 / 数字 / 符号，至少占 3 类
+2. 字母 / 数字 / 符号，至少占 2 类（大小写不算两类）
 3. 不能包含用户名（用户名 ≥3 字符时）
 4. 不能命中常见弱密码
 5. 不能有 4 个及以上相同字符连续出现
@@ -34,10 +34,9 @@ _SEQ = "abcdefghijklmnopqrstuvwxyz0123456789"
 
 
 def _char_classes(pw: str) -> int:
+    """统计类别数：字母（不分大小写）/ 数字 / 符号，共 3 类。"""
     n = 0
-    if re.search(r"[a-z]", pw):
-        n += 1
-    if re.search(r"[A-Z]", pw):
+    if re.search(r"[A-Za-z]", pw):
         n += 1
     if re.search(r"\d", pw):
         n += 1
@@ -76,8 +75,8 @@ def check_password(pw: str, username: Optional[str] = None) -> Tuple[bool, str]:
     if len(pw) > MAX_LEN:
         return False, f"密码最多 {MAX_LEN} 位"
 
-    if _char_classes(pw) < 3:
-        return False, "密码需包含大写字母、小写字母、数字、符号中的至少 3 类"
+    if _char_classes(pw) < 2:
+        return False, "密码需在字母、数字、符号中至少包含 2 类（例如 pulse2026、pulse2026!）"
 
     low = pw.lower()
     if low in _COMMON_WEAK:
@@ -104,7 +103,7 @@ def describe_rules() -> str:
     """给用户看的规则说明（Telegram HTML）。"""
     return (
         "• 至少 8 位，不含空格\n"
-        "• 大写字母 / 小写字母 / 数字 / 符号，至少占 3 类\n"
+        "• 字母 / 数字 / 符号，至少占 2 类（如 pulse2026、pulse2026!）\n"
         "• 不能包含用户名\n"
         "• 不能是 12345678、abcd1234 这类常见弱密码\n"
         "• 不能有 4 个相同字符或连续序列"
