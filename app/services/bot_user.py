@@ -1,0 +1,823 @@
+"""Telegram 用户命令层（普通会员自助服务）。
+
+与 bot_admin.py 的分工：
+- bot_admin：管理员命令，仅 tg_chat_id 白名单可用，动作走 admin_ops
+- bot_user ：会员命令，任何人可用；涉及个人隐私的命令必须先 /bind 绑定 Emby 账号
+
+挂载方式：
+1. bot_service.NotificationBot._handle_message 末尾调用 handle_command()
+2. bot_service.NotificationBot._handle_callback 开头调用 handle_callback()
+
+安全约定：
+- 绑定密码只用于一次性校验，绝不落库
+- /status 只暴露聚合数字，不返回任何用户名
+- 用户的个人数据一律以「绑定的 user_id」为准，不接受外部传入 user_id
+"""
+
+from __future__ import annotations
+
+import datetime
+import html
+import logging
+import random
+import sqlite3
+import traceback
+
+import requests
+
+from app.core.config import cfg
+from app.core.database import DB_PATH, query_db
+
+logger = logging.getLogger("uvicorn")
+
+BIND_TABLE = "tg_bindings"
+
+
+# ==============================================================
+# 绑定表
+# ==============================================================
+
+def ensure_bind_schema() -> None:
+    """建绑定表。user_id 上加索引，反查用。"""
+    try:
+        conn = sqlite3.connect(DB_PATH, timeout=15)
+        c = conn.cursor()
+        c.execute(
+            f"""CREATE TABLE IF NOT EXISTS {BIND_TABLE} (
+                chat_id   TEXT PRIMARY KEY,
+                user_id   TEXT NOT NULL,
+                username  TEXT,
+                bound_at  TEXT,
+                last_seen TEXT
+            )"""
+        )
+        c.execute(f"CREATE INDEX IF NOT EXISTS idx_bind_uid ON {BIND_TABLE}(user_id)")
+        conn.commit()
+        conn.close()
+    except Exception as e:
+        logger.error(f"[用户命令] 绑定表初始化失败: {e}")
+
+
+def _now() -> str:
+    return (datetime.datetime.utcnow() + datetime.timedelta(hours=8)).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def get_binding(cid):
+    ensure_bind_schema()
+    try:
+        return query_db(f"SELECT * FROM {BIND_TABLE} WHERE chat_id = ?", (str(cid),), one=True)
+    except Exception:
+        return None
+
+
+def _save_binding(cid, user_id, username) -> None:
+    ensure_bind_schema()
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    c = conn.cursor()
+    c.execute(
+        f"""INSERT INTO {BIND_TABLE} (chat_id, user_id, username, bound_at, last_seen)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(chat_id) DO UPDATE SET
+                user_id=excluded.user_id, username=excluded.username,
+                bound_at=excluded.bound_at, last_seen=excluded.last_seen""",
+        (str(cid), str(user_id), username, _now(), _now()),
+    )
+    conn.commit()
+    conn.close()
+
+
+def _drop_binding(cid) -> None:
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    conn.execute(f"DELETE FROM {BIND_TABLE} WHERE chat_id = ?", (str(cid),))
+    conn.commit()
+    conn.close()
+
+
+# ==============================================================
+# 小工具
+# ==============================================================
+
+def _e(s) -> str:
+    return html.escape(str(s or ""), quote=False)
+
+
+def _say(bot, cid, text: str, platform="tg", keyboard=None):
+    try:
+        bot.send_message(cid, text, platform=platform, reply_markup=keyboard)
+    except Exception as e:
+        logger.warning(f"[用户命令] 发送失败: {e}")
+
+
+def _menu(user_name: str = "", bound: bool = True) -> dict:
+    """主菜单。未绑定时只给「绑定账号」和「帮助」。"""
+    if not bound:
+        return {
+            "inline_keyboard": [
+                [{"text": "🔗 绑定账号", "callback_data": "u_bind_help"}],
+                [{"text": "❓ 使用帮助", "callback_data": "u_help"}],
+            ]
+        }
+    return {
+        "inline_keyboard": [
+            [{"text": "👤 我的信息", "callback_data": "u_me"},
+             {"text": "🎬 最新入库", "callback_data": "u_latest"}],
+            [{"text": "🔥 7天热播", "callback_data": "u_hot"},
+             {"text": "✅ 每日签到", "callback_data": "u_checkin"}],
+            [{"text": "🎯 我的求片", "callback_data": "u_requests"},
+             {"text": "❓ 使用帮助", "callback_data": "u_help"}],
+        ]
+    }
+
+
+def _emby_headers() -> dict:
+    return {"X-Emby-Token": cfg.get("emby_api_key") or ""}
+
+
+def _emby_base() -> str:
+    return (cfg.get("emby_host") or "").rstrip("/")
+
+
+def _emby_auth(username: str, password: str):
+    """用 Emby 账号密码验证身份。成功返回 User 字典，失败返回 None。"""
+    host = _emby_base()
+    if not host:
+        return None
+    try:
+        res = requests.post(
+            f"{host}/emby/Users/AuthenticateByName",
+            json={"Username": username, "Pw": password},
+            headers={
+                "X-Emby-Authorization": (
+                    'MediaBrowser Client="EmbyPulse", Device="Telegram", '
+                    'DeviceId="EmbyPulse-TG", Version="1.0.0"'
+                )
+            },
+            timeout=12,
+        )
+        if res.status_code == 200:
+            return res.json().get("User") or None
+    except Exception as e:
+        logger.warning(f"[用户命令] Emby 认证异常: {e}")
+    return None
+
+
+def _require_bind(bot, cid, platform="tg") -> bool:
+    """未绑定时给出提示并返回 False。"""
+    b = get_binding(cid)
+    if not b:
+        _say(
+            bot, cid,
+            "🔒 <b>请先绑定账号</b>\n\n"
+            "发送：<code>/bind 你的Emby用户名 你的密码</code>\n"
+            "例：<code>/bind zhangsan 123456</code>\n\n"
+            "绑定只需一次，密码仅用于验证，不会保存。",
+            platform,
+        )
+        return False
+    return True
+
+
+# ==============================================================
+# 账号信息
+# ==============================================================
+
+def _user_row(user_id):
+    try:
+        return query_db("SELECT * FROM users_meta WHERE user_id = ?", (user_id,), one=True)
+    except Exception:
+        return None
+
+
+def _expire_info(user_id) -> tuple:
+    """返回 (到期日字符串, 剩余天数或 None, 是否已过期)。"""
+    row = _user_row(user_id)
+    if not row:
+        return ("未设置", None, False)
+    exp = row["expire_date"] if "expire_date" in row.keys() else None
+    if not exp:
+        return ("未设置（长期）", None, False)
+    try:
+        d = datetime.datetime.strptime(str(exp)[:10], "%Y-%m-%d").date()
+        left = (d - datetime.date.today()).days
+        return (str(exp)[:10], left, left < 0)
+    except Exception:
+        return (str(exp)[:19], None, False)
+
+
+def cmd_me(bot, cid, args, platform="tg"):
+    if not _require_bind(bot, cid, platform):
+        return
+    b = get_binding(cid)
+    uid, uname = b["user_id"], b["username"]
+    exp_str, left, expired = _expire_info(uid)
+    row = _user_row(uid)
+    points = (row["points"] if row and "points" in row.keys() else 0) or 0
+    conc = (row["max_concurrent"] if row and "max_concurrent" in row.keys() else None)
+    vip = bool(row["is_vip"]) if row and "is_vip" in row.keys() else False
+
+    if expired:
+        exp_line = f"⛔ <b>已过期</b>（{exp_str}）"
+    elif left is None:
+        exp_line = f"✅ {exp_str}"
+    elif left <= 7:
+        exp_line = f"⚠️ {exp_str}（<b>剩 {left} 天</b>）"
+    else:
+        exp_line = f"✅ {exp_str}（剩 {left} 天）"
+
+    # 今日是否已签到
+    checked = False
+    try:
+        checked = bool(query_db(
+            "SELECT 1 FROM point_logs WHERE user_id = ? AND action = '每日签到' "
+            "AND date(created_at, 'localtime') = date('now', 'localtime')",
+            (uid,), one=True,
+        ))
+    except Exception:
+        pass
+
+    text = (
+        f"👤 <b>账号信息</b>\n"
+        f"━━━━━━━━━━━━━━\n"
+        f"用户名：<b>{_e(uname)}</b>\n"
+        f"到期：{exp_line}\n"
+        f"并发上限：{conc if conc is not None else '默认'}\n"
+        f"会员：{'⭐ VIP' if vip else '普通'}\n"
+        f"积分：<b>{points}</b>\n"
+        f"今日签到：{'✅ 已完成' if checked else '❌ 未签到'}"
+    )
+    _say(bot, cid, text, platform)
+
+
+def cmd_quota(bot, cid, args, platform="tg"):
+    if not _require_bind(bot, cid, platform):
+        return
+    b = get_binding(cid)
+    uid = b["user_id"]
+    row = _user_row(uid)
+    conc = row["max_concurrent"] if row and "max_concurrent" in row.keys() else None
+    default_conc = cfg.get("default_max_concurrent", 2)
+
+    playing = 0
+    try:
+        sessions = requests.get(f"{_emby_base()}/emby/Sessions", headers=_emby_headers(), timeout=10).json()
+        for s in sessions or []:
+            if (s.get("UserId") or "") == uid and s.get("NowPlayingItem"):
+                playing += 1
+    except Exception:
+        pass
+
+    limit = conc if conc is not None else default_conc
+    _say(
+        bot, cid,
+        f"📊 <b>我的配额</b>\n"
+        f"━━━━━━━━━━━━━━\n"
+        f"并发上限：<b>{limit}</b> 路\n"
+        f"当前在播：<b>{playing}</b> 路\n"
+        f"剩余可用：<b>{max(0, limit - playing)}</b> 路",
+        platform,
+    )
+
+
+# ==============================================================
+# 内容类
+# ==============================================================
+
+def _latest_items(limit=8):
+    host, key = _emby_base(), cfg.get("emby_api_key")
+    uid = None
+    # 取任意管理员 ID 作为查询主体，没有就退回 api_key 直查
+    try:
+        users = requests.get(f"{host}/emby/Users", headers=_emby_headers(), timeout=10).json()
+        for u in users or []:
+            if (u.get("Policy") or {}).get("IsAdministrator"):
+                uid = u.get("Id")
+                break
+    except Exception:
+        pass
+    try:
+        if uid:
+            url = f"{host}/emby/Users/{uid}/Items/Latest"
+            params = {"IncludeItemTypes": "Movie,Episode", "Limit": limit,
+                      "Fields": "DateCreated", "api_key": key}
+        else:
+            url = f"{host}/emby/Items/Latest"
+            params = {"IncludeItemTypes": "Movie,Episode", "Limit": limit,
+                      "Fields": "DateCreated", "api_key": key}
+        res = requests.get(url, params=params, timeout=12)
+        if res.status_code == 200:
+            return res.json() or []
+    except Exception as e:
+        logger.warning(f"[用户命令] 最新入库失败: {e}")
+    return []
+
+
+def cmd_latest(bot, cid, args, platform="tg"):
+    items = _latest_items(8)
+    if not items:
+        return _say(bot, cid, "📭 最近没有新入库的内容", platform)
+
+    lines = ["🆕 <b>最近入库</b>", "━━━━━━━━━━━━━━"]
+    for i in items:
+        name = i.get("Name", "未知")
+        t = i.get("Type")
+        if t == "Episode" and i.get("SeriesName"):
+            s = str(i.get("ParentIndexNumber") or 1).zfill(2)
+            e_ = str(i.get("IndexNumber") or 0).zfill(2)
+            name = f"《{i.get('SeriesName')}》S{s}E{e_}"
+        elif t == "Movie":
+            name = f"《{name}》"
+        icon = "🎬" if t == "Movie" else "📺"
+        d = (i.get("DateCreated") or "")[:10]
+        lines.append(f"{icon} <code>{_e(d)}</code> {_e(name)}")
+    _say(bot, cid, "\n".join(lines), platform)
+
+
+def cmd_hot(bot, cid, args, platform="tg"):
+    rows = []
+    try:
+        rows = query_db(
+            "SELECT ItemName, COUNT(*) AS c FROM PlaybackActivity "
+            "WHERE DateCreated >= datetime('now', '-7 day') "
+            "GROUP BY ItemName ORDER BY c DESC LIMIT 8"
+        ) or []
+    except Exception as e:
+        logger.warning(f"[用户命令] 热播查询失败: {e}")
+
+    if not rows:
+        return _say(bot, cid, "📭 近 7 天还没有播放记录", platform)
+
+    lines = ["🔥 <b>近 7 天热播</b>", "━━━━━━━━━━━━━━"]
+    for idx, r in enumerate(rows, 1):
+        name = r["ItemName"] if "ItemName" in r.keys() else r[0]
+        cnt = r["c"] if "c" in r.keys() else r[1]
+        medal = {1: "🥇", 2: "🥈", 3: "🥉"}.get(idx, f"{idx}.")
+        lines.append(f"{medal} {_e(name)} <code>×{cnt}</code>")
+    _say(bot, cid, "\n".join(lines), platform)
+
+
+def cmd_status(bot, cid, args, platform="tg"):
+    """只暴露聚合数字，不给任何用户名。
+
+    注意：Emby /Sessions 返回的是「所有已连接过的设备会话」，包含大量历史、
+    离线设备，直接用 len() 会得到几百这种明显失真的数字（实测 355）。
+    在线人数取「最近 5 分钟内有活动」的会话去重才接近真实。
+    """
+    playing = 0
+    version = ""
+    online = 0
+
+    try:
+        info = requests.get(f"{_emby_base()}/emby/System/Info", headers=_emby_headers(), timeout=10).json()
+        version = info.get("Version", "")
+    except Exception:
+        pass
+
+    try:
+        sessions = requests.get(f"{_emby_base()}/emby/Sessions", headers=_emby_headers(), timeout=12).json()
+        now_utc = datetime.datetime.utcnow()
+        active_uids = set()
+        for s in sessions or []:
+            if s.get("NowPlayingItem"):
+                playing += 1
+            uid = s.get("UserId")
+            if not uid:
+                continue
+            la = s.get("LastActivityDate") or ""
+            try:
+                # 形如 2026-12-09T12:30:00.0000000Z，只取到秒
+                ts = datetime.datetime.strptime(la[:19], "%Y-%m-%dT%H:%M:%S")
+                if (now_utc - ts).total_seconds() <= 300:
+                    active_uids.add(uid)
+            except Exception:
+                continue
+        online = len(active_uids)
+    except Exception as e:
+        logger.warning(f"[用户命令] 会话查询失败: {e}")
+
+    today_plays = 0
+    try:
+        r = query_db(
+            "SELECT COUNT(*) AS c FROM PlaybackActivity "
+            "WHERE DateCreated >= date('now','localtime')", one=True
+        )
+        if r:
+            today_plays = (r["c"] if "c" in r.keys() else r[0]) or 0
+    except Exception:
+        pass
+
+    total_items = 0
+    try:
+        r = requests.get(
+            f"{_emby_base()}/emby/Items",
+            params={"Recursive": "true", "IncludeItemTypes": "Movie,Series", "api_key": cfg.get("emby_api_key")},
+            timeout=15,
+        )
+        if r.status_code == 200:
+            total_items = r.json().get("TotalRecordCount", 0)
+    except Exception:
+        pass
+
+    _say(
+        bot, cid,
+        f"📡 <b>服务器状态</b>\n"
+        f"━━━━━━━━━━━━━━\n"
+        f"当前在线：<b>{online}</b> 人（近 5 分钟活跃）\n"
+        f"正在播放：<b>{playing}</b> 路\n"
+        f"今日播放：<b>{today_plays}</b> 次\n"
+        f"影片总数：<b>{total_items}</b> 部\n"
+        f"服务版本：{_e(version) or '未知'}",
+        platform,
+    )
+
+
+# ==============================================================
+# 积分签到
+# ==============================================================
+
+def cmd_checkin(bot, cid, args, platform="tg"):
+    if not _require_bind(bot, cid, platform):
+        return
+    b = get_binding(cid)
+    uid, uname = b["user_id"], b["username"]
+
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    try:
+        c = conn.cursor()
+        cfg_rows = dict(c.execute(
+            "SELECT key, value FROM point_config WHERE key IN "
+            "('enable_points','checkin_min','checkin_max')"
+        ).fetchall())
+        if str(cfg_rows.get("enable_points", "1")) != "1":
+            conn.close()
+            return _say(bot, cid, "⚠️ 积分系统当前未开启", platform)
+
+        dup = c.execute(
+            "SELECT 1 FROM point_logs WHERE user_id = ? AND action = '每日签到' "
+            "AND date(created_at, 'localtime') = date('now', 'localtime')",
+            (uid,),
+        ).fetchone()
+        if dup:
+            conn.close()
+            return _say(bot, cid, "✅ 今天已经签到过了，明天再来吧～", platform)
+
+        lo = int(cfg_rows.get("checkin_min", 10) or 10)
+        hi = int(cfg_rows.get("checkin_max", 30) or 30)
+        reward = random.randint(lo, hi)
+
+        row = c.execute("SELECT points FROM users_meta WHERE user_id = ?", (uid,)).fetchone()
+        balance = ((row[0] or 0) if row else 0) + reward
+        if row:
+            c.execute("UPDATE users_meta SET points = ? WHERE user_id = ?", (balance, uid))
+        else:
+            c.execute("INSERT INTO users_meta (user_id, points) VALUES (?, ?)", (uid, balance))
+        c.execute(
+            "INSERT INTO point_logs (user_id, username, action, amount, balance) VALUES (?, ?, ?, ?, ?)",
+            (uid, uname, "每日签到", reward, balance),
+        )
+        conn.commit()
+        conn.close()
+        _say(bot, cid, f"🎁 <b>签到成功</b>\n\n本次获得 <b>{reward}</b> 积分\n当前余额 <b>{balance}</b> 分", platform)
+    except Exception as e:
+        try:
+            conn.close()
+        except Exception:
+            pass
+        logger.error(f"[用户命令] 签到异常: {e}")
+        _say(bot, cid, f"❌ 签到失败：{_e(e)}", platform)
+
+
+# ==============================================================
+# 求片
+# ==============================================================
+
+def cmd_requests(bot, cid, args, platform="tg"):
+    if not _require_bind(bot, cid, platform):
+        return
+    b = get_binding(cid)
+    uid = b["user_id"]
+    try:
+        rows = query_db(
+            "SELECT r.title, r.season, r.status, r.created_at, r.reject_reason "
+            "FROM media_requests r JOIN request_users u ON u.tmdb_id = r.tmdb_id AND u.season = r.season "
+            "WHERE u.user_id = ? ORDER BY r.created_at DESC LIMIT 10",
+            (uid,),
+        ) or []
+    except Exception:
+        rows = []
+
+    if not rows:
+        return _say(
+            bot, cid,
+            "🎯 <b>我的求片</b>\n\n暂无求片记录。\n可在用户中心提交："
+            + (cfg.get("user_portal_url") or "见群公告"),
+            platform,
+        )
+
+    stat_map = {0: "⏳ 待处理", 1: "📥 已推送到下载器", 3: "❌ 已拒绝", 4: "👌 已接单"}
+    lines = ["🎯 <b>我的求片</b>", "━━━━━━━━━━━━━━"]
+    for r in rows:
+        title = r["title"] if "title" in r.keys() else ""
+        season = r["season"] if "season" in r.keys() else 0
+        status = r["status"] if "status" in r.keys() else 0
+        if season and int(season) > 0:
+            title = f"{title} 第{season}季"
+        lines.append(f"• {_e(title)} — {stat_map.get(int(status or 0), '未知')}")
+    _say(bot, cid, "\n".join(lines), platform)
+
+
+# ==============================================================
+# 绑定 / 解绑
+# ==============================================================
+
+def cmd_start(bot, cid, args, platform="tg"):
+    b = get_binding(cid)
+    if b:
+        _say(
+            bot, cid,
+            f"👋 欢迎回来，<b>{_e(b['username'])}</b>！\n\n"
+            f"EmbyPulse 用户自助服务\n选择你需要的服务：",
+            platform, _menu(b["username"], True),
+        )
+    else:
+        _say(
+            bot, cid,
+            "👋 <b>欢迎使用 EmbyPulse</b>\n\n"
+            "首次使用请先绑定你的 Emby 账号：\n"
+            "<code>/bind 用户名 密码</code>\n\n"
+            "例：<code>/bind zhangsan 123456</code>\n"
+            "密码只用于一次性验证，不会保存。\n\n"
+            "还没有账号？可以用邀请码注册：\n"
+            "<code>/register 邀请码 用户名 密码</code>",
+            platform, _menu("", False),
+        )
+
+
+def cmd_bind(bot, cid, args, platform="tg"):
+    if len(args) < 2:
+        return _say(
+            bot, cid,
+            "用法：<code>/bind 用户名 密码</code>\n例：<code>/bind zhangsan 123456</code>",
+            platform,
+        )
+    username, password = args[0], " ".join(args[1:])
+    user = _emby_auth(username, password)
+    if not user:
+        return _say(bot, cid, "❌ 绑定失败：用户名或密码错误。\n请确认是 <b>Emby 账号</b>（不是网站账号）。", platform)
+
+    uid = user.get("Id")
+    real_name = user.get("Name") or username
+    _save_binding(cid, uid, real_name)
+
+    policy = user.get("Policy") or {}
+    role = "管理员" if policy.get("IsAdministrator") else "会员"
+    _say(
+        bot, cid,
+        f"✅ <b>绑定成功</b>\n\n"
+        f"账号：<b>{_e(real_name)}</b>（{role}）\n"
+        f"现在可以查看到期时间、配额、签到和求片进度了。",
+        platform, _menu(real_name, True),
+    )
+
+
+def cmd_unbind(bot, cid, args, platform="tg"):
+    b = get_binding(cid)
+    if not b:
+        return _say(bot, cid, "当前没有绑定任何账号。", platform)
+    _drop_binding(cid)
+    _say(bot, cid, f"✅ 已解绑账号 <b>{_e(b['username'])}</b>。\n随时可以用 /bind 重新绑定。", platform)
+
+
+# ==============================================================
+# 注册（邀请码）
+# ==============================================================
+
+def _create_emby_user(username: str, password: str, days: int):
+    """创建 Emby 用户并设置密码。返回 (ok, user_id 或 错误信息)。"""
+    host, key = _emby_base(), cfg.get("emby_api_key")
+    if not host or not key:
+        return False, "系统未配置 Emby 连接"
+
+    try:
+        res = requests.post(f"{host}/emby/Users/New?api_key={key}", json={"Name": username}, timeout=15)
+        if res.status_code != 200:
+            return False, "用户名已存在或不合规"
+        uid = res.json().get("Id")
+
+        pwd = requests.post(
+            f"{host}/emby/Users/{uid}/Password?api_key={key}",
+            json={"Id": uid, "NewPw": password}, timeout=15,
+        )
+        if pwd.status_code not in (200, 204):
+            requests.delete(f"{host}/emby/Users/{uid}?api_key={key}", timeout=10)
+            return False, "密码设置失败"
+
+        # 读全量策略再写回，避免覆盖式接口清空其他权限
+        cur = requests.get(f"{host}/emby/Users/{uid}?api_key={key}", timeout=10)
+        policy = (cur.json().get("Policy") or {}) if cur.status_code == 200 else {}
+        policy["IsDisabled"] = False
+        policy["EnableMediaPlayback"] = True
+        policy["LoginAttemptsBeforeLockout"] = -1
+        requests.post(f"{host}/emby/Users/{uid}/Policy?api_key={key}", json=policy, timeout=15)
+
+        # 记录到期
+        exp = (datetime.date.today() + datetime.timedelta(days=int(days))).strftime("%Y-%m-%d")
+        conn = sqlite3.connect(DB_PATH, timeout=15)
+        conn.execute(
+            "INSERT INTO users_meta (user_id, expire_date, created_at, risk_level, is_vip) "
+            "VALUES (?, ?, ?, 'safe', 0) "
+            "ON CONFLICT(user_id) DO UPDATE SET expire_date=excluded.expire_date",
+            (uid, exp, _now()),
+        )
+        conn.commit()
+        conn.close()
+        return True, uid
+    except Exception as e:
+        logger.error(f"[用户命令] 创建用户异常: {e}")
+        return False, str(e)[:80]
+
+
+def cmd_register(bot, cid, args, platform="tg"):
+    if len(args) < 3:
+        return _say(
+            bot, cid,
+            "用法：<code>/register 邀请码 用户名 密码</code>\n\n"
+            "例：<code>/register ABC123 zhangsan 12345678</code>\n"
+            "没有邀请码请向管理员索取。",
+            platform,
+        )
+    code, username, password = args[0], args[1], " ".join(args[2:])
+    if len(password) < 6:
+        return _say(bot, cid, "❌ 密码至少 6 位", platform)
+
+    inv = query_db("SELECT * FROM invitations WHERE code = ?", (code,), one=True)
+    if not inv:
+        return _say(bot, cid, "❌ 邀请码无效", platform)
+
+    used = inv["used_count"] or 0
+    max_uses = inv["max_uses"] or 1
+    if used >= max_uses:
+        return _say(bot, cid, "❌ 该邀请码已被用完", platform)
+
+    days = inv["days"] or 30
+    ok, result = _create_emby_user(username, password, days)
+    if not ok:
+        return _say(bot, cid, f"❌ 注册失败：{_e(result)}", platform)
+
+    # 消耗邀请码
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    conn.execute(
+        "UPDATE invitations SET used_count = COALESCE(used_count,0) + 1, "
+        "used_by = ?, used_at = ?, status = 1 WHERE code = ?",
+        (result, _now(), code),
+    )
+    conn.commit()
+    conn.close()
+
+    _save_binding(cid, result, username)
+    _say(
+        bot, cid,
+        f"🎉 <b>注册成功</b>\n\n"
+        f"账号：<b>{_e(username)}</b>\n"
+        f"有效期：<b>{days}</b> 天\n"
+        f"已自动为你绑定。\n\n"
+        f"现在可以在 Emby 客户端登录观看了。",
+        platform, _menu(username, True),
+    )
+
+
+# ==============================================================
+# 帮助
+# ==============================================================
+
+def cmd_help(bot, cid, args, platform="tg"):
+    _say(
+        bot, cid,
+        "❓ <b>用户命令</b>\n"
+        "━━━━━━━━━━━━━━\n"
+        "<code>/start</code> 主菜单\n"
+        "<code>/bind 用户名 密码</code> 绑定 Emby 账号\n"
+        "<code>/me</code> 我的账号信息\n"
+        "<code>/quota</code> 并发配额\n"
+        "<code>/status</code> 服务器状态\n"
+        "<code>/latest</code> 最新入库\n"
+        "<code>/hot</code> 近 7 天热播\n"
+        "<code>/checkin</code> 每日签到\n"
+        "<code>/requests</code> 我的求片\n"
+        "<code>/register 邀请码 用户名 密码</code> 注册新账号\n"
+        "<code>/unbind</code> 解绑\n\n"
+        "管理员另有专属命令，发 <code>/adminhelp</code> 查看。",
+        platform,
+    )
+
+
+def _bind_help(bot, cid, platform="tg"):
+    _say(
+        bot, cid,
+        "🔗 <b>绑定 Emby 账号</b>\n\n"
+        "发送：<code>/bind 你的Emby用户名 你的密码</code>\n\n"
+        "例：<code>/bind zhangsan 123456</code>\n\n"
+        "• 密码只用于这一次验证，不会保存\n"
+        "• 一个 Telegram 号只能绑定一个 Emby 账号\n"
+        "• 换号请先 <code>/unbind</code>",
+        platform,
+    )
+
+
+# ==============================================================
+# 分发
+# ==============================================================
+
+_HANDLERS = {
+    "start": cmd_start,
+    "help": cmd_help,
+    "bind": cmd_bind,
+    "unbind": cmd_unbind,
+    "me": cmd_me,
+    "quota": cmd_quota,
+    "status": cmd_status,
+    "latest": cmd_latest,
+    "hot": cmd_hot,
+    "checkin": cmd_checkin,
+    "requests": cmd_requests,
+    "register": cmd_register,
+    # 管理端也用 /invite，这里不重复注册，避免冲突
+}
+
+# 这些命令是所有会员都能用的（不需要绑定）
+PUBLIC_CMDS = {"start", "help", "bind", "register", "status", "latest", "hot", "unbind"}
+
+
+def handle_command(text: str, cid, platform: str, bot) -> bool:
+    """返回 True 表示已被用户命令消费。
+
+    注意：调用方应保证「管理员命令优先」，即先走 bot_admin.handle_command。
+    """
+    raw = (text or "").strip()
+    if not raw.startswith("/"):
+        return False
+
+    parts = raw.split()
+    cmd = parts[0][1:].split("@")[0].lower()
+    args = parts[1:]
+
+    handler = _HANDLERS.get(cmd)
+    if not handler:
+        return False
+
+    # start 每次都允许，保证任何时候都能回到主菜单
+    try:
+        handler(bot, cid, args, platform)
+    except Exception as e:
+        logger.error(f"[用户命令] /{cmd} 异常: {e}\n{traceback.format_exc()}")
+        _say(bot, cid, f"❌ 执行出错：{_e(e)}", platform)
+    return True
+
+
+def handle_callback(cq, bot) -> bool:
+    """处理菜单按钮回调。返回 True 表示已消费。"""
+    data = (cq.get("data") or "")
+    if not data.startswith("u_"):
+        return False
+
+    cid = str(cq["message"]["chat"]["id"])
+    try:
+        requests.post(
+            f"https://api.telegram.org/bot{cfg.get('tg_bot_token')}/answerCallbackQuery",
+            json={"callback_query_id": cq.get("id")}, timeout=5,
+        )
+    except Exception:
+        pass
+
+    action = data[2:]
+    if action == "me":
+        cmd_me(bot, cid, [], "tg")
+    elif action == "latest":
+        cmd_latest(bot, cid, [], "tg")
+    elif action == "hot":
+        cmd_hot(bot, cid, [], "tg")
+    elif action == "checkin":
+        cmd_checkin(bot, cid, [], "tg")
+    elif action == "requests":
+        cmd_requests(bot, cid, [], "tg")
+    elif action == "help":
+        cmd_help(bot, cid, [], "tg")
+    elif action == "bind_help":
+        _bind_help(bot, cid, "tg")
+    else:
+        return False
+    return True
+
+
+USER_COMMANDS_META = [
+    {"command": "start", "description": "🏠 主菜单"},
+    {"command": "bind", "description": "🔗 绑定账号"},
+    {"command": "me", "description": "👤 我的信息"},
+    {"command": "quota", "description": "📊 我的配额"},
+    {"command": "status", "description": "📡 服务器状态"},
+    {"command": "latest", "description": "🆕 最新入库"},
+    {"command": "hot", "description": "🔥 热播榜"},
+    {"command": "checkin", "description": "✅ 每日签到"},
+    {"command": "requests", "description": "🎯 我的求片"},
+    {"command": "register", "description": "📝 注册账号"},
+    {"command": "help", "description": "❓ 帮助"},
+]

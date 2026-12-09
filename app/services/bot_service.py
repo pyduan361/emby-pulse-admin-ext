@@ -16,6 +16,7 @@ from app.core.database import query_db, get_base_filter, add_sys_notification, D
 from app.services.report_service import report_gen, HAS_PIL
 from app.core.event_bus import bus
 from app.services import bot_admin
+from app.services import bot_user
 from app.services import admin_ops
 
 # 禁用 HTTPS 测速时的无用警告
@@ -1047,6 +1048,10 @@ class NotificationBot:
                 time.sleep(5)
 
     def _handle_callback(self, cq):
+        # 会员菜单按钮（u_ 前缀）先交给用户命令层，避免落进管理端的回调分支
+        if bot_user.handle_callback(cq, self):
+            return
+
         data = cq.get("data", ""); cid = str(cq["message"]["chat"]["id"])
         mid = cq["message"]["message_id"]; cq_id = cq["id"]; token = cfg.get("tg_bot_token")
         proxies = self._get_proxies() 
@@ -1169,7 +1174,9 @@ class NotificationBot:
     def _set_commands(self):
         token = cfg.get("tg_bot_token")
         if not token: return
-        cmds = [{"command": "search", "description": "🔍 搜索资源"}, {"command": "stats", "description": "📊 今日日报"}, {"command": "weekly", "description": "📅 本周周报"}, {"command": "monthly", "description": "🗓️ 本月月报"}, {"command": "yearly", "description": "📜 年度总结"}, {"command": "now", "description": "🟢 正在播放"}, {"command": "latest", "description": "🆕 最近入库"}, {"command": "recent", "description": "📜 最近播放记录"}, {"command": "check", "description": "📡 系统探针"}, {"command": "help", "description": "🤖 帮助菜单"}]
+        # 会员命令（所有人可见）+ 资源搜索 + 管理员命令
+        cmds = list(bot_user.USER_COMMANDS_META)
+        cmds.append({"command": "search", "description": "🔍 搜索资源"})
         # 🔥 管理命令单独下发，Telegram 客户端输入 / 就能看到
         cmds += bot_admin.ADMIN_COMMANDS_META
         try: requests.post(f"https://api.telegram.org/bot{token}/setMyCommands", json={"commands": cmds}, proxies=self._get_proxies(), timeout=10)
@@ -1178,14 +1185,28 @@ class NotificationBot:
     def _handle_message(self, text, cid, platform="tg"):
         text = (text or "").strip()
 
-        # 🔥 管理命令优先：命中即消费，未命中落回原有分发链
-        if bot_admin.handle_command(text, cid, platform, self):
-            return
-
-        # 兼容 /stats@MyBot 这类带用户名的下发形式
+        # 先归一化 /stats@MyBot 这类带机器人名的下发形式。
+        # 原实现把这一步放在管理命令之后，导致 /new@MyBot 之类根本匹配不到。
         if text.startswith("/") and "@" in text.split()[0]:
             head, _, rest = text.partition(" ")
             text = (head.split("@")[0] + (" " + rest if rest else "")).strip()
+
+        # 1) 管理员命令优先：命中即消费，未命中落回后续分发链
+        if bot_admin.handle_command(text, cid, platform, self):
+            return
+
+        # 2) 会员命令：自助查询 / 绑定 / 签到 / 注册
+        if bot_user.handle_command(text, cid, platform, self):
+            return
+
+        # 3) 全站统计类命令仅管理员可用。
+        # 这些命令汇总的是所有人的播放数据，早期实现对所有 chat_id 开放，
+        # 等于把服务器运营数据直接暴露给任意用户。
+        admin_only = ("/stats", "/weekly", "/monthly", "/yearly", "/now", "/recent", "/check")
+        if text.startswith(admin_only) and not bot_admin.is_admin(cid):
+            return self.send_message(
+                cid, "⛔ 该命令仅管理员可用。\n发 /help 查看会员命令。", platform=platform
+            )
 
         if text.startswith("/search"): self._cmd_search(cid, text, platform)
         elif text.startswith("/stats"): self._cmd_stats(cid, 'day', platform)
