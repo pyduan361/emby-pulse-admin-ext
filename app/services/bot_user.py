@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import datetime
 import html
+import json
 import logging
 import os
 import random
@@ -172,7 +173,7 @@ def _say_photo(bot, cid, caption: str, platform="tg", keyboard=None):
 
 
 def _menu(user_name: str = "", bound: bool = True) -> dict:
-    """主菜单，五个按钮，与 /start 面板一致。"""
+    """主菜单：原五个按钮保持不变，末尾加一行茉莉币入口。"""
     return {
         "inline_keyboard": [
             [{"text": "🎟 使用注册码", "callback_data": "u_reg_code"},
@@ -180,6 +181,8 @@ def _menu(user_name: str = "", bound: bool = True) -> dict:
             [{"text": "🔴 换绑TG", "callback_data": "u_rebind"},
              {"text": "⚪ 绑定TG", "callback_data": "u_bind_help"}],
             [{"text": "🔴 签到", "callback_data": "u_checkin"}],
+            [{"text": "🛒 茉莉币商城", "callback_data": "u_store"},
+             {"text": "🍒 我的茉莉币", "callback_data": "u_coins"}],
         ]
     }
 
@@ -824,6 +827,311 @@ def cmd_checkin(bot, cid, args, platform="tg"):
 
 
 # ==============================================================
+# 茉莉币：余额 / 流水 / 商城
+# 参考 Sakura_embyboss 的 coins / exchange 模块，
+# 但价格与商品直接读面板 point_config.store_items，
+# 保证「网页商城」和「Bot 商城」永远同一套配置、同一个余额。
+# ==============================================================
+
+def _point_conf() -> dict:
+    try:
+        rows = query_db("SELECT key, value FROM point_config") or []
+        return {r["key"]: r["value"] for r in rows}
+    except Exception:
+        return {}
+
+
+def _points_on() -> bool:
+    return str(_point_conf().get("enable_points", "1")) == "1"
+
+
+def _store_items() -> list:
+    try:
+        items = json.loads(_point_conf().get("store_items") or "[]")
+        return items if isinstance(items, list) else []
+    except Exception:
+        return []
+
+
+def _points_balance(uid) -> int:
+    row = _user_row(uid)
+    if not row or "points" not in row.keys():
+        return 0
+    try:
+        return int(row["points"] or 0)
+    except Exception:
+        return 0
+
+
+def _add_points(uid, uname, amount: int, action: str) -> int:
+    """加减茉莉币并写流水，返回新余额。"""
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    try:
+        c = conn.cursor()
+        row = c.execute("SELECT points FROM users_meta WHERE user_id = ?", (uid,)).fetchone()
+        bal = int((row[0] or 0) if row else 0) + int(amount)
+        if row:
+            c.execute("UPDATE users_meta SET points = ? WHERE user_id = ?", (bal, uid))
+        else:
+            c.execute("INSERT INTO users_meta (user_id, points) VALUES (?, ?)", (uid, bal))
+        c.execute(
+            "INSERT INTO point_logs (user_id, username, action, amount, balance) VALUES (?,?,?,?,?)",
+            (uid, uname, action, int(amount), bal),
+        )
+        conn.commit()
+        return bal
+    finally:
+        conn.close()
+
+
+def chat_of_user(uid):
+    """按 Emby user_id 反查绑定的 TG chat_id，用于主动推送。"""
+    try:
+        row = query_db(f"SELECT chat_id FROM {BIND_TABLE} WHERE user_id = ?", (str(uid),), one=True)
+        return str(row["chat_id"]) if row else None
+    except Exception:
+        return None
+
+
+def cmd_coins(bot, cid, args, platform="tg"):
+    """我的茉莉币余额 + 最近流水。"""
+    if not _require_bind(bot, cid, platform):
+        return
+    b = get_binding(cid)
+    uid, uname = b["user_id"], b["username"]
+    if not _points_on():
+        return _say(bot, cid, "⚠️ 茉莉币系统当前未开启", platform)
+
+    bal = _points_balance(uid)
+    rows = query_db(
+        "SELECT action, amount, balance, created_at FROM point_logs "
+        "WHERE user_id = ? ORDER BY id DESC LIMIT 10",
+        (uid,),
+    ) or []
+
+    lines = [
+        "🍒 <b>我的茉莉币</b>",
+        "━━━━━━━━━━━━━━",
+        f"当前余额：<b>{bal}</b> 币",
+        "",
+    ]
+    if rows:
+        lines.append("<b>最近流水</b>")
+        for r in rows:
+            try:
+                amt = int(r["amount"] or 0)
+            except Exception:
+                amt = 0
+            sign = f"+{amt}" if amt > 0 else str(amt)
+            when = str(r["created_at"] or "")[5:16]
+            lines.append(f"• {_e(r['action'])}  <b>{sign}</b>  → {r['balance']}  <i>{when}</i>")
+    else:
+        lines.append("还没有流水，先发 /checkin 领币吧～")
+    lines += ["", "🛒 花币：<code>/store</code>"]
+    _say(bot, cid, "\n".join(lines), platform)
+
+
+def cmd_store(bot, cid, args, platform="tg"):
+    """茉莉币商城。商品来自面板 point_config，按钮直接兑换。"""
+    if not _require_bind(bot, cid, platform):
+        return
+    b = get_binding(cid)
+    uid = b["user_id"]
+    if not _points_on():
+        return _say(bot, cid, "⚠️ 茉莉币系统当前未开启", platform)
+
+    items = _store_items()
+    if not items:
+        return _say(
+            bot, cid,
+            "🛒 商城还没上架商品。\n管理员可在面板「茉莉币 → 商城配置」里添加。",
+            platform,
+        )
+
+    bal = _points_balance(uid)
+    lines = ["🛒 <b>茉莉币商城</b>", "━━━━━━━━━━━━━━", f"我的余额：<b>{bal}</b> 币", ""]
+    kb, row = [], []
+    for it in items:
+        try:
+            cost = int(it.get("cost") or 0)
+        except Exception:
+            cost = 0
+        name = str(it.get("name") or it.get("id") or "商品")
+        enough = bal >= cost
+        lines.append(f"{'✅' if enough else '🔒'} <b>{_e(name)}</b> — <b>{cost}</b> 币")
+        if it.get("desc"):
+            lines.append(f"   <i>{_e(it.get('desc'))}</i>")
+        row.append({
+            "text": f"{'🛒' if enough else '🔒'} {name[:10]}·{cost}币",
+            "callback_data": f"u_buy:{it.get('id')}",
+        })
+        if len(row) == 2:
+            kb.append(row)
+            row = []
+    if row:
+        kb.append(row)
+    lines += ["", "点下面按钮直接兑换，余额不足会提示。"]
+    _say(bot, cid, "\n".join(lines), platform, {"inline_keyboard": kb})
+
+
+def _do_buy(bot, cid, item_id, platform="tg"):
+    """兑换：续期自动生效 / 邀请码自动发码 / 其余转人工。"""
+    b = get_binding(cid)
+    if not b:
+        return _say(bot, cid, "🔒 请先 /bind 绑定账号再兑换。", platform)
+    uid, uname = b["user_id"], b["username"]
+    if not _points_on():
+        return _say(bot, cid, "⚠️ 茉莉币系统当前未开启", platform)
+
+    item = next((x for x in _store_items() if str(x.get("id")) == str(item_id)), None)
+    if not item:
+        return _say(bot, cid, "❌ 商品不存在或已下架，发 /store 看看最新货架。", platform)
+
+    cost = int(item.get("cost") or 0)
+    name = str(item.get("name") or item.get("id"))
+    bal = _points_balance(uid)
+    if bal < cost:
+        return _say(
+            bot, cid,
+            f"❌ <b>余额不足</b>\n\n需要 <b>{cost}</b> 币，你只有 <b>{bal}</b> 币。\n"
+            f"发 /checkin 每天领币，或找管理员充值。",
+            platform,
+        )
+
+    typ = str(item.get("type") or "manual")
+    from app.services import admin_ops
+    from app.services.admin_ops import OpError
+
+    # ---------- 1) 续期 ----------
+    if typ == "renew":
+        exp, _left, _expired = _expire_info(uid)
+        if exp in ("未设置", "未设置（长期）") or any(k in str(exp) for k in ("2099", "3000", "永久")):
+            return _say(bot, cid, "ℹ️ 你的账号是<b>长期有效</b>，不需要续期，币省着点花。", platform)
+        days = int(item.get("val") or 30)
+        try:
+            r = admin_ops.renew_user(uname, days)
+        except OpError as e:
+            return _say(bot, cid, f"❌ 续期失败：{_e(e)}\n本次未扣币。", platform)
+        except Exception as e:
+            return _say(bot, cid, f"❌ 续期失败：{_e(e)}\n本次未扣币。", platform)
+        new_bal = _add_points(uid, uname, -cost, f"商城兑换: {name} (至 {r['expire']})")
+        _say(
+            bot, cid,
+            f"🎉 <b>兑换成功</b>\n\n"
+            f"🛒 商品：{_e(name)}\n"
+            f"📅 新到期：<b>{_e(r['expire'])}</b>\n"
+            f"💰 花费：{cost} 币，余额 <b>{new_bal}</b>",
+            platform,
+        )
+        _notify_admins(bot, f"🎁 <b>商城兑换</b>\n\n👤 {_e(uname)}\n🛒 {_e(name)}\n💰 {cost} 币\n📅 已续期至 {_e(r['expire'])}")
+        return
+
+    # ---------- 2) 邀请码（自动发码） ----------
+    if typ == "invite" or str(item.get("id")) == "invite_code":
+        days = int(item.get("val") or 30)
+        try:
+            codes = admin_ops.gen_invites(days, 1)
+        except Exception as e:
+            return _say(bot, cid, f"❌ 发码失败：{_e(e)}\n本次未扣币，请联系管理员。", platform)
+        code = codes[0] if codes else ""
+        new_bal = _add_points(uid, uname, -cost, f"商城兑换: {name} → {code}")
+        _say(
+            bot, cid,
+            f"🎉 <b>兑换成功</b>\n\n"
+            f"🎟 你的注册码：<code>{_e(code)}</code>\n"
+            f"📅 账号时长：{days} 天\n"
+            f"💰 花费：{cost} 币，余额 <b>{new_bal}</b>\n\n"
+            f"给朋友用：<code>/register {_e(code)} 用户名 密码</code>\n"
+            f"或打开注册页：{(cfg.get('panel_url') or '').rstrip('/')}/invite/{_e(code)}",
+            platform,
+        )
+        _notify_admins(bot, f"🎁 <b>商城兑换</b>\n\n👤 {_e(uname)}\n🛒 {_e(name)}\n🎟 已自动发码 {_e(code)}（{days} 天）")
+        return
+
+    # ---------- 3) 人工发货 ----------
+    new_bal = _add_points(uid, uname, -cost, f"商城兑换: {name}")
+    _say(
+        bot, cid,
+        f"✅ <b>兑换成功</b>\n\n"
+        f"🛒 商品：{_e(name)}\n"
+        f"💰 花费：{cost} 币，余额 <b>{new_bal}</b>\n\n"
+        f"该商品需人工发放，已通知管理员，请稍候或主动联系服主。",
+        platform,
+    )
+    _notify_admins(bot, f"🎁 <b>商城兑换（待人工发货）</b>\n\n👤 {_e(uname)}\n🛒 {_e(name)}\n💰 {cost} 币")
+
+
+def cmd_rank(bot, cid, args, platform="tg"):
+    """近 30 天观看时长排行榜（Sakura 的 uranks/srank 精简版）。"""
+    cutoff = (datetime.datetime.now() - datetime.timedelta(days=30)).strftime("%Y-%m-%d %H:%M:%S")
+    rows = _usage_query(
+        "SELECT UserId, SUM(PlayDuration) as dur, COUNT(*) as n FROM PlaybackActivity "
+        f"WHERE DateCreated >= '{cutoff}' GROUP BY UserId ORDER BY dur DESC LIMIT 10"
+    )
+    if rows is None:
+        return _say(bot, cid, "⚠️ 观看统计插件未启用，暂时没有排行榜数据。", platform)
+    if not rows:
+        return _say(bot, cid, "📊 近 30 天还没有观看记录。", platform)
+
+    try:
+        from app.services import admin_ops
+        name_map = {u["Id"]: u.get("Name") for u in admin_ops.list_emby_users()}
+    except Exception:
+        name_map = {}
+
+    b = get_binding(cid)
+    my_uid = b["user_id"] if b else None
+
+    lines = ["🏆 <b>近 30 天观看榜</b>", "━━━━━━━━━━━━━━"]
+    rank_of_me = None
+    for i, r in enumerate(rows, 1):
+        ruid = r[0]
+        uname = name_map.get(ruid) or "神秘用户"
+        dur = _fmt_dur(r[1] if len(r) > 1 else 0)
+        plays = int((r[2] if len(r) > 2 else 0) or 0)
+        medal = {1: "🥇", 2: "🥈", 3: "🥉"}.get(i, f"{i}.")
+        if my_uid and str(ruid) == str(my_uid):
+            rank_of_me = i
+            lines.append(f"{medal} <b>{_e(uname)}</b> ← 你  {dur} / {plays} 次")
+        else:
+            lines.append(f"{medal} {_e(uname)}  {dur} / {plays} 次")
+    if my_uid and not rank_of_me:
+        lines.append("\n你近 30 天还没上榜，去看点片子吧 👀")
+    lines.append("\n<i>统计口径：Emby 播放记录，约 1 小时同步一次。</i>")
+    _say(bot, cid, "\n".join(lines), platform)
+
+
+def cmd_count(bot, cid, args, platform="tg"):
+    """媒体库数量（Sakura 的 /count）。"""
+    host = _emby_base()
+    if not host:
+        return _say(bot, cid, "❌ 未配置 Emby 地址", platform)
+    try:
+        res = requests.get(f"{host}/emby/Items/Counts", headers=_emby_headers(), timeout=12)
+        d = res.json() or {}
+    except Exception as e:
+        return _say(bot, cid, f"❌ 读取失败：{_e(e)}", platform)
+
+    def _n(k):
+        try:
+            return int(d.get(k) or 0)
+        except Exception:
+            return 0
+
+    _say(
+        bot, cid,
+        "📚 <b>媒体库统计</b>\n"
+        "━━━━━━━━━━━━━━\n"
+        f"🎬 电影：<b>{_n('MovieCount')}</b> 部\n"
+        f"📺 剧集：<b>{_n('SeriesCount')}</b> 部\n"
+        f"🎞 单集：<b>{_n('EpisodeCount')}</b> 集\n"
+        f"🎵 音乐：<b>{_n('SongCount')}</b> 首\n"
+        f"📦 合集：<b>{_n('BoxSetCount')}</b> 个",
+        platform,
+    )
+
+
+# ==============================================================
 # 求片
 # ==============================================================
 
@@ -1135,7 +1443,11 @@ def cmd_help(bot, cid, args, platform="tg"):
         "<code>/status</code> 服务器状态\n"
         "<code>/latest</code> 最新入库\n"
         "<code>/hot</code> 近 7 天热播\n"
-        "<code>/checkin</code> 每日签到\n"
+        "<code>/checkin</code> 每日签到领茉莉币\n"
+        "<code>/coins</code> 我的茉莉币与流水\n"
+        "<code>/store</code> 茉莉币商城（续期 / 注册码）\n"
+        "<code>/rank</code> 近 30 天观看榜\n"
+        "<code>/count</code> 媒体库统计\n"
         "<code>/requests</code> 我的求片\n"
         "<code>/register 邀请码 用户名 密码</code> 注册新账号\n"
         "<code>/unbind</code> 解绑\n\n"
@@ -1425,11 +1737,18 @@ _HANDLERS = {
     "checkin": cmd_checkin,
     "requests": cmd_requests,
     "register": cmd_register,
+    "coins": cmd_coins,
+    "balance": cmd_coins,
+    "store": cmd_store,
+    "shop": cmd_store,
+    "rank": cmd_rank,
+    "count": cmd_count,
+    "myinfo": cmd_me,
     # 管理端也用 /invite，这里不重复注册，避免冲突
 }
 
 # 这些命令是所有会员都能用的（不需要绑定）
-PUBLIC_CMDS = {"start", "help", "bind", "register", "status", "latest", "hot", "unbind"}
+PUBLIC_CMDS = {"start", "help", "bind", "register", "status", "latest", "hot", "unbind", "count"}
 
 
 def handle_command(text: str, cid, platform: str, bot) -> bool:
@@ -1476,7 +1795,9 @@ def handle_callback(cq, bot) -> bool:
         pass
 
     action = data[2:]
-    if action == "me":
+    if action.startswith("buy:"):
+        _do_buy(bot, cid, action.split(":", 1)[1], "tg")
+    elif action == "me":
         cmd_me(bot, cid, [], "tg")
     elif action == "latest":
         cmd_latest(bot, cid, [], "tg")
@@ -1484,6 +1805,12 @@ def handle_callback(cq, bot) -> bool:
         cmd_hot(bot, cid, [], "tg")
     elif action == "checkin":
         cmd_checkin(bot, cid, [], "tg")
+    elif action == "coins":
+        cmd_coins(bot, cid, [], "tg")
+    elif action == "store":
+        cmd_store(bot, cid, [], "tg")
+    elif action == "rank":
+        cmd_rank(bot, cid, [], "tg")
     elif action == "requests":
         cmd_requests(bot, cid, [], "tg")
     elif action == "help":
@@ -1512,6 +1839,10 @@ USER_COMMANDS_META = [
     {"command": "latest", "description": "🆕 最新入库"},
     {"command": "hot", "description": "🔥 热播榜"},
     {"command": "checkin", "description": "✅ 每日签到"},
+    {"command": "coins", "description": "🍒 我的茉莉币"},
+    {"command": "store", "description": "🛒 茉莉币商城"},
+    {"command": "rank", "description": "🏆 观看排行榜"},
+    {"command": "count", "description": "📚 媒体库统计"},
     {"command": "requests", "description": "🎯 我的求片"},
     {"command": "register", "description": "📝 注册账号"},
     {"command": "help", "description": "❓ 帮助"},

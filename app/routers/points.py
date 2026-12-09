@@ -210,6 +210,7 @@ def user_redeem(data: RedeemModel, request: Request):
         c.execute("UPDATE users_meta SET points = ? WHERE user_id = ?", (new_points, user['Id']))
 
         new_exp_str = ""
+        new_code = ""
         if target_item.get("type") == "renew":
             days = int(target_item.get("val", 30))
             today = datetime.date.today()
@@ -225,7 +226,15 @@ def user_redeem(data: RedeemModel, request: Request):
             try: requests.post(f"{cfg.get('emby_host')}/emby/Users/{user['Id']}/Policy?api_key={cfg.get('emby_api_key')}", json={"IsDisabled": False}, timeout=3)
             except: pass
         else: 
-            action_desc = f"商城兑换: {target_item.get('name')}"
+            # 邀请码类商品：自动发码（与 Bot 商城 /store 行为保持一致）
+            if str(target_item.get("id")) == "invite_code" or target_item.get("type") == "invite":
+                try:
+                    from app.services.admin_ops import gen_invites
+                    _codes = gen_invites(int(target_item.get("val") or 30), 1)
+                    new_code = _codes[0] if _codes else ""
+                except Exception as _e:
+                    print(f"商城自动发码失败: {_e}")
+            action_desc = f"商城兑换: {target_item.get('name')}" + (f" → {new_code}" if new_code else "")
 
         c.execute("INSERT INTO point_logs (user_id, username, action, amount, balance) VALUES (?, ?, ?, ?, ?)", (user['Id'], user['Name'], action_desc, -cost, new_points))
         conn.commit(); conn.close()
@@ -235,6 +244,8 @@ def user_redeem(data: RedeemModel, request: Request):
             msg = f"🎁 <b>茉莉币商城兑换提醒</b>\n\n👤 <b>用户</b>: {user['Name']}\n🛒 <b>商品</b>: {target_item.get('name')}\n💰 <b>花费</b>: {cost} 茉莉币\n"
             if target_item.get("type") == "renew":
                 msg += f"⏳ <b>结果</b>: 账号已自动续期至 {new_exp_str}"
+            elif new_code:
+                msg += f"🎟 <b>结果</b>: 已自动发放邀请码 <code>{new_code}</code>"
             else:
                 msg += f"⚠️ <b>结果</b>: 此商品需人工发货，请尽快联系用户！"
             
@@ -243,6 +254,8 @@ def user_redeem(data: RedeemModel, request: Request):
         except: pass
 
         # 🔥 给用户的差异化反馈提示
+        if new_code:
+            return {"status": "success", "message": f"兑换成功！注册码：{new_code}（30 天）", "code": new_code}
         if target_item.get("type") == "manual":
             return {"status": "success", "message": f"兑换成功！已提醒管理员，请凭账号名主动联系服主领取奖励！"}
         return {"status": "success", "message": f"兑换成功！{target_item.get('name')}已生效。"}

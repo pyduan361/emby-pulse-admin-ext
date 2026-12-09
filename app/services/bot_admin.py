@@ -483,6 +483,9 @@ HELP_TEXT = (
     "/cap 用户名 数字 — 并发上限\n"
     "/vip 用户名 on|off — VIP 标记\n"
     "/invite 天数 [数量] — 生成邀请码\n"
+    "/coins 用户名 ±数量 [原因] — 加/减茉莉币\n"
+    "/coinsall 数量 [原因] — 全员发币\n"
+    "/renewall 天数 — 全员续期（后台执行）\n"
     "/reglimit 数字 — 开放注册名额，0 表示不限\n"
     "/rebind — 待审批换绑列表\n"
     "/rebind ok|no 编号 — 同意 / 拒绝换绑\n\n"
@@ -570,6 +573,128 @@ def cmd_adminhelp(bot, cid, args, platform):
     _say(bot, cid, HELP_TEXT, platform)
 
 
+def cmd_coins(bot, cid, args, platform):
+    """加/减茉莉币（对应 Sakura 的 /score 与 /coins）。"""
+    if len(args) < 2:
+        return _say(
+            bot, cid,
+            "用法：<code>/coins 用户名 +100 原因</code>\n"
+            "例：<code>/coins zhangsan +50 活动奖励</code>\n"
+            "扣币：<code>/coins zhangsan -30 违规扣减</code>",
+            platform,
+        )
+    key = args[0]
+    try:
+        amount = int(str(args[1]).replace("＋", "+").replace("，", ""))
+    except ValueError:
+        return _say(bot, cid, "❌ 数量必须是整数，比如 +100 或 -50", platform)
+    if amount == 0:
+        return _say(bot, cid, "❌ 数量不能是 0", platform)
+
+    reason = " ".join(args[2:]).strip() or "管理员调整"
+    try:
+        u = admin_ops.resolve_user(key)
+    except OpError as e:
+        return _say(bot, cid, f"❌ {_e(e)}", platform)
+
+    uid, uname = u["Id"], u.get("Name") or key
+    from app.services import bot_user as _bu
+    bal = _bu._add_points(uid, uname, amount, f"管理员调整: {reason}")
+    admin_ops.audit("points", uname, f"{amount:+d} -> {bal} ({reason})")
+
+    sign = f"+{amount}" if amount > 0 else str(amount)
+    _say(bot, cid, f"✅ <b>{_e(uname)}</b> 茉莉币 <b>{sign}</b>\n💰 当前余额：<b>{bal}</b>\n📝 原因：{_e(reason)}", platform)
+
+    chat = _bu.chat_of_user(uid)
+    if chat:
+        try:
+            bot.send_message(
+                chat,
+                f"🍒 <b>茉莉币变动</b>\n\n{sign} 币\n当前余额：<b>{bal}</b>\n原因：{_e(reason)}",
+                platform="tg",
+            )
+        except Exception as e:
+            logger.warning(f"[管理命令] 通知用户 {chat} 失败: {e}")
+
+
+def cmd_coinsall(bot, cid, args, platform):
+    """全员发币（Sakura 的 /coinsall）。"""
+    if not args:
+        return _say(bot, cid, "用法：<code>/coinsall 50 春节福利</code>", platform)
+    try:
+        amount = int(str(args[0]).replace("+", ""))
+    except ValueError:
+        return _say(bot, cid, "❌ 数量必须是整数", platform)
+    reason = " ".join(args[1:]).strip() or "全员发放"
+
+    from app.services import bot_user as _bu
+    try:
+        users = admin_ops.list_emby_users()
+    except OpError as e:
+        return _say(bot, cid, f"❌ {_e(e)}", platform)
+    if not users:
+        return _say(bot, cid, "❌ 没有读到一个 Emby 用户", platform)
+
+    ok = 0
+    for u in users:
+        try:
+            _bu._add_points(u["Id"], u.get("Name") or "", amount, f"全员发放: {reason}")
+            ok += 1
+        except Exception:
+            pass
+    admin_ops.audit("points_all", f"{len(users)} 人", f"{amount:+d} ({reason})")
+    _say(
+        bot, cid,
+        f"✅ 已给 <b>{ok}</b> / {len(users)} 个账号发放 <b>{amount}</b> 茉莉币\n📝 原因：{_e(reason)}",
+        platform,
+    )
+
+
+def cmd_renewall(bot, cid, args, platform):
+    """全员续期（Sakura 的 /renewall）。人数多时后台跑，跑完回结果。"""
+    if not args:
+        return _say(bot, cid, "用法：<code>/renewall 30</code>（给所有未停用账号续 30 天）", platform)
+    try:
+        days = int(args[0])
+    except ValueError:
+        return _say(bot, cid, "❌ 天数必须是整数", platform)
+    if days == 0:
+        return _say(bot, cid, "❌ 天数不能是 0", platform)
+
+    try:
+        users = [u for u in admin_ops.list_emby_users()
+                 if not (u.get("Policy") or {}).get("IsDisabled")]
+    except OpError as e:
+        return _say(bot, cid, f"❌ {_e(e)}", platform)
+    if not users:
+        return _say(bot, cid, "❌ 没有可续期的账号", platform)
+
+    _say(bot, cid, f"⏳ 开始给 <b>{len(users)}</b> 个账号续期 {days} 天，完成后回报…", platform)
+
+    import threading
+
+    def _worker():
+        ok, fail = 0, 0
+        last_exp = ""
+        for u in users:
+            try:
+                r = admin_ops.renew_user(u["Id"], days)
+                ok += 1
+                last_exp = r.get("expire") or last_exp
+            except Exception:
+                fail += 1
+        admin_ops.audit("renew_all", f"{len(users)} 人", f"+{days} 天 ok={ok} fail={fail}")
+        tail = f"\n📅 最近一批到期：{last_exp}" if last_exp else ""
+        _say(
+            bot, cid,
+            f"✅ <b>批量续期完成</b>\n\n成功 <b>{ok}</b> 个，失败 <b>{fail}</b> 个（共 {len(users)}）\n"
+            f"每人 +{days} 天{tail}",
+            platform,
+        )
+
+    threading.Thread(target=_worker, daemon=True).start()
+
+
 def cmd_reglimit(bot, cid, args, platform):
     """查看/设置开放注册名额。/reglimit 1000 设置，/reglimit 0 取消限制。"""
     from app.core.config import save_config
@@ -642,6 +767,10 @@ _HANDLERS: dict[str, Callable] = {
     "unbanclient": cmd_unbanclient,
     "why": cmd_why,
     "invite": cmd_invite,
+    "coins": cmd_coins,
+    "score": cmd_coins,
+    "coinsall": cmd_coinsall,
+    "renewall": cmd_renewall,
     "reglimit": cmd_reglimit,
     "rebind": cmd_rebind,
     "adminhelp": cmd_adminhelp,
@@ -686,6 +815,8 @@ ADMIN_COMMANDS_META = [
     {"command": "users", "description": "👥 账号总览"},
     {"command": "reset", "description": "🔑 重置密码"},
     {"command": "renew", "description": "📅 续期"},
+    {"command": "coins", "description": "🍒 加减茉莉币"},
+    {"command": "renewall", "description": "📆 全员续期"},
     {"command": "devices", "description": "📱 设备列表"},
     {"command": "noplay", "description": "🚫 开关播放权限"},
     {"command": "banclient", "description": "⛔ 禁客户端"},
