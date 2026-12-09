@@ -1,5 +1,9 @@
 # 🎬 EmbyPulse（映迹）
 
+> **本仓库是二次开发版本（Derivative Fork）**
+> 上游项目：[zeyu8023/emby-pulse](https://github.com/zeyu8023/emby-pulse)，版权归 EmbyPulse Team 所有
+> 本版新增的管理增强功能见 [ADMIN_EXT.md](ADMIN_EXT.md)，许可证为 MIT + 上游附加条款（详见 [NOTICE](NOTICE)）
+
 <div align="center">
   <img src="static/img/logo-light.png" alt="EmbyPulse Logo" width="200" />
 
