@@ -375,7 +375,7 @@ async def submit_media_request(request: Request):
             
             if current_points < req_cost:
                 conn.close()
-                return {"status": "error", "message": f"积分不足！求片需消耗 {req_cost} 积分，当前仅有 {current_points} 积分。请前往首页签到。"}
+                return {"status": "error", "message": f"茉莉币不足！求片需消耗 {req_cost} 茉莉币，当前仅有 {current_points} 茉莉币。请前往首页签到。"}
 
         c.execute("SELECT status FROM media_requests WHERE tmdb_id = ? AND season = ?", (tmdb_id, season))
         existing = c.fetchone()

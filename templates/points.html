@@ -1,5 +1,5 @@
 {% extends "layout.html" %}
-{% block title %}积分引擎 - EmbyPulse{% endblock %}
+{% block title %}茉莉币 - EmbyPulse{% endblock %}
 
 {% block head %}
 <style>
@@ -26,7 +26,7 @@
         <div class="flex items-center gap-4 pl-1">
             <div class="w-12 h-12 rounded-[14px] bg-gradient-to-br from-amber-400 to-orange-500 text-white flex items-center justify-center text-xl shadow-lg shadow-orange-500/30 shrink-0"><i class="fa-solid fa-coins"></i></div>
             <div>
-                <h2 class="text-xl md:text-[22px] font-bold tracking-tight text-gray-900 dark:text-white">积分引擎与经济学</h2>
+                <h2 class="text-xl md:text-[22px] font-bold tracking-tight text-gray-900 dark:text-white">茉莉币引擎与经济学</h2>
                 <div class="text-[12px] text-gray-500 mt-1 font-medium flex items-center gap-1.5"><i class="fa-solid fa-scale-balanced opacity-70"></i> <span>全局参数调控与用户资产总览</span></div>
             </div>
         </div>
@@ -39,7 +39,7 @@
                 <div class="flex items-center gap-3"><div class="w-8 h-8 rounded-lg bg-blue-50 dark:bg-blue-500/10 text-blue-500 flex justify-center items-center"><i class="fa-solid fa-calendar-check"></i></div><span class="font-bold text-[15px]">每日签到盲盒</span></div>
             </div>
             <div class="flex gap-4">
-                <div class="flex-1"><label class="block text-[11px] font-bold text-gray-500 mb-1.5">保底积分</label><input type="number" id="checkin_min" class="w-full bg-gray-50 dark:bg-black/20 border border-gray-200 dark:border-white/10 rounded-xl px-4 py-2.5 text-sm outline-none"></div>
+                <div class="flex-1"><label class="block text-[11px] font-bold text-gray-500 mb-1.5">保底茉莉币</label><input type="number" id="checkin_min" class="w-full bg-gray-50 dark:bg-black/20 border border-gray-200 dark:border-white/10 rounded-xl px-4 py-2.5 text-sm outline-none"></div>
                 <div class="flex-1"><label class="block text-[11px] font-bold text-gray-500 mb-1.5">暴击上限</label><input type="number" id="checkin_max" class="w-full bg-gray-50 dark:bg-black/20 border border-gray-200 dark:border-white/10 rounded-xl px-4 py-2.5 text-sm outline-none"></div>
             </div>
         </div>
@@ -49,7 +49,7 @@
                 <div class="flex items-center gap-3"><div class="w-8 h-8 rounded-lg bg-pink-50 dark:bg-pink-500/10 text-pink-500 flex justify-center items-center"><i class="fa-solid fa-film"></i></div><span class="font-bold text-[15px]">求片防刷门槛</span></div>
                 <label class="ep-switch"><input type="checkbox" id="enable_req_cost"><span class="track"></span><span class="thumb"></span></label>
             </div>
-            <div><label class="block text-[11px] font-bold text-gray-500 mb-1.5">单次消耗积分</label><input type="number" id="req_cost" class="w-full bg-gray-50 dark:bg-black/20 border border-gray-200 dark:border-white/10 rounded-xl px-4 py-2.5 text-sm outline-none"></div>
+            <div><label class="block text-[11px] font-bold text-gray-500 mb-1.5">单次消耗茉莉币</label><input type="number" id="req_cost" class="w-full bg-gray-50 dark:bg-black/20 border border-gray-200 dark:border-white/10 rounded-xl px-4 py-2.5 text-sm outline-none"></div>
         </div>
         
         <div class="apple-card flex items-center justify-between cursor-pointer hover:bg-emerald-50 dark:hover:bg-emerald-900/20 group transition-colors" onclick="openModal('store-modal')">
@@ -71,7 +71,7 @@
         </div>
         <div class="overflow-x-auto">
             <table class="w-full text-left border-collapse">
-                <thead><tr class="border-b border-gray-200 dark:border-white/10 text-[12px] text-gray-500"><th class="py-3 px-4 w-10 text-center"><input type="checkbox" class="ep-checkbox-custom" onclick="toggleAll(this)"></th><th class="py-3 px-4 uppercase">用户信息</th><th class="py-3 px-4 uppercase">资产 (积分)</th><th class="py-3 px-4 uppercase hidden sm:table-cell">最近活跃</th><th class="py-3 px-4 text-right uppercase">操作</th></tr></thead>
+                <thead><tr class="border-b border-gray-200 dark:border-white/10 text-[12px] text-gray-500"><th class="py-3 px-4 w-10 text-center"><input type="checkbox" class="ep-checkbox-custom" onclick="toggleAll(this)"></th><th class="py-3 px-4 uppercase">用户信息</th><th class="py-3 px-4 uppercase">资产 (茉莉币)</th><th class="py-3 px-4 uppercase hidden sm:table-cell">最近活跃</th><th class="py-3 px-4 text-right uppercase">操作</th></tr></thead>
                 <tbody id="user-tbody" class="text-[14px]"></tbody>
             </table>
         </div>
@@ -152,7 +152,7 @@
                     <div><label class="block text-[10px] font-black text-gray-400 mb-1.5 uppercase tracking-widest">发货机制类型</label><select onchange="storeItems[${index}].type=this.value; storeItems[${index}].icon=(this.value==='renew'?'fa-battery-half':'fa-ticket'); storeItems[${index}].color=(this.value==='renew'?'text-emerald-500':'text-amber-500'); renderStoreItems()" class="w-full bg-gray-50 dark:bg-black/40 border border-gray-200 dark:border-white/10 rounded-xl px-3 py-2 text-[13px] font-bold outline-none focus:border-brand-500"><option value="renew" ${item.type==='renew'?'selected':''}>系统自动发货 (账号延期)</option><option value="manual" ${item.type==='manual'?'selected':''}>仅扣费人工对接 (邀请码/奖品)</option></select></div>
                 </div>
                 <div class="grid grid-cols-2 gap-4 mb-4">
-                    <div><label class="block text-[10px] font-black text-gray-400 mb-1.5 uppercase tracking-widest">定价 (扣除积分)</label><input type="number" value="${item.cost}" onchange="storeItems[${index}].cost=parseInt(this.value)" class="w-full bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/20 rounded-xl px-3 py-2 text-sm font-mono font-black text-amber-600 outline-none focus:ring-2 focus:ring-amber-500/50"></div>
+                    <div><label class="block text-[10px] font-black text-gray-400 mb-1.5 uppercase tracking-widest">定价 (扣除茉莉币)</label><input type="number" value="${item.cost}" onchange="storeItems[${index}].cost=parseInt(this.value)" class="w-full bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/20 rounded-xl px-3 py-2 text-sm font-mono font-black text-amber-600 outline-none focus:ring-2 focus:ring-amber-500/50"></div>
                     ${item.type === 'renew' ? `<div><label class="block text-[10px] font-black text-gray-400 mb-1.5 uppercase tracking-widest">增加账号寿命 (天)</label><input type="number" value="${item.val||30}" onchange="storeItems[${index}].val=parseInt(this.value)" class="w-full bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/20 rounded-xl px-3 py-2 text-sm font-mono font-black text-emerald-600 outline-none focus:ring-2 focus:ring-emerald-500/50"></div>` : ''}
                 </div>
                 <div><label class="block text-[10px] font-black text-gray-400 mb-1.5 uppercase tracking-widest">前端副标题描述</label><input type="text" value="${item.desc||''}" placeholder="向用户展示的话..." onchange="storeItems[${index}].desc=this.value" class="w-full bg-gray-50 dark:bg-black/40 border border-gray-200 dark:border-white/10 rounded-xl px-3 py-2 text-sm font-bold outline-none focus:border-brand-500 text-gray-500"></div>

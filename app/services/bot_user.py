@@ -28,6 +28,7 @@ import requests
 
 from app.core.config import cfg
 from app.core.database import DB_PATH, query_db
+from app.core.password_policy import check_password, describe_rules
 
 logger = logging.getLogger("uvicorn")
 
@@ -464,8 +465,9 @@ def cmd_passwd(bot, cid, args, platform="tg"):
             bot, cid,
             "🔑 <b>修改密码</b>\n\n"
             "用法：<code>/passwd 旧密码 新密码</code>\n\n"
-            "例：<code>/passwd 123456 abc12345</code>\n\n"
-            "• 新密码至少 6 位\n"
+            "例：<code>/passwd 旧密码 Jasmine2026!</code>\n\n"
+            "<b>新密码要求</b>\n"
+            f"{describe_rules()}\n\n"
             "• 改完所有 Emby 客户端要用新密码重新登录\n"
             "• 忘记旧密码请联系管理员重置",
             platform,
@@ -473,14 +475,25 @@ def cmd_passwd(bot, cid, args, platform="tg"):
 
     old_pw = args[0]
     new_pw = " ".join(args[1:]).strip()
-    if len(new_pw) < 6:
-        return _say(bot, cid, "❌ 新密码至少 6 位，请重新发送。", platform)
+    ok, why = check_password(new_pw)
+    if not ok:
+        return _say(
+            bot, cid,
+            f"❌ <b>新密码不符合要求</b>\n\n{_e(why)}\n\n"
+            f"<b>密码要求</b>\n{describe_rules()}\n\n"
+            f"重新发送：<code>/passwd 旧密码 新密码</code>",
+            platform,
+        )
     if new_pw == old_pw:
         return _say(bot, cid, "❌ 新密码不能与旧密码相同。", platform)
 
     b = get_binding(cid)
     uid, uname = b["user_id"], b["username"]
 
+    # 拿到用户名后再校验一次（拦截「密码里含用户名」这类弱密码）
+    ok2, why2 = check_password(new_pw, uname)
+    if not ok2:
+        return _say(bot, cid, f"❌ <b>新密码不符合要求</b>\n\n{_e(why2)}", platform)
     # 1) 旧密码必须真的能登录（不能只凭"已绑定"就允许改）
     user = _emby_auth(uname, old_pw)
     if not user:
@@ -554,7 +567,7 @@ def cmd_me(bot, cid, args, platform="tg"):
         f"到期：{exp_line}\n"
         f"并发上限：{conc if conc is not None else '默认'}\n"
         f"会员：{'⭐ VIP' if vip else '普通'}\n"
-        f"积分：<b>{points}</b>\n"
+        f"茉莉币：<b>{points}</b>\n"
         f"今日签到：{'✅ 已完成' if checked else '❌ 未签到'}"
     )
 
@@ -755,7 +768,7 @@ def cmd_status(bot, cid, args, platform="tg"):
 
 
 # ==============================================================
-# 积分签到
+# 茉莉币签到
 # ==============================================================
 
 def cmd_checkin(bot, cid, args, platform="tg"):
@@ -773,7 +786,7 @@ def cmd_checkin(bot, cid, args, platform="tg"):
         ).fetchall())
         if str(cfg_rows.get("enable_points", "1")) != "1":
             conn.close()
-            return _say(bot, cid, "⚠️ 积分系统当前未开启", platform)
+            return _say(bot, cid, "⚠️ 茉莉币系统当前未开启", platform)
 
         dup = c.execute(
             "SELECT 1 FROM point_logs WHERE user_id = ? AND action = '每日签到' "
@@ -800,7 +813,7 @@ def cmd_checkin(bot, cid, args, platform="tg"):
         )
         conn.commit()
         conn.close()
-        _say(bot, cid, f"🎁 <b>签到成功</b>\n\n本次获得 <b>{reward}</b> 积分\n当前余额 <b>{balance}</b> 分", platform)
+        _say(bot, cid, f"🎁 <b>签到成功</b>\n\n本次获得 <b>{reward}</b> 茉莉币\n当前余额 <b>{balance}</b> 茉莉币", platform)
     except Exception as e:
         try:
             conn.close()
@@ -901,7 +914,7 @@ def _reg_quota() -> tuple:
 
 
 def _panel_text(cid) -> str:
-    """首屏面板：身份、积分、注册状态、席位。不含任何他人信息。"""
+    """首屏面板：身份、茉莉币、注册状态、席位。不含任何他人信息。"""
     b = get_binding(cid)
     bound = bool(b)
     username = b["username"] if bound else ""
@@ -927,7 +940,7 @@ def _panel_text(cid) -> str:
         f"━━━━━━━━━━━━━━\n"
         f"🆔 用户のID | <code>{_e(str(cid))}</code>\n"
         f"🪪 当前状态 | {state}\n"
-        f"🍒 积分茉莉币 | <b>{points}</b>\n"
+        f"🍒 茉莉币余额 | <b>{points}</b>\n"
         f"🔘 注册状态 | {bound}\n"
         f"💰 总注册限制 | {limit_txt}\n"
         f"🎟 可注册席位 | {seats}"
@@ -1044,13 +1057,21 @@ def cmd_register(bot, cid, args, platform="tg"):
         return _say(
             bot, cid,
             "用法：<code>/register 邀请码 用户名 密码</code>\n\n"
-            "例：<code>/register ABC123 zhangsan 12345678</code>\n"
+            "例：<code>/register ABC123 zhangsan Jasmine2026!</code>\n\n"
+            f"<b>密码要求</b>\n{describe_rules()}\n\n"
             "没有邀请码请向管理员索取。",
             platform,
         )
     code, username, password = args[0], args[1], " ".join(args[2:])
-    if len(password) < 6:
-        return _say(bot, cid, "❌ 密码至少 6 位", platform)
+    ok_pw, why_pw = check_password(password, username)
+    if not ok_pw:
+        return _say(
+            bot, cid,
+            f"❌ <b>密码不符合要求</b>\n\n{_e(why_pw)}\n\n"
+            f"<b>密码要求</b>\n{describe_rules()}\n\n"
+            f"重新发送：<code>/register 邀请码 用户名 密码</code>",
+            platform,
+        )
 
     limit_txt, seats = _reg_quota()
     if limit_txt != "不限" and seats <= 0:

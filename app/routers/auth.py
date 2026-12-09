@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from app.core.config import cfg
 from app.core.database import DB_PATH, query_db
 from app.core import guard
+from app.core.password_policy import check_password
 from app.schemas.models import LoginModel, UserRegisterModel
 
 router = APIRouter()
@@ -34,10 +35,15 @@ ensure_invitations_schema()
 @router.post("/api/register")
 async def api_register(data: UserRegisterModel):
     try:
+        # 密码强度先校验：给出即时反馈，也避免因为弱密码白跑一趟建号流程
+        ok_pw, why_pw = check_password(data.password, data.username)
+        if not ok_pw:
+            return JSONResponse(content={"status": "error", "message": f"密码不符合要求：{why_pw}"})
+
         invite = query_db("SELECT * FROM invitations WHERE code = ?", (data.code,), one=True)
         if not invite:
             return JSONResponse(content={"status": "error", "message": "无效的邀请码"})
-        
+
         used_count = invite['used_count'] if invite['used_count'] is not None else 0
         max_uses = invite['max_uses'] if invite['max_uses'] is not None else 1
         

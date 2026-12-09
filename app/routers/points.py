@@ -42,7 +42,7 @@ def ensure_points_schema():
             c.executemany("INSERT INTO point_config (key, value) VALUES (?, ?)", defaults)
             
         conn.commit(); conn.close()
-    except Exception as e: print(f"初始化积分系统数据库失败: {e}")
+    except Exception as e: print(f"初始化茉莉币系统数据库失败: {e}")
 
 ensure_points_schema()
 
@@ -78,7 +78,7 @@ async def save_points_config(request: Request):
         if isinstance(v, (dict, list)): v = json.dumps(v, ensure_ascii=False)
         c.execute("INSERT OR REPLACE INTO point_config (key, value) VALUES (?, ?)", (k, str(v)))
     conn.commit(); conn.close()
-    return {"status": "success", "message": "积分配置已更新"}
+    return {"status": "success", "message": "茉莉币配置已更新"}
 
 @router.get("/api/points/users")
 def get_users_points(request: Request):
@@ -175,7 +175,7 @@ def user_checkin(request: Request):
         else: c.execute("INSERT INTO users_meta (user_id, points) VALUES (?, ?)", (user['Id'], new_points))
         c.execute("INSERT INTO point_logs (user_id, username, action, amount, balance) VALUES (?, ?, ?, ?, ?)", (user['Id'], user['Name'], "每日签到", reward, new_points))
         conn.commit(); conn.close()
-        return {"status": "success", "message": f"签到成功！抽中 {reward} 积分", "reward": reward, "balance": new_points}
+        return {"status": "success", "message": f"签到成功！抽中 {reward} 茉莉币", "reward": reward, "balance": new_points}
     except Exception as e: return {"status": "error", "message": str(e)}
 
 class RedeemModel(BaseModel): item_id: str
@@ -197,7 +197,7 @@ def user_redeem(data: RedeemModel, request: Request):
         row = c.execute("SELECT points FROM users_meta WHERE user_id = ?", (user['Id'],)).fetchone()
         current_points = row[0] if row else 0
 
-        if current_points < cost: conn.close(); return {"status": "error", "message": f"余额不足！需要 {cost} 积分。"}
+        if current_points < cost: conn.close(); return {"status": "error", "message": f"余额不足！需要 {cost} 茉莉币。"}
 
         exp_row = c.execute("SELECT expire_date FROM users_meta WHERE user_id = ?", (user['Id'],)).fetchone()
         current_exp = exp_row[0] if exp_row else None
@@ -232,7 +232,7 @@ def user_redeem(data: RedeemModel, request: Request):
 
         # 🔥 发送机器人提醒给管理员和通知中心
         try:
-            msg = f"🎁 <b>积分商城兑换提醒</b>\n\n👤 <b>用户</b>: {user['Name']}\n🛒 <b>商品</b>: {target_item.get('name')}\n💰 <b>花费</b>: {cost} 积分\n"
+            msg = f"🎁 <b>茉莉币商城兑换提醒</b>\n\n👤 <b>用户</b>: {user['Name']}\n🛒 <b>商品</b>: {target_item.get('name')}\n💰 <b>花费</b>: {cost} 茉莉币\n"
             if target_item.get("type") == "renew":
                 msg += f"⏳ <b>结果</b>: 账号已自动续期至 {new_exp_str}"
             else:

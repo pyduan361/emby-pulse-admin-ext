@@ -39,7 +39,7 @@
                              x-transition:leave-start="opacity-100 translate-y-0"
                              x-transition:leave-end="opacity-0 -translate-y-6 scale-110"
                              class="bg-emerald-500 text-white text-[12px] font-black px-3 py-1 rounded-full shadow-lg shadow-emerald-500/40 whitespace-nowrap relative">
-                            <i class="fa-solid fa-coins mr-1"></i> +<span x-text="checkinReward"></span> 积分
+                            <i class="fa-solid fa-coins mr-1"></i> +<span x-text="checkinReward"></span> 茉莉币
                             <div class="absolute -bottom-1 left-1/2 -translate-x-1/2 w-2 h-2 bg-emerald-500 rotate-45"></div>
                         </div>
                     </div>
@@ -68,13 +68,13 @@
                             <div x-show="storeModalOpen" x-transition.opacity @click="storeModalOpen = false" class="absolute inset-0 bg-slate-900/60 dark:bg-black/80 backdrop-blur-sm"></div>
                             <div x-show="storeModalOpen" x-transition:enter="transition ease-out duration-300" x-transition:enter-start="opacity-0 translate-y-10 scale-95" x-transition:enter-end="opacity-100 translate-y-0 scale-100" class="relative w-full max-w-[450px] bg-white dark:bg-[#111] border border-slate-200 dark:border-white/5 rounded-3xl shadow-2xl flex flex-col max-h-[85vh] overflow-hidden">
                                 <div class="p-5 sm:p-6 border-b border-slate-100 dark:border-white/5 flex justify-between items-center shrink-0 bg-slate-50/50 dark:bg-white/5">
-                                    <h3 class="text-lg font-black text-slate-800 dark:text-white flex items-center gap-2"><i class="fa-solid fa-store text-brand-500"></i> 积分补给站</h3>
+                                    <h3 class="text-lg font-black text-slate-800 dark:text-white flex items-center gap-2"><i class="fa-solid fa-store text-brand-500"></i> 茉莉币补给站</h3>
                                     <button @click="storeModalOpen = false" class="w-8 h-8 rounded-full bg-slate-200/50 dark:bg-white/10 text-slate-500 hover:text-rose-500 flex justify-center items-center transition-colors"><i class="fa-solid fa-xmark text-sm"></i></button>
                                 </div>
                                 <div class="p-5 bg-gradient-to-r from-amber-50 to-orange-50 dark:from-amber-500/10 dark:to-orange-500/10 shrink-0 flex justify-between items-center">
                                     <div>
                                         <div class="text-[10px] font-bold text-amber-600 dark:text-amber-500 uppercase tracking-widest mb-0.5">当前余额</div>
-                                        <div class="text-2xl font-black font-mono text-amber-700 dark:text-amber-400" x-text="points + ' Pts'"></div>
+                                        <div class="text-2xl font-black font-mono text-amber-700 dark:text-amber-400" x-text="points + ' 茉莉币'"></div>
                                     </div>
                                     <button @click="showMyLogs = true; loadMyLogs()" x-show="!showMyLogs" class="text-xs bg-amber-500/20 hover:bg-amber-500/30 text-amber-700 dark:text-amber-500 font-bold px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5"><i class="fa-solid fa-list-ul"></i> 资产明细</button>
                                     <i class="fa-solid fa-piggy-bank text-4xl text-amber-500/30" x-show="showMyLogs"></i>
@@ -92,7 +92,7 @@
                                                     </div>
                                                 </div>
                                                 <button @click="redeemItem(item)" :disabled="isRedeeming || points < item.cost" class="shrink-0 px-4 py-2 rounded-xl font-bold text-xs flex flex-col items-center justify-center shadow-sm transition-all active:scale-95 border disabled:opacity-50 disabled:active:scale-100" :class="points >= item.cost ? 'bg-brand-50 text-brand-600 border-brand-200 hover:bg-brand-500 hover:text-white dark:bg-brand-500/10 dark:text-brand-400 dark:border-brand-500/20 dark:hover:bg-brand-500' : 'bg-slate-100 text-slate-400 border-slate-200 dark:bg-white/5 dark:border-white/5'">
-                                                    <span x-text="item.cost + ' 积分'"></span>
+                                                    <span x-text="item.cost + ' 茉莉币'"></span>
                                                 </button>
                                             </div>
                                         </template>
@@ -319,7 +319,7 @@
             },
             
             redeemItem(item) {
-                if(!confirm(`确定消耗 ${item.cost} 积分兑换【${item.name}】吗？`)) return;
+                if(!confirm(`确定消耗 ${item.cost} 茉莉币兑换【${item.name}】吗？`)) return;
                 this.isRedeeming = true;
                 fetch('/api/user/points/redeem', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({item_id: item.id})}).then(r=>r.json()).then(res => {
                     if(res.status === 'success') { 
