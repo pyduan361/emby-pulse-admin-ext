@@ -191,18 +191,16 @@ def _start_kb(cid, bound=None) -> dict:
     if bound:
         rows = [
             [("👥 用户功能", "p_members"), ("🌐 服务器状态", "u_status")],
-            [("🎯 签到", "u_checkin"), ("🛒 兑换商店", "p_store")],
+            [("🎯 签到", "u_checkin"), ("🏪 兑换商店", "p_store")],
             [("🍒 我的茉莉币", "u_coins"), ("🏆 观看排行", "u_rank")],
         ]
     else:
-        # 未注册：保持原截图里那五个按钮不动，只在下面多一行入口
         rows = [
             [("🎟 使用注册码", "u_reg_code"), ("👑 创建账户", "u_create")],
-            [("🔴 换绑TG", "u_rebind"), ("⚪ 绑定TG", "u_bind_help")],
-            [("🔴 签到", "u_checkin")],
-            [("🛒 兑换商店", "p_store"), ("🍒 我的茉莉币", "u_coins")],
+            [("⭕ 换绑TG", "u_rebind"), ("🔍 绑定TG", "u_bind_help")],
+            [("🏪 兑换商店", "p_store"), ("🎯 签到", "u_checkin")],
         ]
-    if _is_admin(cid):
+    if _can_manage(cid):
         rows.append([("👮 管理菜单", "p_admin")])
     return {"inline_keyboard": [[_btn(t, d) for t, d in r] for r in rows]}
 
@@ -1583,6 +1581,59 @@ def _is_admin(cid):
         return False
 
 
+_emby_admin_cache: dict = {}
+_emby_admin_lock = threading.Lock()
+
+
+def _emby_admin(cid) -> bool:
+    """绑定的 Emby 账号是不是管理员（IsAdministrator）。
+
+    这样你自己在 TG 里 /bind 之后，即使没把 chat_id 写进 tg_chat_id 白名单，
+    也能用管理菜单——和 Sakura 的「emby 管理员进管理面板」是一个意思。
+    结果缓存 60 秒，避免每次点按钮都打一次 Emby API。
+    """
+    b = get_binding(cid)
+    if not b:
+        return False
+    key = str(b["user_id"])
+    now = time.time()
+    with _emby_admin_lock:
+        hit = _emby_admin_cache.get(key)
+        if hit and now - hit[0] < 60:
+            return hit[1]
+    ok = False
+    try:
+        r = requests.get(
+            f"{_emby_base()}/emby/Users/{key}", headers=_emby_headers(), timeout=10
+        )
+        if r.status_code == 200:
+            ok = bool((r.json().get("Policy") or {}).get("IsAdministrator"))
+    except Exception as e:
+        logger.warning(f"[面板] 查询 Emby 管理员身份失败: {e}")
+    with _emby_admin_lock:
+        _emby_admin_cache[key] = (now, ok)
+    return ok
+
+
+def _can_manage(cid) -> bool:
+    """能进管理菜单：TG 白名单管理员 或 绑定的 Emby 账号是管理员。"""
+    return _is_admin(cid) or _emby_admin(cid)
+
+
+def _open_reg_on() -> bool:
+    return str(cfg.get("open_reg") or "0").strip().lower() in ("1", "true", "on", "yes")
+
+
+def _set_conf(**kv):
+    """写回 config.json 并立刻生效（cfg 是单例，Bot 每次现读）。"""
+    for k, v in kv.items():
+        cfg.config[k] = v
+    try:
+        cfg.save()
+    except Exception as e:
+        logger.warning(f"[面板] 配置保存失败: {e}")
+
+
 def _notify_admins(bot, text, keyboard=None):
     """把审批请求发给所有管理员。没有配置管理员就返回 0。"""
     sent = 0
@@ -1949,6 +2000,674 @@ def _panel_send(bot, cid, platform, panel):
     _say(bot, cid, text, platform, kb)
 
 
+# ---------------- 管理面板（对齐 Sakura 的 gm_ikb_content） ----------------
+
+def _admin_panel(cid) -> tuple:
+    open_on = _open_reg_on()
+    limit = int(cfg.get("reg_limit") or 0)
+    days = int(cfg.get("open_days") or 30)
+    total = _emby_user_total()
+    seats = _free_seats()
+    try:
+        b = get_binding(cid)
+        who = f"，{_e(b['username'])}" if b else ""
+    except Exception:
+        who = ""
+
+    try:
+        pending_req = query_db("SELECT COUNT(*) AS n FROM media_requests WHERE status = 0", one=True)
+        req_n = int((pending_req["n"] if pending_req and "n" in pending_req.keys() else 0) or 0)
+    except Exception:
+        req_n = 0
+
+    text = (
+        f"⚙️ <b>管理菜单</b>{who}\n"
+        f"━━━━━━━━━━━━━━\n"
+        f"⭕ 自由注册 | {'🟢 已开启' if open_on else '🔴 已关闭'}\n"
+        f"🤖 注册天数 | {days} 天\n"
+        f"⭕ 注册限制 | {'不限' if limit <= 0 else limit}\n"
+        f"🎟 空闲席位 | {seats}\n"
+        f"👥 现有用户 | {total}\n"
+        f"🎯 待审求片 | {req_n}"
+    )
+    rows = [
+        [("⭕ 注册状态", "p_a_open"), ("🎟 生成注册码", "p_a_gen")],
+        [("💊 查询注册码", "p_a_codes"), ("👥 用户列表", "p_a_users:0")],
+        [("🏬 兑换设置", "p_a_price"), ("📜 审计日志", "p_a_audit")],
+        [("▶️ 正在观看", "p_a_now"), ("🎯 求片审核", "p_a_req")],
+        [("👑 白名单", "p_a_wl"), ("💠 设备概览", "p_a_dev")],
+        [("🌐 服务器状态", "u_status"), ("🕹️ 主界面", "p_home")],
+    ]
+    return text, {"inline_keyboard": [[_btn(t, d) for t, d in r] for r in rows]}
+
+
+def _admin_open_panel() -> tuple:
+    open_on = _open_reg_on()
+    limit = int(cfg.get("reg_limit") or 0)
+    days = int(cfg.get("open_days") or 30)
+    total = _emby_user_total()
+    seats = _free_seats()
+
+    text = (
+        "⭕ <b>注册状态设置</b>\n"
+        "━━━━━━━━━━━━━━\n"
+        f"自由注册：<b>{'🟢 已开启' if open_on else '🔴 已关闭'}</b>\n"
+        f"注册天数：<b>{days}</b> 天\n"
+        f"注册限制：<b>{'不限' if limit <= 0 else limit}</b>\n"
+        f"现有用户：{total}　空闲邀请码席位：{seats}\n\n"
+        "· <b>自由注册</b>：开启后，未注册的人点「👑 创建账户」回一句"
+        "「用户名 密码」就能直接开通，不用邀请码。\n"
+        "· <b>注册限制</b>：总数上限，0 表示不限；到顶后自动停开。\n"
+        "· <b>注册天数</b>：自助建号默认给多少天。"
+    )
+    rows = [
+        [(("🔴 关闭自由注册" if open_on else "🟢 开启自由注册"), "p_a_open_toggle")],
+        [(f"🤖 注册天数（{days} 天）", "p_a_days"),
+         (f"⭕ 注册限制（{'不限' if limit <= 0 else limit}）", "p_a_limit")],
+        [("♻️ 返回管理菜单", "p_admin")],
+    ]
+    return text, {"inline_keyboard": [[_btn(t, d) for t, d in r] for r in rows]}
+
+
+def _admin_codes_panel() -> tuple:
+    ensure_invite_schema()
+    rows = query_db(
+        "SELECT code, days, used_count, max_uses, created_at, created_by FROM invitations "
+        "ORDER BY created_at DESC LIMIT 20"
+    ) or []
+    total = query_db("SELECT COUNT(*) AS n FROM invitations", one=True)
+    total_n = int((total["n"] if total and "n" in total.keys() else 0) or 0)
+    used = query_db(
+        "SELECT COUNT(*) AS n FROM invitations WHERE COALESCE(used_count,0) >= COALESCE(max_uses,1)",
+        one=True,
+    )
+    used_n = int((used["n"] if used and "n" in used.keys() else 0) or 0)
+    left_n = query_db(
+        "SELECT COALESCE(SUM(COALESCE(max_uses,1)-COALESCE(used_count,0)),0) AS n "
+        "FROM invitations WHERE COALESCE(used_count,0) < COALESCE(max_uses,1)",
+        one=True,
+    )
+    left_seats = int((left_n["n"] if left_n and "n" in left_n.keys() else 0) or 0)
+
+    lines = [
+        "💊 <b>注册码总览</b>",
+        "━━━━━━━━━━━━━━",
+        f"共 <b>{total_n}</b> 个码，已用完 {used_n} 个，剩余可用席位 {left_seats}",
+        "",
+    ]
+    if not rows:
+        lines.append("还没有生成过注册码，点「🎟 生成注册码」就行。")
+    else:
+        for r in rows:
+            u = int(r["used_count"] or 0)
+            m = int(r["max_uses"] or 1)
+            who = r["created_by"] or "管理员"
+            flag = "✅" if u < m else "⌛"
+            lines.append(
+                f"{flag} <code>{_e(r['code'])}</code>  {r['days'] or 30}天 "
+                f"{u}/{m}　<i>{_e(who)}</i>"
+            )
+        lines += ["", "最近 20 个，按创建时间倒序。"]
+    return "\n".join(lines), _cancel_kb()
+
+
+def _admin_toggle_open(bot, cid, platform):
+    new = 0 if _open_reg_on() else 1
+    _set_conf(open_reg=new)
+    logger.info(f"[面板] 自由注册被 {cid} 切到 {new}")
+    _say(
+        bot, cid,
+        ("🟢 <b>自由注册已开启</b>\n\n未注册的人点「👑 创建账户」，回一句"
+         "「用户名 密码」就能直接开通（仍受注册限制约束）。"
+         if new else
+         "🔴 <b>自由注册已关闭</b>\n\n新用户只能靠邀请码注册。"),
+        platform, _admin_open_panel()[1],
+    )
+    _notify_admins(
+        bot,
+        f"⚙️ <b>注册开关变更</b>\n\n操作人：<code>{_e(str(cid))}</code>\n"
+        f"自由注册 → {'🟢 开启' if new else '🔴 关闭'}",
+    )
+
+
+# ---------------- 管理面板·二级页（对齐 Sakura 的 gm_ikb_content） ----------------
+
+_ADMIN_PLAN_TEXT = {
+    "月": 30, "mon": 30, "month": 30,
+    "季": 90, "sea": 90,
+    "半年": 180, "half": 180,
+    "年": 365, "year": 365,
+}
+
+
+def _admin_days(tok) -> int:
+    t = str(tok or "").strip().lower()
+    if t in _ADMIN_PLAN_TEXT:
+        return _ADMIN_PLAN_TEXT[t]
+    if t.isdigit():
+        n = int(t)
+        return n if 1 <= n <= 3650 else 0
+    return 0
+
+
+def _set_point_conf(**kv):
+    for k, v in kv.items():
+        row = query_db("SELECT key FROM point_config WHERE key = ?", (k,), one=True)
+        if row:
+            query_db("UPDATE point_config SET value = ? WHERE key = ?", (str(v), k))
+        else:
+            query_db("INSERT INTO point_config (key, value) VALUES (?, ?)", (k, str(v)))
+
+
+def _admin_ask(bot, cid, platform, action, text, **extra):
+    """管理端追问：键盘带「回管理菜单」，不与会员流程混。"""
+    _pending_set(cid, action, **extra)
+    kb = {"inline_keyboard": [[_btn("❌ 取消", "p_cancel"), _btn("⚙️ 管理菜单", "p_admin")]]}
+    _say(bot, cid, text, platform, kb)
+
+
+def _admin_days_flow(bot, cid, platform, text):
+    raw = (text or "").strip().replace("天", "").replace(" ", "")
+    if not raw.isdigit():
+        return _admin_ask(bot, cid, platform, "a_days", "请回一个数字，例 <code>30</code>。")
+    d = int(raw)
+    if d < 1 or d > 3650:
+        return _admin_ask(bot, cid, platform, "a_days", "天数要在 1–3650 之间，例 <code>30</code>。")
+    _set_conf(open_days=d)
+    from app.services import admin_ops
+    admin_ops.audit("改注册天数", str(d), f"by {cid}")
+    _say(bot, cid, f"✅ 自助建号默认时长改成 <b>{d}</b> 天。", platform, _admin_open_panel()[1])
+
+
+def _admin_limit_flow(bot, cid, platform, text):
+    raw = (text or "").strip().replace("个", "").replace(" ", "")
+    if not raw.isdigit():
+        return _admin_ask(bot, cid, platform, "a_limit", "请回一个数字，<code>0</code> 表示不限。")
+    n = int(raw)
+    if n > 1000000:
+        return _admin_ask(bot, cid, platform, "a_limit", "数字太大了，给个 0–1000000 之间的。")
+    _set_conf(reg_limit=n)
+    from app.services import admin_ops
+    admin_ops.audit("改注册限制", str(n), f"by {cid}")
+    tail = "不限" if n <= 0 else f"上限 <b>{n}</b> 人"
+    _say(bot, cid, f"✅ 注册限制已设为 {tail}。", platform, _admin_open_panel()[1])
+
+
+# -------- 生成注册码 --------
+
+def _admin_gen_flow(bot, cid, platform, text):
+    s = (text or "").replace("，", " ").replace(",", " ").replace("　", " ").strip()
+    parts = [p for p in s.split() if p]
+    if not parts:
+        return _admin_ask(
+            bot, cid, platform, "a_gen",
+            "🎟 <b>生成注册码</b>\n\n回一句话：<b>时长</b> + <b>数量</b>\n"
+            "例：<code>月 5</code> = 5 个 30 天的码\n\n"
+            "时长支持 <code>月 / 季 / 半年 / 年</code>，也可直接写天数。",
+        )
+    days = _admin_days(parts[0])
+    if not days:
+        return _admin_ask(
+            bot, cid, platform, "a_gen",
+            "时长没看懂。支持 <code>月 / 季 / 半年 / 年</code>，或直接写天数（1–3650）。\n"
+            "例：<code>月 5</code>",
+        )
+    count = 1
+    if len(parts) > 1:
+        try:
+            count = int(parts[1])
+        except ValueError:
+            return _admin_ask(bot, cid, platform, "a_gen", "数量请写数字，例 <code>月 5</code>。")
+    count = max(1, min(count, 20))
+
+    from app.services import admin_ops
+    try:
+        codes = admin_ops.gen_invites(days, count, created_by=f"管理员 {cid}")
+    except Exception as e:
+        return _say(bot, cid, f"❌ 生成失败：{_e(e)}", platform, _admin_panel(cid)[1])
+
+    base = (cfg.get("panel_url") or "").rstrip("/")
+    lines = [f"🎟 <b>已生成 {len(codes)} 个注册码</b>（{days} 天）", "━━━━━━━━━━━━━━"]
+    for c in codes:
+        lines.append(f"<code>{_e(c)}</code>")
+        if base:
+            lines.append(f"{base}/invite/{_e(c)}")
+    lines += ["", "直接把码或链接发出去，注册成功会自动扣减使用次数。"]
+    _say(bot, cid, "\n".join(lines), platform, _admin_panel(cid)[1])
+
+
+# -------- 注册码总览 --------
+
+def _admin_codes_clear(bot, cid, platform):
+    row = query_db(
+        "SELECT COUNT(*) AS n FROM invitations WHERE COALESCE(used_count,0) < COALESCE(max_uses,1)",
+        one=True,
+    )
+    n = int((row["n"] if row and "n" in row.keys() else 0) or 0)
+    if n <= 0:
+        return _panel_send(bot, cid, platform, _admin_codes_panel())
+    query_db("DELETE FROM invitations WHERE COALESCE(used_count,0) < COALESCE(max_uses,1)")
+    from app.services import admin_ops
+    admin_ops.audit("清空未用注册码", f"{n} 个", f"by {cid}")
+    _say(bot, cid, f"🧹 已清掉 <b>{n}</b> 个没用过的注册码。", platform, _admin_codes_panel()[1])
+
+
+# -------- 用户列表 --------
+
+_ADMIN_PER_PAGE = 8
+
+
+def _admin_users_panel(page=0) -> tuple:
+    from app.services import admin_ops
+    users = admin_ops.list_emby_users() or []
+    users = sorted(users, key=lambda u: str(u.get("Name") or "").lower())
+    per = _ADMIN_PER_PAGE
+    pages = max(1, (len(users) + per - 1) // per)
+    try:
+        page = int(page)
+    except (TypeError, ValueError):
+        page = 0
+    page = max(0, min(page, pages - 1))
+    chunk = users[page * per:(page + 1) * per]
+
+    rows, buf = [], []
+    for u in chunk:
+        pol = u.get("Policy") or {}
+        dot = "🔴 " if pol.get("IsDisabled") else "🟢 "
+        name = str(u.get("Name") or "?")[:12]
+        buf.append((dot + name, f"a_u:{u.get('Id')}"))
+        if len(buf) == 2:
+            rows.append(buf)
+            buf = []
+    if buf:
+        rows.append(buf)
+    if not rows:
+        rows.append([("（没有账号）", "a_noop")])
+
+    nav = []
+    if page > 0:
+        nav.append(("⬅️ 上一页", f"a_users:{page - 1}"))
+    nav.append((f"{page + 1}/{pages}", "a_noop"))
+    if page < pages - 1:
+        nav.append(("下一页 ➡️", f"a_users:{page + 1}"))
+    rows.append(nav)
+    rows.append([("♻️ 返回管理菜单", "p_admin")])
+
+    text = (
+        "👥 <b>用户列表</b>\n"
+        "━━━━━━━━━━━━━━\n"
+        f"共 <b>{len(users)}</b> 个账号，🟢 正常 / 🔴 已停用。\n"
+        "点名字进详情，可续期、停用、删号、发币。"
+    )
+    return text, {"inline_keyboard": [[_btn(t, d) for t, d in r] for r in rows]}
+
+
+def _admin_find_user(uid):
+    from app.services import admin_ops
+    for u in (admin_ops.list_emby_users() or []):
+        if str(u.get("Id")) == str(uid):
+            return u
+    return None
+
+
+def _admin_user_panel(uid) -> tuple:
+    from app.services import admin_ops
+    u = _admin_find_user(uid)
+    if not u:
+        text, kb = _admin_users_panel(0)
+        return "❌ 没找到这个账号，可能刚被删除。\n\n" + text, kb
+    name = u.get("Name") or "?"
+    pol = u.get("Policy") or {}
+    dis = bool(pol.get("IsDisabled"))
+    meta = admin_ops.get_meta(uid) or {}
+    exp, left, _expired = _expire_info(uid)
+    pts = int(meta.get("points") or 0)
+    vip = "✅" if meta.get("is_vip") else "—"
+    cap = pol.get("SimultaneousStreamLimit")
+    cap_t = f"{cap} 路" if cap else "默认"
+    bind = query_db("SELECT chat_id FROM tg_bindings WHERE user_id = ?", (uid,), one=True)
+    bind_t = f"<code>{_e(str(bind['chat_id']))}</code>" if bind else "未绑定"
+    exp_t = _e(str(exp))
+    if isinstance(left, int) and left > 0:
+        exp_t += f"（剩 {left} 天）"
+
+    text = (
+        f"👤 <b>{_e(name)}</b>\n"
+        "━━━━━━━━━━━━━━\n"
+        f"🆔 ID | <code>{_e(str(uid)[:8])}…</code>\n"
+        f"🪪 状态 | {'🔴 已停用' if dis else '🟢 正常'}\n"
+        f"📅 到期 | {exp_t}\n"
+        f"🎫 VIP | {vip}\n"
+        f"🧵 并发 | {cap_t}\n"
+        f"🍒 茉莉币 | {pts}\n"
+        f"💬 TG | {bind_t}"
+    )
+    rows = [
+        [("📅 +30 天", f"a_ud:r30:{uid}"), ("📅 +90 天", f"a_ud:r90:{uid}"), ("📅 +365 天", f"a_ud:r365:{uid}")],
+        [(("▶️ 启用" if dis else "⏸ 停用"), f"a_ud:tog:{uid}"), ("🍒 +100 币", f"a_ud:coin:{uid}")],
+        [("📺 设备", f"a_ud:dev:{uid}"), ("✂️ 踢下线", f"a_ud:kick:{uid}")],
+        [("🗑 删除账号", f"a_udel:{uid}")],
+        [("♻️ 返回列表", "a_users:0")],
+    ]
+    return text, {"inline_keyboard": [[_btn(t, d) for t, d in r] for r in rows]}
+
+
+def _admin_user_do(bot, cid, platform, op, uid):
+    from app.services import admin_ops
+    u = _admin_find_user(uid)
+    name = (u or {}).get("Name") or str(uid)[:8]
+
+    if op == "dev":
+        devs = []
+        try:
+            devs = admin_ops.list_devices(uid) or []
+        except Exception as e:
+            logger.warning(f"[管理] 设备接口不可用，改走兜底: {e}")
+        if not devs:
+            devs = _devices_from_api(uid) or []
+        lines = [f"📺 <b>{_e(name)} 的设备</b>", "━━━━━━━━━━━━━━"]
+        if not devs:
+            lines.append("没有设备记录，或设备接口这会儿不通。")
+        for d in devs[:8]:
+            nm = d.get("Name") or d.get("name") or d.get("DeviceName") or "未知设备"
+            app = d.get("AppName") or d.get("client") or ""
+            last = str(d.get("DateLastActivity") or d.get("last") or "")[:19].replace("T", " ")
+            lines.append(f"• {_e(str(nm))} {('· ' + _e(str(app))) if app else ''}\n  <i>{_e(last)}</i>")
+        return _say(bot, cid, "\n".join(lines), platform, _admin_user_panel(uid)[1])
+
+    msg = ""
+    if op in ("r30", "r90", "r365"):
+        days = {"r30": 30, "r90": 90, "r365": 365}[op]
+        r = admin_ops.renew_user(uid, days)
+        msg = f"📅 <b>{_e(name)}</b> 续期 <b>{days}</b> 天，到期日 → <b>{_e(str(r.get('expire')))}</b>"
+    elif op == "tog":
+        cur = bool(((u or {}).get("Policy") or {}).get("IsDisabled"))
+        admin_ops.set_disabled(uid, not cur)
+        msg = f"{'▶️ 已启用' if cur else '⏸ 已停用'} <b>{_e(name)}</b>"
+    elif op == "coin":
+        bal = _add_points(uid, name, 100, "管理员发放")
+        msg = f"🍒 <b>{_e(name)}</b> +100 币，当前余额 <b>{bal}</b>"
+    elif op == "kick":
+        n = admin_ops.kick_user_sessions(uid)
+        msg = f"✂️ 已中止 <b>{_e(name)}</b> 的 <b>{n}</b> 个播放会话"
+    else:
+        return _say(bot, cid, "未知操作。", platform, _admin_user_panel(uid)[1])
+
+    _say(bot, cid, msg, platform, _admin_user_panel(uid)[1])
+
+
+def _admin_user_del_confirm(uid) -> tuple:
+    u = _admin_find_user(uid)
+    name = (u or {}).get("Name") or str(uid)[:8]
+    text = (
+        f"⚠️ <b>确认删除账号</b>\n"
+        "━━━━━━━━━━━━━━\n"
+        f"用户：<b>{_e(name)}</b>\n"
+        f"ID：<code>{_e(str(uid)[:8])}…</code>\n\n"
+        "删除后 Emby 账号、绑定关系都会没了，<b>不可恢复</b>。"
+    )
+    rows = [
+        [("🗑 确认删除", f"a_udely:{uid}")],
+        [("↩️ 不删了", f"a_u:{uid}")],
+    ]
+    return text, {"inline_keyboard": [[_btn(t, d) for t, d in r] for r in rows]}
+
+
+def _admin_user_del_do(bot, cid, platform, uid):
+    from app.services import admin_ops
+    u = _admin_find_user(uid)
+    name = (u or {}).get("Name") or str(uid)[:8]
+    try:
+        admin_ops.delete_user(uid)
+        query_db("DELETE FROM tg_bindings WHERE user_id = ?", (uid,))
+        msg = f"🗑 已删除 <b>{_e(name)}</b>，绑定关系一并清掉了。"
+    except Exception as e:
+        msg = f"❌ 删除失败：{_e(e)}"
+    _say(bot, cid, msg, platform, _admin_users_panel(0)[1])
+
+
+# -------- 兑换设置（定价） --------
+
+def _admin_price_panel() -> tuple:
+    renew = _unit_price("renew")
+    invite = _unit_price("invite")
+    unban = _unit_price("unban")
+    white = _unit_price("whitelist")
+    text = (
+        "🏬 <b>兑换设置</b>\n"
+        "━━━━━━━━━━━━━━\n"
+        f"📅 续期 | <b>{renew}</b> 币 / 30 天\n"
+        f"🎟 注册码 | <b>{invite}</b> 币 / 30 天 / 个\n"
+        f"🔥 解封 | <b>{unban}</b> 币 / 次\n"
+        f"♾️ 白名单 | <b>{white}</b> 币 / 次\n\n"
+        "点下面的按钮改价，回一个数字就行，立刻生效。\n"
+        "价格按 30 天折算：续 90 天 = 单价 × 3。"
+    )
+    rows = [
+        [(f"📅 续期 {renew}", "a_price:renew"), (f"🎟 注册码 {invite}", "a_price:invite")],
+        [(f"🔥 解封 {unban}", "a_price:unban"), (f"♾️ 白名单 {white}", "a_price:whitelist")],
+        [("♻️ 返回管理菜单", "p_admin")],
+    ]
+    return text, {"inline_keyboard": [[_btn(t, d) for t, d in r] for r in rows]}
+
+
+def _admin_price_flow(bot, cid, platform, text, kind):
+    names = {"renew": "续期（币/30 天）", "invite": "注册码（币/30 天/个）",
+             "unban": "解封（币/次）", "whitelist": "白名单（币/次）"}
+    raw = (text or "").strip().replace("币", "").replace(" ", "")
+    if not raw.isdigit():
+        return _admin_ask(
+            bot, cid, platform, "a_price",
+            f"🏬 <b>改价：{names.get(kind, kind)}</b>\n\n回一个数字就行，例 <code>300</code>。",
+            kind=kind,
+        )
+    val = int(raw)
+    if val < 0 or val > 1000000:
+        return _admin_ask(
+            bot, cid, platform, "a_price",
+            "数字太大或太小了，给个 0–1000000 之间的整数（0 表示免费）。", kind=kind,
+        )
+    _set_point_conf(**{f"{kind}_price": val})
+    from app.services import admin_ops
+    admin_ops.audit("改价", kind, f"{val} by {cid}")
+    _say(bot, cid, f"✅ <b>{names.get(kind, kind)}</b> 已改成 <b>{val}</b> 币，立即生效。",
+         platform, _admin_price_panel()[1])
+
+
+# -------- 审计日志 --------
+
+def _admin_audit_panel() -> tuple:
+    try:
+        rows = query_db(
+            "SELECT action, target, detail, source, created_at FROM admin_audit "
+            "ORDER BY id DESC LIMIT 15"
+        ) or []
+    except Exception:
+        rows = []
+    lines = ["📜 <b>审计日志</b>", "━━━━━━━━━━━━━━"]
+    if not rows:
+        lines.append("还没有记录。")
+    for r in rows:
+        act = r["action"] if "action" in r.keys() else ""
+        tgt = r["target"] if "target" in r.keys() else ""
+        det = r["detail"] if "detail" in r.keys() else ""
+        at = str(r["created_at"] if "created_at" in r.keys() else "")[:16].replace("T", " ")
+        lines.append(f"• <b>{_e(str(act))}</b> {_e(str(tgt))}\n  <i>{_e(str(det))[:60]}　{_e(at)}</i>")
+    lines += ["", "最近 15 条，倒序。"]
+    return "\n".join(lines), {"inline_keyboard": [[_btn("♻️ 返回管理菜单", "p_admin")]]}
+
+
+# -------- 正在观看 --------
+
+def _admin_now_panel() -> tuple:
+    from app.services import admin_ops
+    try:
+        sess = admin_ops.playing_sessions() or []
+    except Exception:
+        sess = []
+    lines = ["▶️ <b>正在观看</b>", "━━━━━━━━━━━━━━"]
+    if not sess:
+        lines.append("当前没人在看。")
+    else:
+        lines.append(f"共 <b>{len(sess)}</b> 个会话：\n")
+    for s in sess[:12]:
+        who = s.get("UserName") or "?"
+        item = s.get("NowPlayingItem") or {}
+        nm = item.get("Name") or "未知"
+        cli = s.get("Client") or s.get("DeviceName") or ""
+        lines.append(f"• <b>{_e(str(who))}</b> — {_e(str(nm))} {('· ' + _e(str(cli))) if cli else ''}")
+    return "\n".join(lines), {"inline_keyboard": [[_btn("🔄 刷新", "p_a_now"), _btn("♻️ 返回", "p_admin")]]}
+
+
+# -------- 求片审核 --------
+
+def _admin_req_panel() -> tuple:
+    try:
+        rows = query_db(
+            "SELECT tmdb_id, title, year, season, media_type, created_at "
+            "FROM media_requests WHERE status = 0 ORDER BY created_at DESC LIMIT 6"
+        ) or []
+    except Exception:
+        rows = []
+    lines = ["🎯 <b>求片审核</b>", "━━━━━━━━━━━━━━"]
+    if not rows:
+        lines.append("没有待处理的求片。")
+    for r in rows:
+        title = r["title"] if "title" in r.keys() else ""
+        season = int((r["season"] if "season" in r.keys() else 0) or 0)
+        year = r["year"] if "year" in r.keys() else ""
+        at = str(r["created_at"] if "created_at" in r.keys() else "")[:16].replace("T", " ")
+        nm = f"{title} 第{season}季" if season else str(title)
+        lines.append(f"• <b>{_e(str(nm))}</b> {('(' + _e(str(year)) + ')') if year else ''}\n  <i>{_e(at)}</i>")
+
+    rows_kb = []
+    for r in rows[:4]:
+        tid = r["tmdb_id"] if "tmdb_id" in r.keys() else 0
+        sea = int((r["season"] if "season" in r.keys() else 0) or 0)
+        nm = (r["title"] if "title" in r.keys() else "?") or "?"
+        short = str(nm)[:6] + ("第%d季" % sea if sea else "")
+        rows_kb.append([(f"✅ {short}", f"a_req_ok:{tid}_{sea}"), (f"✖️ {short}", f"a_req_no:{tid}_{sea}")])
+    rows_kb.append([("♻️ 返回管理菜单", "p_admin")])
+    return "\n".join(lines), {"inline_keyboard": [[_btn(t, d) for t, d in r] for r in rows_kb]}
+
+
+def _admin_req_do(bot, cid, platform, ok: bool, tmdb_id, season):
+    try:
+        tid = int(tmdb_id)
+        sea = int(season or 0)
+    except (TypeError, ValueError):
+        return _panel_send(bot, cid, platform, _admin_req_panel())
+    query_db(
+        "UPDATE media_requests SET status = ?, updated_at = CURRENT_TIMESTAMP "
+        "WHERE tmdb_id = ? AND season = ?",
+        (1 if ok else 3, tid, sea),
+    )
+    from app.services import admin_ops
+    admin_ops.audit("求片审核", f"tmdb={tid} s={sea}", "通过" if ok else "拒绝", source="bot")
+    try:
+        row = query_db(
+            "SELECT u.user_id, r.title FROM media_requests r "
+            "JOIN request_users u ON u.tmdb_id = r.tmdb_id AND u.season = r.season "
+            "WHERE r.tmdb_id = ? AND r.season = ?",
+            (tid, sea), one=True,
+        )
+        if row:
+            chat = chat_of_user(row["user_id"])
+            if chat:
+                bot.send_message(
+                    chat,
+                    f"{'✅ 你的求片已通过' if ok else '❌ 你的求片被拒绝了'}：<b>{_e(str(row['title']))}</b>",
+                    platform="tg",
+                )
+    except Exception as e:
+        logger.warning(f"[求片] 通知用户失败: {e}")
+    _panel_send(bot, cid, platform, _admin_req_panel())
+
+
+# -------- 白名单（永久账号） --------
+
+def _admin_whitelist_panel() -> tuple:
+    try:
+        rows = query_db(
+            "SELECT user_id, expire_date, remark FROM users_meta "
+            "WHERE COALESCE(is_vip, 0) = 1 OR expire_date LIKE '2099%' OR expire_date LIKE '3000%' "
+            "ORDER BY user_id LIMIT 20"
+        ) or []
+    except Exception:
+        rows = []
+
+    lines = ["👑 <b>白名单（永久账号）</b>", "━━━━━━━━━━━━━━"]
+    if not rows:
+        lines.append("还没有白名单账号。\n\n给某人开白名单：在用户详情里续期到 2099 年，或直接 `/vip 用户名 on`。")
+    kb_rows = []
+    for r in rows:
+        uid = r["user_id"]
+        u = _admin_find_user(uid)
+        nm = (u or {}).get("Name") or str(uid)[:8]
+        exp = str(r["expire_date"] or "")
+        lines.append(f"• <b>{_e(str(nm))}</b>　<i>{_e(exp)}</i>")
+        if len(kb_rows) < 6:
+            kb_rows.append([(f"✖️ 取消 {str(nm)[:8]}", f"a_wl_del:{uid}")])
+    kb_rows.append([("♻️ 返回管理菜单", "p_admin")])
+    return "\n".join(lines), {"inline_keyboard": [[_btn(t, d) for t, d in r] for r in kb_rows]}
+
+
+def _admin_wl_remove(bot, cid, platform, uid):
+    from app.services import admin_ops
+    u = _admin_find_user(uid)
+    nm = (u or {}).get("Name") or str(uid)[:8]
+    try:
+        admin_ops.set_vip(uid, False)
+        new_exp = (datetime.date.today() + datetime.timedelta(days=30)).strftime("%Y-%m-%d")
+        admin_ops.set_expire(uid, new_exp)
+        admin_ops.audit("取消白名单", str(nm), f"到期日重置为 {new_exp}", source="bot")
+        msg = f"✖️ 已取消 <b>{_e(str(nm))}</b> 的白名单，到期日重置为 <b>{new_exp}</b>（30 天后）。"
+    except Exception as e:
+        msg = f"❌ 操作失败：{_e(e)}"
+    _say(bot, cid, msg, platform, _admin_whitelist_panel()[1])
+
+
+# -------- 设备概览 --------
+
+def _admin_devices_panel() -> tuple:
+    try:
+        res = requests.get(f"{_emby_base()}/emby/Devices", headers=_emby_headers(), timeout=20)
+        items = (res.json() or {}).get("Items") or []
+    except Exception as e:
+        logger.warning(f"[管理] 设备概览获取失败: {e}")
+        items = []
+
+    cnt, latest = {}, {}
+    for i in items:
+        uid = i.get("LastUserId") or ""
+        if not uid:
+            continue
+        cnt[uid] = cnt.get(uid, 0) + 1
+        at = str(i.get("DateLastActivity") or "")
+        if at > latest.get(uid, ""):
+            latest[uid] = at
+
+    top = sorted(cnt.items(), key=lambda x: -x[1])[:8]
+    lines = [
+        "💠 <b>设备概览</b>",
+        "━━━━━━━━━━━━━━",
+        f"全服设备 <b>{len(items)}</b> 台，涉及 <b>{len(cnt)}</b> 个账号。",
+        "下面是设备数最多的账号（找共享/多端要多留意）：",
+        "",
+    ]
+    kb_rows = []
+    for uid, n in top:
+        u = _admin_find_user(uid)
+        nm = (u or {}).get("Name") or str(uid)[:8]
+        at = latest.get(uid, "")[:19].replace("T", " ")
+        lines.append(f"• <b>{_e(str(nm))}</b> — {n} 台　<i>{_e(at)}</i>")
+        kb_rows.append([(f"📺 {str(nm)[:10]}", f"a_ud:dev:{uid}")])
+    if not top:
+        lines.append("没有设备记录。")
+    kb_rows.append([("🔄 刷新", "p_a_dev"), ("♻️ 返回管理菜单", "p_admin")])
+    return "\n".join(lines), {"inline_keyboard": [[_btn(t, d) for t, d in r] for r in kb_rows]}
+
+
 # ---------------- 兑换流程 ----------------
 
 def _flow_renew(bot, cid, platform, text):
@@ -2278,6 +2997,19 @@ def handle_pending(text, cid, platform, bot) -> bool:
             _flow_passwd(bot, cid, platform, text)
         elif action == "create":
             _flow_create(bot, cid, platform, text)
+        elif action.startswith("a_"):
+            if not _is_admin(cid):
+                return False
+            if action == "a_gen":
+                _admin_gen_flow(bot, cid, platform, text)
+            elif action == "a_days":
+                _admin_days_flow(bot, cid, platform, text)
+            elif action == "a_limit":
+                _admin_limit_flow(bot, cid, platform, text)
+            elif action == "a_price":
+                _admin_price_flow(bot, cid, platform, text, (st.get("extra") or {}).get("kind"))
+            else:
+                return False
         else:
             return False
     except Exception as e:
@@ -2399,6 +3131,101 @@ def handle_command(text: str, cid, platform: str, bot) -> bool:
     return True
 
 
+def _admin_cb(sub: str, cid, bot, platform="tg"):
+    """管理面板按钮（p_a_ 前缀，已过管理员校验）。"""
+    if sub == "open":
+        _pending_clear(cid)
+        _panel_send(bot, cid, platform, _admin_open_panel())
+    elif sub == "open_toggle":
+        _admin_toggle_open(bot, cid, platform)
+    elif sub == "days":
+        days = int(cfg.get("open_days") or 30)
+        _admin_ask(
+            bot, cid, platform, "a_days",
+            "🤖 <b>注册账号天数</b>\n\n"
+            f"当前：<b>{days}</b> 天\n\n"
+            "自助建号默认给多少天？回一个数字，例 <code>30</code>。",
+        )
+    elif sub == "limit":
+        limit = int(cfg.get("reg_limit") or 0)
+        _admin_ask(
+            bot, cid, platform, "a_limit",
+            "⭕ <b>注册限制</b>\n\n"
+            f"当前：<b>{'不限' if limit <= 0 else limit}</b>\n\n"
+            "回一个数字设为总数上限，<code>0</code> 表示不限。\n"
+            "到顶后「创建账户」自动关闭。",
+        )
+    elif sub == "gen":
+        _admin_ask(
+            bot, cid, platform, "a_gen",
+            "🎟 <b>生成注册码</b>\n\n"
+            "回一句话：<b>时长</b> + <b>数量</b>\n"
+            "例：<code>月 5</code> = 5 个 30 天的码\n"
+            "<code>季 2</code> = 2 个 90 天的码\n\n"
+            "时长支持 <code>月 / 季 / 半年 / 年</code>，也可直接写天数。",
+        )
+    elif sub == "codes":
+        _pending_clear(cid)
+        text, _kb = _admin_codes_panel()
+        kb = {"inline_keyboard": [
+            [_btn("🧹 清空没用过的码", "p_a_codes_clear")],
+            [_btn("🎟 再生成一批", "p_a_gen"), _btn("♻️ 返回管理菜单", "p_admin")],
+        ]}
+        _say(bot, cid, text, platform, kb)
+    elif sub == "codes_clear":
+        _admin_codes_clear(bot, cid, platform)
+    elif sub.startswith("users:"):
+        _pending_clear(cid)
+        _panel_send(bot, cid, platform, _admin_users_panel(sub.split(":", 1)[1]))
+    elif sub.startswith("u:"):
+        _pending_clear(cid)
+        _panel_send(bot, cid, platform, _admin_user_panel(sub.split(":", 1)[1]))
+    elif sub.startswith("ud:"):
+        _, op, uid = (sub.split(":", 2) + ["", ""])[:3]
+        _admin_user_do(bot, cid, platform, op, uid)
+    elif sub.startswith("udel:"):
+        _panel_send(bot, cid, platform, _admin_user_del_confirm(sub.split(":", 1)[1]))
+    elif sub.startswith("udely:"):
+        _admin_user_del_do(bot, cid, platform, sub.split(":", 1)[1])
+    elif sub == "price":
+        _pending_clear(cid)
+        _panel_send(bot, cid, platform, _admin_price_panel())
+    elif sub.startswith("price:"):
+        kind = sub.split(":", 1)[1]
+        names = {"renew": "续期（币/30 天）", "invite": "注册码（币/30 天/个）",
+                 "unban": "解封（币/次）", "whitelist": "白名单（币/次）"}
+        _admin_ask(
+            bot, cid, platform, "a_price",
+            f"🏬 <b>改价：{names.get(kind, kind)}</b>\n\n"
+            f"当前：<b>{_unit_price(kind)}</b> 币\n\n"
+            "回一个数字就行，例 <code>300</code>，立刻生效。",
+            kind=kind,
+        )
+    elif sub == "audit":
+        _pending_clear(cid)
+        _panel_send(bot, cid, platform, _admin_audit_panel())
+    elif sub == "now":
+        _panel_send(bot, cid, platform, _admin_now_panel())
+    elif sub == "wl":
+        _pending_clear(cid)
+        _panel_send(bot, cid, platform, _admin_whitelist_panel())
+    elif sub.startswith("wl_del:"):
+        _admin_wl_remove(bot, cid, platform, sub.split(":", 1)[1])
+    elif sub == "dev":
+        _panel_send(bot, cid, platform, _admin_devices_panel())
+    elif sub == "req":
+        _pending_clear(cid)
+        _panel_send(bot, cid, platform, _admin_req_panel())
+    elif sub.startswith("req_ok:") or sub.startswith("req_no:"):
+        ok = sub.startswith("req_ok:")
+        payload = sub.split(":", 1)[1]
+        tid, sea = (payload.split("_") + ["0"])[:2]
+        _admin_req_do(bot, cid, platform, ok, tid, sea)
+    else:
+        logger.info(f"[面板] 未知管理动作 a_{sub}")
+        _say(bot, cid, "该按钮已失效，点「⚙️ 管理菜单」刷新。", platform, _admin_panel(cid)[1])
+
+
 def _handle_panel_cb(action: str, cid, bot, platform="tg"):
     """多级面板按钮（p_ 前缀）。"""
     if action == "home":
@@ -2416,11 +3243,17 @@ def _handle_panel_cb(action: str, cid, bot, platform="tg"):
     elif action == "server":
         cmd_status(bot, cid, [], platform)
     elif action == "admin":
-        from app.services import bot_admin
         if _is_admin(cid):
-            bot_admin.cmd_adminhelp(bot, cid, [], platform)
+            _pending_clear(cid)
+            _panel_send(bot, cid, platform, _admin_panel(cid))
         else:
             _say(bot, cid, "❌ 你不是管理员。", platform)
+    elif action == "noop":
+        pass
+    elif action.startswith("a_"):
+        if not _is_admin(cid):
+            return _say(bot, cid, "❌ 你不是管理员。", platform)
+        _admin_cb(action[2:], cid, bot, platform)
     elif action == "buy_renew":
         _ask(
             bot, cid, platform, "renew",

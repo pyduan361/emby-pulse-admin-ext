@@ -471,6 +471,8 @@ def cmd_invite(bot, cid, args, platform):
 
 HELP_TEXT = (
     "🛠 <b>管理指令</b>\n\n"
+    "👉 不想记命令就发 <code>/start</code>，点底部的 <b>👮 管理菜单</b>，\n"
+    "注册开关、发码、用户管理、定价、审计、求片审核全是按钮。\n\n"
     "<b>账号</b>\n"
     "/new 用户名 [天数] [密码] — 一键开户\n"
     "/reset 用户名 [新密码] — 重置密码\n"

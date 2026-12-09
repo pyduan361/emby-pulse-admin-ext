@@ -67,6 +67,8 @@ DEFAULT_CONFIG = {
     "default_max_concurrent": 2,
     # 开放注册：>0 表示最多允许这么多用户，0 表示不限（但需邀请码）
     "reg_limit": 0,
+    # 自由注册总开关：1=任何未注册的人都能在 Bot 里直接建号（仍受 reg_limit 约束）
+    "open_reg": 0,
     # 自助建号 / 邀请码默认时长（天）
     "open_days": 30
 }
