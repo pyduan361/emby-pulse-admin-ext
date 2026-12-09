@@ -258,6 +258,264 @@ def _expire_info(user_id) -> tuple:
         return (str(exp)[:19], None, False)
 
 
+# ==============================================================
+# 观看统计（读 Emby user_usage_stats 插件；插件不可用时静默降级）
+# ==============================================================
+
+def _usage_query(sql: str):
+    """执行一条 PlaybackActivity 自定义查询。插件不可用返回 None。"""
+    host, key = _emby_base(), cfg.get("emby_api_key")
+    if not host or not key:
+        return None
+    try:
+        res = requests.post(
+            f"{host}/emby/user_usage_stats/submit_custom_query",
+            headers={"X-Emby-Token": key},
+            json={"CustomQueryString": sql},
+            timeout=12,
+        )
+        if res.status_code != 200:
+            return None
+        return res.json().get("results") or []
+    except Exception as e:
+        logger.warning(f"[用户命令] 播放统计查询失败: {e}")
+        return None
+
+
+def _safe_uid(uid) -> bool:
+    """拼进 SQL 前校验 user_id：只允许十六进制与短横线。"""
+    s = str(uid or "")
+    if not 8 <= len(s) <= 40:
+        return False
+    return all(c in "0123456789abcdefABCDEF-" for c in s)
+
+
+def _parse_ts(s):
+    """PlaybackActivity.DateCreated 是 Emby 服务器本地时间（CST），不是 UTC。"""
+    if not s:
+        return None
+    txt = str(s).strip().replace("T", " ")[:19]
+    try:
+        return datetime.datetime.strptime(txt, "%Y-%m-%d %H:%M:%S")
+    except Exception:
+        return None
+
+
+def _rel(s) -> str:
+    """本地时间 → 中文相对时间。"""
+    dt = _parse_ts(s)
+    if not dt:
+        return "未知"
+    delta = (datetime.datetime.now() - dt).total_seconds()
+    if delta < 0:
+        delta = 0
+    if delta < 60:
+        return "刚刚"
+    if delta < 3600:
+        return f"{int(delta // 60)} 分钟前"
+    if delta < 86400:
+        return f"{int(delta // 3600)} 小时前"
+    days = int(delta // 86400)
+    if days < 31:
+        return f"{days} 天前"
+    return dt.strftime("%Y-%m-%d")
+
+
+def _rel_utc(s) -> str:
+    """/emby/Devices 的 DateLastActivity 是 UTC ISO，需转本地再算。"""
+    if not s:
+        return "未知"
+    txt = str(s).strip().replace("T", " ")[:19]
+    try:
+        dt = datetime.datetime.strptime(txt, "%Y-%m-%d %H:%M:%S")
+        dt = dt.replace(tzinfo=datetime.timezone.utc).astimezone()
+        return _rel(dt.strftime("%Y-%m-%d %H:%M:%S"))
+    except Exception:
+        return "未知"
+
+
+def _fmt_dur(seconds) -> str:
+    try:
+        m = int(float(seconds or 0) // 60)
+    except Exception:
+        return "0 分钟"
+    if m < 60:
+        return f"{m} 分钟"
+    return f"{m // 60} 小时 {m % 60} 分"
+
+
+def _devices_from_api(uid) -> list:
+    """插件不可用时的兜底：/emby/Devices 按 LastUserId 过滤。"""
+    try:
+        res = requests.get(f"{_emby_base()}/emby/Devices", headers=_emby_headers(), timeout=15)
+        items = (res.json() or {}).get("Items") or []
+    except Exception as e:
+        logger.warning(f"[用户命令] 设备列表获取失败: {e}")
+        return []
+    mine = [i for i in items if (i.get("LastUserId") or "") == uid]
+    mine.sort(key=lambda x: x.get("DateLastActivity") or "", reverse=True)
+    out = []
+    for i in mine[:5]:
+        out.append({
+            "name": i.get("Name") or "未知设备",
+            "client": i.get("AppName") or "",
+            "count": 0,
+            "last": _rel_utc(i.get("DateLastActivity")),
+        })
+    return out
+
+
+def _watch_stats(uid) -> dict:
+    """最后观看 / 常用设备 / 近 30 天统计。任何一步失败都不抛异常。"""
+    info = {
+        "ok": False, "last_rel": "", "last_item": "", "last_client": "",
+        "devices": [], "plays30": 0, "dur30": 0,
+    }
+    if not _safe_uid(uid):
+        return info
+
+    rows = _usage_query(
+        "SELECT DateCreated, ItemName, ClientName, DeviceName FROM PlaybackActivity "
+        f"WHERE UserId='{uid}' ORDER BY DateCreated DESC LIMIT 1"
+    )
+    if rows is None:
+        # 插件没装/被禁用，退回设备接口，至少能给"最后活跃"
+        info["devices"] = _devices_from_api(uid)
+        return info
+
+    info["ok"] = True
+    if rows:
+        r = rows[0]
+        info["last_rel"] = _rel(r[0])
+        info["last_item"] = r[1] or ""
+        dev, cli = (r[3] or ""), (r[2] or "")
+        info["last_client"] = f"{dev} · {cli}" if dev and cli else (dev or cli)
+
+    devs = _usage_query(
+        "SELECT DeviceName, ClientName, COUNT(*) as c, MAX(DateCreated) as last "
+        "FROM PlaybackActivity "
+        f"WHERE UserId='{uid}' GROUP BY DeviceName, ClientName ORDER BY c DESC LIMIT 5"
+    ) or []
+    for d in devs:
+        info["devices"].append({
+            "name": d[0] or "未知设备",
+            "client": d[1] or "",
+            "count": int(d[2] or 0),
+            "last": _rel(d[3]),
+        })
+
+    cutoff = (datetime.datetime.now() - datetime.timedelta(days=30)).strftime("%Y-%m-%d %H:%M:%S")
+    stat = _usage_query(
+        "SELECT COUNT(*) as n, SUM(PlayDuration) as dur FROM PlaybackActivity "
+        f"WHERE UserId='{uid}' AND DateCreated >= '{cutoff}'"
+    ) or []
+    if stat and stat[0]:
+        try:
+            info["plays30"] = int(stat[0][0] or 0)
+        except Exception:
+            info["plays30"] = 0
+        info["dur30"] = stat[0][1] or 0
+    return info
+
+
+def cmd_mydevices(bot, cid, args, platform="tg"):
+    """我的观看记录：最后观看 + 常用设备。只读自己绑定的账号。"""
+    if not _require_bind(bot, cid, platform):
+        return
+    b = get_binding(cid)
+    st = _watch_stats(b["user_id"])
+
+    lines = ["📺 <b>我的观看记录</b>", "━━━━━━━━━━━━━━"]
+    if st["last_rel"]:
+        lines.append(f"⏱ 最后观看：<b>{st['last_rel']}</b>")
+        if st["last_item"]:
+            lines.append(f"　 🎞 {_e(st['last_item'])}")
+        if st["last_client"]:
+            lines.append(f"　 💻 {_e(st['last_client'])}")
+    else:
+        lines.append("⏱ 最后观看：暂无播放记录")
+
+    if st["ok"]:
+        lines.append(f"📈 近 30 天：{st['plays30']} 次 / {_fmt_dur(st['dur30'])}")
+
+    devices = st["devices"]
+    lines.append("")
+    if devices:
+        lines.append("📱 <b>常用设备</b>")
+        for i, d in enumerate(devices, 1):
+            cli = f"（{_e(d['client'])}）" if d["client"] else ""
+            cnt = f" · {d['count']} 次" if d["count"] else ""
+            lines.append(f"{i}. {_e(d['name'])}{cli}{cnt}")
+            lines.append(f"　 最近：{d['last']}")
+    else:
+        lines.append("📱 常用设备：暂无记录")
+
+    lines.append("")
+    lines.append("<i>统计口径：Emby 播放记录，约 1 小时同步一次。</i>")
+    _say(bot, cid, "\n".join(lines), platform)
+
+
+def cmd_passwd(bot, cid, args, platform="tg"):
+    """会员自助改密码：旧密码必须能真实登录，且登录到的就是当前绑定账号。"""
+    if not _require_bind(bot, cid, platform):
+        return
+    if len(args) < 2:
+        return _say(
+            bot, cid,
+            "🔑 <b>修改密码</b>\n\n"
+            "用法：<code>/passwd 旧密码 新密码</code>\n\n"
+            "例：<code>/passwd 123456 abc12345</code>\n\n"
+            "• 新密码至少 6 位\n"
+            "• 改完所有 Emby 客户端要用新密码重新登录\n"
+            "• 忘记旧密码请联系管理员重置",
+            platform,
+        )
+
+    old_pw = args[0]
+    new_pw = " ".join(args[1:]).strip()
+    if len(new_pw) < 6:
+        return _say(bot, cid, "❌ 新密码至少 6 位，请重新发送。", platform)
+    if new_pw == old_pw:
+        return _say(bot, cid, "❌ 新密码不能与旧密码相同。", platform)
+
+    b = get_binding(cid)
+    uid, uname = b["user_id"], b["username"]
+
+    # 1) 旧密码必须真的能登录（不能只凭"已绑定"就允许改）
+    user = _emby_auth(uname, old_pw)
+    if not user:
+        return _say(
+            bot, cid,
+            "❌ 旧密码不正确，或账号已被停用。\n\n"
+            "请确认后重试；忘记密码请联系管理员重置。",
+            platform,
+        )
+    if (user.get("Id") or "") != uid:
+        return _say(
+            bot, cid,
+            "❌ 校验到的账号与已绑定账号不一致，已中止本次操作。\n请联系管理员。",
+            platform,
+        )
+
+    # 2) 旧密码已验过，用服务端 API Key 落新密码
+    try:
+        from app.services import admin_ops
+        admin_ops._set_password(uid, new_pw)
+        admin_ops.audit("user_change_password", uname, f"chat_id={cid}", source="bot")
+    except Exception as e:
+        logger.warning(f"[用户命令] 改密失败: {e}")
+        return _say(bot, cid, "❌ 改密失败，请稍后重试或联系管理员。", platform)
+
+    _say(
+        bot, cid,
+        f"✅ <b>密码已修改</b>\n\n"
+        f"账号：<b>{_e(uname)}</b>\n\n"
+        f"已经登录的 Emby 客户端需要用新密码重新登录。\n"
+        f"建议改完在客户端上试一次登录，确认没问题。",
+        platform,
+    )
+
+
 def cmd_me(bot, cid, args, platform="tg"):
     if not _require_bind(bot, cid, platform):
         return
@@ -299,6 +557,18 @@ def cmd_me(bot, cid, args, platform="tg"):
         f"积分：<b>{points}</b>\n"
         f"今日签到：{'✅ 已完成' if checked else '❌ 未签到'}"
     )
+
+    # 观看概况：多两次查询，插件不可用时自动省略，不影响上面信息
+    st = _watch_stats(uid)
+    if st["last_rel"]:
+        text += f"\n\n⏱ 最后观看：{st['last_rel']}"
+        if st["last_item"]:
+            text += f"\n　🎞 {_e(st['last_item'])}"
+    if st["devices"]:
+        names = "、".join(_e(d["name"]) for d in st["devices"][:3])
+        text += f"\n📱 常用设备：{names}"
+    text += "\n\n<i>看完整记录发 /mydevices</i>"
+
     _say(bot, cid, text, platform)
 
 
@@ -838,6 +1108,8 @@ def cmd_help(bot, cid, args, platform="tg"):
         "<code>/start</code> 主菜单\n"
         "<code>/bind 用户名 密码</code> 绑定 Emby 账号\n"
         "<code>/me</code> 我的账号信息\n"
+        "<code>/mydevices</code> 观看记录与常用设备\n"
+        "<code>/passwd 旧密码 新密码</code> 修改密码\n"
         "<code>/quota</code> 并发配额\n"
         "<code>/status</code> 服务器状态\n"
         "<code>/latest</code> 最新入库\n"
@@ -1121,6 +1393,11 @@ _HANDLERS = {
     "unbind": cmd_unbind,
     "me": cmd_me,
     "quota": cmd_quota,
+    "mydevices": cmd_mydevices,
+    "device": cmd_mydevices,
+    "dev": cmd_mydevices,
+    "passwd": cmd_passwd,
+    "pass": cmd_passwd,
     "status": cmd_status,
     "latest": cmd_latest,
     "hot": cmd_hot,
@@ -1208,6 +1485,8 @@ USER_COMMANDS_META = [
     {"command": "bind", "description": "🔗 绑定账号"},
     {"command": "me", "description": "👤 我的信息"},
     {"command": "quota", "description": "📊 我的配额"},
+    {"command": "mydevices", "description": "📺 观看记录与设备"},
+    {"command": "passwd", "description": "🔑 修改密码"},
     {"command": "status", "description": "📡 服务器状态"},
     {"command": "latest", "description": "🆕 最新入库"},
     {"command": "hot", "description": "🔥 热播榜"},
