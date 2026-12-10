@@ -13,7 +13,7 @@ if not os.path.exists(FONT_DIR):
     os.makedirs(FONT_DIR, exist_ok=True)
 
 # ================= 资源常量 =================
-FONT_URL = "https://github.com/googlefonts/noto-cjk/raw/main/Sans/OTF/Simplified/NotoSansCJKsc-Bold.otf"
+FONT_URL = "https://raw.githubusercontent.com/googlefonts/noto-cjk/main/Sans/SubsetOTF/SC/NotoSansSC-Bold.otf"
 FONT_PATH = os.path.join(FONT_DIR, "NotoSansCJKsc-Bold.otf")
 REPORT_COVER_URL = "https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?q=80&w=1200&auto=format&fit=crop"
 FALLBACK_IMAGE_URL = "https://img.hotimg.com/a444d32a033994d5b.png"

@@ -3,6 +3,7 @@ import time
 import requests
 import datetime
 import io
+import os
 import logging
 import urllib.parse
 import json 
@@ -12,7 +13,7 @@ import ipaddress
 import sqlite3
 import urllib3
 from collections import defaultdict
-from app.core.config import cfg, REPORT_COVER_URL, FALLBACK_IMAGE_URL
+from app.core.config import cfg, REPORT_COVER_URL, FALLBACK_IMAGE_URL, FONT_PATH
 from app.core.database import query_db, get_base_filter, add_sys_notification, DB_PATH
 from app.services.report_service import report_gen, HAS_PIL
 from app.core.event_bus import bus
@@ -2380,7 +2381,8 @@ class NotificationBot:
                 f"SELECT UserId, SUM(PlayDuration) AS t FROM PlaybackActivity {where} "
                 f"GROUP BY UserId ORDER BY t DESC LIMIT 5", params) or []
             tops = query_db(
-                f"SELECT ItemName, COUNT(*) AS c FROM PlaybackActivity {where} "
+                f"SELECT ItemName, COUNT(*) AS c, MAX(ItemId) AS ItemId, "
+                f"MAX(ItemType) AS ItemType FROM PlaybackActivity {where} "
                 f"GROUP BY ItemName ORDER BY c DESC LIMIT 10", params) or []
         except Exception as e:
             logger.warning(f"[榜单推送] 统计失败: {e}")
@@ -2414,8 +2416,9 @@ class NotificationBot:
             lines += ["", "😴 这段时间没人看片，服务器很安静~"]
         caption = self._clip_caption("\n".join(lines), 950)
 
-        img = None
-        if HAS_PIL:
+        img = self._render_stats_poster(period, plays, hours, users, top_users, tops, span)
+        if img is None and HAS_PIL:
+            # 兜底：新海报画不出来时退回旧版文字海报，至少别把通知丢了
             try:
                 img = report_gen.generate_report(
                     "all", "week" if period == "week" else "yesterday")
@@ -2449,6 +2452,153 @@ class NotificationBot:
                     logger.warning(f"[榜单推送] 频道 {t.get('name') or t['chat_id']} 发送失败: {err}")
         logger.info(f"[榜单推送] {self._STATS_TITLES.get(period, period)} 已发送（频道 {sent_ch} 个）")
         return True, f"已发送到 {sent_ch} 个频道"
+
+    def _poster_art(self, item_id):
+        """榜单缩略图：单集先取自身，取不到就回落到所属剧集的主图。"""
+        if not item_id:
+            return None
+        try:
+            art = self._download_emby_image(item_id, "Primary")
+            if art is not None:
+                return art
+            det = self._lib_detail(item_id) or {}
+            sid = det.get("SeriesId") or det.get("ParentId")
+            if sid and str(sid) != str(item_id):
+                return self._download_emby_image(sid, "Primary")
+        except Exception:
+            pass
+        return None
+
+    def _render_stats_poster(self, period, plays, hours, users, top_users, tops, span):
+        """画榜单海报：模糊封面打底 + 数据卡 + 用户榜 + 内容封面墙。
+
+        旧版只画文字卡片，出来一片黑白；这里把片子封面铺进去才有「海报」的样子。
+        """
+        if not HAS_PIL:
+            return None
+        try:
+            from PIL import Image, ImageDraw, ImageFont, ImageFilter
+            from concurrent.futures import ThreadPoolExecutor
+        except Exception:
+            return None
+
+        W, H = 900, 1320
+        try:
+            F = lambda n: ImageFont.truetype(FONT_PATH, n)
+            f_tiny, f_small, f_mid, f_big = F(20), F(24), F(36), F(62)
+            if not FONT_PATH or not os.path.exists(FONT_PATH):
+                logger.warning(f"[榜单推送] 字体不存在，中文会变方块: {FONT_PATH}")
+        except Exception as e:
+            logger.warning(f"[榜单推送] 字体加载失败（中文会变方块）: {type(e).__name__}: {e}")
+            f_tiny = f_small = f_mid = f_big = ImageFont.load_default()
+
+        GOLD, TXT, DIM, CARD, DARK = (240, 190, 100), (240, 238, 242), (168, 163, 176), (26, 24, 32), (12, 11, 16)
+
+        def rr(xy, color, radius=16):
+            d.rounded_rectangle(xy, radius=radius, fill=color)
+
+        # --- 底图：拿榜首内容的封面模糊压暗，比纯色有质感 ---
+        img = Image.new("RGB", (W, H), DARK)
+        if tops:
+            lead = tops[0].get("ItemId")
+            det = self._lib_detail(lead) or {}
+            bg_id = det.get("SeriesId") or lead
+            bg_io = self._download_emby_image(bg_id, "Backdrop") or self._download_emby_image(bg_id, "Primary")
+            if bg_io is not None:
+                try:
+                    bg_io.seek(0)
+                    im = Image.open(bg_io).convert("RGB")
+                    sc = max(W / float(im.width), H / float(im.height))
+                    im = im.resize((int(im.width * sc) + 1, int(im.height * sc) + 1), Image.LANCZOS)
+                    l, t = (im.width - W) // 2, (im.height - H) // 2
+                    img = im.crop((l, t, l + W, t + H)).filter(ImageFilter.GaussianBlur(16))
+                    img = Image.blend(img, Image.new("RGB", (W, H), DARK), 0.74)
+                except Exception:
+                    img = Image.new("RGB", (W, H), DARK)
+
+        d = ImageDraw.Draw(img)
+
+        # --- 头部 ---
+        d.text((48, 40), "茉莉观影", font=f_small, fill=GOLD)
+        d.text((48, 78), self._STATS_TITLES.get(period, "播放榜单"), font=f_big, fill=TXT)
+        d.text((48, 156), span, font=f_tiny, fill=DIM)
+        d.line([(48, 196), (W - 48, 196)], fill=(78, 74, 88), width=1)
+
+        # --- 三个数据卡 ---
+        cw = (W - 96 - 32) // 3
+        for i, (val, lab) in enumerate([(plays, "总播放"), (hours, "活跃小时"), (users, "活跃人数")]):
+            x = 48 + i * (cw + 16)
+            rr((x, 224, x + cw, 328), CARD, 18)
+            d.text((x + 24, 242), str(val), font=f_mid, fill=GOLD)
+            d.text((x + 24, 292), lab, font=f_tiny, fill=DIM)
+
+        # --- 活跃用户 Top5 ---
+        d.text((48, 372), "活跃用户 Top 5", font=f_small, fill=TXT)
+        y = 412
+        for i, u in enumerate((top_users or [])[:5]):
+            name = str(self._get_username(u.get("UserId")) or "未知")[:10]
+            hh = round(float(u.get("t") or 0) / 3600, 1)
+            d.text((56, y + (4 if i == 0 else 2)), str(i + 1), font=f_small,
+                   fill=GOLD if i == 0 else DIM)
+            d.text((100, y), name, font=f_small, fill=TXT)
+            d.text((W - 160, y), f"{hh} h", font=f_small, fill=DIM)
+            y += 44
+        if not top_users:
+            d.text((56, y), "暂无数据", font=f_small, fill=DIM)
+
+        # --- 热门内容：封面墙 ---
+        d.text((48, 646), "热门内容 Top 10", font=f_small, fill=TXT)
+        cols, tw, th, gap = 5, 152, 214, 18
+        x0 = (W - (cols * tw + (cols - 1) * gap)) // 2
+        y0 = 690
+
+        items = (tops or [])[:10]
+        arts = {}
+        if items:
+            def grab(it):
+                return it.get("ItemId"), self._poster_art(it.get("ItemId"))
+            with ThreadPoolExecutor(max_workers=6) as ex:
+                for k, v in ex.map(grab, items):
+                    arts[k] = v
+
+        for i, item in enumerate(items):
+            r, c = divmod(i, cols)
+            x, yy = x0 + c * (tw + gap), y0 + r * (th + 78)
+            box = (x, yy, x + tw, yy + th)
+            art = arts.get(item.get("ItemId"))
+            placed = False
+            if art is not None:
+                try:
+                    art.seek(0)
+                    im = Image.open(art).convert("RGB")
+                    sc = max(tw / float(im.width), th / float(im.height))
+                    im = im.resize((int(im.width * sc) + 1, int(im.height * sc) + 1), Image.LANCZOS)
+                    l, t = (im.width - tw) // 2, (im.height - th) // 2
+                    img.paste(im.crop((l, t, l + tw, t + th)), (x, yy))
+                    placed = True
+                except Exception:
+                    placed = False
+            if not placed:
+                rr(box, CARD, 14)
+                d.text((x + tw // 2 - 8, yy + th // 2 - 12), "无图", font=f_tiny, fill=DIM)
+
+            rr((x + 8, yy + 8, x + 44, yy + 40), (0, 0, 0), 10)
+            d.text((x + 18, yy + 12), str(i + 1), font=f_tiny, fill=GOLD)
+
+            nm = str(item.get("ItemName") or "未知内容")
+            nm = nm if len(nm) <= 9 else nm[:8] + "…"
+            d.text((x, yy + th + 10), nm, font=f_tiny, fill=TXT)
+            d.text((x, yy + th + 38), f"{item.get('c')} 次", font=f_tiny, fill=GOLD)
+
+        if not items:
+            d.text((330, 760), "暂无播放记录", font=f_mid, fill=DIM)
+
+        d.text((48, 1272), "数据来源 EmbyPulse · 自动生成", font=f_tiny, fill=(112, 108, 120))
+
+        out = io.BytesIO()
+        img.save(out, format="JPEG", quality=92)
+        out.seek(0)
+        return out
 
     def _stats_push_once(self):
         """检查一次：命中设定时刻、且当天没发过就推。由 daemon 的线程每 60 秒调一次。"""

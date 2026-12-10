@@ -31,10 +31,12 @@ class ReportGenerator:
     def check_font(self):
         if not os.path.exists(FONT_PATH):
             try:
-                res = requests.get(FONT_URL, timeout=30)
-                if res.status_code == 200:
+                os.makedirs(os.path.dirname(FONT_PATH), exist_ok=True)
+                res = requests.get(FONT_URL, timeout=60)
+                if res.status_code == 200 and len(res.content) > 500000:
                     with open(FONT_PATH, 'wb') as f: f.write(res.content)
-            except: pass
+            except Exception as e:
+                print(f"⚠️ 字体下载失败，中文会显示成方块: {e}")
 
     def draw_rounded_rect(self, draw, xy, color, radius=15):
         if not HAS_PIL: return
