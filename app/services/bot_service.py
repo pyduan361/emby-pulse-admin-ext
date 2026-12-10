@@ -531,11 +531,12 @@ class NotificationBot:
     def _channel_token(self) -> str:
         return (cfg.get("channel_bot_token") or "").strip() or (cfg.get("tg_bot_token") or "").strip()
 
-    def send_to_channel(self, chat_id, caption, img_bytes=None, reply_markup=None) -> tuple:
+    def send_to_channel(self, chat_id, caption, img_bytes=None, reply_markup=None, _retry=0) -> tuple:
         """直接打 Telegram API 发到指定频道，返回 (ok, 错误描述)。
 
         不走 send_photo/send_message：那两个固定用主 token，且把所有异常吞掉，
         频道发不出去时完全没有痕迹。
+        撞到 429 时按 Telegram 给的 retry_after 等一轮再发（全推时会用到）。
         """
         token = self._channel_token()
         if not token:
@@ -554,6 +555,9 @@ class NotificationBot:
                 )
                 if r.status_code == 200:
                     return True, ""
+                if r.status_code == 429 and _retry < 3:
+                    time.sleep(self._retry_after(r))
+                    return self.send_to_channel(chat_id, caption, img_bytes, reply_markup, _retry + 1)
                 # 图片失败（尺寸/格式）时退回纯文字，别因为海报丢了通知
                 try:
                     desc = r.json().get("description") or f"HTTP {r.status_code}"
@@ -569,12 +573,24 @@ class NotificationBot:
             r = requests.post(f"{api}/sendMessage", json=data, proxies=proxies, timeout=20)
             if r.status_code == 200:
                 return True, ""
+            if r.status_code == 429 and _retry < 3:
+                time.sleep(self._retry_after(r))
+                return self.send_to_channel(chat_id, caption, None, reply_markup, _retry + 1)
             try:
                 return False, r.json().get("description") or f"HTTP {r.status_code}"
             except Exception:
                 return False, f"HTTP {r.status_code}"
         except Exception as e:
             return False, f"{type(e).__name__}: {str(e)[:120]}"
+
+    @staticmethod
+    def _retry_after(resp, default=5) -> int:
+        """取 Telegram 429 里的 retry_after，夹到 1~60 秒。"""
+        try:
+            wait = int((resp.json().get("parameters") or {}).get("retry_after") or default)
+        except Exception:
+            wait = default
+        return min(max(wait, 1), 60)
 
     def on_gap_cleared(self, data):
         if not cfg.get("enable_library_notify"): return
@@ -734,7 +750,14 @@ class NotificationBot:
         if not cfg.get("enable_library_notify"):
             return {"skipped": "入库通知未开启"}
         _ensure_lib_table()
-        items = self._fetch_recent_items()
+        try:
+            limit = int(cfg.get("library_scan_limit") or 0)
+        except Exception:
+            limit = 0
+        # <=0 表示不限：一次涌入多少条就推多少条。拉取窗口要比推送上限大，
+        # 否则超出的条目连「被看见」的机会都没有。
+        fetch_n = 500 if limit <= 0 else max(200, limit)
+        items = self._fetch_recent_items(fetch_n)
         if items is None:
             return {"skipped": "拿不到库数据（检查 EMBY_HOST / API Key / 管理员账号）"}
 
@@ -754,14 +777,19 @@ class NotificationBot:
         if not fresh:
             return {"checked": len(items), "notified": 0, "overflow": 0}
 
+        # 接口按 DateCreated 倒序；limit<=0 = 全推，多少条都发
+        to_send = fresh if limit <= 0 else fresh[:limit]
+        rest = [] if limit <= 0 else fresh[limit:]
+        # 频道每分钟大约只收 20 条，全推时按间隔放慢，否则一堆 429
         try:
-            limit = max(1, int(cfg.get("library_scan_limit") or 15))
+            gap = float(cfg.get("library_push_delay", 3))
         except Exception:
-            limit = 15
-        # 接口按 DateCreated 倒序，取最新的 N 条推；剩余只记账
-        to_send, rest = fresh[:limit], fresh[limit:]
+            gap = 3.0
+        throttle = len(to_send) > 1 and gap > 0
         sent = 0
-        for it in to_send:
+        for idx, it in enumerate(to_send):
+            if throttle and idx:
+                time.sleep(gap)
             try:
                 # 先按 scan 记账再推：on_library_new_item 内部的记账是 INSERT OR IGNORE，
                 # 这里先写就能把来源标成 scan 而不是 webhook
@@ -777,7 +805,7 @@ class NotificationBot:
             self._lib_mark(it.get("Id"), it.get("Type", ""), it.get("Name", ""),
                            it.get("DateCreated", ""), "scan-skip")
         if rest:
-            logger.info(f"[库扫描] 新增 {len(fresh)} 条，只推最新 {sent} 条，其余 {len(rest)} 条仅记账")
+            logger.info(f"[库扫描] 新增 {len(fresh)} 条，按上限推 {sent} 条，其余 {len(rest)} 条仅记账")
         else:
             logger.info(f"[库扫描] 推送 {sent} 条新入库")
         return {"checked": len(items), "notified": sent, "overflow": len(rest)}

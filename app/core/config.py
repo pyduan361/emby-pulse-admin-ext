@@ -59,7 +59,8 @@ DEFAULT_CONFIG = {
     # 库扫描兜底：不依赖 Emby Webhook，定时比对库里的新增条目
     "library_scan_enable": True,
     "library_scan_interval": 10,
-    "library_scan_limit": 15,
+    "library_scan_limit": 0,      # 0 = 不限，新增多少条就推多少条
+    "library_push_delay": 3,      # 连发多条时每条之间停几秒，避开频道限流
     "notify_user_login": False,   
     "notify_item_deleted": False, 
     "webhook_token": "embypulse",

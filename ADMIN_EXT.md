@@ -222,9 +222,11 @@ templates/layout.html         侧边栏与移动端菜单加入口
 - **`channel_bot_token`**：发频道时用的 bot token。留空 = 用 `tg_bot_token`。
   用途：Telegram 要求发件 bot 必须是频道成员，主 bot 不方便加进频道时，
   可填一个「已在频道里」的 bot 的 token 代发，其余通知不受影响。
-- **`library_scan_enable`** / **`library_scan_interval`** / **`library_scan_limit`**：
-  库扫描兜底。定时查 Emby `DateCreated` 倒序条目，与 `library_seen` 表比对后推送。
-  首次运行只建基线不发消息；单次最多推 `library_scan_limit`（默认 15）条。
+- **`library_scan_enable`** / **`library_scan_interval`** / **`library_scan_limit`** /
+  **`library_push_delay`**：库扫描兜底。定时查 Emby `DateCreated` 倒序条目，与
+  `library_seen` 表比对后推送。首次运行只建基线不发消息；
+  `library_scan_limit` 默认 `0` = **不限，新增多少推多少**（填正数才限量）；
+  `library_push_delay` 默认 3 秒，连发多条时逐条间隔，撞 429 会按 `retry_after` 自动重试。
   只扫 Movie / Series，单集交给 Webhook。
 
 配套新增表 `library_seen(item_id PRIMARY KEY, item_type, name, date_created, source, seen_at)`，
