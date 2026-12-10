@@ -315,11 +315,14 @@ _LIB_TABLE_READY = False
 
 
 def _ensure_lib_table():
-    """library_seen 表兜底自建。
+    """library_seen 表兜底自建 + 老库平滑升级。
 
     init_db() 在启动时建表，但 query_db 遇到「表不存在」是静默返回 None 的，
     那样扫描会永远以为「一条都没记过」→ 每次都只建基线、永不推送。
     这里自己确保一次，失败也不抛。
+
+    附加列（size / path / series_* / season / episode）是为了做条目级追踪：
+    只记 item_id 只能判断「有没有」，记了 size/path 才能判断「同一个条目换过源」。
     """
     global _LIB_TABLE_READY
     if _LIB_TABLE_READY:
@@ -330,6 +333,22 @@ def _ensure_lib_table():
             "CREATE TABLE IF NOT EXISTS library_seen ("
             "item_id TEXT PRIMARY KEY, item_type TEXT, name TEXT, "
             "date_created TEXT, source TEXT, seen_at DATETIME DEFAULT CURRENT_TIMESTAMP)"
+        )
+        for col, ddl in (
+            ("size", "INTEGER DEFAULT 0"),
+            ("path", "TEXT"),
+            ("series_id", "TEXT"),
+            ("series_name", "TEXT"),
+            ("season", "INTEGER DEFAULT 0"),
+            ("episode", "INTEGER DEFAULT 0"),
+        ):
+            try:
+                c.execute(f"ALTER TABLE library_seen ADD COLUMN {col} {ddl}")
+            except Exception:
+                pass
+        c.execute(
+            "CREATE TABLE IF NOT EXISTS library_scan_state ("
+            "k TEXT PRIMARY KEY, v TEXT, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP)"
         )
         c.commit()
         c.close()
@@ -694,58 +713,253 @@ class NotificationBot:
     # 库扫描兜底：不依赖 Emby Webhook，定时比对库里有没有新东西
     # ==========================================================
 
-    def _lib_seen(self, item_id) -> bool:
-        if not item_id: return False
+    # ---- 条目级追踪（Movie / Episode）----
+    # 只扫 Movie / Series 是行不通的：Emby 的 Series 只有「建剧时间」，一部在播剧
+    # 更新第 21 集时 Series.DateCreated 一动不动，靠它永远发现不了新集。
+    _SCAN_TYPES = "Movie,Episode"
+    _SCAN_FIELDS = ("DateCreated,Path,Size,SeriesId,SeriesName,ParentIndexNumber,"
+                    "IndexNumber,ProductionYear,CommunityRating,RunTimeTicks")
+
+    def _lib_state(self, k, default=""):
+        try:
+            rows = query_db("SELECT v FROM library_scan_state WHERE k = ? LIMIT 1", (k,))
+            return (rows[0]["v"] if rows else default) or default
+        except Exception:
+            return default
+
+    def _lib_set_state(self, k, v):
+        try:
+            query_db(
+                "INSERT INTO library_scan_state (k, v, updated_at) VALUES (?,?,CURRENT_TIMESTAMP) "
+                "ON CONFLICT(k) DO UPDATE SET v=excluded.v, updated_at=CURRENT_TIMESTAMP",
+                (k, str(v)),
+            )
+        except Exception as e:
+            logger.warning(f"[库扫描] 状态写入失败 {k}: {e}")
+
+    def _lib_row(self, item_id):
+        """取某条目已记账的那一行（含 size / path，用来判「换源」）。"""
+        if not item_id: return None
         _ensure_lib_table()
         try:
-            return bool(query_db("SELECT 1 FROM library_seen WHERE item_id = ? LIMIT 1", (str(item_id),)))
+            rows = query_db(
+                "SELECT item_id, size, path FROM library_seen WHERE item_id = ? LIMIT 1",
+                (str(item_id),))
+            return rows[0] if rows else None
         except Exception:
-            return False
+            return None
 
-    def _lib_mark(self, item_id, item_type="", name="", date_created="", source="scan"):
+    def _lib_seen(self, item_id) -> bool:
+        return self._lib_row(item_id) is not None
+
+    def _lib_mark(self, item_id, item_type="", name="", date_created="", source="scan",
+                  size=None, path=None, series_id=None, series_name=None,
+                  season=None, episode=None):
         if not item_id: return
         _ensure_lib_table()
         try:
             query_db(
-                "INSERT OR IGNORE INTO library_seen (item_id, item_type, name, date_created, source) "
-                "VALUES (?,?,?,?,?)",
-                (str(item_id), str(item_type or ""), str(name or ""), str(date_created or ""), source),
+                "INSERT INTO library_seen (item_id, item_type, name, date_created, source,"
+                " size, path, series_id, series_name, season, episode)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?)"
+                " ON CONFLICT(item_id) DO UPDATE SET"
+                " item_type=excluded.item_type, name=excluded.name,"
+                " date_created=excluded.date_created, source=excluded.source,"
+                " size=COALESCE(excluded.size, library_seen.size),"
+                " path=COALESCE(excluded.path, library_seen.path),"
+                " series_id=COALESCE(excluded.series_id, library_seen.series_id),"
+                " series_name=COALESCE(excluded.series_name, library_seen.series_name),"
+                " season=COALESCE(excluded.season, library_seen.season),"
+                " episode=COALESCE(excluded.episode, library_seen.episode)",
+                (str(item_id), str(item_type or ""), str(name or ""),
+                 str(date_created or ""), source,
+                 (int(size) if size else None), (path or None), (series_id or None),
+                 (series_name or None),
+                 (int(season) if season is not None else None),
+                 (int(episode) if episode is not None else None)),
             )
         except Exception as e:
             logger.warning(f"[库扫描] 记账失败 {item_id}: {e}")
 
-    def _fetch_recent_items(self, limit=60):
-        """拉 Emby 最近入库的 Movie / Series。拿不到返回 None（区别于「拿到空列表」）。"""
+    def _lib_book(self, it, source="scan"):
+        """把一条 Emby 条目连同指纹一起记账。"""
+        self._lib_mark(
+            it.get("Id"), it.get("Type", ""), it.get("Name", ""), it.get("DateCreated", ""),
+            source, size=it.get("Size"), path=it.get("Path"),
+            series_id=it.get("SeriesId"), series_name=it.get("SeriesName"),
+            season=it.get("ParentIndexNumber"), episode=it.get("IndexNumber"),
+        )
+
+    def _lib_book_many(self, items, source="baseline"):
+        """批量记账（一次事务）。建基线时一次几千条，逐条开会话要几分钟。"""
+        if not items: return
+        _ensure_lib_table()
+        rows = []
+        for it in items:
+            if not it.get("Id"):
+                continue
+            rows.append((
+                str(it["Id"]), str(it.get("Type") or ""), str(it.get("Name") or ""),
+                str(it.get("DateCreated") or ""), source,
+                (int(it.get("Size")) if it.get("Size") else None),
+                (it.get("Path") or None), (it.get("SeriesId") or None),
+                (it.get("SeriesName") or None),
+                it.get("ParentIndexNumber"), it.get("IndexNumber"),
+            ))
+        if not rows: return
+        try:
+            c = sqlite3.connect(DB_PATH, timeout=30.0)
+            c.executemany(
+                "INSERT INTO library_seen (item_id, item_type, name, date_created, source,"
+                " size, path, series_id, series_name, season, episode)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?)"
+                " ON CONFLICT(item_id) DO UPDATE SET"
+                " item_type=excluded.item_type, name=excluded.name,"
+                " date_created=excluded.date_created, source=excluded.source,"
+                " size=COALESCE(excluded.size, library_seen.size),"
+                " path=COALESCE(excluded.path, library_seen.path),"
+                " series_id=COALESCE(excluded.series_id, library_seen.series_id),"
+                " series_name=COALESCE(excluded.series_name, library_seen.series_name),"
+                " season=COALESCE(excluded.season, library_seen.season),"
+                " episode=COALESCE(excluded.episode, library_seen.episode)",
+                rows,
+            )
+            c.commit()
+            c.close()
+        except Exception as e:
+            logger.warning(f"[库扫描] 批量记账失败({len(rows)}条): {e}")
+
+    def _fetch_recent_items(self, limit=0):
+        """分页拉 Emby 的 Movie / Episode（条目级）。拿不到返回 None。
+
+        为什么是 Episode 而不是 Series：Episode 是文件级条目，新增一集、换一个源
+        都会产生独立记录，这是唯一能看见「古乐风华录 S01E21 刚入库」的口径。
+        """
         host = (cfg.get("emby_host") or "").rstrip("/")
         key = cfg.get("emby_api_key") or ""
         admin_id = get_admin_id()
         if not host or not key or not admin_id:
             return None
-        try:
-            r = requests.get(
-                f"{host}/emby/Users/{admin_id}/Items",
-                params={
-                    "SortBy": "DateCreated", "SortOrder": "Descending",
-                    "IncludeItemTypes": "Movie,Series", "Recursive": "true",
-                    "Fields": "DateCreated,ProductionYear,CommunityRating,Overview",
-                    "Limit": limit, "api_key": key,
-                },
-                proxies=self._get_proxies(), timeout=25,
-            )
+        out, start, page, failed = [], 0, 1000, False
+        while True:
+            try:
+                r = requests.get(
+                    f"{host}/emby/Users/{admin_id}/Items",
+                    params={
+                        "SortBy": "DateCreated", "SortOrder": "Descending",
+                        "IncludeItemTypes": self._SCAN_TYPES, "Recursive": "true",
+                        "Fields": self._SCAN_FIELDS,
+                        "Limit": page, "StartIndex": start, "api_key": key,
+                    },
+                    proxies=self._get_proxies(), timeout=40,
+                )
+            except Exception as e:
+                logger.warning(f"[库扫描] 拉取失败: {type(e).__name__}: {str(e)[:120]}")
+                failed = True
+                break
             if r.status_code != 200:
                 logger.warning(f"[库扫描] Emby 返回 HTTP {r.status_code}")
-                return None
-            return r.json().get("Items", [])
-        except Exception as e:
-            logger.warning(f"[库扫描] 拉取失败: {type(e).__name__}: {str(e)[:120]}")
+                failed = True
+                break
+            batch = r.json().get("Items", [])
+            out.extend(batch)
+            if len(batch) < page:
+                break
+            start += page
+            if limit and len(out) >= limit:
+                break
+            # 只看最近 5000 条：库里有 16 万条，全量翻页既慢又没意义，
+            # 会变的永远是最近这一批
+            if len(out) >= 5000:
+                break
+        if not out and failed:
             return None
+        return out[:limit] if limit else out
+
+    @staticmethod
+    def _fmt_size(n):
+        try:
+            n = float(n or 0)
+        except Exception:
+            return ""
+        if n <= 0:
+            return ""
+        for unit in ("B", "KB", "MB", "GB"):
+            if n < 1024:
+                return f"{int(n)} {unit}" if unit in ("B", "KB") else f"{n:.1f} {unit}"
+            n /= 1024
+        return f"{n:.1f} TB"
+
+    def _lib_title(self, it) -> str:
+        if it.get("Type") == "Episode":
+            series = it.get("SeriesName") or "未知剧集"
+            s, e = it.get("ParentIndexNumber"), it.get("IndexNumber")
+            tag = ""
+            if s is not None and e is not None:
+                tag = f" S{int(s):02d}E{int(e):02d}"
+            ep_name = (it.get("Name") or "").strip()
+            # 单集名常是「Episode 21」这种占位，没必要重复贴
+            if ep_name and not ep_name.lower().startswith("episode") and not ep_name.startswith("第"):
+                tag += f" {ep_name}"
+            return f"《{series}》{tag}"
+        return f"《{it.get('Name') or '未知'}》"
+
+    def _push_library_entry(self, it, mode="new", old_size=0):
+        """推一条入库 / 更新通知。mode: new | update。"""
+        is_ep = it.get("Type") == "Episode"
+        title = self._lib_title(it)
+        if mode == "update":
+            head = "🔄 <b>资源已更新</b>"
+        else:
+            head = "📺 <b>新入库 剧集</b>" if is_ep else "🎬 <b>新入库 电影</b>"
+        lines = [f"{head} {title}"]
+        meta = []
+        if it.get("ProductionYear"):
+            meta.append(f"📌 {it.get('ProductionYear')}")
+        if it.get("CommunityRating"):
+            meta.append(f"⭐ {it.get('CommunityRating')}")
+        if meta:
+            lines.append("  |  ".join(meta))
+        size_s = self._fmt_size(it.get("Size"))
+        if size_s:
+            old_s = self._fmt_size(old_size)
+            if mode == "update" and old_s:
+                lines.append(f"📦 {old_s} → <b>{size_s}</b>")
+            else:
+                lines.append(f"📦 {size_s}")
+        lines.append(f"🕒 {datetime.datetime.now().strftime('%Y-%m-%d %H:%M')}")
+        caption = "\n".join(lines)
+
+        # 海报取所属剧集：单集自身一般没有 Primary 图
+        poster_id = it.get("SeriesId") if is_ep else it.get("Id")
+        primary_io = self._download_emby_image(poster_id, "Primary") if poster_id else None
+        backdrop_io = self._download_emby_image(poster_id, "Backdrop") if poster_id else None
+        # 不挂「立即播放」按钮：按钮 URL 带公网地址，发到频道等于公开入口
+        self.send_library(
+            caption,
+            primary_io or backdrop_io or REPORT_COVER_URL,
+            wecom_photo_io=backdrop_io or primary_io or REPORT_COVER_URL,
+            kind="episode" if is_ep else "movie",
+        )
+
+    @staticmethod
+    def _lib_bootstrap_cutoff() -> str:
+        """首次切到条目级追踪时的补推窗口：只补最近 15 分钟，更早的只记账。
+
+        库里有十几万条，若按「今天 0 点」补推，一次能喷几百条把频道刷穿。
+        服务器本地时间按东八区硬转 UTC，与 Emby 的 DateCreated 对齐。
+        """
+        t = datetime.datetime.now() - datetime.timedelta(minutes=15)
+        return (t - datetime.timedelta(hours=8)).strftime("%Y-%m-%dT%H:%M:%S")
 
     def scan_library_new(self) -> dict:
-        """比对库里最近条目，把没推过的当「新入库」推出去。
+        """比对库里的 Movie / Episode，没见过的推「新入库」，文件换过的推「资源已更新」。
 
-        只扫 Movie / Series：单集变化由 webhook 那条路负责，否则一部剧上新一季
-        会连发十几条。第一次运行（记账表为空）只建基线、一条都不发，
-        避免刚部署就把整个库当成新片刷屏。
+        判定口径：
+        - 表里没有这条 item_id                  → 新入库
+        - 表里有，但 Size 变了（>5MB 且 >1%）   → 资源已更新（滤掉 .strm 探测抖动）
+        - 表里有，但 Path 变了                  → 资源已更新（同一集换了片源）
+        - 首次切换口径时只补推当天，更早的只记账，避免整库刷屏
         """
         if not cfg.get("enable_library_notify"):
             return {"skipped": "入库通知未开启"}
@@ -754,61 +968,101 @@ class NotificationBot:
             limit = int(cfg.get("library_scan_limit") or 0)
         except Exception:
             limit = 0
-        # <=0 表示不限：一次涌入多少条就推多少条。拉取窗口要比推送上限大，
-        # 否则超出的条目连「被看见」的机会都没有。
-        fetch_n = 500 if limit <= 0 else max(200, limit)
-        items = self._fetch_recent_items(fetch_n)
+        # limit<=0 表示不限：一次涌入多少条就推多少条
+        items = self._fetch_recent_items(0 if limit <= 0 else max(limit, 200) * 3)
         if items is None:
             return {"skipped": "拿不到库数据（检查 EMBY_HOST / API Key / 管理员账号）"}
 
+        # 老库里只有 Series 记账、一条 Episode 都没有：这种状态要先做一次条目级基线，
+        # 否则整个库的几千集会被当成「新入库」一次性刷屏。
         try:
-            seen = query_db("SELECT COUNT(*) AS c FROM library_seen")[0]["c"]
+            ep_seen = query_db(
+                "SELECT COUNT(*) AS c FROM library_seen WHERE item_type = 'Episode'")[0]["c"]
         except Exception:
-            seen = 0
+            ep_seen = 0
+        bootstrap = ep_seen == 0 or self._lib_state("ep_bootstrap") != "done"
+        cutoff = self._lib_bootstrap_cutoff() if bootstrap else ""
 
-        if seen == 0:
-            for it in items:
-                self._lib_mark(it.get("Id"), it.get("Type", ""), it.get("Name", ""),
-                               it.get("DateCreated", ""), "baseline")
-            logger.info(f"[库扫描] 首次运行，记录 {len(items)} 条基线（不发送）")
-            return {"baseline": len(items), "notified": 0}
+        # 一次性把记账表载进内存：逐条查库在 5000 条窗口下要开 5000 次连接，慢得离谱
+        known = {}
+        try:
+            for r in query_db("SELECT item_id, size, path FROM library_seen"):
+                known[str(r["item_id"])] = (int(r["size"] or 0), (r["path"] or ""))
+        except Exception as e:
+            logger.warning(f"[库扫描] 读取记账表失败: {e}")
 
-        fresh = [it for it in items if it.get("Id") and not self._lib_seen(it.get("Id"))]
-        if not fresh:
-            return {"checked": len(items), "notified": 0, "overflow": 0}
+        new_items, upd_items, base_items = [], [], []
+        for it in items:
+            iid = it.get("Id")
+            if not iid:
+                continue
+            hit = known.get(str(iid))
+            if hit is None:
+                if bootstrap and (it.get("DateCreated") or "") < cutoff:
+                    base_items.append(it)
+                    continue
+                new_items.append(it)
+                continue
+            old_size = hit[0]
+            old_path = hit[1].strip()
+            new_size = int(it.get("Size") or 0)
+            new_path = (it.get("Path") or "").strip()
+            changed = False
+            if old_size and new_size and old_size != new_size:
+                diff = abs(new_size - old_size)
+                if diff > 5 * 1024 * 1024 and diff / float(max(old_size, new_size)) > 0.01:
+                    changed = True
+            if old_path and new_path and old_path != new_path:
+                changed = True
+            if changed:
+                upd_items.append((it, old_size))
 
-        # 接口按 DateCreated 倒序；limit<=0 = 全推，多少条都发
-        to_send = fresh if limit <= 0 else fresh[:limit]
-        rest = [] if limit <= 0 else fresh[limit:]
-        # 频道每分钟大约只收 20 条，全推时按间隔放慢，否则一堆 429
+        if not new_items and not upd_items:
+            if base_items:
+                self._lib_book_many(base_items, "baseline")
+                logger.info(f"[库扫描] 基线补记 {len(base_items)} 条（不推送）")
+            if bootstrap:
+                self._lib_set_state("ep_bootstrap", "done")
+            return {"checked": len(items), "notified": 0, "new": 0, "updated": 0}
+
+        # 先把「历史条目」批量记账，再开始推；推的过程中失败也不会把这批历史当新片
+        if base_items:
+            self._lib_book_many(base_items, "baseline")
+            logger.info(f"[库扫描] 基线补记 {len(base_items)} 条（不推送）")
+
         try:
             gap = float(cfg.get("library_push_delay", 3))
         except Exception:
             gap = 3.0
-        throttle = len(to_send) > 1 and gap > 0
+
+        # 全推：多少条都发。频道约 20 条/分钟，靠间隔放慢，避免 429
+        to_send = new_items if limit <= 0 else new_items[:limit]
+        rest = [] if limit <= 0 else new_items[limit:]
+        jobs = [("new", it, 0) for it in to_send] + [("update", it, sz) for it, sz in upd_items]
+
         sent = 0
-        for idx, it in enumerate(to_send):
-            if throttle and idx:
+        for idx, (mode, it, old_size) in enumerate(jobs):
+            if idx and gap > 0:
                 time.sleep(gap)
             try:
-                # 先按 scan 记账再推：on_library_new_item 内部的记账是 INSERT OR IGNORE，
-                # 这里先写就能把来源标成 scan 而不是 webhook
-                self._lib_mark(it.get("Id"), it.get("Type", ""), it.get("Name", ""),
-                               it.get("DateCreated", ""), "scan")
-                self.on_library_new_item(it)
+                self._push_library_entry(it, mode, old_size)
+                # 推成功再记账：失败留在表外，下一轮还会重试，不会静默丢通知
+                self._lib_book(it, "update" if mode == "update" else "scan")
                 sent += 1
             except Exception as e:
                 logger.warning(f"[库扫描] 推送失败 {it.get('Name')}: {e}")
-                self._lib_mark(it.get("Id"), it.get("Type", ""), it.get("Name", ""),
-                               it.get("DateCreated", ""), "scan-error")
-        for it in rest:
-            self._lib_mark(it.get("Id"), it.get("Type", ""), it.get("Name", ""),
-                           it.get("DateCreated", ""), "scan-skip")
+                self._lib_book(it, "scan-error")
         if rest:
-            logger.info(f"[库扫描] 新增 {len(fresh)} 条，按上限推 {sent} 条，其余 {len(rest)} 条仅记账")
-        else:
-            logger.info(f"[库扫描] 推送 {sent} 条新入库")
-        return {"checked": len(items), "notified": sent, "overflow": len(rest)}
+            self._lib_book_many(rest, "scan-skip")
+
+        if bootstrap:
+            self._lib_set_state("ep_bootstrap", "done")
+        logger.info(
+            f"[库扫描] 排查 {len(items)} 条；新入库 {len(new_items)}（推 {len(to_send)}，"
+            f"占位 {len(rest)}），资源更新 {len(upd_items)}，成功 {sent}"
+        )
+        return {"checked": len(items), "notified": sent, "new": len(new_items),
+                "updated": len(upd_items), "overflow": len(rest)}
 
     def _format_ticks(self, ticks):
         if not ticks: return "00:00:00"

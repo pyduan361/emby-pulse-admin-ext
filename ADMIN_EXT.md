@@ -227,10 +227,17 @@ templates/layout.html         侧边栏与移动端菜单加入口
   `library_seen` 表比对后推送。首次运行只建基线不发消息；
   `library_scan_limit` 默认 `0` = **不限，新增多少推多少**（填正数才限量）；
   `library_push_delay` 默认 3 秒，连发多条时逐条间隔，撞 429 会按 `retry_after` 自动重试。
-  只扫 Movie / Series，单集交给 Webhook。
+  扫描是**条目级**的：拉 Movie + Episode，按 `DateCreated` 倒序逐条比对，
+  所以一部在播剧新增一集（`Series.DateCreated` 不会变）也能被发现。
+  除了「新条目」，已记过的条目若 **Size 变化（>5MB 且 >1%）** 或 **Path 变化**，
+  会按「资源已更新」推送 —— 换片源、洗版、补档都能看见。
+  拉取窗口为最近 5000 条；库很大时不会全量翻页拖慢循环。
 
-配套新增表 `library_seen(item_id PRIMARY KEY, item_type, name, date_created, source, seen_at)`，
-webhook 与扫描共用它做去重，保证同一条目只推一次。
+配套新增表 `library_seen(item_id PRIMARY KEY, item_type, name, date_created, source, seen_at,
+size, path, series_id, series_name, season, episode)`，webhook 与扫描共用它做去重，
+`size` / `path` 是「换源检测」的指纹。另有 `library_scan_state(k, v)` 记录一次性
+基线是否做完（`ep_bootstrap=done`），避免每次重启都重扫基线。
+首次切到条目级口径时只补推最近 15 分钟，更早的只记账，防止整库刷屏。
 
 两个键都可以在网页「机器人设置」里改；接口对 `null` 是"不覆盖"语义，
 所以老版本页面保存时不会把已配好的频道清空。
