@@ -2344,8 +2344,11 @@ class NotificationBot:
     # 播放榜单（日榜 / 周榜）：统计 + 推送 + 定时
     # ==========================================================
 
-    _STATS_TITLES = {"day": "昨日播放日榜", "yesterday": "昨日播放日榜",
-                     "week": "本周播放周榜", "month": "本月播放月榜"}
+    _STATS_TITLES = {"day": "播放日榜", "yesterday": "播放日榜",
+                     "week": "播放周榜", "month": "播放月榜"}
+    _STATS_BRAND = "茉莉Emby"
+    _STATS_TAG = {"day": "DayRanks", "yesterday": "DayRanks",
+                  "week": "WeekRanks", "month": "MonthRanks"}
 
     def _stats_range(self, period="day"):
         """返回 (where, params, 统计区间说明)。
@@ -2369,6 +2372,77 @@ class NotificationBot:
             span = str(today - datetime.timedelta(days=1))
         return where, params, span
 
+    @staticmethod
+    def _rank_key(det):
+        """把一条 Emby 详情归到「电影」或「剧集」，返回 (kind, key, 显示名)。
+
+        播放记录里的 ItemName 是「剧名 - s01e01 - 集名」这种单集名，
+        直接按它分组会把一部剧拆成一堆单集，封面还会变成单集截图。
+        所以统一用详情的 SeriesId 归并，剧名用 SeriesName。
+        """
+        d = det or {}
+        if (d.get("Type") or "") == "Episode":
+            sid = d.get("SeriesId") or d.get("ParentId") or d.get("Id")
+            return "series", "s:" + str(sid), d.get("SeriesName") or d.get("Name") or "未知剧集"
+        return "movie", "m:" + str(d.get("Id") or ""), d.get("Name") or "未知内容"
+
+    def _rank_entries(self, where, params, want=6, pool=40):
+        """按「电影 / 剧集」聚合播放次数，返回 {'movie': [...], 'series': [...]}。
+
+        每一项：{kind, name, plays, item_id, series_id}。
+        """
+        empty = {"movie": [], "series": []}
+        try:
+            raw = query_db(
+                f"SELECT ItemName, ItemId, COUNT(*) AS c FROM PlaybackActivity {where} "
+                f"GROUP BY ItemName, ItemId ORDER BY c DESC LIMIT 80", params) or []
+        except Exception as e:
+            logger.warning(f"[榜单推送] 榜单查询失败: {e}")
+            return empty
+        if not raw:
+            return empty
+        raw = raw[:pool]
+
+        details = {}
+
+        def fetch(row):
+            iid = str(row.get("ItemId") or "")
+            return iid, (self._lib_detail(iid) or {})
+        try:
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=8) as ex:
+                for iid, det in ex.map(fetch, raw):
+                    details[iid] = det
+        except Exception as e:
+            logger.warning(f"[榜单推送] 详情并发失败，改为串行: {type(e).__name__}")
+
+        agg = {}
+        for row in raw:
+            iid = str(row.get("ItemId") or "")
+            det = details.get(iid) or {}
+            if det:
+                kind, key, name = self._rank_key(det)
+            else:
+                # 详情取不到就按播放记录里的名字兜底，把「剧 - s01e01 - 集名」切回剧名
+                nm = str(row.get("ItemName") or "未知内容")
+                if " - " in nm:
+                    nm = nm.split(" - ")[0]
+                kind, key, name = "series", "n:" + nm, nm
+            slot = agg.setdefault(key, {"kind": kind, "name": name, "item_id": iid,
+                                        "plays": 0, "series_id": det.get("SeriesId") or ""})
+            slot["plays"] += int(row.get("c") or 0)
+            if det.get("SeriesId"):
+                slot["series_id"] = det["SeriesId"]
+
+        out = {"movie": [], "series": []}
+        for slot in agg.values():
+            if slot["kind"] in out:
+                out[slot["kind"]].append(slot)
+        for k in out:
+            out[k].sort(key=lambda x: -x["plays"])
+            out[k] = out[k][:want]
+        return out
+
     def build_stats_report(self, period="day"):
         """算出榜单文案 + 海报，返回 (caption, BytesIO|None)。"""
         where, params, span = self._stats_range(period)
@@ -2377,46 +2451,32 @@ class NotificationBot:
             plays = (query_db(f"SELECT COUNT(*) AS c FROM PlaybackActivity {where}", params) or [{}])[0].get("c") or 0
             dur = (query_db(f"SELECT SUM(PlayDuration) AS c FROM PlaybackActivity {where}", params) or [{}])[0].get("c") or 0
             users = (query_db(f"SELECT COUNT(DISTINCT UserId) AS c FROM PlaybackActivity {where}", params) or [{}])[0].get("c") or 0
-            top_users = query_db(
-                f"SELECT UserId, SUM(PlayDuration) AS t FROM PlaybackActivity {where} "
-                f"GROUP BY UserId ORDER BY t DESC LIMIT 5", params) or []
-            tops = query_db(
-                f"SELECT ItemName, COUNT(*) AS c, MAX(ItemId) AS ItemId, "
-                f"MAX(ItemType) AS ItemType FROM PlaybackActivity {where} "
-                f"GROUP BY ItemName ORDER BY c DESC LIMIT 10", params) or []
         except Exception as e:
             logger.warning(f"[榜单推送] 统计失败: {e}")
             return None, None
 
-        medal = ["🥇", "🥈", "🥉"]
         hours = round(float(dur) / 3600, 1)
-        lines = [f"📊 <b>茉莉观影 · {title}</b>", f"🕘 {span}", "",
-                 "📈 <b>数据大盘</b>",
-                 f"▶️ 总播放：<b>{plays}</b> 次",
-                 f"⏱️ 活跃时长：<b>{hours}</b> 小时",
-                 f"👥 活跃人数：<b>{users}</b> 人", "",
-                 "🏆 <b>活跃用户 Top 5</b>"]
-        if top_users:
-            for i, u in enumerate(top_users):
-                name = self._get_username(u.get("UserId"))
-                hh = round(float(u.get("t") or 0) / 3600, 1)
-                lines.append(f"{medal[i] if i < 3 else str(i + 1) + '.'} {name} · {hh}h")
-        else:
-            lines.append("暂无数据")
-        lines += ["", "🔥 <b>热门内容 Top 10</b>"]
-        if tops:
-            for i, item in enumerate(tops):
-                nm = str(item.get("ItemName") or "未知内容")
-                if len(nm) > 22:
-                    nm = nm[:21] + "…"
-                lines.append(f"{medal[i] if i < 3 else str(i + 1) + '.'} {html.escape(nm)} · {item.get('c')} 次")
-        else:
-            lines.append("暂无数据")
-        if not plays:
-            lines += ["", "😴 这段时间没人看片，服务器很安静~"]
+        ranks = self._rank_entries(where, params, want=6)
+        movies, series = ranks["movie"], ranks["series"]
+
+        lines = [f"【{self._STATS_BRAND} {title}】", f"🕘 {span}", ""]
+        if movies:
+            lines.append("▎电影:")
+            for i, m in enumerate(movies):
+                lines.append(f"{i + 1}.{html.escape(str(m['name']))} - {m['plays']}")
+            lines.append("")
+        if series:
+            lines.append("▎电视剧:")
+            for i, s in enumerate(series):
+                lines.append(f"{i + 1}.{html.escape(str(s['name']))} - {s['plays']}")
+            lines.append("")
+        if not movies and not series:
+            lines += ["😴 这段时间没人看片，服务器很安静~", ""]
+        lines.append(f"#{self._STATS_TAG.get(period, 'Ranks')}  "
+                     f"{datetime.date.today().strftime('%Y-%m-%d')}")
         caption = self._clip_caption("\n".join(lines), 950)
 
-        img = self._render_stats_poster(period, plays, hours, users, top_users, tops, span)
+        img = self._render_stats_poster(period, plays, hours, users, ranks, span)
         if img is None and HAS_PIL:
             # 兜底：新海报画不出来时退回旧版文字海报，至少别把通知丢了
             try:
@@ -2450,30 +2510,41 @@ class NotificationBot:
                     sent_ch += 1
                 else:
                     logger.warning(f"[榜单推送] 频道 {t.get('name') or t['chat_id']} 发送失败: {err}")
-        logger.info(f"[榜单推送] {self._STATS_TITLES.get(period, period)} 已发送（频道 {sent_ch} 个）")
+        logger.info(f"[榜单推送] {self._STATS_BRAND}{self._STATS_TITLES.get(period, period)} "
+                    f"已发送（频道 {sent_ch} 个）")
         return True, f"已发送到 {sent_ch} 个频道"
 
-    def _poster_art(self, item_id):
-        """榜单缩略图：单集先取自身，取不到就回落到所属剧集的主图。"""
-        if not item_id:
+    def _poster_art(self, slot):
+        """榜单封面：电影取自身主图，剧集取所属剧集主图。
+
+        以前先取「单集自己的 Primary」，那是视频帧截图，既丑又对不上剧，
+        现在统一按剧集走。服务器没有 TMDB Key，就用 Emby 里已有的海报。
+        """
+        if not slot:
             return None
         try:
-            art = self._download_emby_image(item_id, "Primary")
-            if art is not None:
-                return art
-            det = self._lib_detail(item_id) or {}
-            sid = det.get("SeriesId") or det.get("ParentId")
-            if sid and str(sid) != str(item_id):
+            if slot.get("kind") == "series":
+                sid = slot.get("series_id") or slot.get("item_id")
                 return self._download_emby_image(sid, "Primary")
+            return self._download_emby_image(slot.get("item_id"), "Primary")
         except Exception:
-            pass
-        return None
+            return None
 
-    def _render_stats_poster(self, period, plays, hours, users, top_users, tops, span):
-        """画榜单海报：模糊封面打底 + 数据卡 + 用户榜 + 内容封面墙。
+    @staticmethod
+    def _fit_text(text, font, maxw):
+        """按像素宽度截断，避免中文名超出封面格。"""
+        text = str(text or "")
+        try:
+            if font.getlength(text) <= maxw:
+                return text
+            while text and font.getlength(text + "…") > maxw:
+                text = text[:-1]
+            return text + "…"
+        except Exception:
+            return text[:8] + ("…" if len(text) > 8 else "")
 
-        旧版只画文字卡片，出来一片黑白；这里把片子封面铺进去才有「海报」的样子。
-        """
+    def _render_stats_poster(self, period, plays, hours, users, ranks, span):
+        """画榜单海报：模糊封面打底 + 数据卡 + 「电影 / 电视剧」两栏封面墙。"""
         if not HAS_PIL:
             return None
         try:
@@ -2482,28 +2553,39 @@ class NotificationBot:
         except Exception:
             return None
 
-        W, H = 900, 1320
+        movies = (ranks or {}).get("movie") or []
+        series = (ranks or {}).get("series") or []
+        blocks = [(t, v) for t, v in (("▎电影", movies), ("▎电视剧", series)) if v]
+
+        W = 900
+        HEAD, SEC_TITLE = 352, 64
+        TW, TH, GAP = 152, 214, 18
+        ROW = TH + 88
+        H = HEAD + sum(SEC_TITLE + ROW for _ in blocks) + 64
+        H = max(H, 760)
+
         try:
             F = lambda n: ImageFont.truetype(FONT_PATH, n)
             f_tiny, f_small, f_mid, f_big = F(20), F(24), F(36), F(62)
+            f_sec = F(28)
             if not FONT_PATH or not os.path.exists(FONT_PATH):
                 logger.warning(f"[榜单推送] 字体不存在，中文会变方块: {FONT_PATH}")
         except Exception as e:
             logger.warning(f"[榜单推送] 字体加载失败（中文会变方块）: {type(e).__name__}: {e}")
-            f_tiny = f_small = f_mid = f_big = ImageFont.load_default()
+            f_tiny = f_small = f_mid = f_big = f_sec = ImageFont.load_default()
 
         GOLD, TXT, DIM, CARD, DARK = (240, 190, 100), (240, 238, 242), (168, 163, 176), (26, 24, 32), (12, 11, 16)
 
         def rr(xy, color, radius=16):
             d.rounded_rectangle(xy, radius=radius, fill=color)
 
-        # --- 底图：拿榜首内容的封面模糊压暗，比纯色有质感 ---
+        # --- 底图：拿榜首封面模糊压暗 ---
         img = Image.new("RGB", (W, H), DARK)
-        if tops:
-            lead = tops[0].get("ItemId")
-            det = self._lib_detail(lead) or {}
-            bg_id = det.get("SeriesId") or lead
-            bg_io = self._download_emby_image(bg_id, "Backdrop") or self._download_emby_image(bg_id, "Primary")
+        if blocks:
+            lead = blocks[0][1][0]
+            bg_id = lead.get("series_id") or lead.get("item_id")
+            bg_io = (self._download_emby_image(bg_id, "Backdrop")
+                     or self._download_emby_image(bg_id, "Primary"))
             if bg_io is not None:
                 try:
                     bg_io.seek(0)
@@ -2519,7 +2601,7 @@ class NotificationBot:
         d = ImageDraw.Draw(img)
 
         # --- 头部 ---
-        d.text((48, 40), "茉莉观影", font=f_small, fill=GOLD)
+        d.text((48, 40), self._STATS_BRAND, font=f_small, fill=GOLD)
         d.text((48, 78), self._STATS_TITLES.get(period, "播放榜单"), font=f_big, fill=TXT)
         d.text((48, 156), span, font=f_tiny, fill=DIM)
         d.line([(48, 196), (W - 48, 196)], fill=(78, 74, 88), width=1)
@@ -2532,68 +2614,60 @@ class NotificationBot:
             d.text((x + 24, 242), str(val), font=f_mid, fill=GOLD)
             d.text((x + 24, 292), lab, font=f_tiny, fill=DIM)
 
-        # --- 活跃用户 Top5 ---
-        d.text((48, 372), "活跃用户 Top 5", font=f_small, fill=TXT)
-        y = 412
-        for i, u in enumerate((top_users or [])[:5]):
-            name = str(self._get_username(u.get("UserId")) or "未知")[:10]
-            hh = round(float(u.get("t") or 0) / 3600, 1)
-            d.text((56, y + (4 if i == 0 else 2)), str(i + 1), font=f_small,
-                   fill=GOLD if i == 0 else DIM)
-            d.text((100, y), name, font=f_small, fill=TXT)
-            d.text((W - 160, y), f"{hh} h", font=f_small, fill=DIM)
-            y += 44
-        if not top_users:
-            d.text((56, y), "暂无数据", font=f_small, fill=DIM)
+        if not blocks:
+            d.text((330, 400), "暂无播放记录", font=f_mid, fill=DIM)
+            out = io.BytesIO()
+            img.save(out, format="JPEG", quality=92)
+            out.seek(0)
+            return out
 
-        # --- 热门内容：封面墙 ---
-        d.text((48, 646), "热门内容 Top 10", font=f_small, fill=TXT)
-        cols, tw, th, gap = 5, 152, 214, 18
-        x0 = (W - (cols * tw + (cols - 1) * gap)) // 2
-        y0 = 690
+        x0 = (W - (5 * TW + 4 * GAP)) // 2
+        y = HEAD
+        for sec_title, slots in blocks:
+            slots = slots[:5]
+            d.text((48, y), sec_title, font=f_sec, fill=GOLD)
+            y += SEC_TITLE
 
-        items = (tops or [])[:10]
-        arts = {}
-        if items:
-            def grab(it):
-                return it.get("ItemId"), self._poster_art(it.get("ItemId"))
-            with ThreadPoolExecutor(max_workers=6) as ex:
-                for k, v in ex.map(grab, items):
-                    arts[k] = v
+            arts = {}
 
-        for i, item in enumerate(items):
-            r, c = divmod(i, cols)
-            x, yy = x0 + c * (tw + gap), y0 + r * (th + 78)
-            box = (x, yy, x + tw, yy + th)
-            art = arts.get(item.get("ItemId"))
-            placed = False
-            if art is not None:
-                try:
-                    art.seek(0)
-                    im = Image.open(art).convert("RGB")
-                    sc = max(tw / float(im.width), th / float(im.height))
-                    im = im.resize((int(im.width * sc) + 1, int(im.height * sc) + 1), Image.LANCZOS)
-                    l, t = (im.width - tw) // 2, (im.height - th) // 2
-                    img.paste(im.crop((l, t, l + tw, t + th)), (x, yy))
-                    placed = True
-                except Exception:
-                    placed = False
-            if not placed:
-                rr(box, CARD, 14)
-                d.text((x + tw // 2 - 8, yy + th // 2 - 12), "无图", font=f_tiny, fill=DIM)
+            def grab(slot):
+                return id(slot), self._poster_art(slot)
+            try:
+                with ThreadPoolExecutor(max_workers=6) as ex:
+                    for k, v in ex.map(grab, slots):
+                        arts[k] = v
+            except Exception:
+                for slot in slots:
+                    arts[id(slot)] = self._poster_art(slot)
 
-            rr((x + 8, yy + 8, x + 44, yy + 40), (0, 0, 0), 10)
-            d.text((x + 18, yy + 12), str(i + 1), font=f_tiny, fill=GOLD)
+            for i, slot in enumerate(slots):
+                x = x0 + i * (TW + GAP)
+                box = (x, y, x + TW, y + TH)
+                art = arts.get(id(slot))
+                placed = False
+                if art is not None:
+                    try:
+                        art.seek(0)
+                        im = Image.open(art).convert("RGB")
+                        sc = max(TW / float(im.width), TH / float(im.height))
+                        im = im.resize((int(im.width * sc) + 1, int(im.height * sc) + 1), Image.LANCZOS)
+                        l, t = (im.width - TW) // 2, (im.height - TH) // 2
+                        img.paste(im.crop((l, t, l + TW, t + TH)), (x, y))
+                        placed = True
+                    except Exception:
+                        placed = False
+                if not placed:
+                    rr(box, CARD, 14)
+                    d.text((x + TW // 2 - 18, y + TH // 2 - 12), "无图", font=f_tiny, fill=DIM)
 
-            nm = str(item.get("ItemName") or "未知内容")
-            nm = nm if len(nm) <= 9 else nm[:8] + "…"
-            d.text((x, yy + th + 10), nm, font=f_tiny, fill=TXT)
-            d.text((x, yy + th + 38), f"{item.get('c')} 次", font=f_tiny, fill=GOLD)
+                rr((x + 8, y + 8, x + 44, y + 40), (0, 0, 0), 10)
+                d.text((x + 18, y + 12), str(i + 1), font=f_tiny, fill=GOLD)
 
-        if not items:
-            d.text((330, 760), "暂无播放记录", font=f_mid, fill=DIM)
+                nm = self._fit_text(slot.get("name"), f_tiny, TW - 4)
+                d.text((x, y + TH + 10), nm, font=f_tiny, fill=TXT)
+                d.text((x, y + TH + 38), f"{slot.get('plays')} 次", font=f_tiny, fill=GOLD)
 
-        d.text((48, 1272), "数据来源 EmbyPulse · 自动生成", font=f_tiny, fill=(112, 108, 120))
+            y += ROW
 
         out = io.BytesIO()
         img.save(out, format="JPEG", quality=92)
