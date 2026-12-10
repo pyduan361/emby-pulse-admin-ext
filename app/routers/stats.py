@@ -143,28 +143,95 @@ def api_recent_activity(user_id: Optional[str] = None, limit: int = 24):
 
 @router.get("/api/stats/latest")
 def api_latest_media(limit: int = 10):
-    """最近入库：直接用 Items + DateCreated 倒序，保证真的按时间排。"""
+    """最近入库：按「剧」聚合，同一部剧只占一格。
+
+    Emby /Items 按 DateCreated 倒序返回的是**单集**，新入库一整季时
+    整个网格会被同一部剧的各集占满。这里多取原始条目后按剧名合并：
+    一部剧一张卡（标「新增 N 集 / 更新至 SxxExx」），剩下的格子
+    用其它剧和电影补满。
+    """
     try:
-        # 🚀 替换为 media_api
+        limit = max(1, min(int(limit), 40))
+        fetch = max(200, min(limit * 15, 600))
         params = {
             "Recursive": "true", "SortBy": "DateCreated", "SortOrder": "Descending",
-            "IncludeItemTypes": "Movie,Episode", "Limit": max(1, limit),
-            "Fields": "ProductionYear,CommunityRating,DateCreated,SeriesName,ParentIndexNumber,IndexNumber",
+            "IncludeItemTypes": "Movie,Episode", "Limit": fetch,
+            "Fields": "ProductionYear,DateCreated,SeriesName,SeriesId,"
+                      "ParentIndexNumber,IndexNumber",
             "MediaTypes": "Video",
         }
         res = media_api.get("/Items", params=params, timeout=20)
-        if res.status_code == 200:
-            items = (res.json() or {}).get("Items") or []
-            data = []
-            for item in items:
-                if len(data) >= limit: break
-                if item.get("Type") not in ["Movie", "Series", "Episode"]: continue
-                data.append({"Id": item.get("Id"), "Name": item.get("Name"), "SeriesName": item.get("SeriesName", ""), "Year": item.get("ProductionYear"), "Rating": item.get("CommunityRating"), "Type": item.get("Type"), "DateCreated": item.get("DateCreated"),
-                             "ParentIndexNumber": item.get("ParentIndexNumber"), "IndexNumber": item.get("IndexNumber")})
-            data.sort(key=lambda x: str(x.get("DateCreated") or ""), reverse=True)
-            return {"status": "success", "data": data}
-    except: pass
-    return {"status": "error", "data": []}
+        if res.status_code != 200:
+            return {"status": "error", "data": []}
+        items = (res.json() or {}).get("Items") or []
+
+        groups = {}
+        order = []
+        for item in items:
+            typ = item.get("Type")
+            if typ not in ("Movie", "Episode"):
+                continue
+            created = str(item.get("DateCreated") or "")
+            if typ == "Episode":
+                series_name = str(item.get("SeriesName") or "").strip()
+                key = ("series", series_name or str(item.get("SeriesId") or item.get("Id")))
+                g = groups.get(key)
+                if g is None:
+                    g = {"Id": item.get("SeriesId") or item.get("Id"),
+                         "Type": "Series",
+                         "Name": series_name or item.get("Name") or "未知剧集",
+                         "Year": item.get("ProductionYear"),
+                         "DateCreated": created,
+                         "EpisodeCount": 0,
+                         "Seasons": set(),
+                         "LatestSeason": 0, "LatestEpisode": 0}
+                    groups[key] = g
+                    order.append(key)
+                g["EpisodeCount"] += 1
+                try:
+                    season = int(item.get("ParentIndexNumber") or 0)
+                except (TypeError, ValueError):
+                    season = 0
+                try:
+                    ep = int(item.get("IndexNumber") or 0)
+                except (TypeError, ValueError):
+                    ep = 0
+                g["Seasons"].add(season)
+                if (season, ep) >= (g["LatestSeason"], g["LatestEpisode"]):
+                    g["LatestSeason"], g["LatestEpisode"] = season, ep
+                if created > g["DateCreated"]:
+                    g["DateCreated"] = created
+            else:
+                key = ("movie", str(item.get("Id")))
+                if key in groups:
+                    continue
+                groups[key] = {"Id": item.get("Id"), "Type": "Movie",
+                               "Name": item.get("Name") or "未知影片",
+                               "Year": item.get("ProductionYear"),
+                               "DateCreated": created,
+                               "EpisodeCount": 1, "Seasons": set(),
+                               "LatestSeason": 0, "LatestEpisode": 0}
+                order.append(key)
+
+        data = []
+        for key in order:
+            g = groups[key]
+            seasons = sorted(x for x in g.pop("Seasons") if x)
+            g["SeasonCount"] = len(seasons)
+            if g["Type"] == "Series":
+                season, ep = g.pop("LatestSeason"), g.pop("LatestEpisode")
+                g["LatestLabel"] = ("S%02dE%02d" % (season, ep)) if season > 0 else (
+                    ("E%02d" % ep) if ep > 0 else "")
+            else:
+                g.pop("LatestSeason", None)
+                g.pop("LatestEpisode", None)
+                g["LatestLabel"] = ""
+            data.append(g)
+
+        data.sort(key=lambda x: str(x.get("DateCreated") or ""), reverse=True)
+        return {"status": "success", "data": data[:limit]}
+    except Exception:
+        return {"status": "error", "data": []}
 
 @router.get("/api/stats/live")
 def api_live_sessions():

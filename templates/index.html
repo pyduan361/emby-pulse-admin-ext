@@ -137,7 +137,10 @@
 
         <div class="p-card p-col-4">
             <div class="p-card-head">
-                <div class="p-card-title"><i class="fa-solid fa-tv"></i> 设备分布</div>
+                <div>
+                    <div class="p-card-title"><i class="fa-solid fa-tv"></i> 设备分布</div>
+                    <div class="p-card-sub">按系统归类 · 电视端单列</div>
+                </div>
             </div>
             <div class="p-card-body"><div class="p-bar-list" id="dist-devices"></div></div>
         </div>
@@ -162,7 +165,7 @@
         <div class="p-card-head">
             <div>
                 <div class="p-card-title"><i class="fa-solid fa-ranking-star"></i> 热门内容</div>
-                <div class="p-card-sub">按剧名聚合，同片多版本自动合并</div>
+                <div class="p-card-sub">每部作品只占一格 · 同剧多季 / 多版本已合并</div>
             </div>
             <div class="p-seg" id="top-cat">
                 <button class="p-seg-item active" data-cat="all">全部</button>
@@ -180,7 +183,7 @@
         <div class="p-card-head">
             <div>
                 <div class="p-card-title"><i class="fa-solid fa-box-archive"></i> 最近入库</div>
-                <div class="p-card-sub">按入库时间倒序</div>
+                <div class="p-card-sub">同一部剧合并为一张 · 按最新入库排序</div>
             </div>
             <a href="/history" class="p-btn p-btn-ghost p-btn-sm">播放历史 <i class="fa-solid fa-arrow-right text-[11px]"></i></a>
         </div>
@@ -238,6 +241,19 @@ async function getJSON(url) {
         if (!r.ok) throw new Error('HTTP ' + r.status);
         return await r.json();
     } catch (e) { console.warn('[仪表盘]', url, e.message); return null; }
+}
+
+/* 海报网格铺满整行：按容器宽度算列数，取「两行」正好填满，避免最后一行空半截 */
+const POSTER_MIN = 132, POSTER_GAP = 16;
+function gridCols(el) {
+    if (!el) return 6;
+    const w = el.clientWidth || el.offsetWidth || 900;
+    return Math.max(2, Math.floor((w + POSTER_GAP) / (POSTER_MIN + POSTER_GAP)));
+}
+function gridLimit(el) {
+    const cols = gridCols(el);
+    // 手机上列数少，多铺一行才不至于一屏只剩四张
+    return cols * (cols <= 3 ? 3 : 2);
 }
 
 /* ---------- KPI ---------- */
@@ -318,7 +334,7 @@ function renderBars(elId, rows) {
         return;
     }
     el.innerHTML = rows.map((r, i) => `
-        <div class="p-bar-row">
+        <div class="p-bar-row"${r.hint ? ` title="${esc(r.hint)}"` : ''}>
             <div class="p-bar-head">
                 <span class="p-bar-name">
                     <span style="width:8px;height:8px;border-radius:2px;background:${COLORS[i % COLORS.length]};flex-shrink:0"></span>
@@ -357,14 +373,18 @@ function renderTop(items) {
         return;
     }
     el.innerHTML = items.map((it, i) => `
-        <div class="p-poster">
+        <div class="p-poster" title="${esc(it.name)}">
             ${it.poster ? `<img src="${esc(it.poster)}" loading="lazy" alt="${esc(it.name)}"
                  onerror="this.style.display='none'">` : ''}
             <span class="p-poster-rank ${i < 3 ? 'top' : ''}">${i + 1}</span>
             <span class="p-poster-tag">${it.kind === 'movie' ? '电影' : '剧集'}</span>
             <div class="p-poster-cap">
                 <div class="p-poster-name">${esc(it.name)}</div>
-                <div class="p-poster-meta">${fmtInt(it.plays)} 次 · 均 ${fmtClock(it.avg_secs)}</div>
+                <div class="p-poster-meta">${
+                    it.kind === 'movie'
+                        ? `${fmtInt(it.plays)} 次 · 均 ${fmtClock(it.avg_secs)}`
+                        : `${fmtInt(it.plays)} 次 · ${fmtInt(it.episodes || 0)} 集`
+                }</div>
             </div>
         </div>`).join('');
 }
@@ -378,15 +398,25 @@ function renderLatest(items) {
         return;
     }
     el.innerHTML = items.map(it => {
-        const title = it.SeriesName ? `${it.SeriesName}` : (it.Name || '未知');
-        const sub = it.SeriesName
-            ? `S${String(it.ParentIndexNumber || 1).padStart(2,'0')}E${String(it.IndexNumber || 0).padStart(2,'0')}`
-            : (it.Year || '');
+        const isSeries = it.Type === 'Series';
+        const title = it.Name || '未知';
+        let sub = '';
+        if (isSeries) {
+            const parts = [];
+            if (it.LatestLabel) parts.push(it.LatestLabel);
+            if (it.SeasonCount > 1) parts.push(`${it.SeasonCount} 季`);
+            sub = parts.join(' · ');
+        } else {
+            sub = it.Year ? String(it.Year) : '电影';
+        }
+        const newBadge = (isSeries && it.EpisodeCount > 1)
+            ? `<span class="p-poster-new">+${it.EpisodeCount}</span>` : '';
         return `
-        <div class="p-poster">
+        <div class="p-poster" title="${esc(title)}${sub ? ' · ' + esc(sub) : ''}">
             <img src="/api/proxy/smart_image?item_id=${encodeURIComponent(it.Id)}&type=Primary"
                  loading="lazy" alt="${esc(title)}" onerror="this.style.display='none'">
-            <span class="p-poster-tag">${it.Type === 'Movie' ? '电影' : '剧集'}</span>
+            <span class="p-poster-tag">${isSeries ? '剧集' : '电影'}</span>
+            ${newBadge}
             <div class="p-poster-cap">
                 <div class="p-poster-name">${esc(title)}</div>
                 <div class="p-poster-meta">${esc(sub)}</div>
@@ -448,7 +478,7 @@ async function loadAll(manual) {
         getJSON('/api/stats/overview?' + qs()),
         getJSON('/api/stats/distribution?' + qs()),
         getJSON('/api/stats/heatmap?' + qs()),
-        getJSON('/api/stats/top_content?' + qs({ limit: 12, category: STATE.cat })),
+        getJSON('/api/stats/top_content?' + qs({ limit: gridLimit(document.getElementById('top-grid')), category: STATE.cat })),
     ]);
 
     if (ov && ov.status === 'success') renderKpis(ov.data);
@@ -469,7 +499,7 @@ async function loadLive() {
 }
 
 async function loadLatest() {
-    const j = await getJSON('/api/stats/latest?limit=12');
+    const j = await getJSON('/api/stats/latest?limit=' + gridLimit(document.getElementById('latest-grid')));
     if (j && j.status === 'success') renderLatest(j.data);
 }
 
@@ -512,7 +542,7 @@ document.addEventListener('DOMContentLoaded', () => {
         document.querySelectorAll('#top-cat .p-seg-item').forEach(b => b.classList.remove('active'));
         btn.classList.add('active');
         STATE.cat = btn.dataset.cat;
-        const top = await getJSON('/api/stats/top_content?' + qs({ limit: 12, category: STATE.cat }));
+        const top = await getJSON('/api/stats/top_content?' + qs({ limit: gridLimit(document.getElementById('top-grid')), category: STATE.cat }));
         if (top && top.status === 'success') renderTop(top.data.items);
     });
 
@@ -529,6 +559,13 @@ document.addEventListener('DOMContentLoaded', () => {
     loadLive();
     setInterval(loadLive, 15000);   // 实时会话 15s 轮询
     setInterval(() => loadAll(false), 120000);  // 统计 2 分钟刷新
+
+    // 窗口尺寸变化后重排列数，保证海报墙还是整行铺满
+    let rzTimer = null;
+    window.addEventListener('resize', () => {
+        clearTimeout(rzTimer);
+        rzTimer = setTimeout(() => { loadAll(false); loadLatest(); }, 300);
+    });
 });
 
 // 主题切换后重画图表（颜色要跟着变）

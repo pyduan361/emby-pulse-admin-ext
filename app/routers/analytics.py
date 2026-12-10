@@ -21,6 +21,7 @@ from app.core.media_adapter import media_api
 
 import datetime
 import logging
+import re
 import threading
 import time
 
@@ -253,6 +254,66 @@ def _dist(where, params, field: str, limit: int = 8):
              "pct": round(int(_num(r.get("c"))) / total * 100, 1)} for r in rows]
 
 
+# 设备按「系统家族」归类。原始 DeviceName 是设备自己上报的字符串，
+# 同一类设备会报出 Android TV / AndroidTV / Android、iPhone / iPad、
+# 甚至只报型号（DBY2-W00），直接 COUNT 就会出现一堆重复项。
+from app.services.bot_user import _device_os as _classify_device  # noqa: E402
+
+_DEV_LABEL = {
+    "tv":      "电视 / 盒子",
+    "apple":   "iPhone / iPad",
+    "android": "安卓手机 / 平板",
+    "harmony": "鸿蒙手机 / 平板",
+    "windows": "Windows",
+    "macos":   "macOS",
+    "other":   "其他 / 未知",
+}
+_DEV_ORDER = ["tv", "apple", "android", "harmony", "windows", "macos", "other"]
+
+
+def _device_dist(where, params, limit: int = 8):
+    """按操作系统家族统计设备分布（电视端单独一类）。"""
+    rows = _rows(
+        f"SELECT DeviceName AS d, ClientName AS c, COUNT(*) AS n "
+        f"FROM PlaybackActivity {where} "
+        f"GROUP BY DeviceName, ClientName ORDER BY n DESC LIMIT 800", params)
+    total_row = _one(f"SELECT COUNT(*) AS c FROM PlaybackActivity {where}", params)
+    total = int(_num(total_row.get("c")))
+
+    agg: Dict[str, int] = {}
+    samples: Dict[str, List[str]] = {}
+    seen = 0
+    for r in rows:
+        n = int(_num(r.get("n")))
+        seen += n
+        fam = _classify_device(str(r.get("d") or ""), str(r.get("c") or ""))
+        agg[fam] = agg.get(fam, 0) + n
+        raw = str(r.get("d") or "").strip()
+        if raw and raw not in samples.setdefault(fam, []) and len(samples[fam]) < 4:
+            samples[fam].append(raw)
+
+    # 组合太多被 LIMIT 截断的部分，归到「其他」而不是把百分比算错
+    if total > seen:
+        agg["other"] = agg.get("other", 0) + (total - seen)
+
+    if not total:
+        return []
+    out = []
+    for key in _DEV_ORDER:
+        cnt = agg.get(key, 0)
+        if cnt <= 0:
+            continue
+        out.append({
+            "key": key,
+            "name": _DEV_LABEL.get(key, "其他 / 未知"),
+            "count": cnt,
+            "pct": round(cnt / total * 100, 1),
+            "hint": "、".join(samples.get(key, [])[:3]),
+        })
+    out.sort(key=lambda x: -x["count"])
+    return out[:max(1, int(limit))]
+
+
 @router.get("/api/stats/distribution")
 def api_distribution(range: str = "7d",
                      start: Optional[str] = None,
@@ -271,19 +332,21 @@ def api_distribution(range: str = "7d",
     jobs = {
         "clients": ("ClientName", 8),
         "methods": ("PlaybackMethod", 6),
-        "devices": ("DeviceName", 8),
         "types": ("ItemType", 6),
     }
     out = {}
     try:
         with ThreadPoolExecutor(max_workers=4) as ex:
             futs = {k: ex.submit(_dist, w, p, f, n) for k, (f, n) in jobs.items()}
+            f_dev = ex.submit(_device_dist, w, p, 8)
             for k, f in futs.items():
                 out[k] = f.result()
+            out["devices"] = f_dev.result()
     except Exception as ex_:
         logger.warning("[报表] 分布并发失败: %s", type(ex_).__name__)
         for k, (f, n) in jobs.items():
             out[k] = _dist(w, p, f, n)
+        out["devices"] = _device_dist(w, p, 8)
 
     # 播放方式中文化
     method_names = {
@@ -340,6 +403,34 @@ def _series_of(item_name: str) -> str:
     """播放记录里的剧集名形如「剧名 - s01e04 - 集名」，切回剧名。"""
     nm = str(item_name or "未知内容")
     return nm.split(" - ")[0].strip() or nm
+
+
+# 季 / 版本 / 清晰度标记：同一部剧常常「诛仙」「诛仙 第二季」「诛仙 4K」
+# 分成几条记录，热门内容和最近入库都会被同一个剧占满格子。
+_SEASON_RE = re.compile(
+    r"[\s·\-—_]*[\(（]?\s*(?:第\s*[0-9一二三四五六七八九十]+\s*季|season\s*\d+|"
+    r"(?<![a-z])s\d{1,2}(?![0-9]))\s*[\)）]?",
+    re.I)
+_EDITION_RE = re.compile(
+    r"[\s·\-—_]*[\(（\[]?\s*(?:4k|8k|2160p?|1080p?|720p|hdr10?\+?|dolby\s*vision|"
+    r"杜比视界|h\.?26[45]|hevc|10bit|高码|蓝光|blu-?ray|remux|web-?dl|"
+    r"国语|粤语|双语|中字|中文字幕|简繁|完整版|未删减|重制版|修复版|"
+    r"导演剪辑版|加长版|合集|全集)\s*[\)）\]]?", re.I)
+_YEAR_RE = re.compile(r"[\s·\-—_]*[\(（\[【]\s*(?:19|20)\d{2}\s*[\)）\]】]\s*$")
+
+
+def _title_key(name: str) -> str:
+    """剧名归一：去掉季、清晰度、语言、年份标记，用来判断「是不是同一部」。"""
+    s = _series_of(name)
+    for _ in _HOURS24:  # 反复剥，防止「诛仙 第二季 4K」这种叠加标记
+        old = s
+        s = _SEASON_RE.sub(" ", s)
+        s = _EDITION_RE.sub(" ", s)
+        s = _YEAR_RE.sub(" ", s)
+        s = re.sub(r"\s{2,}", " ", s).strip(" -—_·")
+        if s == old:
+            break
+    return s or _series_of(name)
 
 
 def _admin_id():
@@ -425,18 +516,30 @@ def api_top_content(range: str = "7d",
         f"FROM PlaybackActivity {w} GROUP BY ItemName, ItemId, ItemType "
         f"ORDER BY c DESC LIMIT 400", p)
 
-    # 按「类型 + 剧名」合并同片多版本 / 多集
+    # 按「类型 + 归一化剧名」合并同片多版本 / 多季 / 多集
+    # 注意：不能只按原始剧名合并，「诛仙」和「诛仙 第二季」是两个名字、
+    # 却是一部剧，不归一就会在榜单里占两格。
     agg: Dict[Any, Dict[str, Any]] = {}
     for r in rows:
-        name = _series_of(r.get("ItemName"))
         itype = str(r.get("ItemType") or "")
         kind = "movie" if itype == "Movie" else "series"
-        key = (kind, name)
-        slot = agg.setdefault(key, {"kind": kind, "name": name, "plays": 0, "secs": 0,
-                                    "item_id": str(r.get("ItemId") or ""),
-                                    "item_type": itype})
-        slot["plays"] += int(_num(r.get("c")))
+        raw_name = _series_of(r.get("ItemName"))
+        keys = (kind, _title_key(raw_name).lower())
+        slot = agg.setdefault(keys, {"kind": kind, "name": raw_name,
+                                     "plays": 0, "secs": 0, "episodes": 0,
+                                     "item_id": str(r.get("ItemId") or ""),
+                                     "item_type": itype, "_names": {}})
+        cnt = int(_num(r.get("c")))
+        slot["plays"] += cnt
         slot["secs"] += int(_num(r.get("d")))
+        slot["episodes"] += 1
+        slot["_names"][raw_name] = slot["_names"].get(raw_name, 0) + cnt
+
+    for slot in agg.values():
+        # 展示名取播放次数最多的那个写法（通常会是最干净的原名）
+        names = slot.pop("_names", {})
+        if names:
+            slot["name"] = sorted(names.items(), key=lambda kv: (-kv[1], len(kv[0])))[0][0]
 
     items = sorted(agg.values(), key=lambda x: (-x["plays"], -x["secs"]))[:max(1, min(int(limit), 50))]
 
@@ -485,7 +588,7 @@ def api_user_report(user_id: str,
                              f"SELECT {key} AS k, COUNT(*) AS c, SUM(PlayDuration) AS d "
                              f"FROM PlaybackActivity {w} GROUP BY {key} ORDER BY k", p)
         f_clients = ex.submit(_dist, w, p, "ClientName", 6)
-        f_devices = ex.submit(_dist, w, p, "DeviceName", 6)
+        f_devices = ex.submit(_device_dist, w, p, 6)
         f_methods = ex.submit(_dist, w, p, "PlaybackMethod", 6)
         kpi = f_kpi.result()
         series_rows = f_series.result()
@@ -506,14 +609,22 @@ def api_user_report(user_id: str,
         f"ORDER BY c DESC LIMIT 200", p)
     agg: Dict[Any, Dict[str, Any]] = {}
     for r in top:
-        name = _series_of(r.get("ItemName"))
         itype = str(r.get("ItemType") or "")
         kind = "movie" if itype == "Movie" else "series"
-        k2 = (kind, name)
-        slot = agg.setdefault(k2, {"kind": kind, "name": name, "plays": 0, "secs": 0,
-                                   "item_id": str(r.get("ItemId") or ""), "item_type": itype})
-        slot["plays"] += int(_num(r.get("c")))
+        raw_name = _series_of(r.get("ItemName"))
+        k2 = (kind, _title_key(raw_name).lower())
+        slot = agg.setdefault(k2, {"kind": kind, "name": raw_name, "plays": 0, "secs": 0,
+                                   "item_id": str(r.get("ItemId") or ""), "item_type": itype,
+                                   "_names": {}})
+        cnt = int(_num(r.get("c")))
+        slot["plays"] += cnt
         slot["secs"] += int(_num(r.get("d")))
+        slot["_names"][raw_name] = slot["_names"].get(raw_name, 0) + cnt
+
+    for slot in agg.values():
+        names = slot.pop("_names", {})
+        if names:
+            slot["name"] = sorted(names.items(), key=lambda kv: (-kv[1], len(kv[0])))[0][0]
     favorites = sorted(agg.values(), key=lambda x: (-x["plays"], -x["secs"]))[:12]
 
     from concurrent.futures import ThreadPoolExecutor as _TP

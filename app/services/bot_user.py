@@ -718,15 +718,28 @@ def _device_os(device: str, client: str = "") -> str:
     if not d:
         return "other"
 
-    # ① 通用系统名 / 电脑主机名 / 苹果 / 鸿蒙 / 安卓
+    # ① 电视 / 盒子 / 投影（必须最先判）
+    #    Android TV / AndroidTV / Apple TV / MiTV 都属于「电视端」，
+    #    旧逻辑先命中 "android" / "apple"，面板上会拆成
+    #    「Android TV、AndroidTV、Android」三条重复项。
+    if ("android tv" in d or "androidtv" in d
+            or "google tv" in d or "googletv" in d
+            or "apple tv" in d or d.startswith("appletv")
+            or "mitv" in d or "bravia" in d or d.startswith("kd-")
+            or "fire tv" in d or "firetv" in d or "tv box" in d or "tvbox" in d
+            or "smart tv" in d or "webos" in d or "tizen" in d or "roku" in d
+            or "shield" in d or "投影" in d or "盒子" in d or "电视" in d
+            or d == "tv" or d.startswith("tv ") or "tv" in d
+            or re.search(r"mt[59]\d{3}", d)):
+        return "tv"
+
+    # ② 通用系统名 / 电脑主机名 / 苹果 / 鸿蒙 / 安卓
     if ("windows" in d or "windesktop" in d
             or re.match(r"^(pc|desktop|laptop|win)[- ]", d)
             or d in ("win32", "win64", "pc", "desktop", "computer", "laptop")):
         return "windows"
     if d.startswith("mac") or "macbook" in d or "imac" in d or "mac mini" in d:
         return "macos"
-    if "apple tv" in d or d.startswith("appletv"):
-        return "apple"
     if d.startswith(("iphone", "ipod", "ipad")):
         return "apple"
     if d.startswith(("ios", "ipados")):
@@ -735,11 +748,6 @@ def _device_os(device: str, client: str = "") -> str:
         return "harmony"
     if "android" in d or d in ("arm64", "aarch64", "linux", "unknown"):
         return "android"
-
-    # ② 电视 / 盒子 / 投影（先判，避免索尼手机被算成电视）
-    if ("tv" in d or "bravia" in d or "投影" in d or "盒子" in d
-            or re.match(r"^kd-\d", d) or re.search(r"mt[59]\d{3}", d)):
-        return "tv"
 
     # ③ 型号库 / 商品名别名
     code = _model_code(raw)

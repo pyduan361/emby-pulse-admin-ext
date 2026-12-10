@@ -485,7 +485,14 @@ html.dark {
     -webkit-box-orient: vertical;
     overflow: hidden;
 }
-.p-poster-meta { font-size: 11px; opacity: .78; margin-top: 2px; }
+.p-poster-meta {
+    font-size: 11px;
+    opacity: .78;
+    margin-top: 2px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
 .p-poster-tag {
     position: absolute;
     top: 7px;
@@ -516,6 +523,20 @@ html.dark {
     font-variant-numeric: tabular-nums;
 }
 .p-poster-rank.top { background: #f59e0b; }
+
+/* 最近入库：一次性新增多集的角标 */
+.p-poster-new {
+    position: absolute;
+    top: 7px;
+    right: 7px;
+    padding: 2px 6px;
+    border-radius: 6px;
+    background: rgba(16, 185, 129, .92);
+    color: #fff;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: .2px;
+}
 
 /* ==========================================================================
    正在播放（实时会话）
