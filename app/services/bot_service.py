@@ -2373,6 +2373,22 @@ class NotificationBot:
         return where, params, span
 
     @staticmethod
+    def _fmt_dur(secs):
+        """秒数 → 「1 小时 59 分钟」/「58 分钟」。"""
+        try:
+            m = int(round(float(secs or 0) / 60.0))
+        except Exception:
+            m = 0
+        if m <= 0:
+            return "0 分钟"
+        h, mm = divmod(m, 60)
+        if h and mm:
+            return f"{h} 小时 {mm} 分钟"
+        if h:
+            return f"{h} 小时"
+        return f"{mm} 分钟"
+
+    @staticmethod
     def _rank_key(det):
         """把一条 Emby 详情归到「电影」或「剧集」，返回 (kind, key, 显示名)。
 
@@ -2386,16 +2402,19 @@ class NotificationBot:
             return "series", "s:" + str(sid), d.get("SeriesName") or d.get("Name") or "未知剧集"
         return "movie", "m:" + str(d.get("Id") or ""), d.get("Name") or "未知内容"
 
-    def _rank_entries(self, where, params, want=6, pool=40):
-        """按「电影 / 剧集」聚合播放次数，返回 {'movie': [...], 'series': [...]}。
+    def _rank_entries(self, where, params, want=10, pool=56):
+        """按「电影 / 剧集」聚合，按累计观看时长降序，返回 dict。
 
-        每一项：{kind, name, plays, item_id, series_id}。
+        排序口径用时长而不是次数：一部片被反复点开几次但只看了两分钟，
+        跟从头看到尾的不是一个量级。每一项：
+        {kind, name, plays, secs, item_id, series_id}
         """
         empty = {"movie": [], "series": []}
         try:
             raw = query_db(
-                f"SELECT ItemName, ItemId, COUNT(*) AS c FROM PlaybackActivity {where} "
-                f"GROUP BY ItemName, ItemId ORDER BY c DESC LIMIT 80", params) or []
+                f"SELECT ItemName, ItemId, COUNT(*) AS c, SUM(PlayDuration) AS d "
+                f"FROM PlaybackActivity {where} "
+                f"GROUP BY ItemName, ItemId ORDER BY d DESC LIMIT 120", params) or []
         except Exception as e:
             logger.warning(f"[榜单推送] 榜单查询失败: {e}")
             return empty
@@ -2429,17 +2448,32 @@ class NotificationBot:
                     nm = nm.split(" - ")[0]
                 kind, key, name = "series", "n:" + nm, nm
             slot = agg.setdefault(key, {"kind": kind, "name": name, "item_id": iid,
-                                        "plays": 0, "series_id": det.get("SeriesId") or ""})
+                                        "plays": 0, "secs": 0, "series_id": det.get("SeriesId") or ""})
             slot["plays"] += int(row.get("c") or 0)
+            slot["secs"] += int(row.get("d") or 0)
             if det.get("SeriesId"):
                 slot["series_id"] = det["SeriesId"]
 
-        out = {"movie": [], "series": []}
+        # 同片多版本（4K / 1080p 两条 Movie）在 Emby 里是两个条目，
+        # 直接列会同一个名字出现两行，按「类型 + 名称」再合并一次
+        merged = {}
         for slot in agg.values():
+            k2 = (slot["kind"], slot["name"])
+            hit = merged.get(k2)
+            if hit is None:
+                merged[k2] = dict(slot)
+                continue
+            hit["plays"] += slot["plays"]
+            hit["secs"] += slot["secs"]
+            if not hit.get("series_id") and slot.get("series_id"):
+                hit["series_id"] = slot["series_id"]
+
+        out = {"movie": [], "series": []}
+        for slot in merged.values():
             if slot["kind"] in out:
                 out[slot["kind"]].append(slot)
         for k in out:
-            out[k].sort(key=lambda x: -x["plays"])
+            out[k].sort(key=lambda x: -(x["secs"] or 0))
             out[k] = out[k][:want]
         return out
 
@@ -2456,25 +2490,23 @@ class NotificationBot:
             return None, None
 
         hours = round(float(dur) / 3600, 1)
-        ranks = self._rank_entries(where, params, want=6)
+        ranks = self._rank_entries(where, params, want=10)
         movies, series = ranks["movie"], ranks["series"]
 
         lines = [f"【{self._STATS_BRAND} {title}】", f"🕘 {span}", ""]
-        if movies:
-            lines.append("▎电影:")
-            for i, m in enumerate(movies):
-                lines.append(f"{i + 1}.{html.escape(str(m['name']))} - {m['plays']}")
-            lines.append("")
-        if series:
-            lines.append("▎电视剧:")
-            for i, s in enumerate(series):
-                lines.append(f"{i + 1}.{html.escape(str(s['name']))} - {s['plays']}")
+        for sec_title, slots in (("▎电影:", movies), ("▎电视剧:", series)):
+            if not slots:
+                continue
+            lines.append(sec_title)
+            for i, s in enumerate(slots):
+                lines.append(f"{i + 1}. {html.escape(str(s['name']))}")
+                lines.append(f"播放次数: {s['plays']}  时长: {self._fmt_dur(s['secs'])}")
             lines.append("")
         if not movies and not series:
             lines += ["😴 这段时间没人看片，服务器很安静~", ""]
         lines.append(f"#{self._STATS_TAG.get(period, 'Ranks')}  "
                      f"{datetime.date.today().strftime('%Y-%m-%d')}")
-        caption = self._clip_caption("\n".join(lines), 950)
+        caption = self._clip_caption("\n".join(lines), 1000)
 
         img = self._render_stats_poster(period, plays, hours, users, ranks, span)
         if img is None and HAS_PIL:
@@ -2544,7 +2576,7 @@ class NotificationBot:
             return text[:8] + ("…" if len(text) > 8 else "")
 
     def _render_stats_poster(self, period, plays, hours, users, ranks, span):
-        """画榜单海报：模糊封面打底 + 数据卡 + 「电影 / 电视剧」两栏封面墙。"""
+        """画榜单海报：模糊封面打底 + 数据卡 + 「电影 / 电视剧」两栏封面墙（各 10 格）。"""
         if not HAS_PIL:
             return None
         try:
@@ -2558,15 +2590,16 @@ class NotificationBot:
         blocks = [(t, v) for t, v in (("▎电影", movies), ("▎电视剧", series)) if v]
 
         W = 900
-        HEAD, SEC_TITLE = 352, 64
-        TW, TH, GAP = 152, 214, 18
-        ROW = TH + 88
-        H = HEAD + sum(SEC_TITLE + ROW for _ in blocks) + 64
+        HEAD, SEC_TITLE = 352, 78
+        COLS, TW, TH, GAP = 5, 136, 192, 18
+        ROW = TH + 68
+        rows_of = lambda n: (n + COLS - 1) // COLS
+        H = HEAD + sum(SEC_TITLE + rows_of(len(v)) * ROW for _, v in blocks) + 56
         H = max(H, 760)
 
         try:
             F = lambda n: ImageFont.truetype(FONT_PATH, n)
-            f_tiny, f_small, f_mid, f_big = F(20), F(24), F(36), F(62)
+            f_tiny, f_small, f_mid, f_big = F(18), F(24), F(36), F(62)
             f_sec = F(28)
             if not FONT_PATH or not os.path.exists(FONT_PATH):
                 logger.warning(f"[榜单推送] 字体不存在，中文会变方块: {FONT_PATH}")
@@ -2621,10 +2654,9 @@ class NotificationBot:
             out.seek(0)
             return out
 
-        x0 = (W - (5 * TW + 4 * GAP)) // 2
+        x0 = (W - (COLS * TW + (COLS - 1) * GAP)) // 2
         y = HEAD
         for sec_title, slots in blocks:
-            slots = slots[:5]
             d.text((48, y), sec_title, font=f_sec, fill=GOLD)
             y += SEC_TITLE
 
@@ -2641,8 +2673,9 @@ class NotificationBot:
                     arts[id(slot)] = self._poster_art(slot)
 
             for i, slot in enumerate(slots):
-                x = x0 + i * (TW + GAP)
-                box = (x, y, x + TW, y + TH)
+                r, c = divmod(i, COLS)
+                x, yy = x0 + c * (TW + GAP), y + r * ROW
+                box = (x, yy, x + TW, yy + TH)
                 art = arts.get(id(slot))
                 placed = False
                 if art is not None:
@@ -2652,22 +2685,22 @@ class NotificationBot:
                         sc = max(TW / float(im.width), TH / float(im.height))
                         im = im.resize((int(im.width * sc) + 1, int(im.height * sc) + 1), Image.LANCZOS)
                         l, t = (im.width - TW) // 2, (im.height - TH) // 2
-                        img.paste(im.crop((l, t, l + TW, t + TH)), (x, y))
+                        img.paste(im.crop((l, t, l + TW, t + TH)), (x, yy))
                         placed = True
                     except Exception:
                         placed = False
                 if not placed:
                     rr(box, CARD, 14)
-                    d.text((x + TW // 2 - 18, y + TH // 2 - 12), "无图", font=f_tiny, fill=DIM)
+                    d.text((x + TW // 2 - 18, yy + TH // 2 - 12), "无图", font=f_tiny, fill=DIM)
 
-                rr((x + 8, y + 8, x + 44, y + 40), (0, 0, 0), 10)
-                d.text((x + 18, y + 12), str(i + 1), font=f_tiny, fill=GOLD)
+                rr((x + 6, yy + 6, x + 38, yy + 34), (0, 0, 0), 10)
+                d.text((x + 15, yy + 9), str(i + 1), font=f_tiny, fill=GOLD)
 
-                nm = self._fit_text(slot.get("name"), f_tiny, TW - 4)
-                d.text((x, y + TH + 10), nm, font=f_tiny, fill=TXT)
-                d.text((x, y + TH + 38), f"{slot.get('plays')} 次", font=f_tiny, fill=GOLD)
+                nm = self._fit_text(slot.get("name"), f_tiny, TW - 2)
+                d.text((x, yy + TH + 8), nm, font=f_tiny, fill=TXT)
+                d.text((x, yy + TH + 34), f"{slot.get('plays')} 次", font=f_tiny, fill=GOLD)
 
-            y += ROW
+            y += rows_of(len(slots)) * ROW
 
         out = io.BytesIO()
         img.save(out, format="JPEG", quality=92)
