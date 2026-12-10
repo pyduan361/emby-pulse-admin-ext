@@ -1110,10 +1110,12 @@ class NotificationBot:
 
         lines = ["🎉 <b>叮咚~ 新番收容成功！</b>", "",
                  "仓库又进新货了呢！快来看看是什么宝藏！✨", "",
-                 f"📺 <b>新番收容：{html.escape(str(series))} {se}{rng} (共{len(eps)}集)</b>"]
+                 f"📺 <b>新番收容：《{html.escape(str(series))}》{se}{rng} (共{len(eps)}集)</b>"]
+        # 汇总行只放分辨率（样例口径），片源码放哪家留给单条通知说
+        res_only = quality.split()[-1] if quality else ""
         row1 = []
-        if quality:
-            row1.append(f"画质：{quality}")
+        if res_only:
+            row1.append(f"画质：{res_only}")
         if rating:
             row1.append(f"⭐ 初始星级：{rating} 分")
         if row1:
