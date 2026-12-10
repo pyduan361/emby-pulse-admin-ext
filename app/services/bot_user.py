@@ -1024,7 +1024,7 @@ def cmd_mydevices(bot, cid, args, platform="tg"):
 #   注册时让用户自己设一个「安全码」，忘记密码时凭它重置 → 不用管理员介入。
 # 这里做了三点加固：
 #   1) 只存 PBKDF2-HMAC-SHA256 哈希 + 随机盐，库里没有任何明文
-#   2) 设/改安全码必须先验当前 Emby 密码，防止 TG 号被盗后被抢设
+#   2) 设安全码必须先验当前 Emby 密码，且设完锁定（只有管理员能清），防止被盗后抢设/改
 #   3) 连续错 5 次锁 30 分钟，避免拿聊天窗口暴力猜
 
 _SEC_SCHEMA_LOCK = threading.Lock()
@@ -1032,10 +1032,11 @@ _SEC_READY = False
 SEC_MIN, SEC_MAX = 6, 20
 SEC_MAX_FAIL = 5
 SEC_LOCK_MINUTES = 30
+# 允许纯数字（6 位就行），只挡「机器人第一轮必试」的那几个
 _SEC_WEAK = {
-    "123456", "1234567", "12345678", "123456789", "000000", "111111", "222222",
-    "123123", "112233", "654321", "888888", "999999", "666666", "abc123",
-    "a123456", "password", "passwd", "qwerty", "520520", "1314520", "woaini",
+    "123456", "1234567", "12345678", "123456789", "000000", "111111", "666666",
+    "888888", "999999", "123123", "112233", "654321", "abc123", "password",
+    "passwd", "qwerty", "woaini",
 }
 
 
@@ -1079,7 +1080,7 @@ def _hash_code(code, salt: str) -> str:
 
 
 def _code_error(code) -> tuple:
-    """校验安全码强度，返回 (ok, 原因)。"""
+    """校验安全码格式，返回 (ok, 原因)。纯数字、6 位都可以。"""
     c = _norm_code(code)
     if not c:
         return False, "安全码不能为空"
@@ -1087,13 +1088,13 @@ def _code_error(code) -> tuple:
         return False, f"安全码要 {SEC_MIN}-{SEC_MAX} 位（现在 {len(c)} 位）"
     if not re.fullmatch(r"[a-z0-9]+", c):
         return False, "安全码只能用字母和数字（可以带连字符，会自动去掉）"
-    if c.isdigit():
-        return False, "安全码不能是纯数字，混几个字母更安全"
-    if c in _SEC_WEAK or c.startswith(("123456", "000000")):
-        return False, "这个安全码太容易被猜到，换一个"
-    if len(set(c)) <= 3:
-        return False, "别用重复字符堆出来的安全码，换一个"
+    if c in _SEC_WEAK:
+        return False, "这个码机器人第一轮就会试，换一个（6 位数字换成别的也行）"
     return True, ""
+
+
+def _sec_locked_hint() -> str:
+    return "安全码设定后不能自己改。填错了或泄露出去了，找管理员清掉再重设。"
 
 
 def _sec_get(uid):
@@ -1124,9 +1125,14 @@ def _sec_patch(uid, **fields):
     conn.close()
 
 
-def _sec_save(uid, code) -> None:
-    """写入新安全码，同时清空错误计数与锁定。"""
+def _sec_save(uid, code, force: bool = False) -> bool:
+    """写入安全码，同时清空错误计数与锁定。
+
+    默认「只能设一次」：已有安全码时直接返回 False（force=True 仅给管理端用）。
+    """
     _ensure_sec_schema()
+    if not force and _sec_get(uid):
+        return False
     salt = secrets.token_hex(8)
     h = _hash_code(code, salt)
     now = _now()
@@ -1144,6 +1150,21 @@ def _sec_save(uid, code) -> None:
         )
     conn.commit()
     conn.close()
+    return True
+
+
+def _sec_clear(uid) -> bool:
+    """管理员清空安全码：用户回到「未设置」，可再设一次。"""
+    _ensure_sec_schema()
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    cur = conn.execute(
+        "UPDATE users_meta SET sec_hash = NULL, sec_salt = NULL, sec_set_at = NULL, "
+        "sec_fail = 0, sec_lock = NULL WHERE user_id = ?", (uid,),
+    )
+    conn.commit()
+    changed = cur.rowcount
+    conn.close()
+    return bool(changed)
 
 
 def _now_plus_minutes(minutes: int) -> str:
@@ -1186,13 +1207,13 @@ def _sec_tail(uid) -> str:
     if _sec_get(uid):
         return ("🔐 安全码已设置：忘记密码时发 "
                 "<code>/resetpw 安全码 新密码</code> 就能自助重置。")
-    return ("🔐 你还没设安全码。现在设一个："
+    return ("🔐 你还没设安全码。现在设一个（只能设一次，设完不能改）："
             "<code>/safecode set 新密码 安全码</code>\n"
-            "　 设了以后忘记密码也能自己改，不用等管理员。")
+            "　 6 位数字就行，设了以后忘记密码也能自己改。")
 
 
 def cmd_safecode(bot, cid, args, platform="tg"):
-    """查看 / 设置安全码。设与改都必须先验当前密码。"""
+    """查看 / 一次性设置安全码。设完锁定，用户不可自行更换。"""
     if not _require_bind(bot, cid, platform):
         return
     b = get_binding(cid)
@@ -1205,46 +1226,57 @@ def cmd_safecode(bot, cid, args, platform="tg"):
         if st:
             set_at = str(st.get("set_at") or "")[:10]
             lines.append(f"状态：<b>已设置</b>{('（' + set_at + ' 设置）') if set_at else ''}")
+            lines.append("🔒 已锁定：设定后不能自己改；填错或泄露请找管理员清掉再重设。")
         else:
-            lines.append("状态：<b>未设置</b>")
+            lines.append("状态：<b>未设置</b>（只能设一次，设完不能改）")
         lines += [
             "",
             "安全码是「忘记密码」时的备用钥匙：旧密码填不出来时，凭它直接改新密码。",
             "",
-            "<b>设置 / 更换</b>（要先验证当前密码）",
+            "<b>设置（需要验证当前密码）</b>",
             "<code>/safecode set 当前密码 安全码</code>",
             "",
             "<b>密码忘了的时候</b>",
             "<code>/resetpw 安全码 新密码</code>",
             "",
-            f"安全码 {SEC_MIN}-{SEC_MAX} 位，字母+数字，不区分大小写，可以带连字符。",
+            f"安全码 {SEC_MIN}-{SEC_MAX} 位，纯数字也可以（比如 6 位数字），字母也行，不区分大小写。",
             "别用登录密码、生日、手机号，也别和密码写在一起。",
         ]
         return _say(bot, cid, "\n".join(lines), platform)
 
     if sub in ("set", "设置", "change", "update", "改"):
+        if st:
+            return _say(
+                bot, cid,
+                "🔒 <b>安全码已设置，不能自己修改</b>\n\n"
+                f"{_sec_locked_hint()}\n\n"
+                "如果是忘了安全码，直接找管理员重置密码；"
+                "如果是安全码填错了，让管理员清掉后你会回到「未设置」，再重新设一次。",
+                platform,
+            )
         if len(args) < 3:
             return _say(
                 bot, cid,
-                "🔐 <b>设置安全码</b>\n\n"
+                "🔐 <b>设置安全码</b>（只能设一次）\n\n"
                 "用法：<code>/safecode set 当前密码 安全码</code>\n"
-                "例：<code>/safecode set Jasmine2026! mj-2026-safe</code>\n\n"
-                f"安全码 {SEC_MIN}-{SEC_MAX} 位，字母+数字，不区分大小写。\n"
-                "要先验当前密码，防止 TG 号被盗后被人抢先设安全码。",
+                "例：<code>/safecode set Jasmine2026! 382751</code>\n\n"
+                f"安全码 {SEC_MIN}-{SEC_MAX} 位，纯数字可以，字母也行，不区分大小写。\n"
+                "要先验当前密码，防止 TG 号被盗后被人抢先设安全码。\n"
+                "⚠️ 设完就锁定，自己改不了，请想好再发。",
                 platform,
             )
         pw, code = args[1], " ".join(args[2:])
         user = _emby_auth(uname, pw)
         if not user or (user.get("Id") or "") != uid:
-            return _say(bot, cid, "❌ 当前密码不正确，安全码未修改。\n\n"
-                                  "忘了密码就先发 <code>/resetpw 安全码 新密码</code>；"
-                                  "安全码也忘了请联系管理员。", platform)
+            return _say(bot, cid, "❌ 当前密码不正确，安全码未设置。\n\n"
+                                  "如果密码也忘了，让管理员帮你重置。", platform)
         ok, why = _code_error(code)
         if not ok:
             return _say(bot, cid, f"❌ <b>{_e(why)}</b>\n\n"
-                                  "换一个再发：<code>/safecode set 当前密码 安全码</code>", platform)
+                                  "换个码再发：<code>/safecode set 当前密码 安全码</code>", platform)
         try:
-            _sec_save(uid, code)
+            if not _sec_save(uid, code):
+                return _say(bot, cid, "🔒 安全码已设置过，不能改。" + _sec_locked_hint(), platform)
             from app.services import admin_ops
             admin_ops.audit("user_set_safecode", uname, f"chat_id={cid}", source="bot")
         except Exception as e:
@@ -1255,13 +1287,14 @@ def cmd_safecode(bot, cid, args, platform="tg"):
             "✅ <b>安全码已设置</b>\n\n"
             "以后忘记密码，不用找管理员，直接发：\n"
             "<code>/resetpw 安全码 新密码</code>\n\n"
-            "⚠️ 这条消息别留在聊天记录里，看完删掉；也别把安全码写在密码旁边。",
+            "🔒 安全码已锁定，自己改不了了，请记牢。\n"
+            "⚠️ 别把安全码留在聊天记录里，也别写在密码旁边。",
             platform,
         )
 
     return _say(bot, cid,
                 "用法：<code>/safecode</code> 查看状态，"
-                "<code>/safecode set 当前密码 安全码</code> 设置。", platform)
+                "<code>/safecode set 当前密码 安全码</code> 设置（只能设一次）。", platform)
 
 
 def cmd_resetpw(bot, cid, args, platform="tg"):
@@ -1277,7 +1310,7 @@ def cmd_resetpw(bot, cid, args, platform="tg"):
             bot, cid,
             "🔐 <b>用安全码重置密码</b>\n\n"
             "已绑定账号：<code>/resetpw 安全码 新密码</code>\n"
-            "例：<code>/resetpw mj2026safe Jasmine2027!</code>\n\n"
+            "例：<code>/resetpw 382751 Jasmine2027!</code>\n\n"
             "换了 TG / 没绑定：<code>/resetpw 用户名 安全码 新密码</code>\n\n"
             f"<b>新密码要求</b>\n{describe_rules()}\n\n"
             "还没设安全码？记得密码时发 <code>/safecode set 当前密码 安全码</code> 设一个；"
@@ -1494,7 +1527,7 @@ def cmd_me(bot, cid, args, platform="tg"):
         f"会员：{'⭐ VIP' if vip else '普通'}\n"
         f"茉莉币：<b>{points}</b>\n"
         f"今日签到：{'✅ 已完成' if checked else '❌ 未签到'}\n"
-        f"安全码：{'✅ 已设置' if _sec_get(uid) else '⚠️ 未设置（发 /safecode 设置）'}"
+        f"安全码：{'✅ 已设置（锁定）' if _sec_get(uid) else '⚠️ 未设置（/safecode 设一次，6 位数字即可）'}"
     )
 
     # 观看概况：多两次查询，插件不可用时自动省略，不影响上面信息
@@ -2846,9 +2879,10 @@ def cmd_register(bot, cid, args, platform="tg"):
         f"有效期：<b>{days}</b> 天\n"
         f"已自动为你绑定。\n\n"
         f"现在可以在 Emby 客户端登录观看了。\n\n"
-        f"🔐 <b>顺手设个安全码</b>（30 秒）\n"
-        f"<code>/safecode set {_e(password)} 你的安全码</code>\n"
-        f"设了以后忘记密码不用找人，自己发 <code>/resetpw 安全码 新密码</code> 就能改。",
+        f"🔐 <b>顺手设个安全码</b>（30 秒，6 位数字就行）\n"
+        f"<code>/safecode set {_e(password)} 382751</code>\n"
+        f"设了以后忘记密码不用找人，自己发 <code>/resetpw 安全码 新密码</code> 就能改。\n"
+        f"只能设一次、设完不能改，想好再发。",
         platform, _start_kb(cid),
     )
 
@@ -2867,7 +2901,7 @@ def cmd_help(bot, cid, args, platform="tg"):
         "<code>/mydevices</code> 观看记录与常用设备\n"
         "<code>/passwd 旧密码 新密码</code> 修改密码\n"
         "<code>/resetpw 安全码 新密码</code> 忘记密码时用安全码重置\n"
-        "<code>/safecode</code> 设置/查看安全码（忘记密码的备用钥匙）\n"
+        "<code>/safecode</code> 设置/查看安全码（6 位数字即可，只能设一次）\n"
         "<code>/quota</code> 并发配额\n"
         "<code>/status</code> 服务器状态\n"
         "<code>/latest</code> 最新入库\n"
@@ -3510,7 +3544,7 @@ def _member_panel(cid) -> tuple:
         f"👤 账号：<b>{_e(name)}</b>\n"
         f"📅 有效期：{_e(exp_line)}\n"
         f"🍒 茉莉币：<b>{bal}</b>\n"
-        f"🔐 安全码：{'✅ 已设置' if has_sec else '⚠️ 未设置（忘记密码就没法自助重置）'}\n"
+        f"🔐 安全码：{'✅ 已设置（锁定）' if has_sec else '⚠️ 未设置（只能设一次）'}\n"
         f"━━━━━━━━━━━━━━\n"
         f"点下面的按钮操作，红色状态代表需要注意。"
     )

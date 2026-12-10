@@ -112,6 +112,34 @@ def cmd_new(bot, cid, args, platform):
     _say(bot, cid, msg, platform)
 
 
+def cmd_clearcode(bot, cid, args, platform):
+    """管理员清空安全码：用户设错/泄露后可回到「未设置」重新设一次。"""
+    if not args:
+        return _say(bot, cid,
+                    "用法：<code>/clearcode 用户名</code>\n"
+                    "清空后用户回到「未设置」，自己发 <code>/safecode set 当前密码 安全码</code> 重设。\n"
+                    "安全码设定后用户不能自行修改，只能这样清。", platform)
+    try:
+        u = admin_ops.resolve_user(args[0])
+    except OpError as e:
+        return _say(bot, cid, f"❌ {_e(e)}", platform)
+    uid = u.get("Id")
+    name = u.get("Name") or args[0]
+    from app.services.bot_user import _sec_clear, _sec_get
+    had = bool(_sec_get(uid))
+    _sec_clear(uid)
+    admin_ops.audit("admin_clear_safecode", name, f"chat_id={cid} had={had}", source="bot")
+    return _say(
+        bot, cid,
+        f"✅ <b>安全码已清空</b>\n\n"
+        f"👤 用户：<code>{_e(name)}</code>\n"
+        f"{'🔓 原有安全码已作废' if had else 'ℹ️ 该用户原本就没设安全码'}\n\n"
+        f"让用户自己发：<code>/safecode set 当前密码 新安全码</code>\n"
+        f"（6 位数字就行，设完又会锁定）",
+        platform,
+    )
+
+
 def cmd_reset(bot, cid, args, platform):
     if not args:
         return _say(bot, cid, "用法：<code>/reset 用户名 [新密码]</code>", platform)
@@ -753,6 +781,8 @@ _HANDLERS: dict[str, Callable] = {
     "new": cmd_new,
     "create": cmd_new,
     "reset": cmd_reset,
+    "clearcode": cmd_clearcode,
+    "clearsc": cmd_clearcode,
     "renew": cmd_renew,
     "expire": cmd_expire,
     "users": cmd_users,
@@ -837,6 +867,7 @@ ADMIN_COMMANDS_META = [
     {"command": "stats", "description": "📊 今日播放大盘"},
     {"command": "check", "description": "🩺 连通性检测"},
     {"command": "reset", "description": "🔑 重置密码"},
+    {"command": "clearcode", "description": "🔓 清空安全码（用户设错时）"},
     {"command": "renew", "description": "📅 续期"},
     {"command": "coins", "description": "🍒 茉莉币（查/加减）"},
     {"command": "renewall", "description": "📆 全员续期"},
