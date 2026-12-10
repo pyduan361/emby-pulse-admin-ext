@@ -706,11 +706,45 @@ def _devices_from_api(uid) -> list:
     return out
 
 
-def _watch_stats(uid) -> dict:
+def _registered_devices(uid) -> list:
+    """Emby 设备表里挂在该账号下的设备（含只登录、从未上报播放的那类）。
+
+    播放统计（PlaybackActivity）只记录客户端主动上报的播放会话，
+    有些播放器只调用接口浏览/取流却不回报播放，设备表里能看到它登过录，
+    播放记录里却一条都没有——两者对照才能自证"没记录"不是漏记。
+    """
+    try:
+        res = requests.get(f"{_emby_base()}/emby/Devices", headers=_emby_headers(), timeout=15)
+        items = (res.json() or {}).get("Items") or []
+    except Exception as e:
+        logger.warning(f"[用户命令] 设备表获取失败: {e}")
+        return []
+    agg = {}
+    for i in items:
+        if (i.get("LastUserId") or "") != uid:
+            continue
+        app = i.get("AppName") or ""
+        if app.lower().startswith("embypulse"):   # 面板 / 机器人自己注册的设备，跳过
+            continue
+        key, label = _device_ident(i.get("Name"), app)
+        if not key:
+            continue
+        a = agg.setdefault(key, {"key": key, "name": label, "apps": [], "last": ""})
+        if len(label) > len(a["name"]):
+            a["name"] = label
+        if app and app not in a["apps"]:
+            a["apps"].append(app)
+        ts = str(i.get("DateLastActivity") or "")
+        if ts > a["last"]:
+            a["last"] = ts
+    return sorted(agg.values(), key=lambda x: x["last"], reverse=True)
+
+
+def _watch_stats(uid, with_idle: bool = False) -> dict:
     """最后观看 / 常用设备 / 近 30 天统计。任何一步失败都不抛异常。"""
     info = {
         "ok": False, "last_rel": "", "last_item": "", "last_client": "",
-        "devices": [], "plays30": 0, "dur30": 0,
+        "devices": [], "idle": [], "plays30": 0, "dur30": 0,
     }
     if not _safe_uid(uid):
         return info
@@ -732,43 +766,69 @@ def _watch_stats(uid) -> dict:
         dev, cli = (_device_ident(r[3], r[2])[1] if r[3] else ""), (r[2] or "")
         info["last_client"] = f"{dev}（{cli}）" if dev and cli else (dev or cli)
 
+    # 拉明细自己算：播放器断点续播、拖进度都会重新上报一条，
+    # 直接 COUNT(*) 会把「一晚上看 3 集」算成「124 次」。
+    # 同设备 + 同内容 + 间隔 30 分钟内 = 同一次观看。
     devs = _usage_query(
-        "SELECT DeviceName, ClientName, COUNT(*) as c, MAX(DateCreated) as last "
-        "FROM PlaybackActivity "
-        f"WHERE UserId='{uid}' GROUP BY DeviceName, ClientName ORDER BY c DESC LIMIT 80"
+        "SELECT DeviceName, ClientName, ItemId, DateCreated, PlayDuration FROM PlaybackActivity "
+        f"WHERE UserId='{uid}' ORDER BY DateCreated DESC LIMIT 4000"
     ) or []
-    # 先按「设备」合并（同机不同上报写法），再取次数最多的 5 个
+    cutoff_ts = datetime.datetime.now() - datetime.timedelta(days=30)
     agg = {}
-    for d in devs:
+    for d in reversed(devs):            # 旧 → 新，才能按时间切会话
         key, label = _device_ident(d[0], d[1])
-        a = agg.setdefault(key, {"count": 0, "last": "", "clients": {}, "label": label})
+        a = agg.setdefault(key, {"plays": 0, "plays30": 0, "dur30": 0, "items": set(),
+                                 "last": "", "clients": {}, "label": label,
+                                 "_prev_ts": None, "_prev_item": None})
         if len(label) > len(a["label"]):
             a["label"] = label
-        a["count"] += int(d[2] or 0)
+        item = str(d[2] or "")
+        ts = _parse_ts(d[3])
+        gap = 10 ** 9
+        if ts and a["_prev_ts"]:
+            gap = (ts - a["_prev_ts"]).total_seconds()
+        fresh = (item != a["_prev_item"] or gap > 1800)
+        if fresh:
+            a["plays"] += 1
+            if ts and ts >= cutoff_ts:
+                a["plays30"] += 1
+        a["_prev_item"] = item
+        if ts:
+            a["_prev_ts"] = ts
+        if item:
+            a["items"].add(item)
+        if ts and ts >= cutoff_ts:
+            a["dur30"] += int(d[4] or 0)
         if str(d[3] or "") > str(a["last"] or ""):
             a["last"] = d[3]
         if d[1]:
-            a["clients"][d[1]] = a["clients"].get(d[1], 0) + int(d[2] or 0)
-    for _key, a in sorted(agg.items(), key=lambda kv: -kv[1]["count"])[:6]:
+            a["clients"][d[1]] = a["clients"].get(d[1], 0) + 1
+    for _key, a in sorted(agg.items(), key=lambda kv: (-kv[1]["plays"], kv[1]["label"]))[:6]:
         top_clients = [k for k, _ in sorted(a["clients"].items(), key=lambda kv: -kv[1])[:3]]
         info["devices"].append({
             "name": a["label"],
             "client": "、".join(top_clients),
-            "count": a["count"],
+            "count": a["plays"],
+            "items": len(a["items"]),
             "last": _rel(a["last"]),
         })
+    info["plays30"] = sum(a["plays30"] for a in agg.values())
+    info["dur30"] = sum(a["dur30"] for a in agg.values())
 
-    cutoff = (datetime.datetime.now() - datetime.timedelta(days=30)).strftime("%Y-%m-%d %H:%M:%S")
-    stat = _usage_query(
-        "SELECT COUNT(*) as n, SUM(PlayDuration) as dur FROM PlaybackActivity "
-        f"WHERE UserId='{uid}' AND DateCreated >= '{cutoff}'"
-    ) or []
-    if stat and stat[0]:
-        try:
-            info["plays30"] = int(stat[0][0] or 0)
-        except Exception:
-            info["plays30"] = 0
-        info["dur30"] = stat[0][1] or 0
+    # 设备表里有、播放统计里没有的：登过录但没上报播放，单独列出来
+    if with_idle:
+        used = set(agg.keys())
+        for d in _registered_devices(uid):
+            if d["key"] in used:
+                continue
+            info["idle"].append({
+                "name": d["name"],
+                "client": "、".join(d["apps"][:3]),
+                "last": _rel_utc(d["last"]),
+            })
+            if len(info["idle"]) >= 4:
+                break
+
     return info
 
 
@@ -777,7 +837,7 @@ def cmd_mydevices(bot, cid, args, platform="tg"):
     if not _require_bind(bot, cid, platform):
         return
     b = get_binding(cid)
-    st = _watch_stats(b["user_id"])
+    st = _watch_stats(b["user_id"], with_idle=True)
 
     lines = ["📺 <b>我的观看记录</b>", "━━━━━━━━━━━━━━"]
     if st["last_rel"]:
@@ -803,6 +863,16 @@ def cmd_mydevices(bot, cid, args, platform="tg"):
             lines.append(f"　 最近：{d['last']}")
     else:
         lines.append("📱 常用设备：暂无记录")
+
+    idle = st.get("idle") or []
+    if idle:
+        lines.append("")
+        lines.append("🔑 <b>已登录 · 无播放记录</b>")
+        for i, d in enumerate(idle, 1):
+            cli = f"（{_e(d['client'])}）" if d["client"] else ""
+            lines.append(f"{i}. {_e(d['name'])}{cli} · 最近登录 {d['last']}")
+        lines.append("<i>这类设备在 Emby 里登录过，但播放器没把播放上报给服务器"
+                     "（离线/直连播放或只浏览不播），所以计不进上面的次数。</i>")
 
     lines.append("")
     lines.append("<i>统计口径：Emby 播放记录，约 1 小时同步一次。</i>")
