@@ -17,6 +17,8 @@
 from __future__ import annotations
 
 import datetime
+import hashlib
+import hmac
 import html
 import json
 import logging
@@ -24,6 +26,7 @@ import math
 import os
 import random
 import re
+import secrets
 import sqlite3
 import threading
 import time
@@ -1014,6 +1017,366 @@ def cmd_mydevices(bot, cid, args, platform="tg"):
     _say(bot, cid, "\n".join(lines), platform)
 
 
+# ==============================================================
+# 安全码（忘记密码时的备用钥匙）
+# ==============================================================
+# 设计参考了常见 Emby 服 Bot（云海 / 九月 / Youno 系）的做法：
+#   注册时让用户自己设一个「安全码」，忘记密码时凭它重置 → 不用管理员介入。
+# 这里做了三点加固：
+#   1) 只存 PBKDF2-HMAC-SHA256 哈希 + 随机盐，库里没有任何明文
+#   2) 设/改安全码必须先验当前 Emby 密码，防止 TG 号被盗后被抢设
+#   3) 连续错 5 次锁 30 分钟，避免拿聊天窗口暴力猜
+
+_SEC_SCHEMA_LOCK = threading.Lock()
+_SEC_READY = False
+SEC_MIN, SEC_MAX = 6, 20
+SEC_MAX_FAIL = 5
+SEC_LOCK_MINUTES = 30
+_SEC_WEAK = {
+    "123456", "1234567", "12345678", "123456789", "000000", "111111", "222222",
+    "123123", "112233", "654321", "888888", "999999", "666666", "abc123",
+    "a123456", "password", "passwd", "qwerty", "520520", "1314520", "woaini",
+}
+
+
+def _ensure_sec_schema() -> None:
+    """给 users_meta 补安全码列（幂等，进程内只跑一次）。"""
+    global _SEC_READY
+    if _SEC_READY:
+        return
+    with _SEC_SCHEMA_LOCK:
+        if _SEC_READY:
+            return
+        try:
+            conn = sqlite3.connect(DB_PATH, timeout=15)
+            for ddl in (
+                "ALTER TABLE users_meta ADD COLUMN sec_hash TEXT",
+                "ALTER TABLE users_meta ADD COLUMN sec_salt TEXT",
+                "ALTER TABLE users_meta ADD COLUMN sec_set_at TEXT",
+                "ALTER TABLE users_meta ADD COLUMN sec_fail INTEGER DEFAULT 0",
+                "ALTER TABLE users_meta ADD COLUMN sec_lock TEXT",
+            ):
+                try:
+                    conn.execute(ddl)
+                except Exception:
+                    pass
+            conn.commit()
+            conn.close()
+            _SEC_READY = True
+        except Exception as e:
+            logger.warning(f"[安全码] 表结构初始化失败: {e}")
+
+
+def _norm_code(code) -> str:
+    """统一大小写和分隔符：'MJ-2026 Safe' → 'mj2026safe'。"""
+    return re.sub(r"[\s\-_·]", "", str(code or "")).lower()
+
+
+def _hash_code(code, salt: str) -> str:
+    return hashlib.pbkdf2_hmac(
+        "sha256", _norm_code(code).encode("utf-8"), str(salt).encode("utf-8"), 120000
+    ).hex()
+
+
+def _code_error(code) -> tuple:
+    """校验安全码强度，返回 (ok, 原因)。"""
+    c = _norm_code(code)
+    if not c:
+        return False, "安全码不能为空"
+    if len(c) < SEC_MIN or len(c) > SEC_MAX:
+        return False, f"安全码要 {SEC_MIN}-{SEC_MAX} 位（现在 {len(c)} 位）"
+    if not re.fullmatch(r"[a-z0-9]+", c):
+        return False, "安全码只能用字母和数字（可以带连字符，会自动去掉）"
+    if c.isdigit():
+        return False, "安全码不能是纯数字，混几个字母更安全"
+    if c in _SEC_WEAK or c.startswith(("123456", "000000")):
+        return False, "这个安全码太容易被猜到，换一个"
+    if len(set(c)) <= 3:
+        return False, "别用重复字符堆出来的安全码，换一个"
+    return True, ""
+
+
+def _sec_get(uid):
+    """返回安全码状态 dict；未设置返回 None。"""
+    _ensure_sec_schema()
+    row = _user_row(uid)
+    if not row:
+        return None
+    keys = row.keys()
+    if "sec_hash" not in keys or not row["sec_hash"]:
+        return None
+    return {
+        "hash": row["sec_hash"],
+        "salt": row["sec_salt"] or "",
+        "set_at": (row["sec_set_at"] if "sec_set_at" in keys else "") or "",
+        "fail": (row["sec_fail"] if "sec_fail" in keys else 0) or 0,
+        "lock": (row["sec_lock"] if "sec_lock" in keys else "") or "",
+    }
+
+
+def _sec_patch(uid, **fields):
+    _ensure_sec_schema()
+    sets = ", ".join(f"{k} = ?" for k in fields)
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    conn.execute(f"UPDATE users_meta SET {sets} WHERE user_id = ?",
+                 tuple(fields.values()) + (uid,))
+    conn.commit()
+    conn.close()
+
+
+def _sec_save(uid, code) -> None:
+    """写入新安全码，同时清空错误计数与锁定。"""
+    _ensure_sec_schema()
+    salt = secrets.token_hex(8)
+    h = _hash_code(code, salt)
+    now = _now()
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    cur = conn.execute(
+        "UPDATE users_meta SET sec_hash = ?, sec_salt = ?, sec_set_at = ?, "
+        "sec_fail = 0, sec_lock = NULL WHERE user_id = ?",
+        (h, salt, now, uid),
+    )
+    if cur.rowcount == 0:
+        conn.execute(
+            "INSERT INTO users_meta (user_id, created_at, sec_hash, sec_salt, sec_set_at, sec_fail) "
+            "VALUES (?, ?, ?, ?, ?, 0)",
+            (uid, now, h, salt, now),
+        )
+    conn.commit()
+    conn.close()
+
+
+def _now_plus_minutes(minutes: int) -> str:
+    return (datetime.datetime.utcnow() + datetime.timedelta(hours=8, minutes=minutes)
+            ).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _minutes_left(until: str) -> int:
+    """距离解锁还有多少分钟（向上取整，至少 1）。"""
+    try:
+        t = datetime.datetime.strptime(str(until)[:19], "%Y-%m-%d %H:%M:%S")
+        now = datetime.datetime.strptime(_now(), "%Y-%m-%d %H:%M:%S")
+        return max(1, int(math.ceil((t - now).total_seconds() / 60.0)))
+    except Exception:
+        return SEC_LOCK_MINUTES
+
+
+def _sec_verify(uid, code) -> tuple:
+    """校验安全码，返回 (ok, 代码)。失败会累加计数并可能锁定。"""
+    st = _sec_get(uid)
+    if not st:
+        return False, "noset"
+    if st["lock"] and str(st["lock"]) > _now():
+        return False, "locked:%s" % st["lock"]
+    if hmac.compare_digest(_hash_code(code, st["salt"]), st["hash"]):
+        if st["fail"] or st["lock"]:
+            _sec_patch(uid, sec_fail=0, sec_lock=None)
+        return True, ""
+    fail = int(st["fail"] or 0) + 1
+    if fail >= SEC_MAX_FAIL:
+        until = _now_plus_minutes(SEC_LOCK_MINUTES)
+        _sec_patch(uid, sec_fail=0, sec_lock=until)
+        return False, "locked:%s" % until
+    _sec_patch(uid, sec_fail=fail)
+    return False, "bad:%d" % fail
+
+
+def _sec_tail(uid) -> str:
+    """改密成功消息里附带的安全码提示。"""
+    if _sec_get(uid):
+        return ("🔐 安全码已设置：忘记密码时发 "
+                "<code>/resetpw 安全码 新密码</code> 就能自助重置。")
+    return ("🔐 你还没设安全码。现在设一个："
+            "<code>/safecode set 新密码 安全码</code>\n"
+            "　 设了以后忘记密码也能自己改，不用等管理员。")
+
+
+def cmd_safecode(bot, cid, args, platform="tg"):
+    """查看 / 设置安全码。设与改都必须先验当前密码。"""
+    if not _require_bind(bot, cid, platform):
+        return
+    b = get_binding(cid)
+    uid, uname = b["user_id"], b["username"]
+    st = _sec_get(uid)
+    sub = (args[0].lower() if args else "")
+
+    if sub in ("", "info", "status", "view", "查", "查看"):
+        lines = ["🔐 <b>安全码</b>", ""]
+        if st:
+            set_at = str(st.get("set_at") or "")[:10]
+            lines.append(f"状态：<b>已设置</b>{('（' + set_at + ' 设置）') if set_at else ''}")
+        else:
+            lines.append("状态：<b>未设置</b>")
+        lines += [
+            "",
+            "安全码是「忘记密码」时的备用钥匙：旧密码填不出来时，凭它直接改新密码。",
+            "",
+            "<b>设置 / 更换</b>（要先验证当前密码）",
+            "<code>/safecode set 当前密码 安全码</code>",
+            "",
+            "<b>密码忘了的时候</b>",
+            "<code>/resetpw 安全码 新密码</code>",
+            "",
+            f"安全码 {SEC_MIN}-{SEC_MAX} 位，字母+数字，不区分大小写，可以带连字符。",
+            "别用登录密码、生日、手机号，也别和密码写在一起。",
+        ]
+        return _say(bot, cid, "\n".join(lines), platform)
+
+    if sub in ("set", "设置", "change", "update", "改"):
+        if len(args) < 3:
+            return _say(
+                bot, cid,
+                "🔐 <b>设置安全码</b>\n\n"
+                "用法：<code>/safecode set 当前密码 安全码</code>\n"
+                "例：<code>/safecode set Jasmine2026! mj-2026-safe</code>\n\n"
+                f"安全码 {SEC_MIN}-{SEC_MAX} 位，字母+数字，不区分大小写。\n"
+                "要先验当前密码，防止 TG 号被盗后被人抢先设安全码。",
+                platform,
+            )
+        pw, code = args[1], " ".join(args[2:])
+        user = _emby_auth(uname, pw)
+        if not user or (user.get("Id") or "") != uid:
+            return _say(bot, cid, "❌ 当前密码不正确，安全码未修改。\n\n"
+                                  "忘了密码就先发 <code>/resetpw 安全码 新密码</code>；"
+                                  "安全码也忘了请联系管理员。", platform)
+        ok, why = _code_error(code)
+        if not ok:
+            return _say(bot, cid, f"❌ <b>{_e(why)}</b>\n\n"
+                                  "换一个再发：<code>/safecode set 当前密码 安全码</code>", platform)
+        try:
+            _sec_save(uid, code)
+            from app.services import admin_ops
+            admin_ops.audit("user_set_safecode", uname, f"chat_id={cid}", source="bot")
+        except Exception as e:
+            logger.warning(f"[安全码] 保存失败: {e}")
+            return _say(bot, cid, "❌ 安全码保存失败，请稍后重试。", platform)
+        return _say(
+            bot, cid,
+            "✅ <b>安全码已设置</b>\n\n"
+            "以后忘记密码，不用找管理员，直接发：\n"
+            "<code>/resetpw 安全码 新密码</code>\n\n"
+            "⚠️ 这条消息别留在聊天记录里，看完删掉；也别把安全码写在密码旁边。",
+            platform,
+        )
+
+    return _say(bot, cid,
+                "用法：<code>/safecode</code> 查看状态，"
+                "<code>/safecode set 当前密码 安全码</code> 设置。", platform)
+
+
+def cmd_resetpw(bot, cid, args, platform="tg"):
+    """忘记密码：凭安全码直接改密码，不需要旧密码。
+
+    已绑定：/resetpw 安全码 新密码
+    未绑定：/resetpw 用户名 安全码 新密码（顺手绑定到当前 TG）
+    """
+    b = get_binding(cid)
+
+    if len(args) < 2:
+        return _say(
+            bot, cid,
+            "🔐 <b>用安全码重置密码</b>\n\n"
+            "已绑定账号：<code>/resetpw 安全码 新密码</code>\n"
+            "例：<code>/resetpw mj2026safe Jasmine2027!</code>\n\n"
+            "换了 TG / 没绑定：<code>/resetpw 用户名 安全码 新密码</code>\n\n"
+            f"<b>新密码要求</b>\n{describe_rules()}\n\n"
+            "还没设安全码？记得密码时发 <code>/safecode set 当前密码 安全码</code> 设一个；"
+            "两个都想不起来请联系管理员。",
+            platform,
+        )
+
+    from app.services import admin_ops
+
+    if b:
+        uid, uname = b["user_id"], b["username"]
+        code, new_pw = args[0], " ".join(args[1:])
+        bound_after = False
+    else:
+        if len(args) < 3:
+            return _say(
+                bot, cid,
+                "🔐 <b>你现在还没绑定账号</b>\n\n"
+                "用这条格式：<code>/resetpw 用户名 安全码 新密码</code>\n"
+                "例：<code>/resetpw zhangsan mj2026safe Jasmine2027!</code>\n\n"
+                "用户名 + 安全码对得上就会重置密码，并自动绑到当前 TG。",
+                platform,
+            )
+        try:
+            u = admin_ops.resolve_user(args[0])
+        except Exception as e:
+            return _say(bot, cid, f"❌ {_e(e)}", platform)
+        uid = u.get("Id")
+        uname = u.get("Name") or args[0]
+        code, new_pw = args[1], " ".join(args[2:])
+        bound_after = True
+
+    ok_pw, why_pw = check_password(new_pw, uname)
+    if not ok_pw:
+        return _say(bot, cid, f"❌ <b>新密码不符合要求</b>\n\n{_e(why_pw)}\n\n"
+                              f"<b>密码要求</b>\n{describe_rules()}", platform)
+
+    ok, why = _sec_verify(uid, code)
+    if not ok:
+        if why == "noset":
+            return _say(
+                bot, cid,
+                "❌ 这个账号还没设置安全码，没法用安全码重置。\n\n"
+                "记得密码时先发 <code>/safecode set 当前密码 安全码</code>；"
+                "已经忘了就联系管理员重置。",
+                platform,
+            )
+        if why.startswith("locked:"):
+            until = why.split(":", 1)[1]
+            return _say(
+                bot, cid,
+                f"🔒 安全码错误次数过多，已锁定 {_minutes_left(until)} 分钟"
+                f"（{until} 解锁）。\n\n急用可以先联系管理员。",
+                platform,
+            )
+        n = int(why.split(":", 1)[1]) if why.startswith("bad:") else 1
+        return _say(
+            bot, cid,
+            f"❌ 安全码不对，还能再试 <b>{max(0, SEC_MAX_FAIL - n)}</b> 次。\n\n"
+            f"连续错 {SEC_MAX_FAIL} 次会锁 {SEC_LOCK_MINUTES} 分钟。",
+            platform,
+        )
+
+    try:
+        admin_ops._set_password(uid, new_pw)
+        admin_ops.audit("user_reset_password_by_code", uname,
+                        f"chat_id={cid} via=safecode", source="bot")
+    except Exception as e:
+        logger.warning(f"[安全码] 重置密码失败: {e}")
+        return _say(bot, cid, "❌ 重置失败，请稍后重试或联系管理员。", platform)
+
+    if bound_after:
+        try:
+            _save_binding(cid, uid, uname)
+        except Exception as e:
+            logger.warning(f"[安全码] 自动绑定失败: {e}")
+
+    msg = (
+        f"✅ <b>密码已重置</b>\n\n"
+        f"👤 账号：<b>{_e(uname)}</b>\n"
+        f"🔑 新密码：<code>{_e(new_pw)}</code>\n\n"
+        f"已同步到 Emby：网页端和所有播放器都用这个新密码登录。\n"
+    )
+    if bound_after:
+        msg += "📌 已顺手把这个账号绑到当前 TG。\n"
+    msg += "\n⚠️ 这条消息含明文密码，看完记得删除。"
+    _say(bot, cid, msg, platform, _start_kb(cid) if bound_after else None)
+
+    try:
+        _notify_admins(
+            bot,
+            f"🔐 <b>安全码重置密码</b>\n\n"
+            f"👤 {_e(uname)}\n"
+            f"💬 chat_id={cid}" + ("（新绑定）" if bound_after else ""),
+        )
+    except Exception:
+        pass
+
+
 def cmd_passwd(bot, cid, args, platform="tg"):
     """会员自助改密码：旧密码必须能真实登录，且登录到的就是当前绑定账号。"""
     if not _require_bind(bot, cid, platform):
@@ -1027,7 +1390,8 @@ def cmd_passwd(bot, cid, args, platform="tg"):
             "<b>新密码要求</b>\n"
             f"{describe_rules()}\n\n"
             "• 改完所有 Emby 客户端要用新密码重新登录\n"
-            "• 忘记旧密码请联系管理员重置",
+            "• 旧密码忘了？有安全码就发 <code>/resetpw 安全码 新密码</code>\n"
+            "• 安全码也没有，联系管理员重置",
             platform,
         )
 
@@ -1080,9 +1444,12 @@ def cmd_passwd(bot, cid, args, platform="tg"):
     _say(
         bot, cid,
         f"✅ <b>密码已修改</b>\n\n"
-        f"账号：<b>{_e(uname)}</b>\n\n"
-        f"已经登录的 Emby 客户端需要用新密码重新登录。\n"
-        f"建议改完在客户端上试一次登录，确认没问题。",
+        f"👤 账号：<b>{_e(uname)}</b>\n"
+        f"🔑 新密码：<code>{_e(new_pw)}</code>\n\n"
+        f"已同步到 Emby 服务器：网页端、手机/电视上的播放器都要用这个新密码"
+        f"重新登录一遍（App 里存的旧密码不会自动更新）。\n\n"
+        f"{_sec_tail(uid)}\n\n"
+        f"⚠️ 这条消息含明文密码，看完记得删除。",
         platform,
     )
 
@@ -1126,7 +1493,8 @@ def cmd_me(bot, cid, args, platform="tg"):
         f"并发上限：{conc if conc is not None else '默认'}\n"
         f"会员：{'⭐ VIP' if vip else '普通'}\n"
         f"茉莉币：<b>{points}</b>\n"
-        f"今日签到：{'✅ 已完成' if checked else '❌ 未签到'}"
+        f"今日签到：{'✅ 已完成' if checked else '❌ 未签到'}\n"
+        f"安全码：{'✅ 已设置' if _sec_get(uid) else '⚠️ 未设置（发 /safecode 设置）'}"
     )
 
     # 观看概况：多两次查询，插件不可用时自动省略，不影响上面信息
@@ -2477,7 +2845,10 @@ def cmd_register(bot, cid, args, platform="tg"):
         f"账号：<b>{_e(username)}</b>\n"
         f"有效期：<b>{days}</b> 天\n"
         f"已自动为你绑定。\n\n"
-        f"现在可以在 Emby 客户端登录观看了。",
+        f"现在可以在 Emby 客户端登录观看了。\n\n"
+        f"🔐 <b>顺手设个安全码</b>（30 秒）\n"
+        f"<code>/safecode set {_e(password)} 你的安全码</code>\n"
+        f"设了以后忘记密码不用找人，自己发 <code>/resetpw 安全码 新密码</code> 就能改。",
         platform, _start_kb(cid),
     )
 
@@ -2495,6 +2866,8 @@ def cmd_help(bot, cid, args, platform="tg"):
         "<code>/me</code> 我的账号信息\n"
         "<code>/mydevices</code> 观看记录与常用设备\n"
         "<code>/passwd 旧密码 新密码</code> 修改密码\n"
+        "<code>/resetpw 安全码 新密码</code> 忘记密码时用安全码重置\n"
+        "<code>/safecode</code> 设置/查看安全码（忘记密码的备用钥匙）\n"
         "<code>/quota</code> 并发配额\n"
         "<code>/status</code> 服务器状态\n"
         "<code>/latest</code> 最新入库\n"
@@ -3130,17 +3503,20 @@ def _member_panel(cid) -> tuple:
     else:
         exp_line = f"{exp}（还剩 {left} 天）" if left is not None else exp
     bal = _points_balance(uid)
+    has_sec = bool(_sec_get(uid))
     text = (
         f"👥 <b>用户功能</b>\n"
         f"━━━━━━━━━━━━━━\n"
         f"👤 账号：<b>{_e(name)}</b>\n"
         f"📅 有效期：{_e(exp_line)}\n"
         f"🍒 茉莉币：<b>{bal}</b>\n"
+        f"🔐 安全码：{'✅ 已设置' if has_sec else '⚠️ 未设置（忘记密码就没法自助重置）'}\n"
         f"━━━━━━━━━━━━━━\n"
         f"点下面的按钮操作，红色状态代表需要注意。"
     )
     rows = [
         [("🛒 兑换商店", "p_store"), ("🔑 重置密码", "p_pass")],
+        [("🔐 安全码", "p_safe"), ("🆘 忘记密码", "p_forgot")],
         [("💠 我的设备", "u_devices"), ("📊 我的配额", "u_quota")],
         [("🎬 显示/隐藏账号", "p_toggle"), ("🍒 我的茉莉币", "u_coins")],
         [("♻️ 回主界面", "p_home")],
@@ -4215,9 +4591,10 @@ def _flow_passwd(bot, cid, platform, text):
     if len(parts) < 2:
         return _ask(
             bot, cid, platform, "passwd",
-            "🔑 <b>重置密码</b>\n\n"
+            "🔑 <b>修改密码</b>\n\n"
             "请回一句话：<code>旧密码 新密码</code>\n"
-            "例：<code>old12345 new2026</code>",
+            "例：<code>old12345 new2026</code>\n\n"
+            "旧密码忘了？发「取消」后改用 <code>/resetpw 安全码 新密码</code>。",
         )
     cmd_passwd(bot, cid, parts, platform)
 
@@ -4535,6 +4912,11 @@ _HANDLERS = {
     "dev": cmd_mydevices,
     "passwd": cmd_passwd,
     "pass": cmd_passwd,
+    # 忘记密码：凭安全码重置（不需要旧密码）
+    "resetpw": cmd_resetpw,
+    "resetpwd": cmd_resetpw,
+    "safecode": cmd_safecode,
+    "sc": cmd_safecode,
     "status": cmd_status,
     "latest": cmd_latest,
     "hot": cmd_hot,
@@ -4556,7 +4938,7 @@ _HANDLERS = {
 }
 
 # 这些命令是所有会员都能用的（不需要绑定）
-PUBLIC_CMDS = {"start", "help", "bind", "register", "status", "latest", "hot", "unbind", "count", "cancel", "whoami"}
+PUBLIC_CMDS = {"start", "help", "bind", "register", "status", "latest", "hot", "unbind", "count", "cancel", "whoami", "resetpw", "resetpwd"}
 
 
 def handle_command(text: str, cid, platform: str, bot) -> bool:
@@ -4783,13 +5165,19 @@ def _handle_panel_cb(action: str, cid, bot, platform="tg"):
             "<code>季 2</code> — 2 个 90 天的码\n\n"
             f"价格：{_unit_price('invite')} 币/月/个",
         )
+    elif action == "safe":
+        cmd_safecode(bot, cid, [], platform)
+    elif action == "forgot":
+        cmd_resetpw(bot, cid, [], platform)
     elif action == "pass":
         _ask(
             bot, cid, platform, "passwd",
-            "🔑 <b>重置密码</b>\n\n"
+            "🔑 <b>修改密码</b>\n\n"
             "请回一句话：<code>旧密码 新密码</code>\n"
             "例：<code>old12345 pulse2026</code>\n\n"
-            f"<b>新密码要求</b>\n{describe_rules()}",
+            f"<b>新密码要求</b>\n{describe_rules()}\n\n"
+            "旧密码忘了也别急：有安全码就发 <code>/resetpw 安全码 新密码</code>，"
+            "没设过就联系管理员。",
         )
     elif action == "codes":
         _flow_codes(bot, cid, platform)
@@ -4880,6 +5268,8 @@ USER_COMMANDS_META = [
     {"command": "quota", "description": "📊 我的配额"},
     {"command": "mydevices", "description": "📺 观看记录与设备"},
     {"command": "passwd", "description": "🔑 修改密码"},
+    {"command": "resetpw", "description": "🆘 忘记密码（用安全码重置）"},
+    {"command": "safecode", "description": "🔐 安全码"},
     {"command": "status", "description": "📡 服务器状态"},
     {"command": "latest", "description": "🆕 最新入库"},
     {"command": "hot", "description": "🔥 热播榜"},

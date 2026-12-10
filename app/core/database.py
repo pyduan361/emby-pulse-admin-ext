@@ -55,6 +55,18 @@ def init_db():
         # 求片额度：-1 = 不限（默认，保持原有行为），>=0 = 剩余可求片次数
         try: c.execute("ALTER TABLE users_meta ADD COLUMN req_quota INTEGER DEFAULT -1")
         except: pass
+        # 安全码：忘记密码时凭安全码自助重置。只存 PBKDF2 哈希 + 随机盐，不存明文
+        try: c.execute("ALTER TABLE users_meta ADD COLUMN sec_hash TEXT")
+        except: pass
+        try: c.execute("ALTER TABLE users_meta ADD COLUMN sec_salt TEXT")
+        except: pass
+        try: c.execute("ALTER TABLE users_meta ADD COLUMN sec_set_at TEXT")
+        except: pass
+        # 连续错误计数与锁定截止时间（防爆破）
+        try: c.execute("ALTER TABLE users_meta ADD COLUMN sec_fail INTEGER DEFAULT 0")
+        except: pass
+        try: c.execute("ALTER TABLE users_meta ADD COLUMN sec_lock TEXT")
+        except: pass
 
         conn.commit()
         conn.close()
