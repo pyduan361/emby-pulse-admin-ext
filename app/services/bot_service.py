@@ -679,9 +679,9 @@ class NotificationBot:
 
     def on_library_new_item(self, item):
         if not cfg.get("enable_library_notify"): return
-        # 先记账再发：扫描线程靠这张表判断「这条推过没有」，避免 webhook 与扫描重复推
-        self._lib_mark(item.get("Id"), item.get("Type", ""), item.get("Name", ""),
-                       item.get("DateCreated", ""), "webhook")
+        # 先记账再发：扫描线程靠这张表判断「这条推过没有」，避免 webhook 与扫描重复推。
+        # 连 size/path 一起记，否则 webhook 先到的那条没有指纹，后续换源检测不到
+        self._lib_book(item, "webhook")
         name = item.get("Name", "未知")
         year = item.get("ProductionYear", "")
         rating = item.get("CommunityRating", "N/A")
