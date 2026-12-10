@@ -62,7 +62,7 @@ class SystemDaemon:
         self.library_thread = None
         self.last_check_min = -1
         self.last_sync_min = -1
-        self.last_scan_min = -1
+        self.last_scan_ts = 0.0
         self.notifier = None  # 由 Orchestrator 注入，定时注册结束播报要用
         bus.subscribe("webhook.received", self.on_webhook_event)
         
@@ -73,9 +73,29 @@ class SystemDaemon:
         self.schedule_thread.start()
         self.library_thread = threading.Thread(target=self._library_notify_loop, daemon=True)
         self.library_thread.start()
+        self.scan_thread = threading.Thread(target=self._library_scan_loop, daemon=True)
+        self.scan_thread.start()
         print("🧠 System Daemon Started (Event Subsystem Online)")
 
     def stop(self): self.running = False
+
+    def _library_scan_loop(self):
+        """库扫描独立线程：每 interval 分钟比对一次 Emby，不跟业务调度抢时间片。"""
+        logger.info("[库扫描] 独立扫描线程已启动")
+        while self.running:
+            try:
+                interval = max(1, int(cfg.get("library_scan_interval") or 10))
+                if cfg.get("library_scan_enable") and self.notifier is not None:
+                    logger.info("[库扫描] 开始本轮比对")
+                    self.notifier.scan_library_new()
+            except Exception as e:
+                logger.warning(f"[库扫描] 循环异常: {type(e).__name__}: {e}")
+                interval = 10
+            # 分片睡：改配置能较快生效，停服也能及时退出
+            for _ in range(max(1, int(interval * 60 / 5))):
+                if not self.running:
+                    break
+                time.sleep(5)
 
     def on_webhook_event(self, event: str, data: dict):
         if "item.added" in event or "library.new" in event:
@@ -263,15 +283,8 @@ class SystemDaemon:
                 if now.minute % 10 == 0 and now.minute != self.last_sync_min:
                     self.last_sync_min = now.minute
                     self._sync_pending_requests()
-                # 库扫描兜底：不依赖 Emby Webhook，定时比对库里有没有新条目
-                try:
-                    interval = max(1, int(cfg.get("library_scan_interval") or 10))
-                except Exception:
-                    interval = 10
-                if (cfg.get("library_scan_enable") and self.notifier is not None
-                        and now.minute % interval == 0 and now.minute != self.last_scan_min):
-                    self.last_scan_min = now.minute
-                    threading.Thread(target=self.notifier.scan_library_new, daemon=True).start()
+                # 库扫描已挪到独立的 _library_scan_loop 线程：
+                # 这个循环里 tick_timing 带网络请求，某圈耗时跨过时间点就会整段漏扫
                 time.sleep(5)
             except: time.sleep(60)
 
@@ -972,6 +985,7 @@ class NotificationBot:
         items = self._fetch_recent_items(0 if limit <= 0 else max(limit, 200) * 3)
         if items is None:
             return {"skipped": "拿不到库数据（检查 EMBY_HOST / API Key / 管理员账号）"}
+        logger.info(f"[库扫描] 拉到 {len(items)} 条，开始比对")
 
         # 老库里只有 Series 记账、一条 Episode 都没有：这种状态要先做一次条目级基线，
         # 否则整个库的几千集会被当成「新入库」一次性刷屏。
@@ -1017,6 +1031,8 @@ class NotificationBot:
             if changed:
                 upd_items.append((it, old_size))
 
+        logger.info(f"[库扫描] 比对完成：新 {len(new_items)}，更新 {len(upd_items)}，"
+                    f"基线 {len(base_items)}")
         if not new_items and not upd_items:
             if base_items:
                 self._lib_book_many(base_items, "baseline")
@@ -1045,6 +1061,7 @@ class NotificationBot:
             if idx and gap > 0:
                 time.sleep(gap)
             try:
+                logger.info(f"[库扫描] 推送 {idx + 1}/{len(jobs)} {self._lib_title(it)}")
                 self._push_library_entry(it, mode, old_size)
                 # 推成功再记账：失败留在表外，下一轮还会重试，不会静默丢通知
                 self._lib_book(it, "update" if mode == "update" else "scan")
