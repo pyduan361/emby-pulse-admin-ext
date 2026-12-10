@@ -76,6 +76,8 @@ class SystemDaemon:
         self.library_thread.start()
         self.scan_thread = threading.Thread(target=self._library_scan_loop, daemon=True)
         self.scan_thread.start()
+        self.stats_thread = threading.Thread(target=self._stats_push_loop, daemon=True)
+        self.stats_thread.start()
         print("🧠 System Daemon Started (Event Subsystem Online)")
 
     def stop(self): self.running = False
@@ -94,6 +96,20 @@ class SystemDaemon:
                 interval = 10
             # 分片睡：改配置能较快生效，停服也能及时退出
             for _ in range(max(1, int(interval * 60 / 5))):
+                if not self.running:
+                    break
+                time.sleep(5)
+
+    def _stats_push_loop(self):
+        """榜单定时线程：每分钟问一次通知器要不要发（逻辑在 NotificationBot 里）。"""
+        logger.info("[榜单推送] 定时线程已启动")
+        while self.running:
+            try:
+                if self.notifier is not None:
+                    self.notifier._stats_push_once()
+            except Exception as e:
+                logger.warning(f"[榜单推送] 循环异常: {type(e).__name__}: {e}")
+            for _ in range(12):
                 if not self.running:
                     break
                 time.sleep(5)
@@ -2323,6 +2339,134 @@ class NotificationBot:
         except Exception as e:
             self.send_message(chat_id, f"❌ 统计失败", platform=platform)
 
+    # ==========================================================
+    # 播放榜单（日榜 / 周榜）：统计 + 推送 + 定时
+    # ==========================================================
+
+    _STATS_TITLES = {"day": "昨日播放日榜", "yesterday": "昨日播放日榜",
+                     "week": "本周播放周榜", "month": "本月播放月榜"}
+
+    def _stats_range(self, period="day"):
+        """返回 (where, params, 统计区间说明)。
+
+        日榜口径取「昨天」：早上 9 点推「今日」大概率是一张空榜，
+        用户想看的是完整一天的榜单。
+        """
+        if period == "day":
+            period = "yesterday"
+        where, params = get_base_filter('all')
+        today = datetime.date.today()
+        if period == "week":
+            where += " AND DateCreated > date('now','localtime','-7 days')"
+            span = "%s ~ %s（近 7 天）" % (today - datetime.timedelta(days=6), today)
+        elif period == "month":
+            where += " AND DateCreated > date('now','localtime','start of month')"
+            span = "%s 至今" % today.strftime("%Y-%m")
+        else:
+            where += (" AND DateCreated >= date('now','localtime','-1 day','start of day')"
+                      " AND DateCreated < date('now','localtime','start of day')")
+            span = str(today - datetime.timedelta(days=1))
+        return where, params, span
+
+    def build_stats_report(self, period="day"):
+        """算出榜单文案 + 海报，返回 (caption, BytesIO|None)。"""
+        where, params, span = self._stats_range(period)
+        title = self._STATS_TITLES.get(period, "播放榜单")
+        try:
+            plays = (query_db(f"SELECT COUNT(*) AS c FROM PlaybackActivity {where}", params) or [{}])[0].get("c") or 0
+            dur = (query_db(f"SELECT SUM(PlayDuration) AS c FROM PlaybackActivity {where}", params) or [{}])[0].get("c") or 0
+            users = (query_db(f"SELECT COUNT(DISTINCT UserId) AS c FROM PlaybackActivity {where}", params) or [{}])[0].get("c") or 0
+            top_users = query_db(
+                f"SELECT UserId, SUM(PlayDuration) AS t FROM PlaybackActivity {where} "
+                f"GROUP BY UserId ORDER BY t DESC LIMIT 5", params) or []
+            tops = query_db(
+                f"SELECT ItemName, COUNT(*) AS c FROM PlaybackActivity {where} "
+                f"GROUP BY ItemName ORDER BY c DESC LIMIT 10", params) or []
+        except Exception as e:
+            logger.warning(f"[榜单推送] 统计失败: {e}")
+            return None, None
+
+        medal = ["🥇", "🥈", "🥉"]
+        hours = round(float(dur) / 3600, 1)
+        lines = [f"📊 <b>茉莉观影 · {title}</b>", f"🕘 {span}", "",
+                 "📈 <b>数据大盘</b>",
+                 f"▶️ 总播放：<b>{plays}</b> 次",
+                 f"⏱️ 活跃时长：<b>{hours}</b> 小时",
+                 f"👥 活跃人数：<b>{users}</b> 人", "",
+                 "🏆 <b>活跃用户 Top 5</b>"]
+        if top_users:
+            for i, u in enumerate(top_users):
+                name = self._get_username(u.get("UserId"))
+                hh = round(float(u.get("t") or 0) / 3600, 1)
+                lines.append(f"{medal[i] if i < 3 else str(i + 1) + '.'} {name} · {hh}h")
+        else:
+            lines.append("暂无数据")
+        lines += ["", "🔥 <b>热门内容 Top 10</b>"]
+        if tops:
+            for i, item in enumerate(tops):
+                nm = str(item.get("ItemName") or "未知内容")
+                if len(nm) > 22:
+                    nm = nm[:21] + "…"
+                lines.append(f"{medal[i] if i < 3 else str(i + 1) + '.'} {html.escape(nm)} · {item.get('c')} 次")
+        else:
+            lines.append("暂无数据")
+        if not plays:
+            lines += ["", "😴 这段时间没人看片，服务器很安静~"]
+        caption = self._clip_caption("\n".join(lines), 950)
+
+        img = None
+        if HAS_PIL:
+            try:
+                img = report_gen.generate_report(
+                    "all", "week" if period == "week" else "yesterday")
+            except Exception as e:
+                logger.warning(f"[榜单推送] 海报生成失败: {e}")
+        return caption, img
+
+    def push_stats(self, period="day", chans=None):
+        """把榜单推到「管理员私聊 + 选中的频道」，返回 (ok, 描述)。"""
+        caption, img = self.build_stats_report(period)
+        if not caption:
+            return False, "统计失败"
+        if chans is None:
+            chans = self._cfg_json_list("stats_push_channels") or ["tg_channel"]
+        img_bytes = self._img_bytes(img) if img is not None else None
+
+        plat = self._lib_platform([c for c in chans if c != "tg_channel"])
+        if plat != "none":
+            if img_bytes:
+                self.send_photo("sys_notify", img_bytes, caption, platform=plat)
+            else:
+                self.send_message("sys_notify", caption, platform=plat)
+
+        sent_ch = 0
+        if "tg_channel" in chans:
+            for t in self.channel_targets("stats"):
+                ok, err = self.send_to_channel(t["chat_id"], caption, img_bytes)
+                if ok:
+                    sent_ch += 1
+                else:
+                    logger.warning(f"[榜单推送] 频道 {t.get('name') or t['chat_id']} 发送失败: {err}")
+        logger.info(f"[榜单推送] {self._STATS_TITLES.get(period, period)} 已发送（频道 {sent_ch} 个）")
+        return True, f"已发送到 {sent_ch} 个频道"
+
+    def _stats_push_once(self):
+        """检查一次：命中设定时刻、且当天没发过就推。由 daemon 的线程每 60 秒调一次。"""
+        if not cfg.get("stats_push_enable"):
+            return
+        now = datetime.datetime.now()
+        hhmm, today = now.strftime("%H:%M"), now.strftime("%Y-%m-%d")
+        if (cfg.get("stats_push_daily") and str(cfg.get("stats_push_day") or "") == hhmm
+                and self._lib_state("stats_day_done") != today):
+            self._lib_set_state("stats_day_done", today)
+            self.push_stats("day")
+        if (cfg.get("stats_push_weekly")
+                and int(cfg.get("stats_push_weekday") or 1) == now.isoweekday()
+                and str(cfg.get("stats_push_week_time") or "") == hhmm
+                and self._lib_state("stats_week_done") != today):
+            self._lib_set_state("stats_week_done", today)
+            self.push_stats("week")
+
     def _cmd_now(self, cid, platform):
         key = cfg.get("emby_api_key"); host = cfg.get("emby_host")
         try:
@@ -2466,6 +2610,9 @@ class EmbyPulseOrchestrator:
         
     def push_now(self, user_id, period, theme):
         return self.notifier._cmd_stats("sys_notify", period, platform="all")
+
+    def push_stats(self, period="day"):
+        return self.notifier.push_stats(period)
         
     def add_library_task(self, item):
         self.daemon.add_library_task(item)

@@ -42,6 +42,14 @@ class BotSettingsModel(BaseModel):
     # 库扫描兜底
     library_scan_enable: Optional[bool] = None
     library_scan_interval: Optional[int] = None
+    # 播放榜单定时推送
+    stats_push_enable: Optional[bool] = None
+    stats_push_daily: Optional[bool] = None
+    stats_push_day: Optional[str] = None
+    stats_push_weekly: Optional[bool] = None
+    stats_push_weekday: Optional[int] = None
+    stats_push_week_time: Optional[str] = None
+    stats_push_channels: Optional[str] = None
     
     wecom_corpid: Optional[str] = ""
     wecom_corpsecret: Optional[str] = ""

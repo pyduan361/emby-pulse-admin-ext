@@ -294,6 +294,74 @@
             </div>
         </div>
 
+        <div class="apple-card flex flex-col h-full p-5 md:p-6">
+            <h3 class="text-[15px] font-bold text-gray-800 dark:text-gray-200 mb-6 flex items-center shrink-0">
+                <div class="w-8 h-8 rounded-lg bg-amber-50 dark:bg-amber-500/10 text-amber-500 flex items-center justify-center mr-3 shadow-sm"><i class="fa-solid fa-ranking-star text-sm"></i></div> 
+                播放榜单定时推送
+            </h3>
+            <div class="flex-1 flex flex-col justify-start space-y-5">
+                <div class="flex items-center justify-between">
+                    <div>
+                        <h4 class="text-[13px] font-bold text-gray-800 dark:text-gray-200 uppercase tracking-wide">启用定时推送</h4>
+                        <p class="text-[11px] text-gray-500 dark:text-gray-400 mt-1">到点自动把日榜/周榜发出去，不用手动敲 /stats</p>
+                    </div>
+                    <label class="relative inline-flex items-center cursor-pointer shrink-0">
+                        <input type="checkbox" id="stats_push_enable" class="sr-only peer" onchange="toggleStatsBox(this)">
+                        <div class="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer dark:bg-[#3A3A3C] peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-amber-500 shadow-inner"></div>
+                    </label>
+                </div>
+                <div id="stats-push-box" class="space-y-4">
+                    <div class="flex items-center justify-between gap-3">
+                        <label class="flex items-center gap-2 cursor-pointer">
+                            <input type="checkbox" id="stats_push_daily" class="w-4 h-4 rounded border-gray-300 text-amber-500 focus:ring-amber-400">
+                            <span class="text-[12px] font-bold text-gray-700 dark:text-gray-300">日榜</span>
+                        </label>
+                        <input type="time" id="stats_push_day" class="px-3 py-2 rounded-lg border border-transparent bg-gray-100 dark:bg-[#2C2C2E] text-[12px] font-mono text-gray-800 dark:text-gray-100 focus:bg-white dark:focus:bg-black/30 focus:ring-2 focus:ring-amber-400/40 outline-none transition-all">
+                    </div>
+                    <div class="flex items-center justify-between gap-3">
+                        <div class="flex items-center gap-2">
+                            <label class="flex items-center gap-2 cursor-pointer">
+                                <input type="checkbox" id="stats_push_weekly" class="w-4 h-4 rounded border-gray-300 text-amber-500 focus:ring-amber-400">
+                                <span class="text-[12px] font-bold text-gray-700 dark:text-gray-300">周榜</span>
+                            </label>
+                            <select id="stats_push_weekday" class="px-2 py-2 rounded-lg border border-transparent bg-gray-100 dark:bg-[#2C2C2E] text-[12px] text-gray-800 dark:text-gray-100 focus:ring-2 focus:ring-amber-400/40 outline-none transition-all">
+                                <option value="1">周一</option><option value="2">周二</option><option value="3">周三</option><option value="4">周四</option><option value="5">周五</option><option value="6">周六</option><option value="7">周日</option>
+                            </select>
+                        </div>
+                        <input type="time" id="stats_push_week_time" class="px-3 py-2 rounded-lg border border-transparent bg-gray-100 dark:bg-[#2C2C2E] text-[12px] font-mono text-gray-800 dark:text-gray-100 focus:bg-white dark:focus:bg-black/30 focus:ring-2 focus:ring-amber-400/40 outline-none transition-all">
+                    </div>
+                    <div>
+                        <p class="text-[11px] font-bold text-gray-500 dark:text-gray-400 mb-2 uppercase tracking-wider pl-1">发给谁</p>
+                        <div class="flex flex-wrap gap-2">
+                            <label class="cursor-pointer">
+                                <input type="checkbox" class="sr-only peer" data-statschan="tg_bot">
+                                <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold border border-transparent transition-all bg-gray-100 hover:bg-gray-200 dark:bg-[#2C2C2E] dark:hover:bg-[#3A3A3C] text-gray-500 dark:text-gray-400 peer-checked:bg-amber-500 peer-checked:text-white peer-checked:border-amber-500 shadow-sm">
+                                    <i class="fa-brands fa-telegram"></i> TG 机器人
+                                </span>
+                            </label>
+                            <label class="cursor-pointer">
+                                <input type="checkbox" class="sr-only peer" data-statschan="tg_channel">
+                                <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold border border-transparent transition-all bg-gray-100 hover:bg-gray-200 dark:bg-[#2C2C2E] dark:hover:bg-[#3A3A3C] text-gray-500 dark:text-gray-400 peer-checked:bg-amber-500 peer-checked:text-white peer-checked:border-amber-500 shadow-sm">
+                                    <i class="fa-solid fa-bullhorn"></i> TG 频道
+                                </span>
+                            </label>
+                            <label class="cursor-pointer">
+                                <input type="checkbox" class="sr-only peer" data-statschan="wecom">
+                                <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold border border-transparent transition-all bg-gray-100 hover:bg-gray-200 dark:bg-[#2C2C2E] dark:hover:bg-[#3A3A3C] text-gray-500 dark:text-gray-400 peer-checked:bg-amber-500 peer-checked:text-white peer-checked:border-amber-500 shadow-sm">
+                                    <i class="fa-solid fa-briefcase"></i> 企业微信
+                                </span>
+                            </label>
+                        </div>
+                    </div>
+                    <div class="flex gap-2">
+                        <button onclick="testStatsPush('day')" class="flex-1 px-3 py-2.5 rounded-xl bg-gray-100 hover:bg-gray-200 dark:bg-[#2C2C2E] dark:hover:bg-[#3A3A3C] text-[12px] font-bold text-gray-700 dark:text-gray-200 transition-all active:scale-95">立即试推日榜</button>
+                        <button onclick="testStatsPush('week')" class="flex-1 px-3 py-2.5 rounded-xl bg-gray-100 hover:bg-gray-200 dark:bg-[#2C2C2E] dark:hover:bg-[#3A3A3C] text-[12px] font-bold text-gray-700 dark:text-gray-200 transition-all active:scale-95">立即试推周榜</button>
+                    </div>
+                    <p class="text-[10px] text-gray-400 dark:text-gray-500 leading-relaxed">日榜口径＝昨天全天；周榜口径＝最近 7 天。试推用的是<b>已保存</b>的「发给谁」，改完先点右上角保存。</p>
+                </div>
+            </div>
+        </div>
+
         <div class="apple-card flex flex-col h-full lg:col-span-2 2xl:col-span-1 p-5 md:p-6">
             <h3 class="text-[15px] font-bold text-gray-800 dark:text-gray-200 mb-6 flex items-center shrink-0">
                 <div class="w-8 h-8 rounded-lg bg-slate-100 dark:bg-[#2C2C2E] text-slate-500 flex items-center justify-center mr-3 shadow-sm border border-gray-200/50 dark:border-white/5"><i class="fa-solid fa-terminal text-sm"></i></div> 
@@ -383,6 +451,19 @@
                 document.getElementById('library_scan_interval').value = d.library_scan_interval || 10;
                 toggleScanBox(scanEl);
 
+                // 播放榜单定时推送
+                const spEn = document.getElementById('stats_push_enable');
+                spEn.checked = d.stats_push_enable || false;
+                document.getElementById('stats_push_daily').checked = d.stats_push_daily !== false;
+                document.getElementById('stats_push_day').value = d.stats_push_day || '09:00';
+                document.getElementById('stats_push_weekly').checked = d.stats_push_weekly !== false;
+                document.getElementById('stats_push_weekday').value = String(d.stats_push_weekday || 1);
+                document.getElementById('stats_push_week_time').value = d.stats_push_week_time || '09:00';
+                let statsChans = null;
+                try { statsChans = JSON.parse(d.stats_push_channels || 'null'); } catch(e) { statsChans = null; }
+                setStatsChannels(statsChans);
+                toggleStatsBox(spEn);
+
                 toggleWebhookInfo(libNotify); 
             }
         } catch(e) { console.error(e); }
@@ -406,6 +487,38 @@
         box.style.opacity = el.checked ? '1' : '0.4';
         box.style.pointerEvents = el.checked ? 'auto' : 'none';
     }
+
+    // ============ 播放榜单定时推送 ============
+    function toggleStatsBox(el) {
+        const box = document.getElementById('stats-push-box');
+        if (!box) return;
+        box.style.opacity = el.checked ? '1' : '0.4';
+        box.style.pointerEvents = el.checked ? 'auto' : 'none';
+    }
+
+    function getStatsChannels() {
+        return Array.from(document.querySelectorAll('[data-statschan]'))
+            .filter(cb => cb.checked).map(cb => cb.dataset.statschan);
+    }
+
+    function setStatsChannels(list) {
+        const set = new Set((list && list.length) ? list : ['tg_channel']);
+        document.querySelectorAll('[data-statschan]').forEach(cb => {
+            cb.checked = set.has(cb.dataset.statschan);
+        });
+    }
+
+    async function testStatsPush(period) {
+        alert('正在生成榜单，稍等一下…');
+        try {
+            const res = await fetch('/api/bot/stats_push_now?period=' + period, {method: 'POST'});
+            const json = await res.json();
+            alert(json.status === 'success'
+                ? '✅ ' + (json.message || '已发送')
+                : '❌ ' + (json.message || '发送失败'));
+        } catch(e) { alert('❌ 网络错误'); }
+    }
+
 
     // ============ 通知频道（入库通知发到哪些 TG 频道/群） ============
     let chanRows = [];
@@ -522,7 +635,14 @@
             library_notify_channels: JSON.stringify(getLibChannels()),
             channel_bot_token: document.getElementById('channel_bot_token').value,
             library_scan_enable: document.getElementById('library_scan_enable').checked,
-            library_scan_interval: parseInt(document.getElementById('library_scan_interval').value || '10', 10)
+            library_scan_interval: parseInt(document.getElementById('library_scan_interval').value || '10', 10),
+            stats_push_enable: document.getElementById('stats_push_enable').checked,
+            stats_push_daily: document.getElementById('stats_push_daily').checked,
+            stats_push_day: document.getElementById('stats_push_day').value || '09:00',
+            stats_push_weekly: document.getElementById('stats_push_weekly').checked,
+            stats_push_weekday: parseInt(document.getElementById('stats_push_weekday').value || '1', 10),
+            stats_push_week_time: document.getElementById('stats_push_week_time').value || '09:00',
+            stats_push_channels: JSON.stringify(getStatsChannels())
         };
 
         try {

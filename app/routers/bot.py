@@ -4,6 +4,7 @@ from app.core.config import cfg
 from app.services.bot_service import bot
 import requests
 import threading
+import re
 import base64
 import struct
 import hashlib
@@ -42,6 +43,23 @@ def api_save_bot_settings(data: BotSettingsModel, request: Request):
         cfg.set("library_scan_enable", data.library_scan_enable)
     if data.library_scan_interval is not None:
         cfg.set("library_scan_interval", max(1, int(data.library_scan_interval)))
+    # 播放榜单定时推送
+    if data.stats_push_enable is not None:
+        cfg.set("stats_push_enable", bool(data.stats_push_enable))
+    if data.stats_push_daily is not None:
+        cfg.set("stats_push_daily", bool(data.stats_push_daily))
+    if data.stats_push_weekly is not None:
+        cfg.set("stats_push_weekly", bool(data.stats_push_weekly))
+    if data.stats_push_day and re.match(r"^\d{1,2}:\d{2}$", data.stats_push_day.strip()):
+        hh, mm = data.stats_push_day.strip().split(":")
+        cfg.set("stats_push_day", "%02d:%02d" % (int(hh), int(mm)))
+    if data.stats_push_week_time and re.match(r"^\d{1,2}:\d{2}$", data.stats_push_week_time.strip()):
+        hh, mm = data.stats_push_week_time.strip().split(":")
+        cfg.set("stats_push_week_time", "%02d:%02d" % (int(hh), int(mm)))
+    if data.stats_push_weekday is not None:
+        cfg.set("stats_push_weekday", min(7, max(1, int(data.stats_push_weekday))))
+    if data.stats_push_channels is not None:
+        cfg.set("stats_push_channels", data.stats_push_channels)
     
     
     cfg.set("wecom_corpid", data.wecom_corpid)
@@ -55,6 +73,17 @@ def api_save_bot_settings(data: BotSettingsModel, request: Request):
     bot.stop()
     if data.enable_bot: threading.Timer(1.0, bot.start).start()
     return {"status": "success", "message": "配置已保存"}
+
+@router.post("/api/bot/stats_push_now")
+def api_stats_push_now(request: Request, period: str = "day"):
+    """立即试推一次榜单（日榜口径=昨天，周榜=近 7 天）。"""
+    if not request.session.get("user"): return {"status": "error"}
+    try:
+        ok, msg = bot.push_stats(period)
+        return {"status": "success" if ok else "error", "message": msg}
+    except Exception as e:
+        logger.warning(f"榜单试推失败: {e}")
+        return {"status": "error", "message": str(e)}
 
 @router.post("/api/bot/test")
 def api_test_bot(request: Request):

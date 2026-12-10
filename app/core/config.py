@@ -61,6 +61,15 @@ DEFAULT_CONFIG = {
     "library_scan_interval": 10,
     "library_scan_limit": 0,      # 0 = 不限，新增多少条就推多少条
     "library_push_delay": 3,      # 连发多条时每条之间停几秒，避开频道限流
+    # 播放榜单定时推送：日榜（每天，口径=昨天）/ 周榜（每周某天，口径=近 7 天）
+    "stats_push_enable": False,
+    "stats_push_daily": True,
+    "stats_push_day": "09:00",
+    "stats_push_weekly": True,
+    "stats_push_weekday": 1,          # 1=周一 ... 7=周日
+    "stats_push_week_time": "09:00",
+    # 榜单走哪些渠道（JSON 字符串）：["tg_bot","tg_channel","wecom"]
+    "stats_push_channels": '["tg_channel"]',
     "notify_user_login": False,   
     "notify_item_deleted": False, 
     "webhook_token": "embypulse",
