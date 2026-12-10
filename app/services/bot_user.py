@@ -949,7 +949,7 @@ def _watch_stats(uid, with_idle: bool = False) -> dict:
 def _dev_show(name: str) -> str:
     """列表显示用：已经分了系统组，就别再显示「安卓设备」这种占位名。"""
     n = str(name or "")
-    if n in ("安卓设备", "鸿蒙设备"):
+    if n in ("安卓设备", "鸿蒙设备", "苹果设备"):
         return "型号未上报"
     suffix = "（未上报型号）"
     if n.endswith(suffix):
