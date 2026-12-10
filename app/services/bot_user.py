@@ -385,39 +385,80 @@ _VENDORS = {
 }
 
 
-def _os_family(device: str, client: str = "") -> str:
-    """把设备名归一成系统家族：Windows / iOS / Apple TV / macOS / Android / Android TV。"""
+# 手机型号：V2405A / DBY2-W00 / 2410DPN6CC / M2012K11AC / SM-G991B
+# 判定条件：至少带一个数字、长度 >= 3。品牌名（vivo / HUAWEI）没有数字，不会被误认。
+_MODEL_RE = re.compile(r"^(?=.*\d)[a-z0-9][a-z0-9\-_]{2,}$", re.I)
+
+
+def _device_ident(device: str):
+    """把 Emby 上报的设备名归一成 (归并键, 展示名)。
+
+    只认「设备本身」：Windows 主机 / 手机型号 / 电视盒子。
+    播放器名（ClientName，如 HosPlayer、Fravo、WWPlayer）**不参与判定**——
+    它只是"用什么在看"，两台不同手机都装 HosPlayer 并不代表是同一台设备。
+
+    同一台机器上报成 `Windows` / `PC-20261110NMVN`，
+    同一台手机上报成 `vivo V2405A` / `V2405A`，都会落到同一个归并键上。
+    """
     raw = str(device or "").strip()
     d = raw.lower()
     if not d:
-        return "未知设备"
+        return "", "未知设备"
 
     if "windows" in d or re.match(r"^(pc|desktop|laptop|win)[-_]", d) or d in ("win32", "win64", "windows 10", "windows 11"):
-        return "Windows"
-    if "apple tv" in d or d.startswith("appletv"):
-        return "Apple TV"
-    if d.startswith("iphone") or d.startswith("ipod") or d.startswith("ipad"):
-        # iPhone / iPad 都是 iOS，合并成一个家族
-        return "iOS"
-    if "mac" in d or "macbook" in d or "imac" in d:
-        return "macOS"
+        return "windows", "Windows"
+    if "apple tv" in d or d.startswith("appletv") or d.startswith("apple-tv"):
+        return "appletv", "Apple TV"
+    if d.startswith(("iphone", "ipod", "ipad")):
+        return "ios", "iOS"
+    if d.startswith("mac") or "macbook" in d or "imac" in d or "mac mini" in d:
+        return "macos", "macOS"
     if "android tv" in d or d.startswith("androidtv") or "google tv" in d or "googletv" in d:
-        return "Android TV"
-    if d.startswith("harmony") or "harmony" in d:
-        return "HarmonyOS"
-    if re.match(r"^(huawei|honor)", d) or "hos" in str(client or "").lower()[:6]:
-        return "HarmonyOS"
-    if "android" in d:
-        return "Android"
-    if d in ("arm64", "aarch64", "unknown", "linux"):
-        return "Android"
-    # 厂商名直接上报（HUAWEI / XIAOMI / vivo V2405A …）
-    if d in _VENDORS or (d.split() and d.split()[0] in _VENDORS):
-        return "Android"
-    # 手机型号：DBY2-W00 / 2410DPN6CC / M2012K11AC / SM-G991B / V2405A
-    if re.match(r"^[a-z]{1,4}[-_]?\d", d) or re.match(r"^\d{3,4}[a-z0-9]+", d):
-        return "Android"
-    return raw
+        return "androidtv", "Android TV"
+    if "harmony" in d or d in ("hos", "harmonyos"):
+        return "harmonyos", "HarmonyOS"
+    if "android" in d or d in ("arm64", "aarch64", "linux", "unknown"):
+        return "android", "Android 设备"
+
+    # 手机：品牌 + 型号（vivo V2405A）/ 纯型号（V2405A）/ 纯品牌（HUAWEI）
+    brand, model = "", ""
+    for tok in re.split(r"[\s_]+", raw):
+        tl = tok.lower()
+        if tl in _VENDORS and not brand:
+            brand = tok
+        elif _MODEL_RE.match(tok) and not model:
+            model = tok
+    if model:
+        return model.upper(), (f"{brand} {model}".strip() if brand else model)
+    if brand:
+        # 只有品牌（HUAWEI）或品牌+系列名（Sony BRAVIA）：展示原文，按品牌归并
+        return brand.lower(), raw
+    return d, raw
+
+
+def _os_family(device: str, client: str = "") -> str:
+    """兼容旧调用：只要展示名。client 参数保留但不参与判定。"""
+    return _device_ident(device)[1]
+
+
+def _merge_brand_only(agg: dict) -> dict:
+    """把「只有品牌」的条目并入该品牌下唯一一台带型号的设备。
+
+    例：同一个手机，部分客户端上报 `HUAWEI`，部分上报 `HUAWEI DBY2-W00`，
+    归并后应该是一条，而不是两条。该品牌下若有多台不同型号，则不动（分不清是谁）。
+    """
+    for b in [k for k in agg if k in _VENDORS]:
+        cands = [k for k in agg if k != b and str(agg[k]["label"]).lower().startswith(b + " ")]
+        if len(cands) != 1:
+            continue
+        dst, src = agg[cands[0]], agg.pop(b)
+        dst["count"] += src.get("count", 0)
+        if str(src.get("last") or "") > str(dst.get("last") or ""):
+            dst["last"] = src["last"]
+        for fld in ("clients", "apps"):
+            for k2, v2 in (src.get(fld) or {}).items():
+                dst[fld][k2] = dst[fld].get(k2, 0) + v2
+    return agg
 
 
 def _devices_from_api(uid) -> list:
@@ -432,16 +473,19 @@ def _devices_from_api(uid) -> list:
     mine.sort(key=lambda x: x.get("DateLastActivity") or "", reverse=True)
     out, agg = [], {}
     for i in mine:
-        fam = _os_family(i.get("Name"), i.get("AppName"))
-        a = agg.setdefault(fam, {"count": 0, "last": "", "apps": {}})
+        key, label = _device_ident(i.get("Name"))
+        a = agg.setdefault(key, {"count": 0, "last": "", "apps": {}, "label": label})
+        if len(label) > len(a["label"]):
+            a["label"] = label
         a["count"] += 1
         if str(i.get("DateLastActivity") or "") > str(a["last"] or ""):
             a["last"] = i.get("DateLastActivity")
         if i.get("AppName"):
             a["apps"][i["AppName"]] = a["apps"].get(i["AppName"], 0) + 1
-    for fam, a in sorted(agg.items(), key=lambda kv: -kv[1]["count"])[:5]:
+    _merge_brand_only(agg)
+    for _key, a in sorted(agg.items(), key=lambda kv: -kv[1]["count"])[:5]:
         out.append({
-            "name": fam,
+            "name": a["label"],
             "client": "、".join([k for k, _ in sorted(a["apps"].items(), key=lambda kv: -kv[1])[:3]]),
             "count": 0,
             "last": _rel_utc(a["last"]),
@@ -472,28 +516,31 @@ def _watch_stats(uid) -> dict:
         r = rows[0]
         info["last_rel"] = _rel(r[0])
         info["last_item"] = r[1] or ""
-        dev, cli = (r[3] or ""), (r[2] or "")
-        info["last_client"] = f"{dev} · {cli}" if dev and cli else (dev or cli)
+        dev, cli = (_device_ident(r[3])[1] if r[3] else ""), (r[2] or "")
+        info["last_client"] = f"{dev}（{cli}）" if dev and cli else (dev or cli)
 
     devs = _usage_query(
         "SELECT DeviceName, ClientName, COUNT(*) as c, MAX(DateCreated) as last "
         "FROM PlaybackActivity "
         f"WHERE UserId='{uid}' GROUP BY DeviceName, ClientName ORDER BY c DESC LIMIT 80"
     ) or []
-    # 先按「系统家族」合并，再取次数最多的 5 个
+    # 先按「设备」合并（同机不同上报写法），再取次数最多的 5 个
     agg = {}
     for d in devs:
-        fam = _os_family(d[0], d[1])
-        a = agg.setdefault(fam, {"count": 0, "last": "", "clients": {}})
+        key, label = _device_ident(d[0])
+        a = agg.setdefault(key, {"count": 0, "last": "", "clients": {}, "label": label})
+        if len(label) > len(a["label"]):
+            a["label"] = label
         a["count"] += int(d[2] or 0)
         if str(d[3] or "") > str(a["last"] or ""):
             a["last"] = d[3]
         if d[1]:
             a["clients"][d[1]] = a["clients"].get(d[1], 0) + int(d[2] or 0)
-    for fam, a in sorted(agg.items(), key=lambda kv: -kv[1]["count"])[:5]:
+    _merge_brand_only(agg)
+    for _key, a in sorted(agg.items(), key=lambda kv: -kv[1]["count"])[:5]:
         top_clients = [k for k, _ in sorted(a["clients"].items(), key=lambda kv: -kv[1])[:3]]
         info["devices"].append({
-            "name": fam,
+            "name": a["label"],
             "client": "、".join(top_clients),
             "count": a["count"],
             "last": _rel(a["last"]),
@@ -538,7 +585,7 @@ def cmd_mydevices(bot, cid, args, platform="tg"):
     if devices:
         lines.append("📱 <b>常用设备</b>")
         for i, d in enumerate(devices, 1):
-            cli = f"（{_e(d['client'])}）" if d["client"] else ""
+            cli = f"（播放器：{_e(d['client'])}）" if d["client"] else ""
             cnt = f" · {d['count']} 次" if d["count"] else ""
             lines.append(f"{i}. {_e(d['name'])}{cli}{cnt}")
             lines.append(f"　 最近：{d['last']}")
