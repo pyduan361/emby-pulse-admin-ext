@@ -168,8 +168,17 @@ async def api_push(data: IdModel, request: Request):
     sent, errs = 0, []
     for t in targets:
         try:
-            bot.send_message(t["chat_id"], text, platform="tg")
-            sent += 1
+            # 先走频道专用发送（支持 channel_bot_token 代发），失败再退回普通发送
+            ok, err = (False, "no send_to_channel")
+            if hasattr(core, "send_to_channel"):
+                ok, err = core.send_to_channel(t["chat_id"], text, None, None)
+            if not ok:
+                bot.send_message(t["chat_id"], text, platform="tg")
+                ok = True
+            if ok:
+                sent += 1
+            else:
+                errs.append(f"{t.get('name')}: {err}")
         except Exception as e:
             errs.append(f"{t.get('name')}: {e}")
     query_db("UPDATE announcements SET pushed_at=?, push_count=push_count+1 WHERE id=?",
