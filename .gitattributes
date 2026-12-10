@@ -1,0 +1,4 @@
+# 统一换行符，避免 Windows 上编辑过的脚本在 Linux 里跑不起来
+* text=auto
+*.sh text eol=lf
+docker-compose*.yml text eol=lf
