@@ -7,6 +7,35 @@ Telegram 机器人和网页后台两个入口共用同一套实现。
 
 ---
 
+## 零、一键部署（最快路径）
+
+仓库自带部署脚本，新机器只需要 Docker：
+
+```bash
+git clone https://github.com/pyduan361/emby-pulse-admin-ext.git
+cd emby-pulse-admin-ext
+./deploy.sh          # 第一次会自动生成 .env 并停下来
+vi .env              # 只填两项：EMBY_HOST、EMBY_API_KEY
+./deploy.sh          # 再跑一次 → 构建镜像 → 起容器 → 等 /login 返回 200 → 打印入口
+```
+
+升级：`./deploy.sh --update`（git pull + 重建）。
+只重启：`./deploy.sh --no-build`。换端口：`./deploy.sh --port=10309`。
+
+| 文件 | 作用 |
+|---|---|
+| `deploy.sh` | 一站式：环境检查 → `.env` 引导 → 建 `config/`、`data/` → 构建启动 → 健康等待 |
+| `docker-compose.prod.yml` | 生产 compose：从本仓库源码构建，数据落在 `./config`、`./data`，端口由 `APP_PORT` 决定 |
+| `.env.example` | 环境变量模板（`EMBY_HOST` / `EMBY_API_KEY` / 端口 / 时区），`deploy.sh` 会自动复制成 `.env` |
+| `docs/使用说明.md` | 线上那台服务器的完整部署与功能说明（含常见问题、数据口径） |
+
+数据只有一处：`./data/emby_pulse.db`，备份拷它就行；`./config` 存面板设置与 `secret.key`。
+
+> 同目录的 `docker-compose.yml` 是原版 NAS / host 模式示例（用 `zeyu8023/emby-stats` 镜像），
+> 保持原样没动；本增强版一律用 `docker-compose.prod.yml`。
+
+---
+
 ## 一、新增了什么
 
 ### 1. Telegram 机器人：从「只读」变成「可管理」

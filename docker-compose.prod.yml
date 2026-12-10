@@ -1,0 +1,35 @@
+# 生产环境 compose（一键部署用，配合仓库根目录的 deploy.sh）
+# 和同目录的 docker-compose.yml 区别：那个是原版 NAS/host 模式的示例，
+# 这个是把本仓库源码构建成镜像、数据落在 ./config 和 ./data 的独立部署版。
+services:
+  embypulse:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: embypulse-ext:latest
+    container_name: ${APP_CONTAINER:-embypulse-ext}
+    restart: unless-stopped
+    ports:
+      # 主入口；APP_PORT 改这里即可
+      - "${APP_PORT:-10309}:10307"
+      # 备用入口（沿用线上习惯，不需要就把 APP_PORT_ALT 设成和 APP_PORT 一样或删掉这行）
+      - "${APP_PORT_ALT:-10310}:10307"
+    volumes:
+      - ./config:/app/config
+      - ./data:/app/data
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      # 下面三行由 .env 提供，缺 EMBY_HOST 会直接报错，避免起来个空壳
+      EMBY_HOST: ${EMBY_HOST:?请先在 .env 里填写 EMBY_HOST}
+      EMBY_API_KEY: ${EMBY_API_KEY:-}
+      DB_PATH: ${DB_PATH:-/app/data/emby_pulse.db}
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request;urllib.request.urlopen('http://127.0.0.1:10307/login')"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 25s

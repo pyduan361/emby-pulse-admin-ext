@@ -5,5 +5,8 @@ __pycache__/
 # 忽略配置文件夹里的内容，但保留文件夹本身
 config/*
 !config/.gitkeep
+# 运行期数据（数据库、同步缓存），一键部署时自动创建
+data/*
+!data/.gitkeep
 # 忽略本地测试数据
 *.db
