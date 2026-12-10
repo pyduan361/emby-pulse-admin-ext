@@ -49,6 +49,10 @@ DEFAULT_CONFIG = {
     "enable_bot": False,  
     "enable_notify": False,
     "enable_library_notify": False,
+    # 通知频道列表（JSON 字符串）：[{"chat_id":"-100...","name":"入库通知","enabled":true,"notify_types":["movie","series","episode"]}]
+    "notify_channels": "",
+    # 入库通知走哪些渠道（JSON 字符串）：["tg_bot","tg_channel","wecom"]
+    "library_notify_channels": '["tg_bot"]',
     "notify_user_login": False,   
     "notify_item_deleted": False, 
     "webhook_token": "embypulse",

@@ -380,13 +380,116 @@ class NotificationBot:
         except Exception as e:
             logger.error(f"写入风控通知失败: {e}")
 
+    # ==========================================================
+    # 通知渠道：管理员私聊 / TG 频道(群) / 企业微信
+    # ==========================================================
+
+    def _cfg_json_list(self, key) -> list:
+        """读一个存成 JSON 字符串的列表配置，脏数据一律当空处理。"""
+        raw = cfg.get(key)
+        if not raw:
+            return []
+        if isinstance(raw, (list, tuple)):
+            return list(raw)
+        try:
+            val = json.loads(str(raw))
+            return val if isinstance(val, list) else []
+        except Exception:
+            logger.warning(f"[通知] 配置 {key} 不是合法 JSON，已忽略")
+            return []
+
+    def library_channels(self) -> list:
+        """入库通知发到哪些渠道：tg_bot / tg_channel / wecom。"""
+        chans = [str(x).strip() for x in self._cfg_json_list("library_notify_channels")]
+        # 老数据没这一项时保持原行为：只发管理员私聊
+        return chans or ["tg_bot"]
+
+    def channel_targets(self, kind="library_new") -> list:
+        """频道列表里命中的收件人：启用中、有 chat_id、类型匹配。"""
+        out = []
+        kind = str(kind or "library_new").strip().lower()
+        for row in self._cfg_json_list("notify_channels"):
+            if not isinstance(row, dict):
+                continue
+            if str(row.get("enabled", 1)).strip().lower() in ("0", "false", "off", "no"):
+                continue
+            cid = str(row.get("chat_id") or "").strip()
+            if not cid:
+                continue
+            types = [str(t).strip().lower() for t in (row.get("notify_types") or [])]
+            if types and kind not in types and "all" not in types:
+                continue
+            out.append({"chat_id": cid, "name": row.get("name") or cid})
+        return out
+
+    def _lib_platform(self, chans) -> str:
+        """把勾选的渠道折成 send_message / send_photo 认识的 platform 值。"""
+        tg = "tg_bot" in chans
+        wc = "wecom" in chans and bool(cfg.get("wecom_corpid"))
+        if tg and wc:
+            return "all"
+        if tg:
+            return "tg"
+        if wc:
+            return "wecom"
+        return "none"
+
+    def _img_bytes(self, src):
+        """BytesIO / bytes / 网址 统一成 bytes，方便一次取回多处复用。"""
+        if src is None:
+            return None
+        if isinstance(src, (bytes, bytearray)):
+            return bytes(src)
+        if isinstance(src, str):
+            try:
+                res = requests.get(
+                    src,
+                    proxies=self._get_proxies() if "tmdb" in src.lower() else None,
+                    headers={"User-Agent": "Mozilla/5.0"},
+                    timeout=10,
+                )
+                return res.content if res.status_code == 200 else None
+            except Exception:
+                return None
+        try:
+            return src.read()
+        except Exception:
+            return None
+
+    def send_library(self, caption, photo_io=None, reply_markup=None, kind="library_new", wecom_photo_io=None):
+        """入库类通知的统一出口，按「入库通知渠道」决定投递到哪。
+
+        photo_io 传 None 就发纯文字；图片只下载一次，多个收件人复用同一份字节。
+        """
+        chans = self.library_channels()
+        plat = self._lib_platform(chans)
+        img = self._img_bytes(photo_io) if photo_io is not None else None
+        wimg = self._img_bytes(wecom_photo_io) if photo_io is not None else None
+        if img is None:
+            wimg = None
+        elif wimg is None:
+            wimg = img
+
+        def _push(target, platform):
+            if img:
+                self.send_photo(target, img, caption, reply_markup=reply_markup,
+                                platform=platform, wecom_photo_io=wimg)
+            else:
+                self.send_message(target, caption, reply_markup=reply_markup, platform=platform)
+
+        if plat != "none":
+            _push("sys_notify", plat)
+        if "tg_channel" in chans:
+            for t in self.channel_targets(kind):
+                _push(t["chat_id"], "tg")
+
     def on_gap_cleared(self, data):
         if not cfg.get("enable_library_notify"): return
         s_idx = data["s_idx"]; e_idx = data["e_idx"]
         series_name = data.get("series_name", "未知剧集")
         msg = (f"🎉 <b>残卷补全成功！</b>\n\n📺 剧集已入库：<b>《{series_name}》 S{str(s_idx).zfill(2)}E{str(e_idx).zfill(2)}</b>\n"
                f"✅ 状态：缺集工单已自动核销闭环\n<i>拼图已圆满，强迫症得到治愈。</i>")
-        self.send_message("sys_notify", msg, platform="all")
+        self.send_library(msg, kind="episode")
 
     def on_library_new_episode(self, data):
         if not cfg.get("enable_library_notify"): return
@@ -430,18 +533,18 @@ class NotificationBot:
         if not overview: overview = "暂无简介..."
         if len(overview) > 150: overview = overview[:140] + "..."
         
-        base_url = cfg.get_main_public_url() or cfg.get("emby_host")
-        play_url = f"{base_url}/web/index.html#!/item?id={series_id}&serverId={series_info.get('ServerId','')}"
-
         caption = (f"📺 <b>新入库 剧集 {series_name}</b> {title_suffix}\n\n📌 年份：{year}  |  ⭐ 评分：{rating}\n"
                    f"🕒 时间：{datetime.datetime.now().strftime('%Y-%m-%d %H:%M')}\n\n📝 <b>剧情简介：</b>\n{overview}")
 
-        keyboard = {"inline_keyboard": [[{"text": "▶️ 立即播放", "url": play_url}]]}
+        # 不挂「立即播放」按钮：按钮里的 URL 带服务器公网地址，发到频道等于把入口公开
         primary_io = self._download_emby_image(series_id, 'Primary')
         backdrop_io = self._download_emby_image(series_id, 'Backdrop') 
-        tg_img = primary_io or backdrop_io or REPORT_COVER_URL
-        wecom_img = backdrop_io or primary_io or REPORT_COVER_URL
-        self.send_photo("sys_notify", tg_img, caption, reply_markup=keyboard, platform="all", wecom_photo_io=wecom_img)
+        self.send_library(
+            caption,
+            primary_io or backdrop_io or REPORT_COVER_URL,
+            wecom_photo_io=backdrop_io or primary_io or REPORT_COVER_URL,
+            kind="episode",
+        )
 
     def on_library_new_item(self, item):
         if not cfg.get("enable_library_notify"): return
@@ -458,18 +561,19 @@ class NotificationBot:
         type_cn = "电影"; type_icon = "🎬"
         if type_raw in ["Series", "Episode"]: type_cn = "剧集"; type_icon = "📺"
         
-        base_url = cfg.get_main_public_url() or cfg.get("emby_host")
-        play_url = f"{base_url}/web/index.html#!/item?id={item['Id']}&serverId={item.get('ServerId','')}"
-
         caption = (f"{type_icon} <b>新入库 {type_cn} {name}</b> ({year})\n\n⭐ 评分：{rating} / 10\n"
                    f"🕒 时间：{datetime.datetime.now().strftime('%Y-%m-%d %H:%M')}\n\n📝 <b>剧情简介：</b>\n{overview}")
         
-        keyboard = {"inline_keyboard": [[{"text": "▶️ 立即播放", "url": play_url}]]}
+        # 同样不挂「立即播放」按钮，避免把服务器地址广播到频道
         primary_io = self._download_emby_image(item['Id'], 'Primary')
         backdrop_io = self._download_emby_image(item['Id'], 'Backdrop')
-        tg_img = primary_io or backdrop_io or REPORT_COVER_URL
-        wecom_img = backdrop_io or primary_io or REPORT_COVER_URL
-        self.send_photo("sys_notify", tg_img, caption, reply_markup=keyboard, platform="all", wecom_photo_io=wecom_img)
+        kind = "movie" if type_raw == "Movie" else ("series" if type_raw == "Series" else "episode")
+        self.send_library(
+            caption,
+            primary_io or backdrop_io or REPORT_COVER_URL,
+            wecom_photo_io=backdrop_io or primary_io or REPORT_COVER_URL,
+            kind=kind,
+        )
 
     def _format_ticks(self, ticks):
         if not ticks: return "00:00:00"
@@ -978,7 +1082,9 @@ class NotificationBot:
 
     def send_photo(self, chat_id, photo_io, caption, parse_mode="HTML", reply_markup=None, platform="all", wecom_photo_io=None):
         photo_bytes = None
-        if isinstance(photo_io, str):
+        if isinstance(photo_io, (bytes, bytearray)):
+            photo_bytes = bytes(photo_io)
+        elif isinstance(photo_io, str):
             try: 
                 res = requests.get(photo_io, proxies=self._get_proxies() if "tmdb" in photo_io.lower() else None, headers={"User-Agent": "Mozilla/5.0"}, timeout=10)
                 if res.status_code == 200: photo_bytes = res.content
@@ -987,7 +1093,9 @@ class NotificationBot:
 
         wecom_photo_bytes = photo_bytes
         if wecom_photo_io is not None and wecom_photo_io != photo_io:
-            if isinstance(wecom_photo_io, str):
+            if isinstance(wecom_photo_io, (bytes, bytearray)):
+                wecom_photo_bytes = bytes(wecom_photo_io)
+            elif isinstance(wecom_photo_io, str):
                 try: 
                     res = requests.get(wecom_photo_io, proxies=self._get_proxies() if "tmdb" in wecom_photo_io.lower() else None, headers={"User-Agent": "Mozilla/5.0"}, timeout=10)
                     if res.status_code == 200: wecom_photo_bytes = res.content

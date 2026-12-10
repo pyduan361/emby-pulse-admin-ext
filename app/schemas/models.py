@@ -34,6 +34,9 @@ class BotSettingsModel(BaseModel):
     enable_bot: bool
     enable_notify: bool
     enable_library_notify: Optional[bool] = False
+    # 通知频道列表 / 入库通知渠道（JSON 字符串，前端直接给字符串）
+    notify_channels: Optional[str] = None
+    library_notify_channels: Optional[str] = None
     
     wecom_corpid: Optional[str] = ""
     wecom_corpsecret: Optional[str] = ""

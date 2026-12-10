@@ -204,11 +204,23 @@ templates/layout.html         侧边栏与移动端菜单加入口
 ```json
 {
   "risk_auto_action": "off",
-  "default_max_concurrent": 2
+  "default_max_concurrent": 2,
+  "notify_channels": "[{\"chat_id\":\"-1001234567890\",\"name\":\"入库通知\",\"enabled\":true,\"notify_types\":[\"movie\",\"series\",\"episode\"]}]",
+  "library_notify_channels": "[\"tg_bot\",\"tg_channel\"]"
 }
 ```
 
 `risk_auto_action` 可选 `off` / `kick` / `ban`。
+
+- **`notify_channels`**：频道列表，JSON 数组字符串。每项
+  `chat_id`（`-100...`）、`name`（备注）、`enabled`（布尔）、`notify_types`
+  （`movie` / `series` / `episode`，空数组 = 全收）。在「机器人设置 → 频道列表」里可视化维护，一般不用手改。
+- **`library_notify_channels`**：入库通知投递到哪些渠道，JSON 数组字符串，取值
+  `tg_bot`（管理员私聊）/ `tg_channel`（上面那些频道）/ `wecom`（企业微信）。
+  缺省 `["tg_bot"]`，与升级前行为一致。
+
+两个键都可以在网页「机器人设置」里改；接口对 `null` 是"不覆盖"语义，
+所以老版本页面保存时不会把已配好的频道清空。
 
 ---
 

@@ -31,6 +31,12 @@ def api_save_bot_settings(data: BotSettingsModel, request: Request):
     cfg.set("enable_bot", data.enable_bot)
     cfg.set("enable_notify", data.enable_notify)
     cfg.set("enable_library_notify", data.enable_library_notify) 
+    # 通知频道 / 入库渠道：只有前端传了才覆盖，避免老页面保存时把已有频道清空
+    if data.notify_channels is not None:
+        cfg.set("notify_channels", data.notify_channels)
+    if data.library_notify_channels is not None:
+        cfg.set("library_notify_channels", data.library_notify_channels)
+    
     
     cfg.set("wecom_corpid", data.wecom_corpid)
     cfg.set("wecom_corpsecret", data.wecom_corpsecret)
