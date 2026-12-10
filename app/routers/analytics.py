@@ -523,7 +523,8 @@ def api_top_content(range: str = "7d",
     for r in rows:
         itype = str(r.get("ItemType") or "")
         kind = "movie" if itype == "Movie" else "series"
-        raw_name = _series_of(r.get("ItemName"))
+        raw_name = (str(r.get("ItemName") or "未知内容").strip()
+                    if itype == "Movie" else _series_of(r.get("ItemName")))
         keys = (kind, _title_key(raw_name).lower())
         slot = agg.setdefault(keys, {"kind": kind, "name": raw_name,
                                      "plays": 0, "secs": 0, "episodes": 0,
@@ -611,7 +612,8 @@ def api_user_report(user_id: str,
     for r in top:
         itype = str(r.get("ItemType") or "")
         kind = "movie" if itype == "Movie" else "series"
-        raw_name = _series_of(r.get("ItemName"))
+        raw_name = (str(r.get("ItemName") or "未知内容").strip()
+                    if itype == "Movie" else _series_of(r.get("ItemName")))
         k2 = (kind, _title_key(raw_name).lower())
         slot = agg.setdefault(k2, {"kind": kind, "name": raw_name, "plays": 0, "secs": 0,
                                    "item_id": str(r.get("ItemId") or ""), "item_type": itype,
