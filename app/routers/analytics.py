@@ -1,0 +1,716 @@
+"""播放报表统计接口（v2 仪表盘 / 播放报表页用）。
+
+设计要点
+--------
+1. 播放数据走 ``query_db``，它内部按 ``playback_data_mode`` 决定是读本地
+   SQLite 还是穿透到 Emby 的 user_usage_stats 插件。所以这里**不能**用
+   SQLite 专有的 ``strftime`` / ``date('now')``，统一用 ``substr(DateCreated, ...)``
+   —— 远端插件只保证基础 SQL。
+2. 远端单条查询约 0.45s，一个页面要 6~8 条，所以用线程池并发，并用
+   短 TTL 内存缓存兜住「来回切时间范围」的重复请求。
+3. 环比：把当前区间等长往前推一段，算出上一区间同口径指标。
+4. 全部 ``Optional[...]`` / ``List[...]``，镜像里是 Python 3.9，
+   写 ``list[str] | None`` 会让 pydantic 直接崩。
+"""
+from fastapi import APIRouter, Query
+from fastapi.responses import PlainTextResponse
+from typing import Optional, List, Dict, Any
+from app.core.config import cfg
+from app.core.database import query_db, get_base_filter
+from app.core.media_adapter import media_api
+
+import datetime
+import logging
+import threading
+import time
+
+logger = logging.getLogger("uvicorn")
+router = APIRouter()
+
+# --------------------------------------------------------------------------
+# 缓存：切时间范围时同一区间会被反复请求，60s 内直接复用
+# --------------------------------------------------------------------------
+_CACHE: Dict[str, Any] = {}
+_CACHE_LOCK = threading.Lock()
+_CACHE_TTL = 60.0
+_CACHE_MAX = 200
+
+# 注意：接口参数名叫 range，会遮蔽内置 range()，所以 0..23 在模块级先算好
+_HOURS24 = tuple(range(24))
+
+
+def _cache_get(key: str):
+    with _CACHE_LOCK:
+        hit = _CACHE.get(key)
+    if not hit:
+        return None
+    ts, val = hit
+    if time.time() - ts > _CACHE_TTL:
+        with _CACHE_LOCK:
+            _CACHE.pop(key, None)
+        return None
+    return val
+
+
+def _cache_set(key: str, val):
+    with _CACHE_LOCK:
+        if len(_CACHE) > _CACHE_MAX:
+            _CACHE.clear()
+        _CACHE[key] = (time.time(), val)
+
+
+# --------------------------------------------------------------------------
+# 时间范围
+# --------------------------------------------------------------------------
+_RANGE_HOURS = {"24h": 24, "7d": 24 * 7, "30d": 24 * 30, "90d": 24 * 90}
+
+
+def _fmt(dt: datetime.datetime) -> str:
+    return dt.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def resolve_range(range_key: str, start: Optional[str], end: Optional[str]):
+    """返回 (start_dt, end_dt, prev_start_dt, label, bucket)。
+
+    bucket: 'hour' 表示按小时分桶（区间 <= 48h），否则按天。
+    """
+    now = datetime.datetime.now()
+
+    def _parse(s, fallback):
+        if not s:
+            return fallback
+        s = str(s).strip().replace("T", " ")
+        for f in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+            try:
+                return datetime.datetime.strptime(s, f)
+            except ValueError:
+                continue
+        return fallback
+
+    if range_key == "custom":
+        s = _parse(start, now - datetime.timedelta(days=7))
+        e = _parse(end, now)
+        if e <= s:
+            e = s + datetime.timedelta(hours=1)
+    else:
+        hours = _RANGE_HOURS.get(range_key, 24 * 7)
+        e = now
+        s = now - datetime.timedelta(hours=hours)
+
+    span = e - s
+    prev_start = s - span
+    bucket = "hour" if span.total_seconds() <= 48 * 3600 else "day"
+
+    label_map = {"24h": "近 24 小时", "7d": "近 7 天", "30d": "近 30 天", "90d": "近 90 天"}
+    if range_key == "custom":
+        label = "%s ~ %s" % (s.strftime("%m-%d %H:%M"), e.strftime("%m-%d %H:%M"))
+    else:
+        label = label_map.get(range_key, "近 7 天")
+
+    return s, e, prev_start, label, bucket
+
+
+def _where(user_id: Optional[str], start: datetime.datetime, end: datetime.datetime):
+    """区间 + 用户过滤。区间用字面量拼接（已格式化，无注入面）。"""
+    where, params = get_base_filter(user_id)
+    where += " AND DateCreated >= '%s' AND DateCreated < '%s'" % (_fmt(start), _fmt(end))
+    return where, params
+
+
+def _one(sql: str, params=()):
+    """跑一条聚合查询，出错不炸整个接口。"""
+    try:
+        rows = query_db(sql, params) or []
+        return rows[0] if rows else {}
+    except Exception as e:
+        logger.warning("[报表] 查询失败: %s | %s", type(e).__name__, str(e)[:120])
+        return {}
+
+
+def _rows(sql: str, params=()):
+    try:
+        return query_db(sql, params) or []
+    except Exception as e:
+        logger.warning("[报表] 查询失败: %s | %s", type(e).__name__, str(e)[:120])
+        return []
+
+
+def _num(v, default=0.0):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return default
+
+
+def _pct(cur, prev):
+    """环比百分比；上一期为 0 时返回 None，前端显示「—」。"""
+    cur, prev = _num(cur), _num(prev)
+    if prev <= 0:
+        return None
+    return round((cur - prev) / prev * 100, 1)
+
+
+# --------------------------------------------------------------------------
+# KPI
+# --------------------------------------------------------------------------
+def _kpis(where, params):
+    from concurrent.futures import ThreadPoolExecutor
+    sqls = {
+        "plays": f"SELECT COUNT(*) AS c FROM PlaybackActivity {where}",
+        "users": f"SELECT COUNT(DISTINCT UserId) AS c FROM PlaybackActivity {where}",
+        "duration": f"SELECT SUM(PlayDuration) AS s FROM PlaybackActivity {where}",
+        "items": f"SELECT COUNT(DISTINCT ItemId) AS c FROM PlaybackActivity {where}",
+    }
+    out = {}
+    try:
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            futs = {k: ex.submit(_one, s, params) for k, s in sqls.items()}
+            for k, f in futs.items():
+                out[k] = f.result()
+    except Exception as e:
+        logger.warning("[报表] KPI 并发失败，改串行: %s", type(e).__name__)
+        for k, s in sqls.items():
+            out[k] = _one(s, params)
+    return {
+        "plays": int(_num(out.get("plays", {}).get("c"))),
+        "users": int(_num(out.get("users", {}).get("c"))),
+        "duration": int(_num(out.get("duration", {}).get("s"))),
+        "items": int(_num(out.get("items", {}).get("c"))),
+    }
+
+
+@router.get("/api/stats/overview")
+def api_overview(range: str = "7d",
+                 start: Optional[str] = None,
+                 end: Optional[str] = None,
+                 user_id: Optional[str] = None):
+    """区间 KPI + 环比 + 趋势序列。"""
+    ck = "ov:%s:%s:%s:%s" % (range, start, end, user_id)
+    cached = _cache_get(ck)
+    if cached:
+        return {"status": "success", "data": cached}
+
+    s, e, ps, label, bucket = resolve_range(range, start, end)
+    w, p = _where(user_id, s, e)
+    pw, pp = _where(user_id, ps, s)
+
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        f_cur = ex.submit(_kpis, w, p)
+        f_prev = ex.submit(_kpis, pw, pp)
+        cur, prev = f_cur.result(), f_prev.result()
+
+    # 趋势序列
+    if bucket == "hour":
+        key = "substr(DateCreated,1,13)"
+    else:
+        key = "substr(DateCreated,1,10)"
+    series_rows = _rows(
+        f"SELECT {key} AS k, COUNT(*) AS c, SUM(PlayDuration) AS d, "
+        f"COUNT(DISTINCT UserId) AS u FROM PlaybackActivity {w} "
+        f"GROUP BY {key} ORDER BY k", p)
+    series = [{"k": str(r.get("k") or ""),
+               "plays": int(_num(r.get("c"))),
+               "secs": int(_num(r.get("d"))),
+               "users": int(_num(r.get("u")))} for r in series_rows]
+
+    avg = round(cur["duration"] / cur["users"] / 60, 1) if cur["users"] else 0
+    prev_avg = round(prev["duration"] / prev["users"] / 60, 1) if prev["users"] else 0
+
+    data = {
+        "range": range,
+        "label": label,
+        "bucket": bucket,
+        "start": _fmt(s),
+        "end": _fmt(e),
+        "prev_start": _fmt(ps),
+        "current": cur,
+        "previous": prev,
+        "delta": {
+            "plays": _pct(cur["plays"], prev["plays"]),
+            "users": _pct(cur["users"], prev["users"]),
+            "duration": _pct(cur["duration"], prev["duration"]),
+            "items": _pct(cur["items"], prev["items"]),
+            "avg": _pct(avg, prev_avg),
+        },
+        "avg_minutes_per_user": avg,
+        "series": series,
+    }
+    _cache_set(ck, data)
+    return {"status": "success", "data": data}
+
+
+# --------------------------------------------------------------------------
+# 分布
+# --------------------------------------------------------------------------
+def _dist(where, params, field: str, limit: int = 8):
+    rows = _rows(
+        f"SELECT {field} AS k, COUNT(*) AS c FROM PlaybackActivity {where} "
+        f"GROUP BY {field} ORDER BY c DESC LIMIT {int(limit)}", params)
+    total = sum(int(_num(r.get("c"))) for r in rows) or 1
+    return [{"name": str(r.get("k") or "未知"),
+             "count": int(_num(r.get("c"))),
+             "pct": round(int(_num(r.get("c"))) / total * 100, 1)} for r in rows]
+
+
+@router.get("/api/stats/distribution")
+def api_distribution(range: str = "7d",
+                     start: Optional[str] = None,
+                     end: Optional[str] = None,
+                     user_id: Optional[str] = None):
+    """客户端 / 播放方式 / 设备 / 内容类型 分布。"""
+    ck = "dist:%s:%s:%s:%s" % (range, start, end, user_id)
+    cached = _cache_get(ck)
+    if cached:
+        return {"status": "success", "data": cached}
+
+    s, e, _ps, label, _b = resolve_range(range, start, end)
+    w, p = _where(user_id, s, e)
+
+    from concurrent.futures import ThreadPoolExecutor
+    jobs = {
+        "clients": ("ClientName", 8),
+        "methods": ("PlaybackMethod", 6),
+        "devices": ("DeviceName", 8),
+        "types": ("ItemType", 6),
+    }
+    out = {}
+    try:
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            futs = {k: ex.submit(_dist, w, p, f, n) for k, (f, n) in jobs.items()}
+            for k, f in futs.items():
+                out[k] = f.result()
+    except Exception as ex_:
+        logger.warning("[报表] 分布并发失败: %s", type(ex_).__name__)
+        for k, (f, n) in jobs.items():
+            out[k] = _dist(w, p, f, n)
+
+    # 播放方式中文化
+    method_names = {
+        "DirectPlay": "直接播放", "DirectStream": "直接流式",
+        "Transcode": "转码", "Transcoding": "转码",
+    }
+    for row in out.get("methods", []):
+        row["name"] = method_names.get(row["name"], row["name"])
+
+    data = {"label": label, **out}
+    _cache_set(ck, data)
+    return {"status": "success", "data": data}
+
+
+@router.get("/api/stats/heatmap")
+def api_heatmap(range: str = "30d",
+                start: Optional[str] = None,
+                end: Optional[str] = None,
+                user_id: Optional[str] = None):
+    """24 小时活跃分布（按开始播放次数）。"""
+    ck = "heat:%s:%s:%s:%s" % (range, start, end, user_id)
+    cached = _cache_get(ck)
+    if cached:
+        return {"status": "success", "data": cached}
+
+    s, e, _ps, label, _b = resolve_range(range, start, end)
+    w, p = _where(user_id, s, e)
+    rows = _rows(
+        f"SELECT substr(DateCreated,12,2) AS h, COUNT(*) AS c, "
+        f"COUNT(DISTINCT UserId) AS u FROM PlaybackActivity {w} "
+        f"GROUP BY substr(DateCreated,12,2) ORDER BY h", p)
+
+    hours = [{"hour": i, "plays": 0, "users": 0} for i in _HOURS24]
+    for r in rows:
+        try:
+            h = int(str(r.get("h") or 0))
+        except (TypeError, ValueError):
+            continue
+        if 0 <= h < 24:
+            hours[h]["plays"] = int(_num(r.get("c")))
+            hours[h]["users"] = int(_num(r.get("u")))
+
+    peak = max(hours, key=lambda x: x["plays"]) if hours else {"hour": 0, "plays": 0}
+    data = {"label": label, "hours": hours,
+            "peak_hour": peak["hour"], "peak_plays": peak["plays"]}
+    _cache_set(ck, data)
+    return {"status": "success", "data": data}
+
+
+# --------------------------------------------------------------------------
+# 热门内容（带海报）
+# --------------------------------------------------------------------------
+def _series_of(item_name: str) -> str:
+    """播放记录里的剧集名形如「剧名 - s01e04 - 集名」，切回剧名。"""
+    nm = str(item_name or "未知内容")
+    return nm.split(" - ")[0].strip() or nm
+
+
+def _admin_id():
+    """管理员用户 ID。/Items/{id} 在 Emby 上会 404，必须走 /Users/{uid}/Items/{id}。"""
+    cached = _cache_get("admin:id")
+    if cached is not None:
+        return cached or None
+    out = ""
+    try:
+        res = media_api.get("/Users", timeout=6)
+        if res.status_code == 200:
+            users = res.json() or []
+            for u in users:
+                if (u.get("Policy") or {}).get("IsAdministrator"):
+                    out = str(u.get("Id") or "")
+                    break
+            if not out and users:
+                out = str(users[0].get("Id") or "")
+    except Exception as e:
+        logger.warning("[报表] 取管理员 ID 失败: %s", type(e).__name__)
+    _cache_set("admin:id", out)
+    return out or None
+
+
+def _item_detail(item_id: str):
+    """按 id 取条目详情（带缓存）。"""
+    iid = str(item_id or "")
+    if not iid:
+        return {}
+    ck = "item:%s" % iid
+    cached = _cache_get(ck)
+    if cached is not None:
+        return cached
+    out = {}
+    admin = _admin_id()
+    if admin:
+        try:
+            res = media_api.get("/Users/%s/Items/%s" % (admin, iid), timeout=6)
+            if res.status_code == 200:
+                out = res.json() or {}
+        except Exception as e:
+            logger.warning("[报表] 取详情失败 %s: %s", iid, type(e).__name__)
+    _cache_set(ck, out)
+    return out
+
+
+def _poster_for(item_id: str, item_type: str):
+    """剧集取所属剧集主图，电影取自身。整数 ItemId 也能直接查。"""
+    try:
+        iid = str(item_id or "")
+        if not iid:
+            return None
+        if str(item_type) == "Episode":
+            det = _item_detail(iid)
+            sid = det.get("SeriesId")
+            if sid:
+                return "/api/proxy/smart_image?item_id=%s&type=Primary" % sid
+        return "/api/proxy/smart_image?item_id=%s&type=Primary" % iid
+    except Exception:
+        return None
+
+
+@router.get("/api/stats/top_content")
+def api_top_content(range: str = "7d",
+                    start: Optional[str] = None,
+                    end: Optional[str] = None,
+                    user_id: Optional[str] = None,
+                    limit: int = 10,
+                    category: str = "all"):
+    """热门内容榜：按剧名聚合（电影/剧集分开），带海报与平均时长。"""
+    ck = "top:%s:%s:%s:%s:%s:%s" % (range, start, end, user_id, limit, category)
+    cached = _cache_get(ck)
+    if cached:
+        return {"status": "success", "data": cached}
+
+    s, e, _ps, label, _b = resolve_range(range, start, end)
+    w, p = _where(user_id, s, e)
+    if category in ("Movie", "Episode"):
+        w += " AND ItemType = '%s'" % category
+
+    rows = _rows(
+        f"SELECT ItemName, ItemId, ItemType, COUNT(*) AS c, SUM(PlayDuration) AS d "
+        f"FROM PlaybackActivity {w} GROUP BY ItemName, ItemId, ItemType "
+        f"ORDER BY c DESC LIMIT 400", p)
+
+    # 按「类型 + 剧名」合并同片多版本 / 多集
+    agg: Dict[Any, Dict[str, Any]] = {}
+    for r in rows:
+        name = _series_of(r.get("ItemName"))
+        itype = str(r.get("ItemType") or "")
+        kind = "movie" if itype == "Movie" else "series"
+        key = (kind, name)
+        slot = agg.setdefault(key, {"kind": kind, "name": name, "plays": 0, "secs": 0,
+                                    "item_id": str(r.get("ItemId") or ""),
+                                    "item_type": itype})
+        slot["plays"] += int(_num(r.get("c")))
+        slot["secs"] += int(_num(r.get("d")))
+
+    items = sorted(agg.values(), key=lambda x: (-x["plays"], -x["secs"]))[:max(1, min(int(limit), 50))]
+
+    # 海报并发补
+    from concurrent.futures import ThreadPoolExecutor
+    try:
+        with ThreadPoolExecutor(max_workers=6) as ex:
+            posters = list(ex.map(lambda it: _poster_for(it["item_id"], it["item_type"]), items))
+        for it, url in zip(items, posters):
+            it["poster"] = url
+    except Exception as ex_:
+        logger.warning("[报表] 海报并发失败: %s", type(ex_).__name__)
+        for it in items:
+            it["poster"] = None
+
+    for it in items:
+        it["avg_secs"] = int(it["secs"] / it["plays"]) if it["plays"] else 0
+
+    data = {"label": label, "items": items}
+    _cache_set(ck, data)
+    return {"status": "success", "data": data}
+
+
+# --------------------------------------------------------------------------
+# 单用户分析
+# --------------------------------------------------------------------------
+@router.get("/api/stats/user_report")
+def api_user_report(user_id: str,
+                    range: str = "30d",
+                    start: Optional[str] = None,
+                    end: Optional[str] = None):
+    """某个用户的个人报表：KPI、趋势、偏好、设备、时段。"""
+    ck = "ur:%s:%s:%s:%s" % (user_id, range, start, end)
+    cached = _cache_get(ck)
+    if cached:
+        return {"status": "success", "data": cached}
+
+    s, e, _ps, label, bucket = resolve_range(range, start, end)
+    w, p = _where(user_id, s, e)
+
+    key = "substr(DateCreated,1,13)" if bucket == "hour" else "substr(DateCreated,1,10)"
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=5) as ex:
+        f_kpi = ex.submit(_kpis, w, p)
+        f_series = ex.submit(_rows,
+                             f"SELECT {key} AS k, COUNT(*) AS c, SUM(PlayDuration) AS d "
+                             f"FROM PlaybackActivity {w} GROUP BY {key} ORDER BY k", p)
+        f_clients = ex.submit(_dist, w, p, "ClientName", 6)
+        f_devices = ex.submit(_dist, w, p, "DeviceName", 6)
+        f_methods = ex.submit(_dist, w, p, "PlaybackMethod", 6)
+        kpi = f_kpi.result()
+        series_rows = f_series.result()
+        clients = f_clients.result()
+        devices = f_devices.result()
+        methods = f_methods.result()
+
+    method_names = {
+        "DirectPlay": "直接播放", "DirectStream": "直接流式",
+        "Transcode": "转码", "Transcoding": "转码",
+    }
+    for row in methods:
+        row["name"] = method_names.get(row["name"], row["name"])
+
+    top = _rows(
+        f"SELECT ItemName, ItemId, ItemType, COUNT(*) AS c, SUM(PlayDuration) AS d "
+        f"FROM PlaybackActivity {w} GROUP BY ItemName, ItemId, ItemType "
+        f"ORDER BY c DESC LIMIT 200", p)
+    agg: Dict[Any, Dict[str, Any]] = {}
+    for r in top:
+        name = _series_of(r.get("ItemName"))
+        itype = str(r.get("ItemType") or "")
+        kind = "movie" if itype == "Movie" else "series"
+        k2 = (kind, name)
+        slot = agg.setdefault(k2, {"kind": kind, "name": name, "plays": 0, "secs": 0,
+                                   "item_id": str(r.get("ItemId") or ""), "item_type": itype})
+        slot["plays"] += int(_num(r.get("c")))
+        slot["secs"] += int(_num(r.get("d")))
+    favorites = sorted(agg.values(), key=lambda x: (-x["plays"], -x["secs"]))[:12]
+
+    from concurrent.futures import ThreadPoolExecutor as _TP
+    try:
+        with _TP(max_workers=6) as ex:
+            posters = list(ex.map(lambda it: _poster_for(it["item_id"], it["item_type"]), favorites))
+        for it, url in zip(favorites, posters):
+            it["poster"] = url
+    except Exception:
+        for it in favorites:
+            it["poster"] = None
+
+    hours_rows = _rows(
+        f"SELECT substr(DateCreated,12,2) AS h, COUNT(*) AS c FROM PlaybackActivity {w} "
+        f"GROUP BY substr(DateCreated,12,2) ORDER BY h", p)
+    hours = [0] * 24
+    for r in hours_rows:
+        try:
+            h = int(str(r.get("h") or 0))
+            if 0 <= h < 24:
+                hours[h] = int(_num(r.get("c")))
+        except (TypeError, ValueError):
+            continue
+
+    data = {
+        "user_id": user_id,
+        "label": label,
+        "bucket": bucket,
+        "kpi": kpi,
+        "series": [{"k": str(r.get("k") or ""),
+                    "plays": int(_num(r.get("c"))),
+                    "secs": int(_num(r.get("d")))} for r in series_rows],
+        "clients": clients,
+        "devices": devices,
+        "methods": methods,
+        "favorites": favorites,
+        "hours": hours,
+    }
+    _cache_set(ck, data)
+    return {"status": "success", "data": data}
+
+
+# --------------------------------------------------------------------------
+# 用户名映射（远端播放表没有 UserName 字段）
+# --------------------------------------------------------------------------
+def _user_name_map():
+    cached = _cache_get("users:map")
+    if cached is not None:
+        return cached
+    out = {}
+    try:
+        res = media_api.get("/Users", timeout=6)
+        if res.status_code == 200:
+            for u in (res.json() or []):
+                out[str(u.get("Id"))] = str(u.get("Name") or "")
+    except Exception as e:
+        logger.warning("[报表] 取用户列表失败: %s", type(e).__name__)
+    _cache_set("users:map", out)
+    return out
+
+
+# --------------------------------------------------------------------------
+# 导出 CSV
+# --------------------------------------------------------------------------
+@router.get("/api/stats/export.csv")
+def api_export_csv(range: str = "7d",
+                   start: Optional[str] = None,
+                   end: Optional[str] = None,
+                   user_id: Optional[str] = None,
+                   limit: int = 5000):
+    """导出明细。UTF-8 BOM，Excel 直接打开不乱码。
+
+    注意：远端插件表**没有 UserName 字段**，而且带不存在字段的查询会静默
+    返回 0 行（不报错），所以用户名必须从 Emby /Users 映射补。
+    """
+    s, e, _ps, label, _b = resolve_range(range, start, end)
+    w, p = _where(user_id, s, e)
+    rows = _rows(
+        f"SELECT DateCreated, UserId, ItemName, ItemType, PlayDuration, "
+        f"ClientName, DeviceName, PlaybackMethod FROM PlaybackActivity {w} "
+        f"ORDER BY DateCreated DESC LIMIT {max(1, min(int(limit), 20000))}", p)
+
+    names = _user_name_map()
+
+    def cell(v):
+        txt = "" if v is None else str(v)
+        if any(ch in txt for ch in (',', '"', '\n', '\r')):
+            return '"' + txt.replace('"', '""') + '"'
+        return txt
+
+    header = ["时间", "用户名", "用户ID", "内容", "类型", "播放时长(秒)", "客户端", "设备", "播放方式"]
+    lines = [",".join(header)]
+    for r in rows:
+        uid = str(r.get("UserId") or "")
+        lines.append(",".join(cell(v) for v in (
+            r.get("DateCreated"),
+            names.get(uid, ""),
+            uid,
+            r.get("ItemName"),
+            r.get("ItemType"),
+            r.get("PlayDuration"),
+            r.get("ClientName"),
+            r.get("DeviceName"),
+            r.get("PlaybackMethod"),
+        )))
+
+    body = "\ufeff" + "\n".join(lines)
+    fname = "playback_%s_%s.csv" % (s.strftime("%Y%m%d%H%M"), e.strftime("%Y%m%d%H%M"))
+    return PlainTextResponse(
+        content=body,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="%s"' % fname},
+    )
+
+
+# --------------------------------------------------------------------------
+# 正在播放（实时会话，给仪表盘卡片用）
+# --------------------------------------------------------------------------
+def _ticks_to_sec(t):
+    try:
+        return int(float(t or 0) / 10000000)
+    except (TypeError, ValueError):
+        return 0
+
+
+@router.get("/api/stats/live_sessions")
+def api_live_sessions():
+    """精简版实时会话：谁在看什么、进度、分辨率、码率、播放方式。
+
+    不走缓存 —— 这块要的就是实时。
+    """
+    out = []
+    try:
+        res = media_api.get("/Sessions", timeout=6)
+        if res.status_code != 200:
+            return {"status": "success", "data": [], "count": 0}
+        for s in (res.json() or []):
+            item = s.get("NowPlayingItem")
+            if not item:
+                continue
+            ps = s.get("PlayState") or {}
+            ti = s.get("TranscodingInfo") or {}
+
+            # 剧集取剧集主图，别用单集截图
+            img_id = item.get("SeriesId") or item.get("ParentId") or item.get("Id")
+            poster = "/api/proxy/smart_image?item_id=%s&type=Primary" % img_id if img_id else None
+
+            total = _ticks_to_sec(item.get("RunTimeTicks"))
+            pos = _ticks_to_sec(ps.get("PositionTicks"))
+            pct = round(pos / total * 100, 1) if total > 0 else 0
+
+            name = item.get("Name") or "未知内容"
+            series = item.get("SeriesName") or ""
+            title = ("%s · %s" % (series, name)) if series else name
+
+            # 分辨率：优先转码输出，其次原片
+            height = ti.get("Height") or item.get("Height") or 0
+            width = ti.get("Width") or item.get("Width") or 0
+            if height >= 2000:
+                quality = "4K"
+            elif height >= 1000:
+                quality = "1080p"
+            elif height >= 700:
+                quality = "720p"
+            elif height:
+                quality = "%dp" % height
+            else:
+                quality = ""
+
+            bitrate = ti.get("Bitrate") or item.get("Bitrate") or 0
+            method = ps.get("PlayMethod") or ""
+            method_cn = {"DirectPlay": "直接播放", "DirectStream": "直接流式",
+                         "Transcode": "转码"}.get(method, method)
+
+            out.append({
+                "session_id": s.get("Id"),
+                "user": s.get("UserName") or "未知用户",
+                "client": s.get("Client") or "",
+                "device": s.get("DeviceName") or "",
+                "title": title,
+                "series": series,
+                "episode": name,
+                "poster": poster,
+                "item_id": item.get("Id"),
+                "position": pos,
+                "duration": total,
+                "percent": min(100.0, max(0.0, pct)),
+                "paused": bool(ps.get("IsPaused")),
+                "method": method_cn,
+                "quality": quality,
+                "width": width,
+                "height": height,
+                "bitrate_mbps": round(float(bitrate) / 1000000, 1) if bitrate else 0,
+            })
+    except Exception as e:
+        logger.warning("[报表] 取实时会话失败: %s", type(e).__name__)
+        return {"status": "success", "data": [], "count": 0}
+
+    out.sort(key=lambda x: -x["percent"])
+    return {"status": "success", "data": out, "count": len(out)}

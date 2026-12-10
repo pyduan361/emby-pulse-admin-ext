@@ -13,6 +13,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="EmbyPulse">
     <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="/static/css/pulse.css?v=2">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <script src="https://html2canvas.hertzen.com/dist/html2canvas.min.js"></script>
@@ -82,110 +83,130 @@
 
 <body class="bg-apple-bgLight dark:bg-apple-bgDark text-gray-900 dark:text-gray-100 min-h-screen flex overflow-hidden transition-colors duration-300">
 
-    <aside class="w-[240px] h-screen sticky top-0 bg-apple-cardLight dark:bg-apple-cardDark border-r border-apple-borderLight dark:border-apple-borderDark hidden md:flex flex-col shrink-0 z-50 shadow-[4px_0_24px_rgba(0,0,0,0.02)] dark:shadow-none">
-        
-        <div class="px-6 pt-5 pb-6 flex items-center gap-3.5 shrink-0">
-            <img src="/static/img/logo-app.png" class="w-10 h-10 drop-shadow-md">
-            <div class="flex flex-col">
-                <div class="flex items-center leading-none">
-                    <span class="font-black text-[20px] tracking-tight text-gray-900 dark:text-white">EMBY</span>
-                    <span class="font-black text-[20px] tracking-tighter bg-clip-text text-transparent bg-gradient-to-r from-brand-500 to-indigo-500 italic ml-1">PULSE</span>
+    <aside class="p-side hidden md:flex">
+        <div class="p-side-brand">
+            <img src="/static/img/logo-app.png" class="w-9 h-9 drop-shadow-sm">
+            <div class="flex flex-col leading-none">
+                <div class="flex items-center">
+                    <span class="font-black text-[18px] tracking-tight text-gray-900 dark:text-white">EMBY</span>
+                    <span class="font-black text-[18px] tracking-tighter bg-clip-text text-transparent bg-gradient-to-r from-brand-500 to-indigo-500 italic ml-1">PULSE</span>
                 </div>
-                <div class="flex justify-center mt-1.5">
-                    <span class="text-[9px] font-black bg-gray-100 dark:bg-white/5 text-gray-400 dark:text-gray-500 px-2 py-0.5 rounded-lg border border-gray-200/50 dark:border-white/5 uppercase tracking-[0.2em] leading-none">
-                        v{{ version }}
-                    </span>
-                </div>
+                <span class="text-[9px] font-bold text-gray-400 dark:text-gray-500 tracking-[0.18em] mt-1">v{{ version }}</span>
             </div>
         </div>
 
-        <div class="px-4 pb-4 shrink-0">
-            <button onclick="openGlobalSearch()" class="w-full flex items-center gap-3 px-3 py-2.5 bg-gray-100 hover:bg-gray-200 dark:bg-apple-hoverDark dark:hover:bg-[#3A3A3C] rounded-xl text-[14px] font-bold text-gray-500 dark:text-gray-400 transition-colors shadow-sm border border-gray-200/50 dark:border-white/5">
-                <i class="fa-solid fa-magnifying-glass"></i> <span class="flex-1 text-left">全局搜索...</span>
-                <kbd class="text-[10px] font-mono font-black bg-white dark:bg-black/50 px-1.5 py-0.5 rounded shadow-sm border border-gray-100 dark:border-white/5">Cmd+K</kbd>
+        <div class="p-side-search">
+            <button onclick="openGlobalSearch()">
+                <i class="fa-solid fa-magnifying-glass text-[12px]"></i>
+                <span class="flex-1 text-left">全局搜索...</span>
+                <kbd class="text-[10px] font-mono font-bold bg-white dark:bg-black/40 px-1.5 py-0.5 rounded border border-gray-200/70 dark:border-white/10">⌘K</kbd>
             </button>
         </div>
 
-        <nav id="sidebar-nav" class="flex-1 overflow-y-auto mac-scrollbar px-3 pb-6 space-y-5">
-            <div>
-                <p class="px-3 text-[11px] font-black text-gray-400 dark:text-gray-500 mb-2 uppercase tracking-[0.1em] opacity-80">数据与分析</p>
-                <div class="space-y-1">
-                    <a href="/" class="nav-item flex items-center px-3 py-2 rounded-xl text-[14px] font-bold transition-colors {% if active_page == 'dashboard' %}bg-brand-50 dark:bg-apple-hoverDark text-brand-500{% else %}text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-apple-hoverDark/50{% endif %}"><i class="fa-solid fa-chart-line w-7 text-center text-[16px]"></i> 仪表盘</a>
-                    <a href="/content" class="nav-item flex items-center px-3 py-2 rounded-xl text-[14px] font-bold transition-colors {% if active_page == 'content' %}bg-brand-50 dark:bg-apple-hoverDark text-brand-500{% else %}text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-apple-hoverDark/50{% endif %}"><i class="fa-solid fa-film w-7 text-center text-[16px]"></i> 内容排行</a>
-                    <a href="/details" class="nav-item flex items-center px-3 py-2 rounded-xl text-[14px] font-bold transition-colors {% if active_page == 'details' %}bg-brand-50 dark:bg-apple-hoverDark text-brand-500{% else %}text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-apple-hoverDark/50{% endif %}"><i class="fa-solid fa-magnifying-glass-chart w-7 text-center text-[16px]"></i> 数据洞察</a>
-                    <a href="/insight" class="nav-item flex items-center px-3 py-2 rounded-xl text-[14px] font-bold transition-colors {% if active_page == 'insight' %}bg-brand-50 dark:bg-apple-hoverDark text-brand-500{% else %}text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-apple-hoverDark/50{% endif %}"><i class="fa-solid fa-chart-pie w-7 text-center text-[16px]"></i> 质量盘点</a>
-                    <a href="/gaps" class="nav-item flex items-center px-3 py-2 rounded-xl text-[14px] font-bold transition-colors {% if active_page == 'gaps' %}bg-brand-50 dark:bg-apple-hoverDark text-brand-500{% else %}text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-apple-hoverDark/50{% endif %}"><i class="fa-solid fa-puzzle-piece w-7 text-center text-[16px]"></i> 缺集管理</a>
-                    <a href="/dedupe" class="nav-item flex items-center px-3 py-2 rounded-xl text-[14px] font-bold transition-colors {% if active_page == 'dedupe' %}bg-brand-50 dark:bg-apple-hoverDark text-brand-500{% else %}text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-apple-hoverDark/50{% endif %}"><i class="fa-solid fa-clone w-7 text-center text-[16px]"></i> 去重管理</a>
-                    <a href="/history" class="nav-item flex items-center px-3 py-2 rounded-xl text-[14px] font-bold transition-colors {% if active_page == 'history' %}bg-brand-50 dark:bg-apple-hoverDark text-brand-500{% else %}text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-apple-hoverDark/50{% endif %}"><i class="fa-solid fa-clock-rotate-left w-7 text-center text-[16px]"></i> 播放历史</a>
+        <nav id="sidebar-nav" class="p-side-nav">
+                <div class="p-side-group" data-group="data">
+                    <button type="button" class="p-side-group-btn" onclick="toggleSideGroup('data')">
+                        <span>数据与分析</span><i class="fa-solid fa-chevron-down chev"></i>
+                    </button>
+                    <div class="p-side-items">
+                    <a href="/" class="p-side-link{% if active_page == 'dashboard' %} active{% endif %}"><i class="fa-solid fa-chart-line"></i><span>仪表盘</span></a>
+                    <a href="/playreport" class="p-side-link{% if active_page == 'playreport' %} active{% endif %}"><i class="fa-solid fa-chart-column"></i><span>播放报表</span></a>
+                    <a href="/content" class="p-side-link{% if active_page == 'content' %} active{% endif %}"><i class="fa-solid fa-film"></i><span>内容排行</span></a>
+                    <a href="/details" class="p-side-link{% if active_page == 'details' %} active{% endif %}"><i class="fa-solid fa-magnifying-glass-chart"></i><span>数据洞察</span></a>
+                    <a href="/history" class="p-side-link{% if active_page == 'history' %} active{% endif %}"><i class="fa-solid fa-clock-rotate-left"></i><span>播放历史</span></a>
+                    </div>
                 </div>
-            </div>
-            <div>
-                <p class="px-3 text-[11px] font-black text-gray-400 dark:text-gray-500 mb-2 uppercase tracking-[0.1em] opacity-80">互动与维护</p>
-                <div class="space-y-1">
-                    <a href="/requests_admin" class="nav-item flex items-center px-3 py-2 rounded-xl text-[14px] font-bold transition-colors {% if active_page == 'requests_admin' %}bg-brand-50 dark:bg-apple-hoverDark text-brand-500{% else %}text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-apple-hoverDark/50{% endif %}"><i class="fa-solid fa-clapperboard w-7 text-center text-[16px]"></i> 工单大厅</a>
-                    <a href="/request" target="_blank" class="nav-item flex items-center px-3 py-2 rounded-xl text-[14px] font-bold transition-colors text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-apple-hoverDark/50"><i class="fa-solid fa-house-user w-7 text-center text-[16px]"></i> 用户中心<span class="ml-auto text-[10px] font-normal opacity-50">↗</span></a>
-                    <a href="/users_manage" class="nav-item flex items-center px-3 py-2 rounded-xl text-[14px] font-bold transition-colors {% if active_page == 'users' %}bg-brand-50 dark:bg-apple-hoverDark text-brand-500{% else %}text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-apple-hoverDark/50{% endif %}"><i class="fa-solid fa-users-gear w-7 text-center text-[16px]"></i> 用户管理</a>
-                    <a href="/points" class="nav-item flex items-center px-3 py-2 rounded-xl text-[14px] font-bold transition-colors {% if active_page == 'points' %}bg-brand-50 dark:bg-apple-hoverDark text-brand-500{% else %}text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-apple-hoverDark/50{% endif %}"><i class="fa-solid fa-wallet w-7 text-center text-[16px]"></i> 茉莉币</a>
-                    <a href="/cards" class="nav-item flex items-center px-3 py-2 rounded-xl text-[14px] font-bold transition-colors {% if active_page == 'cards' %}bg-brand-50 dark:bg-apple-hoverDark text-brand-500{% else %}text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-apple-hoverDark/50{% endif %}"><i class="fa-solid fa-ticket w-7 text-center text-[16px]"></i> 卡密管理</a>
-                    <a href="/announce" class="nav-item flex items-center px-3 py-2 rounded-xl text-[14px] font-bold transition-colors {% if active_page == 'announce' %}bg-brand-50 dark:bg-apple-hoverDark text-brand-500{% else %}text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-apple-hoverDark/50{% endif %}"><i class="fa-solid fa-bullhorn w-7 text-center text-[16px]"></i> 公告中心</a>
-                    <a href="/risk" class="nav-item flex items-center px-3 py-2 rounded-xl text-[14px] font-bold transition-colors {% if active_page == 'risk' %}bg-brand-50 dark:bg-apple-hoverDark text-brand-500{% else %}text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-apple-hoverDark/50{% endif %}"><i class="fa-solid fa-shield-halved w-7 text-center text-[16px]"></i> 风险管控</a>
-                    <a href="/admin_ext" class="nav-item flex items-center px-3 py-2 rounded-xl text-[14px] font-bold transition-colors {% if active_page == 'admin_ext' %}bg-brand-50 dark:bg-apple-hoverDark text-brand-500{% else %}text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-apple-hoverDark/50{% endif %}"><i class="fa-solid fa-user-shield w-7 text-center text-[16px]"></i> 账号与设备</a>
-                    <a href="/clients" class="nav-item flex items-center px-3 py-2 rounded-xl text-[14px] font-bold transition-colors {% if active_page == 'clients' %}bg-brand-50 dark:bg-apple-hoverDark text-brand-500{% else %}text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-apple-hoverDark/50{% endif %}"><i class="fa-solid fa-desktop w-7 text-center text-[16px]"></i> 客户端管控</a>
-                    <a href="/calendar" class="nav-item flex items-center px-3 py-2 rounded-xl text-[14px] font-bold transition-colors {% if active_page == 'calendar' %}bg-brand-50 dark:bg-apple-hoverDark text-brand-500{% else %}text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-apple-hoverDark/50{% endif %}"><i class="fa-solid fa-calendar-days w-7 text-center text-[16px]"></i> 追剧日历</a>
+                <div class="p-side-group" data-group="media">
+                    <button type="button" class="p-side-group-btn" onclick="toggleSideGroup('media')">
+                        <span>媒体库维护</span><i class="fa-solid fa-chevron-down chev"></i>
+                    </button>
+                    <div class="p-side-items">
+                    <a href="/insight" class="p-side-link{% if active_page == 'insight' %} active{% endif %}"><i class="fa-solid fa-chart-pie"></i><span>质量盘点</span></a>
+                    <a href="/gaps" class="p-side-link{% if active_page == 'gaps' %} active{% endif %}"><i class="fa-solid fa-puzzle-piece"></i><span>缺集管理</span></a>
+                    <a href="/dedupe" class="p-side-link{% if active_page == 'dedupe' %} active{% endif %}"><i class="fa-solid fa-clone"></i><span>去重管理</span></a>
+                    <a href="/calendar" class="p-side-link{% if active_page == 'calendar' %} active{% endif %}"><i class="fa-solid fa-calendar-days"></i><span>追剧日历</span></a>
+                    </div>
                 </div>
-            </div>
-            <div>
-                <p class="px-3 text-[11px] font-black text-gray-400 dark:text-gray-500 mb-2 uppercase tracking-[0.1em] opacity-80">系统与构建</p>
-                <div class="space-y-1">
-                    <a href="/bot" class="nav-item flex items-center px-3 py-2 rounded-xl text-[14px] font-bold transition-colors {% if active_page == 'bot' %}bg-brand-50 dark:bg-apple-hoverDark text-brand-500{% else %}text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-apple-hoverDark/50{% endif %}"><i class="fa-solid fa-robot w-7 text-center text-[16px]"></i> 机器人助手</a>
-                    <a href="/tasks" class="nav-item flex items-center px-3 py-2 rounded-xl text-[14px] font-bold transition-colors {% if active_page == 'tasks' %}bg-brand-50 dark:bg-apple-hoverDark text-brand-500{% else %}text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-apple-hoverDark/50{% endif %}"><i class="fa-solid fa-bolt w-7 text-center text-[16px]"></i> 任务中心</a>
-                    <a href="/report" class="nav-item flex items-center px-3 py-2 rounded-xl text-[14px] font-bold transition-colors {% if active_page == 'report' %}bg-brand-50 dark:bg-apple-hoverDark text-brand-500{% else %}text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-apple-hoverDark/50{% endif %}"><i class="fa-solid fa-wand-magic-sparkles w-7 text-center text-[16px]"></i> 映迹工坊</a>
-                    <a href="/settings" class="nav-item flex items-center px-3 py-2 rounded-xl text-[14px] font-bold transition-colors {% if active_page == 'settings' %}bg-brand-50 dark:bg-apple-hoverDark text-brand-500{% else %}text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-apple-hoverDark/50{% endif %}"><i class="fa-solid fa-gear w-7 text-center text-[16px]"></i> 系统设置</a>
-                    <a href="/about" class="nav-item flex items-center px-3 py-2 rounded-xl text-[14px] font-bold transition-colors {% if active_page == 'about' %}bg-brand-50 dark:bg-apple-hoverDark text-brand-500{% else %}text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-apple-hoverDark/50{% endif %}"><i class="fa-solid fa-circle-info w-7 text-center text-[16px]"></i> 关于与支持</a>
+                <div class="p-side-group" data-group="user">
+                    <button type="button" class="p-side-group-btn" onclick="toggleSideGroup('user')">
+                        <span>用户与运营</span><i class="fa-solid fa-chevron-down chev"></i>
+                    </button>
+                    <div class="p-side-items">
+                    <a href="/users_manage" class="p-side-link{% if active_page == 'users' %} active{% endif %}"><i class="fa-solid fa-users-gear"></i><span>用户管理</span></a>
+                    <a href="/requests_admin" class="p-side-link{% if active_page == 'requests_admin' %} active{% endif %}"><i class="fa-solid fa-clapperboard"></i><span>工单大厅</span></a>
+                    <a href="/cards" class="p-side-link{% if active_page == 'cards' %} active{% endif %}"><i class="fa-solid fa-ticket"></i><span>卡密管理</span></a>
+                    <a href="/points" class="p-side-link{% if active_page == 'points' %} active{% endif %}"><i class="fa-solid fa-wallet"></i><span>茉莉币</span></a>
+                    <a href="/announce" class="p-side-link{% if active_page == 'announce' %} active{% endif %}"><i class="fa-solid fa-bullhorn"></i><span>公告中心</span></a>
+                    <a href="/request" class="p-side-link"><i class="fa-solid fa-house-user"></i><span>用户中心</span><span class="ext"><i class="fa-solid fa-arrow-up-right-from-square"></i></span></a>
+                    </div>
                 </div>
-            </div>
+                <div class="p-side-group" data-group="sec">
+                    <button type="button" class="p-side-group-btn" onclick="toggleSideGroup('sec')">
+                        <span>安全与管控</span><i class="fa-solid fa-chevron-down chev"></i>
+                    </button>
+                    <div class="p-side-items">
+                    <a href="/risk" class="p-side-link{% if active_page == 'risk' %} active{% endif %}"><i class="fa-solid fa-shield-halved"></i><span>风险管控</span></a>
+                    <a href="/admin_ext" class="p-side-link{% if active_page == 'admin_ext' %} active{% endif %}"><i class="fa-solid fa-user-shield"></i><span>账号与设备</span></a>
+                    <a href="/clients" class="p-side-link{% if active_page == 'clients' %} active{% endif %}"><i class="fa-solid fa-desktop"></i><span>客户端管控</span></a>
+                    </div>
+                </div>
+                <div class="p-side-group" data-group="sys">
+                    <button type="button" class="p-side-group-btn" onclick="toggleSideGroup('sys')">
+                        <span>系统与构建</span><i class="fa-solid fa-chevron-down chev"></i>
+                    </button>
+                    <div class="p-side-items">
+                    <a href="/bot" class="p-side-link{% if active_page == 'bot' %} active{% endif %}"><i class="fa-solid fa-robot"></i><span>机器人助手</span></a>
+                    <a href="/tasks" class="p-side-link{% if active_page == 'tasks' %} active{% endif %}"><i class="fa-solid fa-bolt"></i><span>任务中心</span></a>
+                    <a href="/report" class="p-side-link{% if active_page == 'report' %} active{% endif %}"><i class="fa-solid fa-wand-magic-sparkles"></i><span>映迹工坊</span></a>
+                    <a href="/settings" class="p-side-link{% if active_page == 'settings' %} active{% endif %}"><i class="fa-solid fa-gear"></i><span>系统设置</span></a>
+                    <a href="/about" class="p-side-link{% if active_page == 'about' %} active{% endif %}"><i class="fa-solid fa-circle-info"></i><span>关于与支持</span></a>
+                    </div>
+                </div>
         </nav>
-        
-        <div class="p-4 border-t border-gray-100 dark:border-white/5 shrink-0 bg-white/50 dark:bg-apple-cardDark/50 backdrop-blur-sm">
-            <a href="/logout" class="flex items-center justify-center gap-2 w-full py-3 rounded-xl bg-red-50 text-red-500 dark:bg-red-500/10 dark:text-red-400 font-bold text-[14px] hover:bg-red-100 dark:hover:bg-red-500/20 transition-all active:scale-[0.98] border border-red-100 dark:border-red-500/20 shadow-sm"><i class="fa-solid fa-arrow-right-from-bracket"></i> 退出登录</a>
+
+        <div class="p-side-foot">
+            <a href="/logout" class="p-btn p-btn-danger w-full"><i class="fa-solid fa-arrow-right-from-bracket"></i> 退出登录</a>
         </div>
     </aside>
 
     <div class="flex-1 flex flex-col min-w-0 h-screen overflow-y-auto mac-scrollbar relative">
-        <header class="h-[72px] shrink-0 z-40 sticky top-0 relative">
-            <div class="absolute inset-0 bg-apple-cardLight/80 dark:bg-apple-cardDark/80 apple-blur border-b border-apple-borderLight/50 dark:border-apple-borderDark/50 z-0 pointer-events-none"></div>
-            <div class="relative z-10 flex items-center justify-between w-full h-full px-4 md:px-8">
-                
-                <div class="flex items-center gap-2.5 md:hidden">
-                    <img src="/static/img/logo-app.png" class="w-8 h-8 drop-shadow-sm">
-                    <div class="flex items-center leading-none">
-                        <span class="font-black text-[18px] tracking-tight text-gray-900 dark:text-white">EMBY</span>
-                        <span class="font-black text-[18px] tracking-tighter bg-clip-text text-transparent bg-gradient-to-r from-brand-500 to-indigo-500 italic ml-1">PULSE</span>
-                    </div>
-                </div>
+        <header class="p-topbar">
+            <div class="flex items-center gap-2.5 md:hidden">
+                <img src="/static/img/logo-app.png" class="w-7 h-7">
+                <span class="font-black text-[16px] tracking-tight text-gray-900 dark:text-white">EMBY<span class="bg-clip-text text-transparent bg-gradient-to-r from-brand-500 to-indigo-500 italic ml-0.5">PULSE</span></span>
+            </div>
 
-                <div class="hidden md:block flex-1"></div>
-                
-                <div class="flex items-center gap-1.5 sm:gap-2.5 relative">
-                    <button onclick="openGlobalSearch()" class="md:hidden w-10 h-10 rounded-full flex items-center justify-center text-gray-600 dark:text-gray-300">
-                        <i class="fa-solid fa-magnifying-glass text-lg"></i>
+            <div class="p-crumb hidden md:flex">
+                <span class="p-crumb-root">EmbyPulse</span>
+                <i class="fa-solid fa-chevron-right p-crumb-sep"></i>
+                <span class="p-crumb-cur">{{ page_title | default('控制台') }}</span>
+            </div>
+
+            <div class="p-top-actions">
+                    <button onclick="openGlobalSearch()" class="p-icon-btn md:hidden" title="全局搜索">
+                        <i class="fa-solid fa-magnifying-glass"></i>
                     </button>
-                    <button onclick="toggleLiveDropdown()" id="global-live-btn" class="relative w-10 h-10 rounded-full flex items-center justify-center text-gray-600 dark:text-gray-300 hover:bg-gray-200/50 dark:hover:bg-apple-hoverDark transition-colors">
-                        <i class="fa-solid fa-satellite-dish text-lg"></i>
+                    <button onclick="toggleLiveDropdown()" id="global-live-btn" class="p-icon-btn" title="正在热播">
+                        <i class="fa-solid fa-satellite-dish"></i>
                         <span id="global-live-badge" class="hidden absolute top-[6px] right-[6px] flex h-2.5 w-2.5">
                             <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
                             <span class="relative inline-flex rounded-full h-2.5 w-2.5 bg-red-500 border-2 border-white dark:border-apple-cardDark"></span>
                         </span>
                     </button>
 
-                    <button onclick="toggleNotifyDropdown()" class="notify-bell-btn relative w-10 h-10 rounded-full flex items-center justify-center text-gray-600 dark:text-gray-300 hover:bg-gray-200/50 dark:hover:bg-apple-hoverDark transition-colors">
-                        <i class="fa-regular fa-bell text-lg"></i>
+                    <button onclick="toggleNotifyDropdown()" class="p-icon-btn notify-bell-btn" title="系统通知">
+                        <i class="fa-regular fa-bell"></i>
                         <span id="notify-badge-desktop" class="hidden absolute top-[6px] right-[6px] h-2.5 w-2.5 bg-red-500 rounded-full border-2 border-white dark:border-apple-cardDark animate-pulse"></span>
                     </button>
 
-                    <button onclick="toggleToolsDropdown()" class="tools-menu-btn relative w-10 h-10 rounded-full flex items-center justify-center text-gray-600 dark:text-gray-300 hover:bg-gray-200/50 dark:hover:bg-apple-hoverDark transition-colors">
-                        <i class="fa-solid fa-toolbox text-lg"></i>
+                    <button onclick="toggleToolsDropdown()" class="p-icon-btn tools-menu-btn" title="控制中心">
+                        <i class="fa-solid fa-toolbox"></i>
                     </button>
+
+                    <div class="p-user hidden sm:flex" onclick="window.location.href='/settings'" title="{{ user.name if user else '管理员' }}">
+                        <div class="p-avatar">{{ (user.name if user else 'A')[0] | upper }}</div>
+                        <span class="p-user-name">{{ user.name if user else '管理员' }}</span>
+                    </div>
                     
                     <div id="global-live-panel" class="absolute top-[110%] right-0 md:right-16 mt-2 w-[280px] sm:w-[340px] bg-white/70 dark:bg-apple-cardDark/70 apple-blur rounded-2xl shadow-[0_16px_40px_rgba(0,0,0,0.12)] dark:shadow-[0_16px_40px_rgba(0,0,0,0.6)] border border-white/60 dark:border-white/10 overflow-hidden z-[100] transform scale-95 opacity-0 hidden transition-all duration-200 origin-top-right">
                         <div class="px-4 py-3 border-b border-gray-100/50 dark:border-white/5 flex justify-between items-center bg-white/40 dark:bg-black/10">
@@ -257,7 +278,6 @@
                         </div>
                     </div>
 
-                </div>
             </div>
         </header>
 
@@ -457,6 +477,35 @@
                 overlay.classList.add('opacity-0'); sheet.classList.add('translate-y-full'); setTimeout(() => overlay.classList.add('hidden'), 400);
             }
         }
+        // ==========================================
+        // 侧边栏分组折叠（状态存 localStorage，刷新后保持）
+        // ==========================================
+        function toggleSideGroup(gid) {
+            const el = document.querySelector('.p-side-group[data-group="' + gid + '"]');
+            if (!el) return;
+            const collapsed = el.classList.toggle('collapsed');
+            let saved = {};
+            try { saved = JSON.parse(localStorage.getItem('ep_side_groups') || '{}'); } catch (e) { saved = {}; }
+            saved[gid] = collapsed;
+            localStorage.setItem('ep_side_groups', JSON.stringify(saved));
+        }
+        function restoreSideGroups() {
+            let saved = {};
+            try { saved = JSON.parse(localStorage.getItem('ep_side_groups') || '{}'); } catch (e) { return; }
+            Object.keys(saved).forEach(function (gid) {
+                if (!saved[gid]) return;
+                const el = document.querySelector('.p-side-group[data-group="' + gid + '"]');
+                if (el) el.classList.add('collapsed');
+            });
+            // 当前页所在分组必须展开，否则找不到自己
+            const active = document.querySelector('.p-side-link.active');
+            if (active) {
+                const g = active.closest('.p-side-group');
+                if (g) g.classList.remove('collapsed');
+            }
+        }
+        document.addEventListener('DOMContentLoaded', restoreSideGroups);
+
         function toggleTheme() {
             const isDark = document.documentElement.classList.toggle('dark'); localStorage.theme = isDark ? 'dark' : 'light'; window.dispatchEvent(new Event('theme-changed'));
         }

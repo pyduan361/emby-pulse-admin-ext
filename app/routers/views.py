@@ -20,6 +20,32 @@ def check_login(request: Request):
     if user and user.get("is_admin"): return True
     return False
 
+PAGE_TITLES = {
+    "dashboard": "仪表盘",
+    "playreport": "播放报表",
+    "content": "内容排行",
+    "details": "数据洞察",
+    "history": "播放历史",
+    "insight": "质量盘点",
+    "gaps": "缺集管理",
+    "dedupe": "去重管理",
+    "calendar": "追剧日历",
+    "users": "用户管理",
+    "requests_admin": "工单大厅",
+    "cards": "卡密管理",
+    "points": "茉莉币",
+    "announce": "公告中心",
+    "risk": "风险管控",
+    "admin_ext": "账号与设备",
+    "clients": "客户端管控",
+    "bot": "机器人助手",
+    "tasks": "任务中心",
+    "report": "映迹工坊",
+    "settings": "系统设置",
+    "about": "关于与支持",
+}
+
+
 def get_common_vars(request: Request, active_page: str, extra_vars: dict = None):
     # 1. 拿到底层最可靠的内网地址
     internal_url = (cfg.get("emby_host") or "").strip().rstrip('/')
@@ -77,10 +103,14 @@ def get_common_vars(request: Request, active_page: str, extra_vars: dict = None)
         pass
     # =========================================================
 
+    # 面包屑标题：按 active_page 统一映射，25 个页面不用逐个改路由
+    page_title = PAGE_TITLES.get(active_page, "控制台")
+
     vars_dict = {
         "request": request,
         "version": APP_VERSION,
         "active_page": active_page,
+        "page_title": page_title,
         "emby_url": emby_url,  # 👈 现在这里传出去的绝对是 100% 干净、适应当前网络的网址
         "server_id": server_id,
         "is_pro": is_pro
@@ -164,6 +194,11 @@ async def invite_page(code: str, request: Request):
     if invite and invite['used_count'] < invite['max_uses']: valid = True; days = invite['days']
     client_url = cfg.get("client_download_url") or "https://emby.media/download.html"
     return templates.TemplateResponse("register.html", {"request": request, "code": code, "valid": valid, "days": days, "client_download_url": client_url, "version": APP_VERSION})
+
+@router.get("/playreport", response_class=HTMLResponse)
+async def playreport_page(request: Request):
+    if not check_login(request): return RedirectResponse("/login")
+    return templates.TemplateResponse("playreport.html", get_common_vars(request, "playreport"))
 
 @router.get("/content", response_class=HTMLResponse)
 async def content_page(request: Request):

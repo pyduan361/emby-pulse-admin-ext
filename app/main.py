@@ -24,6 +24,7 @@ from app.routers import points
 from app.routers import views, auth, users, stats, bot as bot_router, system, proxy, report, webhook, insight, tasks, history, calendar, search, clients, gaps, risk,notifications
 from app.routers import admin_ext
 from app.routers import cards, announce, watch
+from app.routers import analytics
 from app.services.admin_ops import start_enforcer
 
 # 初始化目录和数据库
@@ -257,6 +258,7 @@ app.include_router(admin_ext.router)  # 🔥 管理增强 API
 app.include_router(cards.router)      # 🎫 卡密系统
 app.include_router(announce.router)   # 📢 公告中心
 app.include_router(watch.router)      # 🍿 智能追剧订阅
+app.include_router(analytics.router)  # 📊 播放报表统计
 
 if __name__ == "__main__":
     import uvicorn

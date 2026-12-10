@@ -159,7 +159,8 @@ def api_latest_media(limit: int = 10):
             for item in items:
                 if len(data) >= limit: break
                 if item.get("Type") not in ["Movie", "Series", "Episode"]: continue
-                data.append({"Id": item.get("Id"), "Name": item.get("Name"), "SeriesName": item.get("SeriesName", ""), "Year": item.get("ProductionYear"), "Rating": item.get("CommunityRating"), "Type": item.get("Type"), "DateCreated": item.get("DateCreated")})
+                data.append({"Id": item.get("Id"), "Name": item.get("Name"), "SeriesName": item.get("SeriesName", ""), "Year": item.get("ProductionYear"), "Rating": item.get("CommunityRating"), "Type": item.get("Type"), "DateCreated": item.get("DateCreated"),
+                             "ParentIndexNumber": item.get("ParentIndexNumber"), "IndexNumber": item.get("IndexNumber")})
             data.sort(key=lambda x: str(x.get("DateCreated") or ""), reverse=True)
             return {"status": "success", "data": data}
     except: pass
