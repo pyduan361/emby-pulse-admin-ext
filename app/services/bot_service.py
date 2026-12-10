@@ -7,6 +7,7 @@ import logging
 import urllib.parse
 import json 
 import re
+import html
 import ipaddress
 import sqlite3
 import urllib3
@@ -695,32 +696,11 @@ class NotificationBot:
         # 先记账再发：扫描线程靠这张表判断「这条推过没有」，避免 webhook 与扫描重复推。
         # 连 size/path 一起记，否则 webhook 先到的那条没有指纹，后续换源检测不到
         self._lib_book(item, "webhook")
-        name = item.get("Name", "未知")
-        year = item.get("ProductionYear", "")
-        rating = item.get("CommunityRating", "N/A")
-        
-        overview = str(item.get("Overview") or "")
-        overview = re.sub(r'<[^>]+>', '', overview).strip()
-        if not overview: overview = "暂无简介..."
-        if len(overview) > 150: overview = overview[:140] + "..."
-        
-        type_raw = item.get("Type")
-        type_cn = "电影"; type_icon = "🎬"
-        if type_raw in ["Series", "Episode"]: type_cn = "剧集"; type_icon = "📺"
-        
-        caption = (f"{type_icon} <b>新入库 {type_cn} {name}</b> ({year})\n\n⭐ 评分：{rating} / 10\n"
-                   f"🕒 时间：{datetime.datetime.now().strftime('%Y-%m-%d %H:%M')}\n\n📝 <b>剧情简介：</b>\n{overview}")
-        
-        # 同样不挂「立即播放」按钮，避免把服务器地址广播到频道
-        primary_io = self._download_emby_image(item['Id'], 'Primary')
-        backdrop_io = self._download_emby_image(item['Id'], 'Backdrop')
-        kind = "movie" if type_raw == "Movie" else ("series" if type_raw == "Series" else "episode")
-        self.send_library(
-            caption,
-            primary_io or backdrop_io or REPORT_COVER_URL,
-            wecom_photo_io=backdrop_io or primary_io or REPORT_COVER_URL,
-            kind=kind,
-        )
+        # 文案走 _push_library_entry，跟扫描共用一套模板，避免两种样式
+        try:
+            self._push_library_entry(item, "new")
+        except Exception as e:
+            logger.warning(f"[入库通知] webhook 推送失败 {item.get('Name')}: {e}")
 
     # ==========================================================
     # 库扫描兜底：不依赖 Emby Webhook，定时比对库里有没有新东西
@@ -904,6 +884,7 @@ class NotificationBot:
         return f"{n:.1f} TB"
 
     def _lib_title(self, it) -> str:
+        """日志用的短标题：《剧名》S01E21 集名 / 《电影名》。"""
         if it.get("Type") == "Episode":
             series = it.get("SeriesName") or "未知剧集"
             s, e = it.get("ParentIndexNumber"), it.get("IndexNumber")
@@ -917,34 +898,260 @@ class NotificationBot:
             return f"《{series}》{tag}"
         return f"《{it.get('Name') or '未知'}》"
 
-    def _push_library_entry(self, it, mode="new", old_size=0):
-        """推一条入库 / 更新通知。mode: new | update。"""
+    # ---------- 入库通知文案：技术信息提取 ----------
+
+    _QUALITY_SRC = (("remux", "REMUX"), ("blu-ray", "BluRay"), ("bluray", "BluRay"),
+                    ("web-dl", "WEB-DL"), ("webdl", "WEB-DL"), ("web-rip", "WEBRip"),
+                    ("webrip", "WEBRip"), ("hdtv", "HDTV"), ("dvdrip", "DVDRip"))
+
+    @staticmethod
+    def _fmt_rating(v):
+        """7.3 → 7.3；8.646 → 8.646；没有就给空串。"""
+        try:
+            return f"{float(v):.3f}".rstrip("0").rstrip(".")
+        except Exception:
+            return str(v or "").strip()
+
+    @staticmethod
+    def _plain(text, limit=200):
+        """Emby 的 Overview 自带 HTML 标签，清干净再转义，免得 TG 解析失败。"""
+        s = re.sub(r"<[^>]+>", "", str(text or ""))
+        s = re.sub(r"\s+", " ", s).strip()
+        if limit and len(s) > limit:
+            s = s[:limit].rstrip("，,。.、；;：: ") + "..."
+        return html.escape(s) if s else ""
+
+    @staticmethod
+    def _clip_caption(text, limit=1000):
+        """sendPhoto 的图注上限是 1024 字符（UTF-16），超了整条会发不出去。"""
+        if len(text) <= limit:
+            return text
+        return text[:limit - 3].rstrip() + "..."
+
+    def _lib_tech(self, it):
+        """从文件名 / 媒体流里抠「REMUX 1080p」和「AVC」。
+
+        优先读文件名：国内站点做种名几乎都写了 1080p.BluRay.REMUX.H.264，
+        这样不用为每条通知再打一次详情接口；文件名没写才回落到 MediaSources。
+        """
+        low = str(it.get("Path") or "").lower()
+        ms = (it.get("MediaSources") or [{}])[0] or {}
+        vs = next((s for s in (ms.get("MediaStreams") or [])
+                   if str(s.get("Type")).lower() == "video"), {}) or {}
+
+        src = ""
+        for token, label in self._QUALITY_SRC:
+            if token in low:
+                src = label
+                break
+
+        res = ""
+        for token in ("2160p", "1080p", "720p", "480p"):
+            if token in low:
+                res = token
+                break
+        if not res:
+            h = int(vs.get("Height") or 0)
+            res = ("2160p" if h >= 2000 else "1080p" if h >= 1000
+                   else "720p" if h >= 700 else ("480p" if h else ""))
+        quality = " ".join(x for x in (src, res) if x)
+
+        codec = ""
+        if any(t in low for t in ("h.265", "hevc", "x265")):
+            codec = "HEVC"
+        elif any(t in low for t in ("h.264", "avc", "x264")):
+            codec = "AVC"
+        elif "av1" in low:
+            codec = "AV1"
+        if not codec:
+            raw = str(vs.get("Codec") or "").lower()
+            codec = {"h264": "AVC", "hevc": "HEVC", "av1": "AV1",
+                     "vp9": "VP9", "mpeg2video": "MPEG2"}.get(raw, raw.upper())
+        return quality, codec
+
+    def _lib_detail(self, item_id):
+        """取单条的完整详情（简介 / 媒体流），带进程内缓存。
+
+        扫描窗口 5000 条，若把 MediaSources 一起拉回来，响应体能涨到几十 MB；
+        所以只在真要发通知时按 id 补一次详情。
+        """
+        if not item_id:
+            return {}
+        cache = getattr(self, "_lib_detail_cache", None)
+        if cache is None:
+            cache = self._lib_detail_cache = {}
+        key = str(item_id)
+        if key in cache:
+            return cache[key]
+        if len(cache) > 500:
+            cache.clear()
+        host = (cfg.get("emby_host") or "").rstrip("/")
+        api_key = cfg.get("emby_api_key") or ""
+        admin_id = get_admin_id()
+        out = {}
+        if host and api_key and admin_id:
+            try:
+                r = requests.get(f"{host}/emby/Users/{admin_id}/Items/{key}",
+                                 params={"api_key": api_key},
+                                 proxies=self._get_proxies(), timeout=15)
+                if r.status_code == 200:
+                    out = r.json() or {}
+            except Exception as e:
+                logger.warning(f"[入库通知] 取详情失败 {key}: {type(e).__name__}")
+        cache[key] = out
+        return out
+
+    @staticmethod
+    def _ep_range(nums):
+        """[1..20] → E01-E20；[1,3,5] → E01、E03、E05。"""
+        vals = sorted({int(n) for n in nums if n is not None})
+        if not vals:
+            return ""
+        if len(vals) == 1:
+            return f"E{vals[0]:02d}"
+        runs, start, prev = [], vals[0], vals[0]
+        for n in vals[1:]:
+            if n == prev + 1:
+                prev = n
+                continue
+            runs.append((start, prev))
+            start = prev = n
+        runs.append((start, prev))
+        return "、".join(f"E{a:02d}-E{b:02d}" if b > a else f"E{a:02d}" for a, b in runs)
+
+    def _lib_caption_single(self, it, mode="new", old_size=0) -> str:
+        """单条入库 / 换源的文案。"""
         is_ep = it.get("Type") == "Episode"
-        title = self._lib_title(it)
-        if mode == "update":
-            head = "🔄 <b>资源已更新</b>"
+        info = dict(it)
+        for k, v in (self._lib_detail(it.get("Id")) or {}).items():
+            if v not in (None, "", [], {}):
+                info[k] = v
+
+        quality, codec = self._lib_tech(info)
+        rating = self._fmt_rating(info.get("CommunityRating"))
+        year = info.get("ProductionYear") or ""
+        size_s = self._fmt_size(info.get("Size") or it.get("Size"))
+        old_s = self._fmt_size(old_size)
+        overview = self._plain(info.get("Overview"), 200)
+        if not overview and is_ep:
+            # 单集没写简介时，用所属剧集的简介兜底
+            overview = self._plain((self._lib_detail(it.get("SeriesId")) or {}).get("Overview"), 200)
+
+        if is_ep:
+            icon = "📺"
+            series = info.get("SeriesName") or it.get("SeriesName") or "未知剧集"
+            s, e = it.get("ParentIndexNumber"), it.get("IndexNumber")
+            tag = f" S{int(s):02d}E{int(e):02d}" if (s is not None and e is not None) else ""
+            ep_name = (it.get("Name") or "").strip()
+            if ep_name and not ep_name.lower().startswith("episode") and not ep_name.startswith("第"):
+                tag += f" {ep_name}"
+            title = f"{series}{tag}"
         else:
-            head = "📺 <b>新入库 剧集</b>" if is_ep else "🎬 <b>新入库 电影</b>"
-        lines = [f"{head} {title}"]
+            icon = "🎬"
+            title = str(info.get("Name") or it.get("Name") or "未知")
+
+        if mode == "update":
+            head = "🔄 <b>片源焕新完成！</b>\n\n旧瓶装新酒，这次更香了 (๑•̀ㅂ•́)و✧"
+            tail = "♻️ 已替换为新片源，画质更上一层楼"
+            done = "💾 替换完成！"
+        else:
+            head = "💖 <b>新的宝藏已入库！</b>\n\n快去发现吧！(ﾉ◕ヮ◕)ﾉ*:・ﾟ✧"
+            tail = "又多了一部可以追的番~ ✨" if is_ep else "又多了一部可以看的电影~ ✨"
+            done = "💾 入库完成！"
+
+        lines = [head, "", f"{icon} {html.escape(title)}"]
+        tech = []
+        if quality:
+            tech.append(f"🎬 {quality}")
+        if rating:
+            tech.append(f"⭐ {rating} 分")
+        if tech:
+            lines.append(" | ".join(tech))
         meta = []
-        if it.get("ProductionYear"):
-            meta.append(f"📌 {it.get('ProductionYear')}")
-        if it.get("CommunityRating"):
-            meta.append(f"⭐ {it.get('CommunityRating')}")
+        if year:
+            meta.append(f"📅 {year}")
+        if codec:
+            meta.append(f"🎬 {codec}")
         if meta:
-            lines.append("  |  ".join(meta))
-        size_s = self._fmt_size(it.get("Size"))
+            lines.append(" | ".join(meta))
         if size_s:
-            old_s = self._fmt_size(old_size)
-            if mode == "update" and old_s:
-                lines.append(f"📦 {old_s} → <b>{size_s}</b>")
-            else:
-                lines.append(f"📦 {size_s}")
-        lines.append(f"🕒 {datetime.datetime.now().strftime('%Y-%m-%d %H:%M')}")
-        caption = "\n".join(lines)
+            lines.append(f"📦 {old_s} → <b>{size_s}</b>"
+                         if (mode == "update" and old_s) else f"📦 {size_s}")
+        if overview:
+            lines.append(f"📖 {overview}")
+        lines += ["", done,
+                  f"⏱️ {datetime.datetime.now().strftime('%Y-%m-%d %H:%M')}",
+                  "", tail]
+        return self._clip_caption("\n".join(lines))
+
+    def _lib_caption_group(self, eps) -> str:
+        """同一部剧这一轮进来多集时，合成一条「S01E01-E20 (共20集)」。"""
+        first = eps[0]
+        detail = self._lib_detail(first.get("SeriesId")) or {}
+        info = dict(first)
+        for k, v in (self._lib_detail(first.get("Id")) or {}).items():
+            if v not in (None, "", [], {}):
+                info[k] = v
+        # 剧集级的简介 / 评分 / 年份更权威：单集常常没写简介
+        for k in ("Overview", "CommunityRating", "ProductionYear", "Name"):
+            if detail.get(k) not in (None, "", [], {}):
+                info[k] = detail[k]
+
+        series = detail.get("Name") or first.get("SeriesName") or "未知剧集"
+        season = first.get("ParentIndexNumber")
+        rng = self._ep_range([e.get("IndexNumber") for e in eps])
+        se = f"S{int(season):02d}" if season is not None else ""
+        total = sum(int(e.get("Size") or 0) for e in eps)
+
+        quality, codec = self._lib_tech(info)
+        rating = self._fmt_rating(info.get("CommunityRating"))
+        year = info.get("ProductionYear") or ""
+        overview = self._plain(info.get("Overview"), 180)
+
+        lines = ["🎉 <b>叮咚~ 新番收容成功！</b>", "",
+                 "仓库又进新货了呢！快来看看是什么宝藏！✨", "",
+                 f"📺 <b>新番收容：{html.escape(str(series))} {se}{rng} (共{len(eps)}集)</b>"]
+        row1 = []
+        if quality:
+            row1.append(f"画质：{quality}")
+        if rating:
+            row1.append(f"⭐ 初始星级：{rating} 分")
+        if row1:
+            lines.append(" " + " | ".join(row1))
+        row2 = []
+        if year:
+            row2.append(f"📅 {year}")
+        if codec:
+            row2.append(f"🎬 {codec}")
+        if row2:
+            lines.append(" | ".join(row2))
+        if total:
+            lines.append(f"📦 共 {self._fmt_size(total)}")
+        if overview:
+            lines += ["📖 世界观情报：", f"> {overview}"]
+        lines += ["", "📡 入库档案生成中...", "",
+                  "💾 收容状态：100% 捕获成功！",
+                  f"⏱️ 捕获时间：{datetime.datetime.now().strftime('%Y-%m-%d %H:%M')}",
+                  "", "粮仓已扩充，今天也是被喜欢的事物包围的一天喵~ 🐾"]
+        return self._clip_caption("\n".join(lines))
+
+    def _push_library_entry(self, it, mode="new", old_size=0, group=None):
+        """推一条入库 / 更新通知。mode: new | update。
+
+        group 传多集列表时合成一条汇总，避免同一部剧一次进 20 集就刷 20 条。
+        """
+        eps = [x for x in (group or []) if x]
+        if len(eps) > 1:
+            caption = self._lib_caption_group(eps)
+            poster_id = eps[0].get("SeriesId") or eps[0].get("Id")
+            kind = "episode"
+        else:
+            caption = self._lib_caption_single(it, mode, old_size)
+            is_ep = it.get("Type") == "Episode"
+            poster_id = it.get("SeriesId") if is_ep else it.get("Id")
+            kind = "episode" if is_ep else "movie"
 
         # 海报取所属剧集：单集自身一般没有 Primary 图
-        poster_id = it.get("SeriesId") if is_ep else it.get("Id")
         primary_io = self._download_emby_image(poster_id, "Primary") if poster_id else None
         backdrop_io = self._download_emby_image(poster_id, "Backdrop") if poster_id else None
         # 不挂「立即播放」按钮：按钮 URL 带公网地址，发到频道等于公开入口
@@ -952,7 +1159,7 @@ class NotificationBot:
             caption,
             primary_io or backdrop_io or REPORT_COVER_URL,
             wecom_photo_io=backdrop_io or primary_io or REPORT_COVER_URL,
-            kind="episode" if is_ep else "movie",
+            kind=kind,
         )
 
     @staticmethod
@@ -977,6 +1184,7 @@ class NotificationBot:
         if not cfg.get("enable_library_notify"):
             return {"skipped": "入库通知未开启"}
         _ensure_lib_table()
+        self._lib_detail_cache = {}  # 每轮重取详情，别拿上一轮的旧简介/旧大小
         try:
             limit = int(cfg.get("library_scan_limit") or 0)
         except Exception:
@@ -1054,21 +1262,40 @@ class NotificationBot:
         # 全推：多少条都发。频道约 20 条/分钟，靠间隔放慢，避免 429
         to_send = new_items if limit <= 0 else new_items[:limit]
         rest = [] if limit <= 0 else new_items[limit:]
-        jobs = [("new", it, 0) for it in to_send] + [("update", it, sz) for it, sz in upd_items]
+        # 同一轮里「同一部剧的多集」合成一条：一口气进 20 集只发一条汇总，
+        # 既不用刷 20 条屏，也少挨 20 次 Telegram 限流
+        buckets, order = {}, []
+        for it in to_send:
+            if it.get("Type") == "Episode" and it.get("SeriesId"):
+                key = ("s", str(it.get("SeriesId")), it.get("ParentIndexNumber"))
+            else:
+                key = ("i", str(it.get("Id")))
+            if key not in buckets:
+                buckets[key] = []
+                order.append(key)
+            buckets[key].append(it)
+
+        jobs = [("new", buckets[k], 0) for k in order]
+        jobs += [("update", [it], sz) for it, sz in upd_items]
 
         sent = 0
-        for idx, (mode, it, old_size) in enumerate(jobs):
+        for idx, (mode, payload, old_size) in enumerate(jobs):
             if idx and gap > 0:
                 time.sleep(gap)
+            head = payload[0]
+            label = (f"{self._lib_title(head)} 等 {len(payload)} 集"
+                     if len(payload) > 1 else self._lib_title(head))
             try:
-                logger.info(f"[库扫描] 推送 {idx + 1}/{len(jobs)} {self._lib_title(it)}")
-                self._push_library_entry(it, mode, old_size)
+                logger.info(f"[库扫描] 推送 {idx + 1}/{len(jobs)} {label}")
+                self._push_library_entry(head, mode, old_size, group=payload)
                 # 推成功再记账：失败留在表外，下一轮还会重试，不会静默丢通知
-                self._lib_book(it, "update" if mode == "update" else "scan")
-                sent += 1
+                for it in payload:
+                    self._lib_book(it, "update" if mode == "update" else "scan")
+                sent += len(payload)
             except Exception as e:
-                logger.warning(f"[库扫描] 推送失败 {it.get('Name')}: {e}")
-                self._lib_book(it, "scan-error")
+                logger.warning(f"[库扫描] 推送失败 {label}: {e}")
+                for it in payload:
+                    self._lib_book(it, "scan-error")
         if rest:
             self._lib_book_many(rest, "scan-skip")
 
