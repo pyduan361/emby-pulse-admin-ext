@@ -400,12 +400,22 @@ _MODEL_DB = {
     "MRT-AL10":   ("HUAWEI",   "HarmonyOS", "nova 14 Ultra",       "手机"),
     "DBY2-W00":   ("HUAWEI",   "HarmonyOS", "MatePad Air 11.5",    "平板"),
     "ALN-AL00":   ("HUAWEI",   "HarmonyOS", "Mate 60 Pro",         "手机"),
+    "ALN-AL10":   ("HUAWEI",   "HarmonyOS", "Mate 60 Pro+",        "手机"),
+    "BRA-AL00":   ("HUAWEI",   "HarmonyOS", "Mate 60",             "手机"),
+    "HOP-AL10":   ("HUAWEI",   "HarmonyOS", "Pura X Max",          "手机"),
+    "DBR-W10":    ("HUAWEI",   "HarmonyOS", "MatePad 11 2023",     "平板"),
+    "DBY-W09":    ("HUAWEI",   "HarmonyOS", "MatePad 11",          "平板"),
+    "AST-W30":    ("HUAWEI",   "HarmonyOS", "MatePad Air Z 悦享款", "平板"),
     "LIO-AN00M":  ("HUAWEI",   "HarmonyOS", "Mate 30 Pro",         "手机"),
     # 荣耀（MagicOS / 安卓）
     "MEP-AN00":   ("HONOR",    "Android",   "500 Pro",             "手机"),
     "YLP-W00":    ("HONOR",    "Android",   "MagicPad3 Pro 13.3",  "平板"),
     "PTP-AN10":   ("HONOR",    "Android",   "Magic7 Pro",          "手机"),
     "PGT-AN10":   ("HONOR",    "Android",   "Magic5 Pro",          "手机"),
+    "ROD-W09":    ("HONOR",    "Android",   "平板 9 Pro / V8 Pro",  "平板"),
+    "CDY-AN90":   ("HONOR",    "Android",   "30S",                 "手机"),
+    "MAA-AN10":   ("HONOR",    "Android",   "100 Pro",             "手机"),
+    "BRT-AN00":   ("HONOR",    "Android",   "WIN RT2",             "手机"),
     # OPPO / 一加（安卓）
     "PEHM00":     ("OPPO",     "Android",   "A93",                 "手机"),
     "PFJM10":     ("OPPO",     "Android",   "Reno7",               "手机"),
@@ -594,6 +604,8 @@ def _device_ident(device: str, client: str = ""):
         return "ios", "iPhone"
     if d.startswith("ipad"):
         return "ipad", "iPad"
+    if d.startswith(("ios", "ipados")):     # 有些客户端直接把系统名当设备名
+        return "apple", "苹果设备"
     if d.startswith("mac") or "macbook" in d or "imac" in d or "mac mini" in d:
         return "macos", "macOS"
 
@@ -675,6 +687,103 @@ def _os_family(device: str, client: str = "") -> str:
     return _device_ident(device, client)[1]
 
 
+# 系统分类：列表按这个顺序分组，认不出的一律进「其他」，不硬塞到安卓里
+_OS_META = {
+    "android": ("安卓", "🤖"),
+    "harmony": ("鸿蒙", "🟢"),
+    "apple":   ("苹果", "🍎"),
+    "windows": ("Windows", "🪟"),
+    "macos":   ("macOS", "🖥"),
+    "tv":      ("电视 / 盒子", "📺"),
+    "other":   ("其他", "❔"),
+}
+_OS_RANK = {k: i for i, k in enumerate(
+    ["android", "harmony", "apple", "windows", "macos", "tv", "other"])}
+
+# 型号库里的系统值 → 分类键
+_OS_BY_DB = {
+    "Android": "android", "HarmonyOS": "harmony", "MagicOS": "android",
+    "iOS": "apple", "iPadOS": "apple", "tvOS": "tv", "Windows": "windows",
+    "macOS": "macos",
+}
+
+
+def _device_os(device: str, client: str = "") -> str:
+    """设备属于哪类系统（分类键）。口径与 _device_ident 一致：只看 DeviceName。"""
+    raw = str(device or "").strip()
+    d = raw.lower().replace("_", " ").strip()
+    if not d:
+        return "other"
+
+    # ① 通用系统名 / 电脑主机名 / 苹果 / 鸿蒙 / 安卓
+    if ("windows" in d or "windesktop" in d
+            or re.match(r"^(pc|desktop|laptop|win)[- ]", d)
+            or d in ("win32", "win64", "pc", "desktop", "computer", "laptop")):
+        return "windows"
+    if d.startswith("mac") or "macbook" in d or "imac" in d or "mac mini" in d:
+        return "macos"
+    if "apple tv" in d or d.startswith("appletv"):
+        return "apple"
+    if d.startswith(("iphone", "ipod", "ipad")):
+        return "apple"
+    if d.startswith(("ios", "ipados")):
+        return "apple"
+    if "harmony" in d or d in ("hos", "harmonyos"):
+        return "harmony"
+    if "android" in d or d in ("arm64", "aarch64", "linux", "unknown"):
+        return "android"
+
+    # ② 电视 / 盒子 / 投影（先判，避免索尼手机被算成电视）
+    if ("tv" in d or "bravia" in d or "投影" in d or "盒子" in d
+            or re.match(r"^kd-\d", d) or re.search(r"mt[59]\d{3}", d)):
+        return "tv"
+
+    # ③ 型号库 / 商品名别名
+    code = _model_code(raw)
+    if not code:
+        for alias, c2 in _MODEL_ALIAS.items():
+            if alias in d:
+                code = c2
+                break
+    if code:
+        _brand, os_, _prod, kind = _MODEL_DB[code]
+        if kind in ("电视", "盒子"):
+            return "tv"
+        return _OS_BY_DB.get(os_, "android")
+
+    # ④ 只有名字的老机型 / 盒子 / 模拟器
+    for kw, key, _label in _NAME_RULES:
+        if kw in d:
+            if key == "ios":
+                return "apple"
+            if key.startswith("tv:"):
+                return "tv"
+            return "android"
+
+    # ⑤ 安卓代号
+    for token in [d] + d.split():
+        if token in _CODENAME_DB:
+            return "android"
+
+    # ⑥ 只报了品牌
+    for t in re.split(r"[\s\-]+", d):
+        if t in _VENDORS:
+            return "harmony" if t == "huawei" else "android"
+
+    # ⑦ 命名规则只能到品牌这一层：安卓系品牌直接归类，
+    #    -AN00 / -AL00 这类华为荣耀共用后缀的不猜，留给「其他」
+    guess = _guess_by_pattern(re.sub(_BRAND_PREFIX_RE, "", raw.strip().upper()))
+    if guess == "HUAWEI":
+        return "harmony"
+    if guess and guess != "CN":
+        return "android"
+
+    # ⑧ 认不出的主机名：客户端自己说 Windows 才算，其余归「其他」
+    if "windows" in str(client or "").lower():
+        return "windows"
+    return "other"
+
+
 def _devices_from_api(uid) -> list:
     """插件不可用时的兜底：/emby/Devices 按 LastUserId 过滤。"""
     try:
@@ -729,7 +838,8 @@ def _registered_devices(uid) -> list:
         key, label = _device_ident(i.get("Name"), app)
         if not key:
             continue
-        a = agg.setdefault(key, {"key": key, "name": label, "apps": [], "last": ""})
+        a = agg.setdefault(key, {"key": key, "name": label, "apps": [], "last": "",
+                                 "os": _device_os(i.get("Name"), app)})
         if len(label) > len(a["name"]):
             a["name"] = label
         if app and app not in a["apps"]:
@@ -779,6 +889,7 @@ def _watch_stats(uid, with_idle: bool = False) -> dict:
         key, label = _device_ident(d[0], d[1])
         a = agg.setdefault(key, {"plays": 0, "plays30": 0, "dur30": 0, "items": set(),
                                  "last": "", "clients": {}, "label": label,
+                                 "os": _device_os(d[0], d[1]),
                                  "_prev_ts": None, "_prev_item": None})
         if len(label) > len(a["label"]):
             a["label"] = label
@@ -803,13 +914,15 @@ def _watch_stats(uid, with_idle: bool = False) -> dict:
             a["last"] = d[3]
         if d[1]:
             a["clients"][d[1]] = a["clients"].get(d[1], 0) + 1
-    for _key, a in sorted(agg.items(), key=lambda kv: (-kv[1]["plays"], kv[1]["label"]))[:6]:
+    for _key, a in sorted(agg.items(), key=lambda kv: (_OS_RANK.get(kv[1]["os"], 9),
+                                                       -kv[1]["plays"], kv[1]["label"]))[:8]:
         top_clients = [k for k, _ in sorted(a["clients"].items(), key=lambda kv: -kv[1])[:3]]
         info["devices"].append({
             "name": a["label"],
             "client": "、".join(top_clients),
             "count": a["plays"],
             "items": len(a["items"]),
+            "os": a["os"],
             "last": _rel(a["last"]),
         })
     info["plays30"] = sum(a["plays30"] for a in agg.values())
@@ -824,12 +937,27 @@ def _watch_stats(uid, with_idle: bool = False) -> dict:
             info["idle"].append({
                 "name": d["name"],
                 "client": "、".join(d["apps"][:3]),
+                "os": d.get("os") or "other",
                 "last": _rel_utc(d["last"]),
             })
             if len(info["idle"]) >= 4:
                 break
 
     return info
+
+
+def _dev_show(name: str) -> str:
+    """列表显示用：已经分了系统组，就别再显示「安卓设备」这种占位名。"""
+    n = str(name or "")
+    if n in ("安卓设备", "鸿蒙设备"):
+        return "型号未上报"
+    suffix = "（未上报型号）"
+    if n.endswith(suffix):
+        base = n[:-len(suffix)].rstrip()
+        if base.endswith("设备"):
+            base = base[:-2].strip()
+        return base + "（型号未上报）"
+    return n
 
 
 def cmd_mydevices(bot, cid, args, platform="tg"):
@@ -856,11 +984,17 @@ def cmd_mydevices(bot, cid, args, platform="tg"):
     lines.append("")
     if devices:
         lines.append("📱 <b>常用设备</b>")
-        for i, d in enumerate(devices, 1):
-            cli = f"（播放器：{_e(d['client'])}）" if d["client"] else ""
+        cur, n = None, 0
+        for d in devices:
+            if d.get("os") != cur:
+                cur = d.get("os")
+                os_name, os_emoji = _OS_META.get(cur, ("其他", "❔"))
+                lines.append(f"{os_emoji} <b>{os_name}</b>")
+                n = 0
+            n += 1
+            cli = f"（{_e(d['client'])}）" if d["client"] else ""
             cnt = f" · {d['count']} 次" if d["count"] else ""
-            lines.append(f"{i}. {_e(d['name'])}{cli}{cnt}")
-            lines.append(f"　 最近：{d['last']}")
+            lines.append(f"{n}. {_e(_dev_show(d['name']))}{cli}{cnt} · {d['last']}")
     else:
         lines.append("📱 常用设备：暂无记录")
 
@@ -869,8 +1003,9 @@ def cmd_mydevices(bot, cid, args, platform="tg"):
         lines.append("")
         lines.append("🔑 <b>已登录 · 无播放记录</b>")
         for i, d in enumerate(idle, 1):
+            os_name = _OS_META.get(d.get("os"), ("其他", ""))[0]
             cli = f"（{_e(d['client'])}）" if d["client"] else ""
-            lines.append(f"{i}. {_e(d['name'])}{cli} · 最近登录 {d['last']}")
+            lines.append(f"{i}. {os_name} · {_e(_dev_show(d['name']))}{cli} · 最近登录 {d['last']}")
         lines.append("<i>这类设备在 Emby 里登录过，但播放器没把播放上报给服务器"
                      "（离线/直连播放或只浏览不播），所以计不进上面的次数。</i>")
 
@@ -1001,8 +1136,12 @@ def cmd_me(bot, cid, args, platform="tg"):
         if st["last_item"]:
             text += f"\n　🎞 {_e(st['last_item'])}"
     if st["devices"]:
-        names = "、".join(_e(d["name"]) for d in st["devices"][:3])
-        text += f"\n📱 常用设备：{names}"
+        parts = []
+        for d in st["devices"][:3]:
+            os_name = _OS_META.get(d.get("os"), ("其他", ""))[0]
+            nm = _dev_show(d["name"])
+            parts.append(nm if nm == os_name else f"{os_name}·{nm}")
+        text += f"\n📱 常用设备：{'、'.join(_e(p) for p in parts)}"
     text += "\n\n<i>看完整记录发 /mydevices</i>"
 
     _say(bot, cid, text, platform)
