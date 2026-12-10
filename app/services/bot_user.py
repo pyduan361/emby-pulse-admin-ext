@@ -376,89 +376,198 @@ def _fmt_dur(seconds) -> str:
     return f"{m // 60} 小时 {m % 60} 分"
 
 
-# Emby 上报的 DeviceName 五花八门：有的是系统名（Windows）、有的是电脑名
-# （PC-20261110NMVN）、有的是手机型号（DBY2-W00 / 2410DPN6CC）。
-# 这里统一归到「系统 / 设备类型」这一层，避免同一个 Windows 被拆成好几台。
+# ─────────────────────────────────────────────────────────────
+# 设备识别
+#
+# Emby 上报的 DeviceName 有四种写法混在一起：
+#   1) 系统名      Windows / Android / HarmonyOS / iOS
+#   2) 电脑主机名  PC-20261110NMVN / DESKTOP-xxx / WIN-xxx / LAPTOP-xxx
+#   3) 入网型号    MRT-AL10 / DBY2-W00 / PKX110 / 24129PN74C
+#   4) 商品名      nova 14 Ultra / HUAWEI Pura X / 荣耀 Magic7 Pro
+#
+# 判定只看 DeviceName。ClientName 是「播放器」（HosPlayer / Fravo / Streama…），
+# 它跟设备是什么完全没有关系——两台不同手机都装 HosPlayer 不代表是同一台。
+# ─────────────────────────────────────────────────────────────
+
+# 入网型号 → (品牌, 系统, 商品名, 类型)。来源：华为/荣耀/一加/OPPO 官网与入网信息逐个核对。
+# 注意：-AN00 / -W00 这类后缀华为和荣耀**共用**（MEP-AN00 是荣耀 500 Pro、MRT-AL10 是华为
+# nova 14 Ultra），所以绝不能靠后缀推品牌；表里没有的一律不猜。
+_MODEL_DB = {
+    # 华为（鸿蒙）
+    "MRT-AL10":   ("HUAWEI",  "HarmonyOS", "nova 14 Ultra", "手机"),
+    "DBY2-W00":   ("HUAWEI",  "HarmonyOS", "MatePad Air 11.5", "平板"),
+    "ALN-AL00":   ("HUAWEI",  "HarmonyOS", "Mate 60 Pro", "手机"),
+    # 荣耀（MagicOS / 安卓）
+    "MEP-AN00":   ("HONOR",   "Android",   "500 Pro", "手机"),
+    "YLP-W00":    ("HONOR",   "Android",   "MagicPad3 Pro 13.3", "平板"),
+    "PTP-AN10":   ("HONOR",   "Android",   "Magic7 Pro", "手机"),
+    "PGT-AN10":   ("HONOR",   "Android",   "Magic5 Pro", "手机"),
+    # OPPO / 一加（安卓）
+    "PKX110":     ("OnePlus", "Android",   "13T", "手机"),
+    "PLZ110":     ("OnePlus", "Android",   "15T", "手机"),
+    "PJZ110":     ("OnePlus", "Android",   "13", "手机"),
+    "PEHM00":     ("OPPO",    "Android",   "", "手机"),
+    "PHY110":     ("OPPO",    "Android",   "", "手机"),
+    # vivo / 小米（安卓）
+    "V2405A":     ("vivo",    "Android",   "", "手机"),
+    "V2408A":     ("vivo",    "Android",   "", "手机"),
+    "24129PN74C": ("Xiaomi",  "Android",   "", "手机"),
+    "2211133C":   ("Xiaomi",  "Android",   "", "手机"),
+}
+
+# 商品名 → 入网型号（同一个手机，有的客户端报型号、有的报商品名，要归成一条）
+_MODEL_ALIAS = {
+    "nova 14 ultra": "MRT-AL10",
+    "mate 60 pro": "ALN-AL00",
+    "荣耀 magic7 pro": "PTP-AN10",
+    "honor magic7 pro": "PTP-AN10",
+    "荣耀 magic5 pro": "PGT-AN10",
+    "荣耀 500 pro": "MEP-AN00",
+    "honor 500 pro": "MEP-AN00",
+    "荣耀 magicpad3 pro": "YLP-W00",
+}
+
+# 没有入网型号、只有商品名的设备 → 直接给展示名
+_NAME_RULES = [
+    ("pura x", "PURAX", "华为 Pura X"),
+    ("mate x", "MATEX", "华为 Mate X 系列"),
+    ("pixel", "PIXEL", "Google Pixel"),
+    ("meizu 21", "MEIZU21", "魅族 21"),
+]
+
+_BRAND_CN = {
+    "HUAWEI": "华为", "HONOR": "荣耀", "Xiaomi": "小米", "Redmi": "红米",
+    "OPPO": "OPPO", "OnePlus": "一加", "vivo": "vivo", "iQOO": "iQOO",
+    "realme": "realme", "Samsung": "三星", "Lenovo": "联想", "Meizu": "魅族",
+    "Sony": "索尼", "TCL": "TCL",
+}
+
 _VENDORS = {
-    "huawei", "honor", "xiaomi", "redmi", "oppo", "vivo", "oneplus", "meizu",
+    "huawei", "honor", "xiaomi", "redmi", "oppo", "vivo", "oneplus", "iqoo", "meizu",
     "samsung", "sony", "tcl", "hisense", "realme", "motorola", "nokia", "lenovo",
 }
 
+# 电视 / 盒子 / 投影：这些不是「手机」，单独归一类
+_TV_BRANDS = [
+    ("mitv", "小米电视"), ("xiaomi", "小米电视"), ("tcl", "TCL 电视"),
+    ("hisense", "海信电视"), ("vidaa", "海信电视"), ("bravia", "索尼电视"),
+    ("sony", "索尼电视"), ("zidoo", "芝杜播放器"), ("jmgo", "坚果投影"),
+    ("amlogic", "电视盒子"), ("hk1rbox", "电视盒子"),
+]
 
-# 手机型号：V2405A / DBY2-W00 / 2410DPN6CC / M2012K11AC / SM-G991B
-# 判定条件：至少带一个数字、长度 >= 3。品牌名（vivo / HUAWEI）没有数字，不会被误认。
-_MODEL_RE = re.compile(r"^(?=.*\d)[a-z0-9][a-z0-9\-_]{2,}$", re.I)
+
+def _model_code(raw: str) -> str:
+    """从设备名里抽出型号；能命中型号库就返回库里的键，否则返回空串。"""
+    s = re.sub(r"[\s_]+", " ", str(raw or "").strip()).upper()
+    for tok in s.split(" "):
+        if tok in _MODEL_DB:
+            return tok
+    # 带品牌前缀：HUAWEI-DBY2-W00 / Xiaomi 24129PN74C / vivo V2405A
+    t = re.sub(r"^(HUAWEI|HONOR|XIAOMI|REDMI|VIVO|OPPO|ONEPLUS|IQOO|SAMSUNG|LENOVO|MEIZU|REALME|SONY|TCL)[-_ ]?", "", s)
+    if t in _MODEL_DB:
+        return t
+    return ""
+
+
+def _guess_by_pattern(code: str):
+    """型号库没收录时，只按命名规则给到「品牌」这一层，不编具体机型。"""
+    if re.match(r"^2\d{3}[0-9A-Z]{3,}$", code):
+        return "Xiaomi"
+    if re.match(r"^OPD\d{4}", code):
+        return "OPPO"
+    if re.match(r"^V\d{4}[A-Z]?$", code):
+        return "vivo"
+    if re.match(r"^PD\d{4}", code) or code.startswith("IQOO"):
+        return "vivo"
+    if code.startswith("RMX"):
+        return "realme"
+    if code.startswith("SM-"):
+        return "Samsung"
+    if code.startswith("TB") or code.startswith("LENOVO"):
+        return "Lenovo"
+    if re.match(r"^P[A-Z]{2}[1-9]\d{2}$", code):
+        return "OnePlus/OPPO"
+    # 华为 / 荣耀共用命名空间（-AN00 / -AL00 / -W00 …），只标到"华为/荣耀"，不猜具体是哪家
+    if re.match(r"^[A-Z]{3,4}-(AL|AN|TL|AW)\d{2}$", code) or re.match(r"^[A-Z]{3,4}-W\d{2}$", code):
+        return "CN"
+    return ""
 
 
 def _device_ident(device: str):
-    """把 Emby 上报的设备名归一成 (归并键, 展示名)。
-
-    只认「设备本身」：Windows 主机 / 手机型号 / 电视盒子。
-    播放器名（ClientName，如 HosPlayer、Fravo、WWPlayer）**不参与判定**——
-    它只是"用什么在看"，两台不同手机都装 HosPlayer 并不代表是同一台设备。
-
-    同一台机器上报成 `Windows` / `PC-20261110NMVN`，
-    同一台手机上报成 `vivo V2405A` / `V2405A`，都会落到同一个归并键上。
-    """
+    """把 Emby 上报的设备名归一成 (归并键, 展示名)。"""
     raw = str(device or "").strip()
-    d = raw.lower()
+    d = raw.lower().replace("_", " ")
     if not d:
         return "", "未知设备"
 
-    if "windows" in d or re.match(r"^(pc|desktop|laptop|win)[-_]", d) or d in ("win32", "win64", "windows 10", "windows 11"):
+    # ① 电脑 / 苹果 / 通用系统名
+    if "windows" in d or "windesktop" in d or re.match(r"^(pc|desktop|laptop|win)[- ]", d) or d in ("win32", "win64"):
         return "windows", "Windows"
-    if "apple tv" in d or d.startswith("appletv") or d.startswith("apple-tv"):
+    if "apple tv" in d or d.startswith("appletv"):
         return "appletv", "Apple TV"
-    if d.startswith(("iphone", "ipod", "ipad")):
-        return "ios", "iOS"
+    if d.startswith(("iphone", "ipod")):
+        return "ios", "iPhone"
+    if d.startswith("ipad"):
+        return "ipad", "iPad"
     if d.startswith("mac") or "macbook" in d or "imac" in d or "mac mini" in d:
         return "macos", "macOS"
-    if "android tv" in d or d.startswith("androidtv") or "google tv" in d or "googletv" in d:
-        return "androidtv", "Android TV"
-    if "harmony" in d or d in ("hos", "harmonyos"):
-        return "harmonyos", "HarmonyOS"
-    if "android" in d or d in ("arm64", "aarch64", "linux", "unknown"):
-        return "android", "Android 设备"
 
-    # 手机：品牌 + 型号（vivo V2405A）/ 纯型号（V2405A）/ 纯品牌（HUAWEI）
-    brand, model = "", ""
-    for tok in re.split(r"[\s_]+", raw):
-        tl = tok.lower()
-        if tl in _VENDORS and not brand:
-            brand = tok
-        elif _MODEL_RE.match(tok) and not model:
-            model = tok
-    if model:
-        return model.upper(), (f"{brand} {model}".strip() if brand else model)
-    if brand:
-        # 只有品牌（HUAWEI）或品牌+系列名（Sony BRAVIA）：展示原文，按品牌归并
-        return brand.lower(), raw
+    # ② 电视 / 盒子 / 投影（必须带 tv/bravia 特征，避免索尼手机被当成电视）
+    if "tv" in d or "bravia" in d or "投影" in d or "盒子" in d or re.match(r"^kd-\d", d):
+        if "android tv" in d or "androidtv" in d or "googletv" in d or "google tv" in d:
+            return "androidtv", "安卓电视"
+        if re.match(r"^kd-\d", d):
+            return "tv:sony", "索尼电视"
+        for kw, label in _TV_BRANDS:
+            if kw in d:
+                return "tv:" + kw, label
+        return "tv:generic", "电视"
+
+    # ③ 型号库 / 商品名
+    code = _model_code(raw)
+    if code:
+        brand, os_, prod, kind = _MODEL_DB[code]
+        cn = _BRAND_CN.get(brand, brand)
+        label = f"{cn} {prod}".strip() if prod else f"{cn} {code}"
+        return code, label
+    for alias, code2 in _MODEL_ALIAS.items():
+        if alias in d:
+            brand, os_, prod, kind = _MODEL_DB[code2]
+            cn = _BRAND_CN.get(brand, brand)
+            return code2, f"{cn} {prod}".strip()
+    for kw, key, label in _NAME_RULES:
+        if kw in d:
+            return key, label
+    # 型号库没收录的纯型号：只标品牌
+    up = re.sub(r"^(HUAWEI|HONOR|XIAOMI|REDMI|VIVO|OPPO|ONEPLUS|SAMSUNG|LENOVO|MEIZU|REALME|SONY|TCL)[-_ ]?", "", raw.strip().upper())
+    guess = _guess_by_pattern(up)
+    if guess:
+        cn = {"OnePlus/OPPO": "OPPO/一加", "CN": "华为/荣耀"}.get(guess) or _BRAND_CN.get(guess, guess)
+        return up, f"{cn} {up}"
+
+    # ④ 通用系统名（没有型号可用）
+    if "harmony" in d or d in ("hos", "harmonyos"):
+        return "harmonyos", "鸿蒙设备"
+    if "android" in d or d in ("arm64", "aarch64", "linux", "unknown"):
+        return "android", "安卓设备"
+
+    # ⑤ 只有品牌（HUAWEI / Xiaomi）：明确标出"没上报型号"
+    if "tcl" in d:
+        return "tv:tcl", "TCL 电视"
+
+    if "tcl" in d:
+        return "tv:tcl", "TCL 电视"
+
+    toks = re.split(r"[\s\-]+", d)
+    for t in toks:
+        if t in _VENDORS:
+            return "brand:" + t, f"{_BRAND_CN.get(t.upper()) or _BRAND_CN.get(t.capitalize(), t)}设备（未上报型号）"
     return d, raw
 
 
 def _os_family(device: str, client: str = "") -> str:
     """兼容旧调用：只要展示名。client 参数保留但不参与判定。"""
     return _device_ident(device)[1]
-
-
-def _merge_brand_only(agg: dict) -> dict:
-    """把「只有品牌」的条目并入该品牌下唯一一台带型号的设备。
-
-    例：同一个手机，部分客户端上报 `HUAWEI`，部分上报 `HUAWEI DBY2-W00`，
-    归并后应该是一条，而不是两条。该品牌下若有多台不同型号，则不动（分不清是谁）。
-    """
-    for b in [k for k in agg if k in _VENDORS]:
-        cands = [k for k in agg if k != b and str(agg[k]["label"]).lower().startswith(b + " ")]
-        if len(cands) != 1:
-            continue
-        dst, src = agg[cands[0]], agg.pop(b)
-        dst["count"] += src.get("count", 0)
-        if str(src.get("last") or "") > str(dst.get("last") or ""):
-            dst["last"] = src["last"]
-        for fld in ("clients", "apps"):
-            for k2, v2 in (src.get(fld) or {}).items():
-                dst[fld][k2] = dst[fld].get(k2, 0) + v2
-    return agg
 
 
 def _devices_from_api(uid) -> list:
@@ -482,8 +591,7 @@ def _devices_from_api(uid) -> list:
             a["last"] = i.get("DateLastActivity")
         if i.get("AppName"):
             a["apps"][i["AppName"]] = a["apps"].get(i["AppName"], 0) + 1
-    _merge_brand_only(agg)
-    for _key, a in sorted(agg.items(), key=lambda kv: -kv[1]["count"])[:5]:
+    for _key, a in sorted(agg.items(), key=lambda kv: -kv[1]["count"])[:6]:
         out.append({
             "name": a["label"],
             "client": "、".join([k for k, _ in sorted(a["apps"].items(), key=lambda kv: -kv[1])[:3]]),
@@ -536,8 +644,7 @@ def _watch_stats(uid) -> dict:
             a["last"] = d[3]
         if d[1]:
             a["clients"][d[1]] = a["clients"].get(d[1], 0) + int(d[2] or 0)
-    _merge_brand_only(agg)
-    for _key, a in sorted(agg.items(), key=lambda kv: -kv[1]["count"])[:5]:
+    for _key, a in sorted(agg.items(), key=lambda kv: -kv[1]["count"])[:6]:
         top_clients = [k for k, _ in sorted(a["clients"].items(), key=lambda kv: -kv[1])[:3]]
         info["devices"].append({
             "name": a["label"],
