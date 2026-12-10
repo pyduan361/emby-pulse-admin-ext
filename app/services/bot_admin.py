@@ -159,9 +159,13 @@ def cmd_testchan(bot, cid, args, platform):
             platform,
         )
 
-    token = cfg.get("tg_bot_token") or ""
+    # 必须用「真正发频道」的那个 token：配了 channel_bot_token 时主 bot 可能压根不在频道里
+    if hasattr(notifier, "_channel_token"):
+        token = notifier._channel_token()
+    else:
+        token = cfg.get("tg_bot_token") or ""
     if not token:
-        return _say(bot, cid, "❌ 还没有配置 Bot Token", platform)
+        return _say(bot, cid, "❌ 没有可用的 bot token（主 token 和频道发送 bot 都是空的）", platform)
 
     proxy = cfg.get("proxy_url") or ""
     proxies = {"http": proxy, "https": proxy} if proxy else None
