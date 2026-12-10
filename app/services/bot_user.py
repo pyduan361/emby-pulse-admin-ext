@@ -379,46 +379,71 @@ def _fmt_dur(seconds) -> str:
 # ─────────────────────────────────────────────────────────────
 # 设备识别
 #
-# Emby 上报的 DeviceName 有四种写法混在一起：
-#   1) 系统名      Windows / Android / HarmonyOS / iOS
+# Emby 上报的 DeviceName 有五种写法混在一起：
+#   1) 系统名      Windows / Android / HarmonyOS / iOS / Apple TV
 #   2) 电脑主机名  PC-20261110NMVN / DESKTOP-xxx / WIN-xxx / LAPTOP-xxx
-#   3) 入网型号    MRT-AL10 / DBY2-W00 / PKX110 / 24129PN74C
-#   4) 商品名      nova 14 Ultra / HUAWEI Pura X / 荣耀 Magic7 Pro
+#   3) 入网型号    MRT-AL10 / DBY2-W00 / PEHM00 / 24129PN74C / OPD2401
+#   4) 安卓代号    fuxi / houji / popsicle / pipa / elish（部分客户端只报 ro.product.device）
+#   5) 商品名      nova 14 Ultra / HUAWEI Pura X / 荣耀 Magic7 Pro
 #
 # 判定只看 DeviceName。ClientName 是「播放器」（HosPlayer / Fravo / Streama…），
 # 它跟设备是什么完全没有关系——两台不同手机都装 HosPlayer 不代表是同一台。
+# 唯一例外：设备名是一个认不出含义的主机名时，用客户端自报的平台（…Windows）兜底，
+# 因为那时除了「这台机器自己说它是 Windows」没有任何别的信息可用。
 # ─────────────────────────────────────────────────────────────
 
-# 入网型号 → (品牌, 系统, 商品名, 类型)。来源：华为/荣耀/一加/OPPO 官网与入网信息逐个核对。
-# 注意：-AN00 / -W00 这类后缀华为和荣耀**共用**（MEP-AN00 是荣耀 500 Pro、MRT-AL10 是华为
-# nova 14 Ultra），所以绝不能靠后缀推品牌；表里没有的一律不猜。
+# 入网型号 → (品牌, 系统, 商品名, 类型)。逐个按官网 / 工信部入网信息 / GSMArena 核对过。
+# 铁律：-AN00 / -W00 / -AL00 这类后缀华为和荣耀**共用**（MEP-AN00 是荣耀 500 Pro、
+# MRT-AL10 是华为 nova 14 Ultra），绝不能靠后缀推品牌；表里没有的一律不猜。
 _MODEL_DB = {
     # 华为（鸿蒙）
-    "MRT-AL10":   ("HUAWEI",  "HarmonyOS", "nova 14 Ultra", "手机"),
-    "DBY2-W00":   ("HUAWEI",  "HarmonyOS", "MatePad Air 11.5", "平板"),
-    "ALN-AL00":   ("HUAWEI",  "HarmonyOS", "Mate 60 Pro", "手机"),
+    "MRT-AL10":   ("HUAWEI",   "HarmonyOS", "nova 14 Ultra",       "手机"),
+    "DBY2-W00":   ("HUAWEI",   "HarmonyOS", "MatePad Air 11.5",    "平板"),
+    "ALN-AL00":   ("HUAWEI",   "HarmonyOS", "Mate 60 Pro",         "手机"),
+    "LIO-AN00M":  ("HUAWEI",   "HarmonyOS", "Mate 30 Pro",         "手机"),
     # 荣耀（MagicOS / 安卓）
-    "MEP-AN00":   ("HONOR",   "Android",   "500 Pro", "手机"),
-    "YLP-W00":    ("HONOR",   "Android",   "MagicPad3 Pro 13.3", "平板"),
-    "PTP-AN10":   ("HONOR",   "Android",   "Magic7 Pro", "手机"),
-    "PGT-AN10":   ("HONOR",   "Android",   "Magic5 Pro", "手机"),
+    "MEP-AN00":   ("HONOR",    "Android",   "500 Pro",             "手机"),
+    "YLP-W00":    ("HONOR",    "Android",   "MagicPad3 Pro 13.3",  "平板"),
+    "PTP-AN10":   ("HONOR",    "Android",   "Magic7 Pro",          "手机"),
+    "PGT-AN10":   ("HONOR",    "Android",   "Magic5 Pro",          "手机"),
     # OPPO / 一加（安卓）
-    "PKX110":     ("OnePlus", "Android",   "13T", "手机"),
-    "PLZ110":     ("OnePlus", "Android",   "15T", "手机"),
-    "PJZ110":     ("OnePlus", "Android",   "13", "手机"),
-    "PEHM00":     ("OPPO",    "Android",   "", "手机"),
-    "PHY110":     ("OPPO",    "Android",   "", "手机"),
-    # vivo / 小米（安卓）
-    "V2405A":     ("vivo",    "Android",   "", "手机"),
-    "V2408A":     ("vivo",    "Android",   "", "手机"),
-    "24129PN74C": ("Xiaomi",  "Android",   "", "手机"),
-    "2211133C":   ("Xiaomi",  "Android",   "", "手机"),
+    "PEHM00":     ("OPPO",     "Android",   "A93",                 "手机"),
+    "PFJM10":     ("OPPO",     "Android",   "Reno7",               "手机"),
+    "OPD2401":    ("OPPO",     "Android",   "Pad 3 Pro",           "平板"),
+    "PKX110":     ("OnePlus",  "Android",   "13T",                 "手机"),
+    "PLZ110":     ("OnePlus",  "Android",   "15T",                 "手机"),
+    "PLK110":     ("OnePlus",  "Android",   "15",                  "手机"),
+    "PJZ110":     ("OnePlus",  "Android",   "13",                  "手机"),
+    # vivo / iQOO（安卓）
+    "V2366GA":    ("vivo",     "Android",   "X100 Ultra",          "手机"),
+    "V2405A":     ("vivo",     "Android",   "",                    "手机"),
+    "PA2170":     ("vivo",     "Android",   "Pad",                 "平板"),
+    "PA2473":     ("vivo",     "Android",   "Pad3 Pro",            "平板"),
+    "PA2671":     ("vivo",     "Android",   "Pad6 Pro",            "平板"),
+    "DPD2329":    ("iQOO",     "Android",   "Pad2 Pro",            "平板"),
+    # 小米 / Redmi（安卓）
+    "24129PN74C": ("Xiaomi",   "Android",   "15",                  "手机"),
+    "2410DPN6CC": ("Xiaomi",   "Android",   "15 Pro",              "手机"),
+    "2509FPN0BC": ("Xiaomi",   "Android",   "17 Pro Max",          "手机"),
+    "M098FE":     ("Redmi",    "Android",   "K100 Pro Max",        "手机"),
+    "M2011K2C":   ("Xiaomi",   "Android",   "11",                  "手机"),
+    "M2102K1AC":  ("Xiaomi",   "Android",   "11 Ultra",            "手机"),
+    "M2012K11AC": ("Redmi",    "Android",   "K40",                 "手机"),
+    "M656BA":     ("Xiaomi",   "Android",   "Pad 9",               "平板"),
+    # 摩托罗拉 / TCL / 索尼
+    "XT2551-3":   ("motorola", "Android",   "razr 60 Ultra",       "手机"),
+    "T803D":      ("TCL",      "Android",   "50 Pro NXTPAPER",     "手机"),
+    "XQ-CQ72":    ("Sony",     "Android",   "Xperia 1 V",          "手机"),
+    # 电视 / 盒子
+    "LOK-350":    ("HONOR",    "HarmonyOS", "智慧屏 X1",           "电视"),
+    "DBBOX5C":    ("当贝",      "Android",   "超级盒子 MAX1",       "盒子"),
 }
 
-# 商品名 → 入网型号（同一个手机，有的客户端报型号、有的报商品名，要归成一条）
+# 同一个设备的两种上报写法（商品名 / 系列名 → 型号），否则会拆成两条
 _MODEL_ALIAS = {
     "nova 14 ultra": "MRT-AL10",
     "mate 60 pro": "ALN-AL00",
+    "mate 30 pro": "LIO-AN00M",
     "荣耀 magic7 pro": "PTP-AN10",
     "honor magic7 pro": "PTP-AN10",
     "荣耀 magic5 pro": "PGT-AN10",
@@ -427,19 +452,62 @@ _MODEL_ALIAS = {
     "荣耀 magicpad3 pro": "YLP-W00",
 }
 
-# 没有入网型号、只有商品名的设备 → 直接给展示名
+# 安卓代号（ro.product.device）→ 真实机型。部分客户端只上报代号，不上报型号。
+# 来源：HyperOS 机型代号表 / 各代发布会资料，逐个核对。
+_CODENAME_DB = {
+    # 小米数字系列
+    "fuxi":      ("小米 13",       "手机"),
+    "nuwa":      ("小米 13 Pro",   "手机"),
+    "ishtar":    ("小米 13 Ultra", "手机"),
+    "houji":     ("小米 14",       "手机"),
+    "shennong":  ("小米 14 Pro",   "手机"),
+    "aurora":    ("小米 14 Ultra", "手机"),
+    "haotian":   ("小米 15 Pro",   "手机"),
+    "popsicle":  ("小米 17 Pro Max", "手机"),
+    # 小米平板
+    "elish":     ("小米平板 5 Pro",      "平板"),
+    "pipa":      ("小米平板 6",          "平板"),
+    "violin":    ("小米平板 7S Pro 12.5", "平板"),
+    "piano":     ("小米平板 8 Pro",      "平板"),
+    "yupei":     ("小米平板 8 / 9",      "平板"),
+    # Redmi K 系列（画家命名）
+    "mondrian":  ("Redmi K60",       "手机"),
+    "socrates":  ("Redmi K60 Pro",   "手机"),
+    "vermeer":   ("Redmi K70",       "手机"),
+    "rothko":    ("Redmi K70 Ultra", "手机"),
+    # Google Pixel
+    "tegu":      ("Google Pixel 9a",   "手机"),
+    "tegu_beta": ("Google Pixel 9a",   "手机"),
+    "cheetah":   ("Google Pixel 7 Pro", "手机"),
+    "husky":     ("Google Pixel 8 Pro", "手机"),
+    "shiba":     ("Google Pixel 8",     "手机"),
+}
+
+# 没有型号、只有名字的（老机型 / 盒子 / 模拟器）
 _NAME_RULES = [
-    ("pura x", "PURAX", "华为 Pura X"),
-    ("mate x", "MATEX", "华为 Mate X 系列"),
-    ("pixel", "PIXEL", "Google Pixel"),
-    ("meizu 21", "MEIZU21", "魅族 21"),
+    ("simulator",        "ios",        "iPhone"),
+    ("mi 10 pro",        "MI10PRO",    "小米 10 Pro"),
+    ("mi 10",            "MI10",       "小米 10"),
+    ("pad 6",            "MIPAD6",     "小米平板 6"),
+    ("oneplus7pro",      "ONEPLUS7PRO", "一加 7 Pro"),
+    ("oneplus 7 pro",    "ONEPLUS7PRO", "一加 7 Pro"),
+    ("hd1900",           "HD1900",     "一加 7T"),
+    ("hk1 box",          "tv:box",     "电视盒子"),
+    ("ciot s905l3b",     "tv:box",     "电视盒子"),
+    ("aml",              "tv:box",     "电视盒子"),
+    ("t982",             "tv:box",     "电视盒子"),
+    ("chromecast",       "tv:google",  "谷歌电视棒"),
+    ("pixel",            "PIXEL",      "Google Pixel"),
+    ("huawei pura x",    "PURAX",      "华为 Pura X"),
+    ("meizu 21",         "MEIZU21",    "魅族 21"),
 ]
 
 _BRAND_CN = {
     "HUAWEI": "华为", "HONOR": "荣耀", "Xiaomi": "小米", "Redmi": "红米",
     "OPPO": "OPPO", "OnePlus": "一加", "vivo": "vivo", "iQOO": "iQOO",
     "realme": "realme", "Samsung": "三星", "Lenovo": "联想", "Meizu": "魅族",
-    "Sony": "索尼", "TCL": "TCL",
+    "Sony": "索尼", "TCL": "TCL", "motorola": "摩托罗拉", "当贝": "当贝",
+    "Google": "谷歌",
 }
 
 _VENDORS = {
@@ -447,61 +515,78 @@ _VENDORS = {
     "samsung", "sony", "tcl", "hisense", "realme", "motorola", "nokia", "lenovo",
 }
 
-# 电视 / 盒子 / 投影：这些不是「手机」，单独归一类
+# 电视 / 盒子 / 投影：必须带 tv / bravia 等特征才判，避免索尼手机被当成电视
 _TV_BRANDS = [
     ("mitv", "小米电视"), ("xiaomi", "小米电视"), ("tcl", "TCL 电视"),
     ("hisense", "海信电视"), ("vidaa", "海信电视"), ("bravia", "索尼电视"),
     ("sony", "索尼电视"), ("zidoo", "芝杜播放器"), ("jmgo", "坚果投影"),
-    ("amlogic", "电视盒子"), ("hk1rbox", "电视盒子"),
+    ("amlogic", "电视盒子"), ("hk1rbox", "电视盒子"), ("haier", "海尔电视"),
+    ("phicomm", "斐讯电视"), ("toshiba", "东芝电视"), ("sharp", "夏普电视"),
 ]
+
+_BRAND_KEY = {
+    "HUAWEI": "HUAWEI", "HONOR": "HONOR", "XIAOMI": "Xiaomi", "REDMI": "Redmi",
+    "VIVO": "vivo", "OPPO": "OPPO", "ONEPLUS": "OnePlus", "IQOO": "iQOO",
+    "SAMSUNG": "Samsung", "LENOVO": "Lenovo", "MEIZU": "Meizu", "REALME": "realme",
+    "SONY": "Sony", "TCL": "TCL", "MOTOROLA": "motorola",
+}
+
+_BRAND_PREFIX_RE = r"^(HUAWEI|HONOR|XIAOMI|REDMI|VIVO|OPPO|ONEPLUS|IQOO|SAMSUNG|LENOVO|MEIZU|REALME|SONY|TCL|MOTOROLA)[-_ ]?"
 
 
 def _model_code(raw: str) -> str:
-    """从设备名里抽出型号；能命中型号库就返回库里的键，否则返回空串。"""
+    """从设备名里抽出型号；命中型号库返回库里的键，否则返回空串。"""
     s = re.sub(r"[\s_]+", " ", str(raw or "").strip()).upper()
     for tok in s.split(" "):
         if tok in _MODEL_DB:
             return tok
-    # 带品牌前缀：HUAWEI-DBY2-W00 / Xiaomi 24129PN74C / vivo V2405A
-    t = re.sub(r"^(HUAWEI|HONOR|XIAOMI|REDMI|VIVO|OPPO|ONEPLUS|IQOO|SAMSUNG|LENOVO|MEIZU|REALME|SONY|TCL)[-_ ]?", "", s)
+    t = re.sub(_BRAND_PREFIX_RE, "", s)
     if t in _MODEL_DB:
         return t
     return ""
 
 
-def _guess_by_pattern(code: str):
-    """型号库没收录时，只按命名规则给到「品牌」这一层，不编具体机型。"""
-    if re.match(r"^2\d{3}[0-9A-Z]{3,}$", code):
+def _guess_by_pattern(code: str) -> str:
+    """型号库没收录时，只按命名规则给到「品牌」这一层，绝不编具体机型。"""
+    if re.match(r"^2\d{3}[0-9A-Z]{3,}$", code):      # 24xxxxxx / 2509FPN0BC / M2011K2C 之外的小米编号
         return "Xiaomi"
-    if re.match(r"^OPD\d{4}", code):
+    if re.match(r"^M\d{4}[A-Z]\d[A-Z0-9]{2,3}$", code):  # M2011K2C / M2102K1AC / M2105K81AC
+        return "Xiaomi"
+    if re.match(r"^OPD\d{4}$", code):                 # OPPO Pad
         return "OPPO"
-    if re.match(r"^V\d{4}[A-Z]?$", code):
+    if re.match(r"^DPD\d{4}$", code):                 # vivo / iQOO Pad
+        return "vivo"
+    if re.match(r"^V\d{4}[A-Z]{1,2}$", code):          # vivo 手机 V2405A / V2339FA
         return "vivo"
     if re.match(r"^PD\d{4}", code) or code.startswith("IQOO"):
         return "vivo"
+    if re.match(r"^P[A-Z]{3}\d{2}$", code) or re.match(r"^P[A-Z]{2}\d{2,3}$", code):
+        return "OnePlus/OPPO"
     if code.startswith("RMX"):
         return "realme"
     if code.startswith("SM-"):
         return "Samsung"
     if code.startswith("TB") or code.startswith("LENOVO"):
         return "Lenovo"
-    if re.match(r"^P[A-Z]{2}[1-9]\d{2}$", code):
-        return "OnePlus/OPPO"
-    # 华为 / 荣耀共用命名空间（-AN00 / -AL00 / -W00 …），只标到"华为/荣耀"，不猜具体是哪家
-    if re.match(r"^[A-Z]{3,4}-(AL|AN|TL|AW)\d{2}$", code) or re.match(r"^[A-Z]{3,4}-W\d{2}$", code):
+    if code.startswith("XT") and re.match(r"^XT\d{4}", code):
+        return "motorola"
+    # 华为 / 荣耀共用命名空间（-AN00 / -AL00 / -W00 …），只标到「华为/荣耀」，不猜具体哪家
+    if re.match(r"^[A-Z]{3,4}-(AL|AN|TL|AW|W)\d{2}[A-Z]?$", code):
         return "CN"
     return ""
 
 
-def _device_ident(device: str):
-    """把 Emby 上报的设备名归一成 (归并键, 展示名)。"""
+def _device_ident(device: str, client: str = ""):
+    """把 Emby 上报的设备名归一成 (归并键, 展示名)。client 只在最后兜底时用到。"""
     raw = str(device or "").strip()
-    d = raw.lower().replace("_", " ")
+    d = raw.lower().replace("_", " ").strip()
     if not d:
         return "", "未知设备"
 
     # ① 电脑 / 苹果 / 通用系统名
-    if "windows" in d or "windesktop" in d or re.match(r"^(pc|desktop|laptop|win)[- ]", d) or d in ("win32", "win64"):
+    if ("windows" in d or "windesktop" in d
+            or re.match(r"^(pc|desktop|laptop|win)[- ]", d)
+            or d in ("win32", "win64", "pc", "desktop", "computer", "laptop")):
         return "windows", "Windows"
     if "apple tv" in d or d.startswith("appletv"):
         return "appletv", "Apple TV"
@@ -512,62 +597,82 @@ def _device_ident(device: str):
     if d.startswith("mac") or "macbook" in d or "imac" in d or "mac mini" in d:
         return "macos", "macOS"
 
-    # ② 电视 / 盒子 / 投影（必须带 tv/bravia 特征，避免索尼手机被当成电视）
-    if "tv" in d or "bravia" in d or "投影" in d or "盒子" in d or re.match(r"^kd-\d", d):
+    # ② 电视 / 盒子 / 投影
+    if ("tv" in d or "bravia" in d or "投影" in d or "盒子" in d
+            or re.match(r"^kd-\d", d) or re.search(r"mt[59]\d{3}", d)):
         if "android tv" in d or "androidtv" in d or "googletv" in d or "google tv" in d:
             return "androidtv", "安卓电视"
         if re.match(r"^kd-\d", d):
             return "tv:sony", "索尼电视"
+        if re.search(r"mt[59]\d{3}", d) and "tcl" in d:
+            return "tv:tcl", "TCL 电视"
         for kw, label in _TV_BRANDS:
             if kw in d:
                 return "tv:" + kw, label
         return "tv:generic", "电视"
 
-    # ③ 型号库 / 商品名
+    # ③ 型号库精确匹配
     code = _model_code(raw)
     if code:
-        brand, os_, prod, kind = _MODEL_DB[code]
+        brand, _os, prod, _kind = _MODEL_DB[code]
         cn = _BRAND_CN.get(brand, brand)
-        label = f"{cn} {prod}".strip() if prod else f"{cn} {code}"
-        return code, label
+        return code, (f"{cn} {prod}".strip() if prod else f"{cn} {code}")
+
+    # ④ 商品名 → 型号
     for alias, code2 in _MODEL_ALIAS.items():
         if alias in d:
-            brand, os_, prod, kind = _MODEL_DB[code2]
+            brand, _os, prod, _kind = _MODEL_DB[code2]
             cn = _BRAND_CN.get(brand, brand)
             return code2, f"{cn} {prod}".strip()
+
+    # ⑤ 只有名字的老机型 / 盒子 / 模拟器
     for kw, key, label in _NAME_RULES:
         if kw in d:
             return key, label
-    # 型号库没收录的纯型号：只标品牌
-    up = re.sub(r"^(HUAWEI|HONOR|XIAOMI|REDMI|VIVO|OPPO|ONEPLUS|SAMSUNG|LENOVO|MEIZU|REALME|SONY|TCL)[-_ ]?", "", raw.strip().upper())
-    guess = _guess_by_pattern(up)
-    if guess:
-        cn = {"OnePlus/OPPO": "OPPO/一加", "CN": "华为/荣耀"}.get(guess) or _BRAND_CN.get(guess, guess)
-        return up, f"{cn} {up}"
 
-    # ④ 通用系统名（没有型号可用）
+    # ⑥ 安卓代号（必须整名匹配，避免 moyu-win 命中 moyu）
+    for token in [d] + d.split():
+        if token in _CODENAME_DB:
+            name, _kind = _CODENAME_DB[token]
+            return "code:" + token, name
+
+    # ⑦ 通用系统名（没有型号可用）
     if "harmony" in d or d in ("hos", "harmonyos"):
         return "harmonyos", "鸿蒙设备"
     if "android" in d or d in ("arm64", "aarch64", "linux", "unknown"):
         return "android", "安卓设备"
 
-    # ⑤ 只有品牌（HUAWEI / Xiaomi）：明确标出"没上报型号"
-    if "tcl" in d:
-        return "tv:tcl", "TCL 电视"
+    # ⑧ 型号命名规则 → 只标品牌
+    up = re.sub(_BRAND_PREFIX_RE, "", raw.strip().upper())
+    guess = _guess_by_pattern(up)
+    if guess:
+        m = re.match(_BRAND_PREFIX_RE, raw.strip().upper())
+        cn = ""
+        if m:
+            # 设备名自己写了品牌前缀（OPPO- / Xiaomi- / HUAWEI-），以它为准
+            cn = _BRAND_CN.get(_BRAND_KEY.get(m.group(1), ""), "")
+        if not cn:
+            cn = {"OnePlus/OPPO": "OPPO/一加", "CN": "华为/荣耀"}.get(guess) or _BRAND_CN.get(guess, guess)
+        if re.match(r"^(OPD|DPD)\d{4}$", up):
+            return up, f"{cn} 平板 {up}"
+        return up, f"{cn} {up}"
 
-    if "tcl" in d:
-        return "tv:tcl", "TCL 电视"
-
-    toks = re.split(r"[\s\-]+", d)
-    for t in toks:
+    # ⑨ 只有品牌（HUAWEI / Xiaomi）
+    for t in re.split(r"[\s\-]+", d):
         if t in _VENDORS:
-            return "brand:" + t, f"{_BRAND_CN.get(t.upper()) or _BRAND_CN.get(t.capitalize(), t)}设备（未上报型号）"
+            cn = _BRAND_CN.get(t.upper()) or _BRAND_CN.get(t.capitalize(), t)
+            return "brand:" + t, f"{cn}设备（未上报型号）"
+
+    # ⑩ 认不出的主机名：客户端自己声明了 Windows 才敢标（这是唯一的信息来源）
+    if "windows" in str(client or "").lower():
+        return "winpc:" + d, f"Windows 电脑（{raw}）"
+
     return d, raw
 
 
 def _os_family(device: str, client: str = "") -> str:
-    """兼容旧调用：只要展示名。client 参数保留但不参与判定。"""
-    return _device_ident(device)[1]
+    """兼容旧调用：只要展示名。"""
+    return _device_ident(device, client)[1]
 
 
 def _devices_from_api(uid) -> list:
@@ -582,7 +687,7 @@ def _devices_from_api(uid) -> list:
     mine.sort(key=lambda x: x.get("DateLastActivity") or "", reverse=True)
     out, agg = [], {}
     for i in mine:
-        key, label = _device_ident(i.get("Name"))
+        key, label = _device_ident(i.get("Name"), i.get("AppName"))
         a = agg.setdefault(key, {"count": 0, "last": "", "apps": {}, "label": label})
         if len(label) > len(a["label"]):
             a["label"] = label
@@ -624,7 +729,7 @@ def _watch_stats(uid) -> dict:
         r = rows[0]
         info["last_rel"] = _rel(r[0])
         info["last_item"] = r[1] or ""
-        dev, cli = (_device_ident(r[3])[1] if r[3] else ""), (r[2] or "")
+        dev, cli = (_device_ident(r[3], r[2])[1] if r[3] else ""), (r[2] or "")
         info["last_client"] = f"{dev}（{cli}）" if dev and cli else (dev or cli)
 
     devs = _usage_query(
@@ -635,7 +740,7 @@ def _watch_stats(uid) -> dict:
     # 先按「设备」合并（同机不同上报写法），再取次数最多的 5 个
     agg = {}
     for d in devs:
-        key, label = _device_ident(d[0])
+        key, label = _device_ident(d[0], d[1])
         a = agg.setdefault(key, {"count": 0, "last": "", "clients": {}, "label": label})
         if len(label) > len(a["label"]):
             a["label"] = label
