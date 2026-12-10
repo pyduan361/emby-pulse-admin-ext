@@ -115,25 +115,46 @@ EmbyPulse（映迹）是专为 Emby 服主打造的现代化“第二控制台�
 
 ## 🚀 快速部署
 
-### Docker Compose（推荐）
+> ⚠️ **不要用 `zeyu8023/emby-stats` 官方镜像**：那是上游原版，里面没有本仓库新增的
+> 管理增强功能（机器人建号 / 改密 / 安全码 / 设备管理 / 禁播）。本仓库必须**本地构建**。
 
-```yaml
-version: '3.8'
-services:
-  emby-pulse:
-    image: zeyu8023/emby-stats:latest
-    container_name: emby-pulse
-    restart: unless-stopped
-    network_mode: host #默认端口号为10307
-    volumes:
-      - ./config:/app/config
-      - /path/to/emby/data:/emby-data # API 模式下可不挂载数据库
-    environment:
-      - TZ=Asia/Shanghai
-      - DB_PATH=/emby-data/playback_reporting.db #API模式下可以不写，本地模式必填   
-     - EMBY_HOST=http://127.0.0.1:8096  #重要！必填，否则无法登录！账号密码为你emby管理员账号密码
-     - EMBY_API_KEY=xxxxxxxxxxxxxxxxxxxxx #选填，后续可以前往后台设置中添加
+### 一键部署（推荐，只要装了 Docker）
+
+```bash
+git clone https://github.com/pyduan361/emby-pulse-admin-ext.git
+cd emby-pulse-admin-ext
+
+./deploy.sh          # 第一次运行会生成 .env 并停下来等你填
+vi .env              # 只需填两行：EMBY_HOST、EMBY_API_KEY
+./deploy.sh          # 再跑一次：构建镜像 → 起容器 → 等到 /login 返回 200 → 打印入口
 ```
+
+跑完会打印类似 `http://服务器IP:10309`，用 **Emby 管理员账号密码**登录，
+再进「机器人设置」填 TG bot token 和你的 chat_id，机器人即可用。
+
+| 命令 | 作用 |
+|---|---|
+| `./deploy.sh` | 首次部署 / 有代码更新后重建 |
+| `./deploy.sh --update` | `git pull` + 重建镜像 |
+| `./deploy.sh --no-build` | 只重启容器（改了 `.env` 时用） |
+| `./deploy.sh --port=10309` | 换对外端口 |
+| `./deploy.sh --logs` | 看实时日志 |
+
+数据落在 `./data/emby_pulse.db`，配置在 `./config/`，**备份只拷这两个目录**。
+升级/迁移不会动它们。
+
+### 手动 compose（想自己控制时）
+
+```bash
+cp .env.example .env && vi .env      # 填 EMBY_HOST / EMBY_API_KEY
+docker compose -f docker-compose.prod.yml up -d --build
+```
+
+端口默认 `10309`（备用 `10310`），对应容器内 `10307`；改 `.env` 里的 `APP_PORT` 即可。
+`config/` 与 `data/` 必须以**可写**方式挂进去，否则建号、到期日、邀请码这些写库操作会静默失败。
+
+更细的坑（`/emby-data` 只读问题、API 模式与 SQLite 模式怎么选、反代 WebSocket 配置）
+见 [DEPLOY.md](DEPLOY.md)；本版新增功能清单见 [ADMIN_EXT.md](ADMIN_EXT.md)。
 
 ## ⚙️ 配置说明
 
