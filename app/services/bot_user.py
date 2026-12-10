@@ -5268,6 +5268,12 @@ def handle_callback(cq, bot) -> bool:
         cmd_coins(bot, cid, [], "tg")
     elif action == "store":
         cmd_store(bot, cid, [], "tg")
+    elif action.startswith("sub:"):
+        _do_sub(bot, cid, action.split(":", 1)[1], "tg")
+    elif action.startswith("unsub:"):
+        _do_unsub(bot, cid, action.split(":", 1)[1], "tg")
+    elif action == "mysubs":
+        cmd_mysubs(bot, cid, [], "tg")
     elif action == "rank":
         cmd_rank(bot, cid, [], "tg")
     elif action == "requests":
@@ -5296,9 +5302,158 @@ def handle_callback(cq, bot) -> bool:
     return True
 
 
+def _esc(s) -> str:
+    """HTML 转义。剧名里带 & 或 < 会直接把整条消息发不出去。"""
+    return html.escape(str(s or ""), quote=False)
+
+
+def cmd_redeem(bot, cid, args, platform="tg"):
+    """卡密兑换：/redeem ML-XXXX-XXXX"""
+    b = get_binding(cid)
+    if not b:
+        return _say(bot, cid, "🔒 请先绑定账号再兑换卡密。", platform, _start_kb(cid))
+    code = (args[0] if args else "").strip()
+    if not code:
+        return _say(bot, cid,
+                    "🎫 <b>兑换卡密</b>\n\n用法：<code>/redeem ML-XXXX-XXXX</code>\n"
+                    "卡密由服主发放，续期卡、求片额度卡、注册码都走这里。",
+                    platform, _cancel_kb())
+    try:
+        from app.services import cards_service
+        res = cards_service.redeem(code, b["user_id"], b["username"])
+    except Exception as e:
+        return _say(bot, cid, f"❌ 兑换失败：{_e(e)}", platform, _cancel_kb())
+
+    if not res.get("ok"):
+        return _say(bot, cid, f"⚠️ {res.get('message')}", platform, _cancel_kb())
+    _say(bot, cid, f"✅ {res.get('message')}", platform, _start_kb(cid))
+
+
+def cmd_sub(bot, cid, args, platform="tg"):
+    """订阅一部剧：/sub 剧名"""
+    b = get_binding(cid)
+    if not b:
+        return _say(bot, cid, "🔒 请先绑定账号再订阅。", platform, _start_kb(cid))
+    if not cfg.get("watch_sub_enable", True):
+        return _say(bot, cid, "追剧订阅功能暂时关闭了。", platform, _start_kb(cid))
+    q = " ".join(args).strip()
+    if not q:
+        return _say(bot, cid,
+                    "🍿 <b>追剧订阅</b>\n\n用法：<code>/sub 剧名</code>\n"
+                    "订阅后这部剧有新集入库，会单独私聊提醒你，不用盯着群。\n"
+                    "查看已订阅：<code>/mysubs</code>",
+                    platform, _cancel_kb())
+    try:
+        from app.services.admin_ops import list_emby_users
+        from app.core.media_adapter import media_api
+        aid = next((u.get("Id") for u in list_emby_users()
+                    if (u.get("Policy") or {}).get("IsAdministrator")), "")
+        items = (media_api.get(f"/Users/{aid}/Items", params={
+            "SearchTerm": q, "IncludeItemTypes": "Series", "Recursive": "true",
+            "Fields": "ProductionYear", "Limit": 8}, timeout=8).json().get("Items") or [])
+    except Exception as e:
+        return _say(bot, cid, f"❌ 搜索失败：{_e(e)}", platform, _cancel_kb())
+    if not items:
+        return _say(bot, cid, f"没搜到和「{_esc(q)}」相关的剧集。", platform, _cancel_kb())
+
+    rows = []
+    for it in items[:8]:
+        name = (it.get("Name") or "")[:18]
+        rows.append([_btn(f"➕ {name}", f"u_sub:{it.get('Id')}")])
+    _say(bot, cid,
+         f"🔍 搜到 {len(items)} 部，点下面的按钮订阅：\n"
+         f"<i>订阅后新集入库会私聊提醒，只提醒你订的那几部。</i>",
+         platform, {"inline_keyboard": rows})
+
+
+def cmd_mysubs(bot, cid, args, platform="tg"):
+    b = get_binding(cid)
+    if not b:
+        return _say(bot, cid, "🔒 请先绑定账号。", platform, _start_kb(cid))
+    rows = query_db("SELECT series_id, series_name, last_notice FROM watch_subs WHERE user_id = ? "
+                    "ORDER BY created_at DESC", (b["user_id"],)) or []
+    if not rows:
+        return _say(bot, cid,
+                    "你还没有订阅任何剧。\n发 <code>/sub 剧名</code> 试试，比如 <code>/sub 漫长的季节</code>。",
+                    platform, _cancel_kb())
+    lines = [f"🍿 <b>我订阅的剧（{len(rows)} 部）</b>", ""]
+    kb_rows = []
+    for i, r in enumerate(rows[:20], 1):
+        name = r["series_name"] or "未命名"
+        tail = " · 已提醒过" if (r["last_notice"] or "") else ""
+        lines.append(f"{i}. {_esc(name)}{tail}")
+        kb_rows.append([_btn(f"✖ {name[:14]}", f"u_unsub:{r['series_id']}")])
+    lines += ["", "点下面的按钮取消订阅；全部取消：<code>/unsub all</code>"]
+    _say(bot, cid, "\n".join(lines), platform, {"inline_keyboard": kb_rows})
+
+
+def cmd_unsub(bot, cid, args, platform="tg"):
+    b = get_binding(cid)
+    if not b:
+        return _say(bot, cid, "🔒 请先绑定账号。", platform, _start_kb(cid))
+    if args and args[0].lower() in ("all", "全部"):
+        query_db("DELETE FROM watch_subs WHERE user_id = ?", (b["user_id"],))
+        return _say(bot, cid, "✅ 已清空全部追剧订阅。", platform, _start_kb(cid))
+    return cmd_mysubs(bot, cid, [], platform)
+
+
+def _do_sub(bot, cid, series_id, platform="tg"):
+    b = get_binding(cid)
+    if not b:
+        return _say(bot, cid, "🔒 请先绑定账号。", platform, _start_kb(cid))
+    series_id = (series_id or "").strip()
+    if not series_id:
+        return
+    try:
+        from app.services.admin_ops import list_emby_users
+        from app.core.media_adapter import media_api
+        name = ""
+        for u in list_emby_users():
+            if (u.get("Policy") or {}).get("IsAdministrator"):
+                info = media_api.get(f"/Users/{u['Id']}/Items/{series_id}", timeout=6).json()
+                name = info.get("Name") or ""
+                break
+    except Exception:
+        name = ""
+    cap = int(cfg.get("watch_sub_per_user", 30) or 0)
+    if cap > 0:
+        row = query_db("SELECT COUNT(*) AS c FROM watch_subs WHERE user_id = ?", (b["user_id"],), one=True)
+        if int(dict(row).get("c") or 0) >= cap:
+            return _say(bot, cid, f"最多订阅 {cap} 部，先用 <code>/mysubs</code> 取消几部。",
+                        platform, {"inline_keyboard": [[_btn("🍿 我的订阅", "u_mysubs")]]})
+    old = query_db("SELECT last_notice FROM watch_subs WHERE user_id = ? AND series_id = ?",
+                   (b["user_id"], series_id), one=True)
+    last = (old["last_notice"] or "") if old else ""
+    query_db("INSERT OR REPLACE INTO watch_subs (user_id, chat_id, series_id, series_name, created_at, last_notice) "
+             "VALUES (?,?,?,?,?,?)",
+             (b["user_id"], str(cid), series_id, name or "未命名剧集",
+              datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), last))
+    _say(bot, cid, f"✅ 已订阅《{_esc(name or '该剧')}》，有新集会私聊提醒你。",
+         platform, {"inline_keyboard": [[_btn("🍿 我的订阅", "u_mysubs")]]})
+
+
+def _do_unsub(bot, cid, series_id, platform="tg"):
+    b = get_binding(cid)
+    if not b:
+        return _say(bot, cid, "🔒 请先绑定账号。", platform, _start_kb(cid))
+    query_db("DELETE FROM watch_subs WHERE user_id = ? AND series_id = ?", (b["user_id"], series_id))
+    _say(bot, cid, "✅ 已取消订阅。", platform, {"inline_keyboard": [[_btn("🍿 我的订阅", "u_mysubs")]]})
+
+
+# 这几个命令定义在 _HANDLERS 之后，等函数就位了再注册，避免 NameError
+_HANDLERS.update({
+    "redeem": cmd_redeem,
+    "card": cmd_redeem,
+    "sub": cmd_sub,
+    "subscribe": cmd_sub,
+    "mysubs": cmd_mysubs,
+    "subs": cmd_mysubs,
+    "unsub": cmd_unsub,
+})
+
+
 USER_COMMANDS_META = [
-    {"command": "start", "description": "🏠 主菜单"},
-    {"command": "me", "description": "👤 我的信息"},
+    {"command": "start", "description": "🏠 主菜单"},    {"command": "me", "description": "👤 我的信息"},
     {"command": "quota", "description": "📊 我的配额"},
     {"command": "mydevices", "description": "📺 观看记录与设备"},
     {"command": "passwd", "description": "🔑 修改密码"},
@@ -5310,6 +5465,9 @@ USER_COMMANDS_META = [
     {"command": "checkin", "description": "✅ 每日签到"},
     {"command": "coins", "description": "🍒 我的茉莉币"},
     {"command": "store", "description": "🛒 茉莉币商城"},
+    {"command": "redeem", "description": "🎫 兑换卡密"},
+    {"command": "sub", "description": "🍿 追剧订阅"},
+    {"command": "mysubs", "description": "📋 我的订阅"},
     {"command": "rank", "description": "🏆 观看排行榜"},
     {"command": "count", "description": "📚 媒体库统计"},
     {"command": "requests", "description": "🎬 求片 / 我的求片进度"},

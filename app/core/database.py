@@ -72,6 +72,30 @@ def init_db():
         try: c.execute("ALTER TABLE users_meta ADD COLUMN sec_lock TEXT")
         except: pass
 
+        # ===== 卡密系统：一次性兑换码，替代手工续期 =====
+        # kind: renew 续期 / quota 求片额度 / invite 邀请码
+        # status: 0 未用 / 1 已用 / 2 作废
+        c.execute('''CREATE TABLE IF NOT EXISTS redeem_cards (
+            code TEXT PRIMARY KEY, kind TEXT DEFAULT 'renew', days INTEGER DEFAULT 30,
+            quota INTEGER DEFAULT 0, batch TEXT, note TEXT, status INTEGER DEFAULT 0,
+            created_at TEXT, created_by TEXT, used_at TEXT, used_by TEXT, used_by_name TEXT)''')
+        try: c.execute("CREATE INDEX IF NOT EXISTS idx_card_batch ON redeem_cards(batch)")
+        except: pass
+
+        # ===== 公告中心：后台发布，门户与 TG 同步 =====
+        c.execute('''CREATE TABLE IF NOT EXISTS announcements (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, content TEXT,
+            level TEXT DEFAULT 'info', pinned INTEGER DEFAULT 0, enabled INTEGER DEFAULT 1,
+            start_at TEXT, end_at TEXT, created_at TEXT, created_by TEXT,
+            pushed_at TEXT, push_count INTEGER DEFAULT 0)''')
+
+        # ===== 追剧订阅：入库命中该剧就给订阅者私聊一条 =====
+        c.execute('''CREATE TABLE IF NOT EXISTS watch_subs (
+            user_id TEXT, chat_id TEXT, series_id TEXT, series_name TEXT,
+            created_at TEXT, last_notice TEXT, PRIMARY KEY(user_id, series_id))''')
+        try: c.execute("CREATE INDEX IF NOT EXISTS idx_sub_series ON watch_subs(series_id)")
+        except: pass
+
         conn.commit()
         conn.close()
         print("✅ 数据库结构初始化完成.")

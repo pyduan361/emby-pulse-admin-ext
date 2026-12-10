@@ -1,0 +1,194 @@
+{% extends "layout.html" %}
+
+{% block title %}公告中心 - EmbyPulse{% endblock %}
+
+{% block head %}
+<style>
+    .an-modal { display: none; }
+    .an-modal.open { display: flex; }
+    .badge { display:inline-flex; align-items:center; gap:4px; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:700; }
+    .badge-ok { background:rgba(34,197,94,.12); color:#16a34a; }
+    .badge-off { background:rgba(107,114,128,.12); color:#6b7280; }
+    .field { width:100%; padding:10px 12px; border-radius:12px; border:1px solid rgba(0,0,0,.08); font-size:13px; background:#fff; color:#111827; }
+    .dark .field { background:#2C2C2E; border-color:rgba(255,255,255,.1); color:#fff; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="p-4 md:p-8 max-w-5xl mx-auto pb-32">
+    <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-7">
+        <div>
+            <h1 class="text-[22px] font-black text-gray-900 dark:text-white">公告中心</h1>
+            <p class="text-[13px] text-gray-500 dark:text-gray-400 mt-1">发布后门户立刻显示；想发群就点「推送到 TG」，不用再手打一遍</p>
+        </div>
+        <div class="flex items-center gap-2">
+            <button onclick="loadList()" class="px-4 py-2.5 rounded-xl bg-white dark:bg-apple-cardDark border border-gray-200 dark:border-white/10 text-[13px] font-bold text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-white/5 transition"><i class="fa-solid fa-rotate mr-1.5"></i>刷新</button>
+            <button onclick="openEdit()" class="px-4 py-2.5 rounded-xl bg-brand-500 text-white text-[13px] font-bold hover:opacity-90 transition"><i class="fa-solid fa-plus mr-1.5"></i>新建公告</button>
+        </div>
+    </div>
+    <div id="an-list" class="space-y-3"></div>
+</div>
+
+<div id="edit-modal" class="an-modal fixed inset-0 z-[60] items-center justify-center bg-black/40 backdrop-blur-sm p-4">
+    <div class="bg-white dark:bg-[#1C1C1E] rounded-3xl w-full max-w-xl max-h-[88vh] overflow-y-auto mac-scrollbar shadow-2xl">
+        <div class="px-6 py-5 border-b border-gray-100 dark:border-white/5 flex items-center justify-between">
+            <h3 class="text-[16px] font-black text-gray-900 dark:text-white" id="modal-title">新建公告</h3>
+            <button onclick="closeEdit()" class="w-8 h-8 rounded-full hover:bg-gray-100 dark:hover:bg-white/10 text-gray-400"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+        <div class="p-6 space-y-4">
+            <input type="hidden" id="e-id">
+            <div>
+                <label class="text-[12px] font-bold text-gray-500 dark:text-gray-400 mb-1.5 block">标题</label>
+                <input id="e-title" maxlength="80" placeholder="如：本周六凌晨 1 点维护" class="field">
+            </div>
+            <div>
+                <label class="text-[12px] font-bold text-gray-500 dark:text-gray-400 mb-1.5 block">正文</label>
+                <textarea id="e-content" rows="5" maxlength="2000" placeholder="维护原因、影响范围、恢复时间…" class="field"></textarea>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+                <div>
+                    <label class="text-[12px] font-bold text-gray-500 dark:text-gray-400 mb-1.5 block">级别</label>
+                    <select id="e-level" class="field">
+                        <option value="info">通知</option>
+                        <option value="success">好消息</option>
+                        <option value="warn">提醒</option>
+                        <option value="danger">重要</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="text-[12px] font-bold text-gray-500 dark:text-gray-400 mb-1.5 block">状态</label>
+                    <select id="e-enabled" class="field">
+                        <option value="1">上线</option>
+                        <option value="0">草稿 / 下线</option>
+                    </select>
+                </div>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+                <div>
+                    <label class="text-[12px] font-bold text-gray-500 dark:text-gray-400 mb-1.5 block">开始时间（选填）</label>
+                    <input id="e-start" type="datetime-local" class="field">
+                </div>
+                <div>
+                    <label class="text-[12px] font-bold text-gray-500 dark:text-gray-400 mb-1.5 block">结束时间（选填）</label>
+                    <input id="e-end" type="datetime-local" class="field">
+                </div>
+            </div>
+            <label class="flex items-center gap-2 cursor-pointer">
+                <input id="e-pinned" type="checkbox" class="ep-checkbox text-brand-500">
+                <span class="text-[13px] font-bold text-gray-700 dark:text-gray-300">置顶（门户排最前）</span>
+            </label>
+            <button onclick="doSave()" id="save-btn" class="w-full py-3 rounded-xl bg-brand-500 text-white text-[14px] font-black hover:opacity-90 transition">保存</button>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const LEVEL_META = {
+    info:    {icon:'fa-circle-info', color:'text-sky-500',     label:'通知'},
+    success: {icon:'fa-circle-check', color:'text-emerald-500',label:'好消息'},
+    warn:    {icon:'fa-triangle-exclamation', color:'text-amber-500', label:'提醒'},
+    danger:  {icon:'fa-bullhorn', color:'text-rose-500',       label:'重要'}
+};
+let CACHE = [];
+
+function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+async function loadList() {
+    const box = document.getElementById('an-list');
+    box.innerHTML = '<div class="p-8 text-center text-[13px] text-gray-400"><i class="fa-solid fa-circle-notch fa-spin mr-2"></i>加载中</div>';
+    try {
+        const r = await fetch('/api/announce/list').then(x => x.json());
+        if (r.status !== 'success') throw new Error(r.message || '加载失败');
+        CACHE = r.data || [];
+        if (!CACHE.length) {
+            box.innerHTML = '<div class="bg-white dark:bg-apple-cardDark border border-gray-100 dark:border-white/5 rounded-[24px] p-12 text-center text-[13px] text-gray-400">还没有公告，点右上角「新建公告」</div>';
+            return;
+        }
+        box.innerHTML = CACHE.map(a => {
+            const m = LEVEL_META[a.level] || LEVEL_META.info;
+            const on = a.enabled == 1;
+            const pin = a.pinned == 1 ? '<span class="badge" style="background:rgba(234,179,8,.15);color:#ca8a04"><i class="fa-solid fa-thumbtack"></i>置顶</span>' : '';
+            const st = on ? '<span class="badge badge-ok">上线</span>' : '<span class="badge badge-off">下线</span>';
+            const pushed = a.pushed_at ? ('<span class="text-[11px] text-gray-400">已推 ' + esc(a.pushed_at) + ' ×' + (a.push_count||1) + '</span>') : '';
+            return '<div class="bg-white dark:bg-apple-cardDark border border-gray-100 dark:border-white/5 rounded-[22px] p-5">'
+                + '<div class="flex items-start gap-3">'
+                + '<i class="fa-solid ' + m.icon + ' ' + m.color + ' text-[18px] mt-0.5"></i>'
+                + '<div class="min-w-0 flex-1">'
+                + '<div class="flex flex-wrap items-center gap-2 mb-1"><span class="text-[15px] font-black text-gray-900 dark:text-white">' + esc(a.title) + '</span>' + pin + st + '</div>'
+                + '<div class="text-[12px] text-gray-500 dark:text-gray-400 whitespace-pre-wrap leading-relaxed">' + esc(a.content) + '</div>'
+                + '<div class="text-[11px] text-gray-400 mt-2">' + esc(a.created_at || '') + (a.created_by ? ' · ' + esc(a.created_by) : '') + ' ' + pushed + '</div>'
+                + '</div></div>'
+                + '<div class="flex flex-wrap items-center gap-2 mt-3 pt-3 border-t border-gray-50 dark:border-white/5">'
+                + '<button onclick="pushOne(' + a.id + ')" class="px-3 py-1.5 rounded-lg bg-sky-50 dark:bg-sky-500/10 text-sky-600 dark:text-sky-400 text-[11px] font-bold"><i class="fa-brands fa-telegram mr-1"></i>推送到 TG</button>'
+                + '<button onclick="openEdit(' + a.id + ')" class="px-3 py-1.5 rounded-lg bg-gray-100 dark:bg-white/10 text-gray-600 dark:text-gray-300 text-[11px] font-bold">编辑</button>'
+                + '<button onclick="toggleOne(' + a.id + ')" class="px-3 py-1.5 rounded-lg bg-gray-100 dark:bg-white/10 text-gray-600 dark:text-gray-300 text-[11px] font-bold">' + (on ? '下线' : '上线') + '</button>'
+                + '<button onclick="delOne(' + a.id + ')" class="px-3 py-1.5 rounded-lg text-rose-500 text-[11px] font-bold hover:bg-rose-50 dark:hover:bg-rose-500/10">删除</button>'
+                + '</div></div>';
+        }).join('');
+    } catch (e) {
+        box.innerHTML = '<div class="p-8 text-center text-[13px] text-rose-500">' + esc(e.message) + '</div>';
+    }
+}
+
+function openEdit(id) {
+    const a = id ? CACHE.find(x => x.id === id) : null;
+    document.getElementById('modal-title').textContent = a ? '编辑公告' : '新建公告';
+    document.getElementById('e-id').value = a ? a.id : '';
+    document.getElementById('e-title').value = a ? a.title : '';
+    document.getElementById('e-content').value = a ? a.content : '';
+    document.getElementById('e-level').value = a ? a.level : 'info';
+    document.getElementById('e-enabled').value = a ? String(a.enabled) : '1';
+    document.getElementById('e-pinned').checked = a ? a.pinned == 1 : false;
+    document.getElementById('e-start').value = (a && a.start_at) ? a.start_at.slice(0,16).replace(' ','T') : '';
+    document.getElementById('e-end').value = (a && a.end_at) ? a.end_at.slice(0,16).replace(' ','T') : '';
+    document.getElementById('edit-modal').classList.add('open');
+}
+function closeEdit() { document.getElementById('edit-modal').classList.remove('open'); }
+
+async function doSave() {
+    const btn = document.getElementById('save-btn');
+    const payload = {
+        id: document.getElementById('e-id').value ? parseInt(document.getElementById('e-id').value,10) : null,
+        title: document.getElementById('e-title').value.trim(),
+        content: document.getElementById('e-content').value.trim(),
+        level: document.getElementById('e-level').value,
+        pinned: document.getElementById('e-pinned').checked ? 1 : 0,
+        enabled: parseInt(document.getElementById('e-enabled').value, 10),
+        start_at: document.getElementById('e-start').value || '',
+        end_at: document.getElementById('e-end').value || ''
+    };
+    if (!payload.title || !payload.content) { alert('标题和正文都要填'); return; }
+    btn.disabled = true; btn.textContent = '保存中...';
+    try {
+        const r = await fetch('/api/announce/save', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload)}).then(x => x.json());
+        if (r.status !== 'success') throw new Error(r.message || '保存失败');
+        closeEdit(); loadList();
+    } catch (e) { alert(e.message); }
+    finally { btn.disabled = false; btn.textContent = '保存'; }
+}
+
+async function toggleOne(id) {
+    const r = await fetch('/api/announce/toggle', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({id: id})}).then(x => x.json());
+    if (r.status === 'success') loadList(); else alert(r.message || '失败');
+}
+
+async function delOne(id) {
+    if (!confirm('删除后不可恢复，确定？')) return;
+    const r = await fetch('/api/announce/delete', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({id: id})}).then(x => x.json());
+    if (r.status === 'success') loadList(); else alert(r.message || '失败');
+}
+
+async function pushOne(id) {
+    if (!confirm('推送到 TG 频道/群？会发一条纯文字公告。')) return;
+    const r = await fetch('/api/announce/push', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({id: id})}).then(x => x.json());
+    alert(r.message || (r.status === 'success' ? '已推送' : '失败'));
+    loadList();
+}
+
+loadList();
+</script>
+{% endblock %}

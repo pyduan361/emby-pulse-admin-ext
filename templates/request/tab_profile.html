@@ -259,6 +259,36 @@
             <div class="glass-panel p-5 rounded-3xl border-t border-white/40 dark:border-white/5 shadow-sm"><h4 class="font-black text-sm text-slate-800 dark:text-white tracking-widest uppercase mb-4"><i class="fa-solid fa-clapperboard text-fuchsia-500 mr-1.5 text-lg"></i> 播放软件偏好</h4><div class="relative h-32 w-full"><canvas id="profileClientChart"></canvas></div></div>
         </div>
 
+        <div class="glass-panel p-5 rounded-3xl mt-5 border-t border-white/40 dark:border-white/5 shadow-sm" id="watch-sub-card">
+            <div class="flex items-center justify-between mb-4">
+                <h4 class="font-black text-sm text-slate-800 dark:text-white tracking-widest uppercase"><i class="fa-solid fa-popcorn text-amber-500 mr-1.5 text-lg"></i> 我的追剧</h4>
+                <span class="text-[10px] font-bold text-slate-400" id="sub-count"></span>
+            </div>
+            <div class="flex gap-2 mb-3">
+                <input id="sub-q" placeholder="搜剧名，如：漫长的季节" onkeydown="if(event.key==='Enter')subSearch()"
+                       class="flex-1 px-3.5 py-2.5 rounded-xl bg-white/70 dark:bg-white/5 border border-slate-200 dark:border-white/10 text-[13px] text-slate-800 dark:text-white focus:outline-none focus:border-brand-500">
+                <button onclick="subSearch()" class="px-4 py-2.5 rounded-xl bg-brand-500 text-white text-[12px] font-black shrink-0">搜索</button>
+            </div>
+            <div id="sub-results" class="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-4"></div>
+            <div class="text-[10px] font-black text-slate-400 tracking-widest uppercase mb-2">已订阅</div>
+            <div id="sub-list" class="space-y-1.5"></div>
+            <p class="text-[10px] text-slate-400 mt-3" id="sub-hint">订阅后新集入库会单独私聊提醒你。没绑定 TG 的话，先发 /bind 绑定账号。</p>
+        </div>
+
+        <div class="glass-panel p-5 rounded-3xl mt-5 border-t border-white/40 dark:border-white/5 shadow-sm">
+            <div class="flex items-center justify-between mb-3">
+                <h4 class="font-black text-sm text-slate-800 dark:text-white tracking-widest uppercase"><i class="fa-solid fa-ticket text-teal-500 mr-1.5 text-lg"></i> 卡密兑换</h4>
+                <span class="text-[10px] font-bold text-slate-400">续期 / 求片额度 / 注册码</span>
+            </div>
+            <div class="flex gap-2">
+                <input id="card-code" placeholder="ML-XXXX-XXXX" onkeydown="if(event.key==='Enter')doRedeem()"
+                       class="flex-1 px-3.5 py-2.5 rounded-xl bg-white/70 dark:bg-white/5 border border-slate-200 dark:border-white/10 text-[13px] font-mono uppercase tracking-wider text-slate-800 dark:text-white focus:outline-none focus:border-brand-500">
+                <button onclick="doRedeem()" id="redeem-btn" class="px-4 py-2.5 rounded-xl bg-teal-500 text-white text-[12px] font-black shrink-0">兑换</button>
+            </div>
+            <div class="text-[10px] font-black text-slate-400 tracking-widest uppercase mt-4 mb-2">最近兑换</div>
+            <div id="card-logs" class="space-y-1.5"></div>
+        </div>
+
         <div class="glass-panel p-5 rounded-3xl mt-5 border-t border-white/40 dark:border-white/5 shadow-sm">
             <h4 class="font-black text-sm text-slate-800 dark:text-white tracking-widest uppercase mb-4"><i class="fa-solid fa-shoe-prints text-gray-400 mr-1.5 text-lg"></i> 最近播放足迹</h4>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -346,4 +376,129 @@
             }
         }));
     });
+
+    // ================= 追剧订阅 =================
+    function _esc2(s) {
+        return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+
+    async function subSearch() {
+        const q = document.getElementById('sub-q').value.trim();
+        const box = document.getElementById('sub-results');
+        if (!q) { box.innerHTML = ''; return; }
+        box.innerHTML = '<div class="text-[11px] text-slate-400 py-2"><i class="fa-solid fa-circle-notch fa-spin mr-1"></i>搜索中</div>';
+        try {
+            const r = await fetch('/api/watch/search?q=' + encodeURIComponent(q)).then(x => x.json());
+            if (r.status !== 'success') throw new Error(r.message || '搜索失败');
+            const items = r.data || [];
+            if (!items.length) { box.innerHTML = '<div class="text-[11px] text-slate-400 py-2">没搜到，换个关键词试试</div>'; return; }
+            box.innerHTML = items.map(it => {
+                const poster = it.poster
+                    ? '<img src="' + _esc2(it.poster) + '" class="w-9 h-12 rounded-lg object-cover bg-slate-200 shrink-0" onerror="this.style.display=\'none\'">'
+                    : '<div class="w-9 h-12 rounded-lg bg-slate-200 dark:bg-white/10 shrink-0"></div>';
+                return '<div class="flex items-center gap-2.5 p-2 rounded-xl bg-white/60 dark:bg-white/5 border border-slate-100 dark:border-white/5">'
+                    + poster
+                    + '<div class="min-w-0 flex-1"><div class="text-[12px] font-bold text-slate-800 dark:text-white truncate">' + _esc2(it.name) + '</div>'
+                    + '<div class="text-[10px] text-slate-400">' + _esc2(it.year || '') + '</div></div>'
+                    + '<button onclick="subAdd(\'' + _esc2(it.id) + '\',\'' + _esc2(it.name).replace(/'/g, "\\'") + '\')" class="px-2.5 py-1.5 rounded-lg bg-brand-500 text-white text-[11px] font-black shrink-0">订阅</button>'
+                    + '</div>';
+            }).join('');
+        } catch (e) {
+            box.innerHTML = '<div class="text-[11px] text-rose-500 py-2">' + _esc2(e.message) + '</div>';
+        }
+    }
+
+    async function subAdd(id, name) {
+        const r = await fetch('/api/watch/sub', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({series_id: id, series_name: name})}).then(x => x.json());
+        if (typeof showToast === 'function') showToast(r.message || (r.status === 'success' ? '已订阅' : '失败'), r.status === 'success' ? 'success' : 'error');
+        else if (r.status !== 'success') alert(r.message);
+        loadSubs();
+    }
+
+    async function subDel(id) {
+        const r = await fetch('/api/watch/unsub', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({series_id: id})}).then(x => x.json());
+        if (r.status === 'success') { if (typeof showToast === 'function') showToast('已取消订阅'); loadSubs(); }
+    }
+
+    async function loadSubs() {
+        const box = document.getElementById('sub-list');
+        const cnt = document.getElementById('sub-count');
+        const hint = document.getElementById('sub-hint');
+        try {
+            const r = await fetch('/api/watch/list').then(x => x.json());
+            if (r.status !== 'success') return;
+            const rows = r.data || [];
+            cnt.textContent = rows.length + ' 部';
+            if (!r.enabled) {
+                hint.textContent = '追剧订阅功能已由服主关闭。';
+            } else if (!r.chat_bound) {
+                hint.textContent = '还没绑定 TG，订阅不会推送提醒。在机器人里发 /bind 绑定一次就行。';
+            } else {
+                hint.textContent = '订阅后新集入库会单独私聊提醒你。';
+            }
+            if (!rows.length) {
+                box.innerHTML = '<div class="text-[11px] text-slate-400 py-2 text-center bg-slate-100/50 dark:bg-white/5 rounded-xl">还没订阅，上面搜一部试试</div>';
+                return;
+            }
+            box.innerHTML = rows.map(s => {
+                return '<div class="flex items-center gap-2 px-3 py-2 rounded-xl bg-white/60 dark:bg-white/5 border border-slate-100 dark:border-white/5">'
+                    + '<i class="fa-solid fa-popcorn text-amber-500 text-[11px]"></i>'
+                    + '<span class="flex-1 text-[12px] font-bold text-slate-700 dark:text-slate-200 truncate">' + _esc2(s.series_name || '未命名') + '</span>'
+                    + (s.last_notice ? '<span class="text-[9px] font-black text-emerald-500 bg-emerald-50 dark:bg-emerald-500/10 px-1.5 py-0.5 rounded">有新集</span>' : '')
+                    + '<button onclick="subDel(\'' + _esc2(s.series_id) + '\')" class="w-6 h-6 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-500/10"><i class="fa-solid fa-xmark text-[11px]"></i></button>'
+                    + '</div>';
+            }).join('');
+        } catch (e) {}
+    }
+
+    // ================= 卡密兑换 =================
+    async function doRedeem() {
+        const input = document.getElementById('card-code');
+        const code = input.value.trim().toUpperCase();
+        const btn = document.getElementById('redeem-btn');
+        if (!code) { alert('请输入卡密'); return; }
+        btn.disabled = true; btn.textContent = '...';
+        try {
+            const r = await fetch('/api/user/card/redeem', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({code: code})}).then(x => x.json());
+            if (r.status === 'success') {
+                input.value = '';
+                if (typeof showToast === 'function') showToast(r.message, 'success');
+                else alert(r.message);
+                loadCardLogs();
+                if (r.data && r.data.kind === 'renew') setTimeout(() => window.location.reload(), 2000);
+            } else {
+                if (typeof showToast === 'function') showToast(r.message || '兑换失败', 'error');
+                else alert(r.message || '兑换失败');
+            }
+        } catch (e) {
+            alert('网络错误，稍后再试');
+        } finally {
+            btn.disabled = false; btn.textContent = '兑换';
+        }
+    }
+
+    async function loadCardLogs() {
+        const box = document.getElementById('card-logs');
+        try {
+            const r = await fetch('/api/user/card/logs').then(x => x.json());
+            if (r.status !== 'success') return;
+            const rows = r.data || [];
+            if (!rows.length) {
+                box.innerHTML = '<div class="text-[11px] text-slate-400 py-2 text-center bg-slate-100/50 dark:bg-white/5 rounded-xl">还没兑换过</div>';
+                return;
+            }
+            box.innerHTML = rows.map(x => {
+                const label = x.kind_label + ' · ' + (x.kind === 'quota' ? (x.quota + ' 次') : (x.days + ' 天'));
+                return '<div class="flex items-center gap-2 px-3 py-2 rounded-xl bg-white/60 dark:bg-white/5 border border-slate-100 dark:border-white/5">'
+                    + '<i class="fa-solid fa-circle-check text-emerald-500 text-[11px]"></i>'
+                    + '<span class="flex-1 text-[12px] font-bold text-slate-700 dark:text-slate-200">' + _esc2(label) + '</span>'
+                    + '<span class="text-[10px] text-slate-400 font-mono">' + _esc2(x.code) + '</span>'
+                    + '<span class="text-[9px] text-slate-400">' + _esc2((x.used_at || '').substring(5, 16)) + '</span>'
+                    + '</div>';
+            }).join('');
+        } catch (e) {}
+    }
+
+    loadSubs();
+    loadCardLogs();
 </script>

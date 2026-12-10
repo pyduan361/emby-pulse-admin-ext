@@ -121,6 +121,12 @@
                                     <i class="fa-brands fa-weixin"></i> 企业微信
                                 </span>
                             </label>
+                            <label class="cursor-pointer">
+                                <input type="checkbox" class="sr-only peer" data-libchan="dingtalk">
+                                <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold border border-transparent transition-all bg-gray-100 hover:bg-gray-200 dark:bg-[#2C2C2E] dark:hover:bg-[#3A3A3C] text-gray-500 dark:text-gray-400 peer-checked:bg-sky-500 peer-checked:text-white peer-checked:border-sky-500 shadow-sm">
+                                    <i class="fa-solid fa-comment-dots"></i> 钉钉
+                                </span>
+                            </label>
                         </div>
                         <p class="text-[10px] text-gray-400 mt-1.5 pl-1">「TG 机器人」发到上面 Admin Chat ID 里的每个人。</p>
                     </div>
@@ -152,6 +158,31 @@
                         <p class="text-[10px] text-gray-400 mt-1.5 pl-1 leading-relaxed">
                             Telegram 规定：往频道发消息的 bot 必须是该频道成员。主 bot 不方便拉进频道时，
                             这里填一个「已经在频道里」的 bot 的 token 代发即可，其他通知不受影响。
+                        </p>
+                    </div>
+
+                    <!-- 钉钉机器人：跟 TG / 企微并列的第三个渠道 -->
+                    <div class="mt-4">
+                        <div class="flex items-center justify-between">
+                            <div>
+                                <p class="text-[11px] font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider pl-1">钉钉机器人（可选）</p>
+                                <p class="text-[10px] text-gray-400 pl-1 mt-0.5">群里的自定义机器人 webhook</p>
+                            </div>
+                            <label class="relative inline-flex items-center cursor-pointer shrink-0">
+                                <input type="checkbox" id="dingtalk_enable" class="sr-only peer">
+                                <div class="w-9 h-5 bg-gray-200 peer-focus:outline-none rounded-full peer dark:bg-[#3A3A3C] peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-sky-500 shadow-inner"></div>
+                            </label>
+                        </div>
+                        <input type="text" id="dingtalk_webhook" class="mt-2 w-full px-3 py-2.5 rounded-xl border border-transparent bg-gray-100 hover:bg-gray-200 dark:bg-[#2C2C2E] dark:hover:bg-[#3A3A3C] text-[12px] font-mono text-gray-800 dark:text-gray-100 focus:bg-white dark:focus:bg-black/30 focus:ring-2 focus:ring-sky-500/40 outline-none transition-all placeholder-gray-400" placeholder="https://oapi.dingtalk.com/robot/send?access_token=xxx">
+                        <div class="relative mt-2">
+                            <input type="password" id="dingtalk_secret" class="w-full px-3 py-2.5 rounded-xl border border-transparent bg-gray-100 hover:bg-gray-200 dark:bg-[#2C2C2E] dark:hover:bg-[#3A3A3C] text-[12px] font-mono text-gray-800 dark:text-gray-100 focus:bg-white dark:focus:bg-black/30 focus:ring-2 focus:ring-sky-500/40 outline-none transition-all placeholder-gray-400" placeholder="加签密钥 SEC... （没开加签就留空）">
+                            <button type="button" onclick="toggleShow('dingtalk_secret')" class="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 text-gray-400 hover:text-sky-500 transition-colors flex items-center justify-center">
+                                <i id="icon-dingtalk_secret" class="fa-solid fa-eye text-sm"></i>
+                            </button>
+                        </div>
+                        <p class="text-[10px] text-gray-400 mt-1.5 pl-1 leading-relaxed">
+                            群设置 → 智能群助手 → 添加机器人 → 自定义。想收入库通知，上面「发给谁」里也要勾上「钉钉」。<br>
+                            只推纯文字摘要（钉钉不认 HTML 标签），配了加签就填密钥，自动算签名。
                         </p>
                     </div>
 
@@ -424,6 +455,11 @@
                 document.getElementById('wecom_token').value = d.wecom_token || '';
                 document.getElementById('wecom_aeskey').value = d.wecom_aeskey || '';
 
+                // DingTalk
+                document.getElementById('dingtalk_enable').checked = !!d.dingtalk_enable;
+                document.getElementById('dingtalk_webhook').value = d.dingtalk_webhook || '';
+                document.getElementById('dingtalk_secret').value = d.dingtalk_secret || '';
+
                 // Switches
                 document.getElementById('enable_bot').checked = d.enable_bot || false;
                 document.getElementById('enable_notify').checked = d.enable_notify || false;
@@ -628,6 +664,9 @@
             wecom_proxy_url: document.getElementById('wecom_proxy_url').value || 'https://qyapi.weixin.qq.com',
             wecom_token: document.getElementById('wecom_token').value,
             wecom_aeskey: document.getElementById('wecom_aeskey').value,
+            dingtalk_enable: document.getElementById('dingtalk_enable').checked,
+            dingtalk_webhook: document.getElementById('dingtalk_webhook').value,
+            dingtalk_secret: document.getElementById('dingtalk_secret').value,
             enable_bot: document.getElementById('enable_bot').checked,
             enable_notify: document.getElementById('enable_notify').checked,
             enable_library_notify: document.getElementById('enable_library_notify').checked,

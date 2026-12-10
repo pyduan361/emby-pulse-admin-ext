@@ -58,6 +58,10 @@ class BotSettingsModel(BaseModel):
     wecom_proxy_url: Optional[str] = "https://qyapi.weixin.qq.com"
     wecom_token: Optional[str] = ""
     wecom_aeskey: Optional[str] = ""
+    # 钉钉自定义机器人（webhook + 可选加签）
+    dingtalk_enable: Optional[bool] = None
+    dingtalk_webhook: Optional[str] = None
+    dingtalk_secret: Optional[str] = None
 
 class PushRequestModel(BaseModel):
     user_id: str

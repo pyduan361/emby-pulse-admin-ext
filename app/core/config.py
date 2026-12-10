@@ -91,7 +91,22 @@ DEFAULT_CONFIG = {
     # 自由注册总开关：1=任何未注册的人都能在 Bot 里直接建号（仍受 reg_limit 约束）
     "open_reg": 0,
     # 自助建号 / 邀请码默认时长（天）
-    "open_days": 30
+    "open_days": 30,
+    # ===== 卡密系统 =====
+    "card_prefix": "ML",           # 卡密前缀，形如 ML-3F7K-9Q2X
+    "card_default_days": 30,       # 生成时默认天数
+    # ===== 公告中心 =====
+    # 公告一键推送到哪些频道（JSON 字符串）
+    "announce_push_channels": '["tg_channel"]',
+    # 门户顶部公告条最多显示几条
+    "announce_portal_limit": 3,
+    # ===== 智能追剧订阅 =====
+    "watch_sub_enable": True,      # 总开关
+    "watch_sub_per_user": 30,      # 每人最多订阅多少部，0 = 不限
+    # ===== 钉钉渠道 =====
+    "dingtalk_webhook": "",        # https://oapi.dingtalk.com/robot/send?access_token=xxx
+    "dingtalk_secret": "",         # 加签密钥（SEC 开头），没开加签就留空
+    "dingtalk_enable": False
 }
 
 class ConfigManager:

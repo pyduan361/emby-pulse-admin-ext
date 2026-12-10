@@ -23,6 +23,7 @@ from app.routers import points
 # 🔥 引入所有路由
 from app.routers import views, auth, users, stats, bot as bot_router, system, proxy, report, webhook, insight, tasks, history, calendar, search, clients, gaps, risk,notifications
 from app.routers import admin_ext
+from app.routers import cards, announce, watch
 from app.services.admin_ops import start_enforcer
 
 # 初始化目录和数据库
@@ -155,6 +156,8 @@ _MEMBER_PATHS = (
     "/api/proxy/user_image",
     "/api/register",
     "/api/login",
+    "/api/user/card",
+    "/api/watch",
     "/static",
     "/invite",
     "/logout",
@@ -173,6 +176,7 @@ _PUBLIC_PATHS = (
     "/request_login",
     "/api/requests",
     "/api/proxy/user_image",
+    "/api/announce",
     "/invite",
     "/static",
     "/favicon.ico",
@@ -250,6 +254,9 @@ app.include_router(notify_rules.router)
 app.include_router(system_tools.router)
 app.include_router(points.router)
 app.include_router(admin_ext.router)  # 🔥 管理增强 API
+app.include_router(cards.router)      # 🎫 卡密系统
+app.include_router(announce.router)   # 📢 公告中心
+app.include_router(watch.router)      # 🍿 智能追剧订阅
 
 if __name__ == "__main__":
     import uvicorn

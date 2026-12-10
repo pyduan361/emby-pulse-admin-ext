@@ -69,6 +69,14 @@ def api_save_bot_settings(data: BotSettingsModel, request: Request):
     cfg.set("wecom_proxy_url", data.wecom_proxy_url or "https://qyapi.weixin.qq.com")
     cfg.set("wecom_token", data.wecom_token)
     cfg.set("wecom_aeskey", data.wecom_aeskey)
+
+    # 钉钉：null 不覆盖，避免老页面保存时清掉已配好的 webhook
+    if data.dingtalk_enable is not None:
+        cfg.set("dingtalk_enable", bool(data.dingtalk_enable))
+    if data.dingtalk_webhook is not None:
+        cfg.set("dingtalk_webhook", data.dingtalk_webhook.strip())
+    if data.dingtalk_secret is not None:
+        cfg.set("dingtalk_secret", data.dingtalk_secret.strip())
     
     bot.stop()
     if data.enable_bot: threading.Timer(1.0, bot.start).start()

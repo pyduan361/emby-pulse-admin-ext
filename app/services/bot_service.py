@@ -573,6 +573,16 @@ class NotificationBot:
                 ok, err = self.send_to_channel(t["chat_id"], caption, img, reply_markup)
                 if not ok:
                     logger.warning(f"[入库通知] 频道 {t.get('name') or t['chat_id']} 发送失败: {err}")
+        # 钉钉：勾了才发。钉钉失败不能影响 TG，单独吞掉
+        if "dingtalk" in [str(c).strip().lower() for c in chans]:
+            try:
+                from app.services import dingtalk
+                if dingtalk.enabled():
+                    r = dingtalk.send("茉莉Emby · 入库通知", caption)
+                    if not r.get("ok"):
+                        logger.warning(f"[入库通知] 钉钉发送失败: {r.get('message')}")
+            except Exception as e:
+                logger.warning(f"[入库通知] 钉钉异常: {e}")
 
     # ==========================================================
     # 频道发送（可换 bot）：主 bot 不在频道里时，用 channel_bot_token 代发
@@ -1180,6 +1190,15 @@ class NotificationBot:
             wecom_photo_io=backdrop_io or primary_io or REPORT_COVER_URL,
             kind=kind,
         )
+
+        # 追剧订阅：只私聊订了这部剧的人，跟群广播互不影响
+        try:
+            from app.routers.watch import notify_watchers
+            n = notify_watchers(eps or [it], mode, bot=self)
+            if n:
+                logger.info(f"[追剧提醒] {self._lib_title(it)} → {n} 位订阅者")
+        except Exception as e:
+            logger.warning(f"[追剧提醒] 异常: {e}")
 
     @staticmethod
     def _lib_bootstrap_cutoff() -> str:
@@ -1888,9 +1907,32 @@ class NotificationBot:
                     requests.post(f"https://api.telegram.org/bot{cfg.get('tg_bot_token')}/sendMessage", json=data, proxies=self._get_proxies(), timeout=10)
                 except: pass
 
+    def send_private(self, chat_id, text, parse_mode="HTML") -> bool:
+        """给单个用户私聊，返回 Telegram 是否真的收下了。
+
+        send_message 是为群发设计的，内部把异常全吞了，判断不了成败；
+        追剧提醒要据此决定「记不记已通知」，所以单独走一个能回报结果的出口。
+        """
+        token = cfg.get("tg_bot_token")
+        cid = str(chat_id or "").strip()
+        if not token or not cid:
+            return False
+        try:
+            r = requests.post(
+                f"https://api.telegram.org/bot{token}/sendMessage",
+                json={"chat_id": cid, "text": text, "parse_mode": parse_mode,
+                      "disable_web_page_preview": True},
+                proxies=self._get_proxies(), timeout=12)
+            data = r.json() if r.content else {}
+            if not data.get("ok"):
+                logger.warning(f"[私聊] {cid} 发送失败: {data.get('description') or r.status_code}")
+            return bool(data.get("ok"))
+        except Exception as e:
+            logger.warning(f"[私聊] {cid} 异常: {e}")
+            return False
+
     def _polling_loop(self):
         token = cfg.get("tg_bot_token")
-        
         while self.running:
             raw_cids = str(cfg.get("tg_chat_id", ""))
             admin_ids = [c.strip() for c in raw_cids.replace('，', ',').split(',') if c.strip()]
@@ -2940,6 +2982,10 @@ class EmbyPulseOrchestrator:
 
     def send_message(self, chat_id, text, parse_mode="HTML", reply_markup=None, platform="all"):
         self.notifier.send_message(chat_id, text, parse_mode, reply_markup, platform)
+
+    def send_private(self, chat_id, text, parse_mode="HTML") -> bool:
+        """给单个用户私聊并回报成败（追剧提醒要据此决定是否记账）。"""
+        return self.notifier.send_private(chat_id, text, parse_mode)
 
     def send_photo(self, chat_id, photo_io, caption, parse_mode="HTML", reply_markup=None, platform="all", wecom_photo_io=None):
         self.notifier.send_photo(chat_id, photo_io, caption, parse_mode, reply_markup, platform, wecom_photo_io)
