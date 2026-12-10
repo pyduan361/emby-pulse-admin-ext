@@ -49,6 +49,10 @@ def init_db():
         # 🔥 管理增强：客户端封禁表与操作审计表
         c.execute('''CREATE TABLE IF NOT EXISTS blocked_clients (name TEXT PRIMARY KEY, created_at TEXT, note TEXT)''')
         c.execute('''CREATE TABLE IF NOT EXISTS admin_audit (id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT, target TEXT, detail TEXT, source TEXT, created_at TEXT)''')
+        # 入库通知去重：webhook 与库扫描两条路都可能发现同一条，按 Emby itemId 记账，只推一次
+        c.execute('''CREATE TABLE IF NOT EXISTS library_seen (
+            item_id TEXT PRIMARY KEY, item_type TEXT, name TEXT,
+            date_created TEXT, source TEXT, seen_at DATETIME DEFAULT CURRENT_TIMESTAMP)''')
         # 到期日、并发、VIP 已有的基础上，补一个「到期后是否已停用」标记，避免重复打 API
         try: c.execute("ALTER TABLE users_meta ADD COLUMN remark TEXT DEFAULT ''")
         except: pass

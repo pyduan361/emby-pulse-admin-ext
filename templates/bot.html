@@ -139,6 +139,44 @@
                             类型不勾 = 全收；勾了只发勾的类型。要用「TG 频道」渠道，上面的胶囊按钮也得勾上。
                         </p>
                     </div>
+
+                    <!-- 频道发送 bot：主 bot 不方便进频道时，换一个已经在频道里的 bot 代发 -->
+                    <div class="mt-4">
+                        <p class="text-[11px] font-bold text-gray-500 dark:text-gray-400 mb-2 uppercase tracking-wider pl-1">频道发送 bot（可选）</p>
+                        <div class="relative">
+                            <input type="password" id="channel_bot_token" class="w-full px-4 py-2.5 rounded-xl border border-transparent bg-gray-100 hover:bg-gray-200 dark:bg-[#2C2C2E] dark:hover:bg-[#3A3A3C] text-[12px] text-gray-800 dark:text-gray-100 focus:bg-white dark:focus:bg-black/30 focus:ring-2 focus:ring-blue-500/50 outline-none transition-all placeholder-gray-400 font-mono" placeholder="留空 = 用上面那个主 Bot">
+                            <button type="button" onclick="toggleShow('channel_bot_token')" class="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 text-gray-400 hover:text-blue-500 transition-colors flex items-center justify-center">
+                                <i id="icon-channel_bot_token" class="fa-solid fa-eye text-sm"></i>
+                            </button>
+                        </div>
+                        <p class="text-[10px] text-gray-400 mt-1.5 pl-1 leading-relaxed">
+                            Telegram 规定：往频道发消息的 bot 必须是该频道成员。主 bot 不方便拉进频道时，
+                            这里填一个「已经在频道里」的 bot 的 token 代发即可，其他通知不受影响。
+                        </p>
+                    </div>
+
+                    <!-- 库扫描兜底：不依赖 Emby Webhook -->
+                    <div class="mt-4">
+                        <div class="flex items-center justify-between">
+                            <div>
+                                <p class="text-[11px] font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider pl-1">库扫描兜底</p>
+                                <p class="text-[10px] text-gray-400 pl-1 mt-0.5">不装 Webhook 也能发现新片</p>
+                            </div>
+                            <label class="relative inline-flex items-center cursor-pointer shrink-0">
+                                <input type="checkbox" id="library_scan_enable" class="sr-only peer" onchange="toggleScanBox(this)">
+                                <div class="w-9 h-5 bg-gray-200 peer-focus:outline-none rounded-full peer dark:bg-[#3A3A3C] peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-500 shadow-inner"></div>
+                            </label>
+                        </div>
+                        <div id="scan-interval-box" class="mt-2 flex items-center gap-2 pl-1">
+                            <span class="text-[11px] text-gray-500 dark:text-gray-400">每</span>
+                            <input type="number" id="library_scan_interval" min="1" max="60" value="10" class="w-16 bg-gray-100 dark:bg-[#2C2C2E] border border-transparent rounded-lg px-2 py-1 text-[12px] text-center text-gray-800 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500/40">
+                            <span class="text-[11px] text-gray-500 dark:text-gray-400">分钟扫一次 Emby 库</span>
+                        </div>
+                        <p class="text-[10px] text-gray-400 mt-1.5 pl-1 leading-relaxed">
+                            第一次开启只记录基线、不发消息，之后按 itemId 去重。<br>
+                            与 Webhook 同时开不会重复推送（同一条只发一次）；扫描只看电影和剧集，单集更新交给 Webhook。
+                        </p>
+                    </div>
                 </div>
             </div>
         </div>
@@ -337,6 +375,13 @@
                 try { libChans = JSON.parse(d.library_notify_channels || 'null'); } catch(e) { libChans = null; }
                 setLibChannels(libChans);
 
+                // 频道发送 bot / 库扫描
+                document.getElementById('channel_bot_token').value = d.channel_bot_token || '';
+                const scanEl = document.getElementById('library_scan_enable');
+                scanEl.checked = d.library_scan_enable !== false;
+                document.getElementById('library_scan_interval').value = d.library_scan_interval || 10;
+                toggleScanBox(scanEl);
+
                 toggleWebhookInfo(libNotify); 
             }
         } catch(e) { console.error(e); }
@@ -352,6 +397,13 @@
         } else {
             infoBox.classList.add('hidden');
         }
+    }
+
+    function toggleScanBox(el) {
+        const box = document.getElementById('scan-interval-box');
+        if (!box) return;
+        box.style.opacity = el.checked ? '1' : '0.4';
+        box.style.pointerEvents = el.checked ? 'auto' : 'none';
     }
 
     // ============ 通知频道（入库通知发到哪些 TG 频道/群） ============
@@ -466,7 +518,10 @@
             enable_notify: document.getElementById('enable_notify').checked,
             enable_library_notify: document.getElementById('enable_library_notify').checked,
             notify_channels: JSON.stringify(collectChannels()),
-            library_notify_channels: JSON.stringify(getLibChannels())
+            library_notify_channels: JSON.stringify(getLibChannels()),
+            channel_bot_token: document.getElementById('channel_bot_token').value,
+            library_scan_enable: document.getElementById('library_scan_enable').checked,
+            library_scan_interval: parseInt(document.getElementById('library_scan_interval').value || '10', 10)
         };
 
         try {

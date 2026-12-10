@@ -53,6 +53,13 @@ DEFAULT_CONFIG = {
     "notify_channels": "",
     # 入库通知走哪些渠道（JSON 字符串）：["tg_bot","tg_channel","wecom"]
     "library_notify_channels": '["tg_bot"]',
+    # 发到频道时用哪个 bot。留空 = 用主 token。
+    # 用途：主 bot 不方便加进频道时，填一个「已经在频道里」的 bot 的 token 代发。
+    "channel_bot_token": "",
+    # 库扫描兜底：不依赖 Emby Webhook，定时比对库里的新增条目
+    "library_scan_enable": True,
+    "library_scan_interval": 10,
+    "library_scan_limit": 15,
     "notify_user_login": False,   
     "notify_item_deleted": False, 
     "webhook_token": "embypulse",

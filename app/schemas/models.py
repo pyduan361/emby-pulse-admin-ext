@@ -37,6 +37,11 @@ class BotSettingsModel(BaseModel):
     # 通知频道列表 / 入库通知渠道（JSON 字符串，前端直接给字符串）
     notify_channels: Optional[str] = None
     library_notify_channels: Optional[str] = None
+    # 频道发送专用 bot token；留空则用主 token
+    channel_bot_token: Optional[str] = None
+    # 库扫描兜底
+    library_scan_enable: Optional[bool] = None
+    library_scan_interval: Optional[int] = None
     
     wecom_corpid: Optional[str] = ""
     wecom_corpsecret: Optional[str] = ""

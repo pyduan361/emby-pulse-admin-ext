@@ -62,6 +62,7 @@ class SystemDaemon:
         self.library_thread = None
         self.last_check_min = -1
         self.last_sync_min = -1
+        self.last_scan_min = -1
         self.notifier = None  # 由 Orchestrator 注入，定时注册结束播报要用
         bus.subscribe("webhook.received", self.on_webhook_event)
         
@@ -262,6 +263,15 @@ class SystemDaemon:
                 if now.minute % 10 == 0 and now.minute != self.last_sync_min:
                     self.last_sync_min = now.minute
                     self._sync_pending_requests()
+                # 库扫描兜底：不依赖 Emby Webhook，定时比对库里有没有新条目
+                try:
+                    interval = max(1, int(cfg.get("library_scan_interval") or 10))
+                except Exception:
+                    interval = 10
+                if (cfg.get("library_scan_enable") and self.notifier is not None
+                        and now.minute % interval == 0 and now.minute != self.last_scan_min):
+                    self.last_scan_min = now.minute
+                    threading.Thread(target=self.notifier.scan_library_new, daemon=True).start()
                 time.sleep(5)
             except: time.sleep(60)
 
@@ -299,6 +309,33 @@ class SystemDaemon:
 def _mp_on() -> bool:
     """是否配了 MoviePilot。没配就按「手动上片」流程给按钮，不摆无效的推送按钮。"""
     return bool(str(cfg.get("moviepilot_url") or "").strip() and str(cfg.get("moviepilot_token") or "").strip())
+
+
+_LIB_TABLE_READY = False
+
+
+def _ensure_lib_table():
+    """library_seen 表兜底自建。
+
+    init_db() 在启动时建表，但 query_db 遇到「表不存在」是静默返回 None 的，
+    那样扫描会永远以为「一条都没记过」→ 每次都只建基线、永不推送。
+    这里自己确保一次，失败也不抛。
+    """
+    global _LIB_TABLE_READY
+    if _LIB_TABLE_READY:
+        return
+    try:
+        c = sqlite3.connect(DB_PATH)
+        c.execute(
+            "CREATE TABLE IF NOT EXISTS library_seen ("
+            "item_id TEXT PRIMARY KEY, item_type TEXT, name TEXT, "
+            "date_created TEXT, source TEXT, seen_at DATETIME DEFAULT CURRENT_TIMESTAMP)"
+        )
+        c.commit()
+        c.close()
+        _LIB_TABLE_READY = True
+    except Exception as e:
+        logger.warning(f"[库扫描] 建表失败: {e}")
 
 
 class NotificationBot:
@@ -481,7 +518,63 @@ class NotificationBot:
             _push("sys_notify", plat)
         if "tg_channel" in chans:
             for t in self.channel_targets(kind):
-                _push(t["chat_id"], "tg")
+                # 频道走独立 token：主 bot 可能根本不在频道里，
+                # 而「已经在频道里」的那个 bot 才能发（Telegram 硬约束）。
+                ok, err = self.send_to_channel(t["chat_id"], caption, img, reply_markup)
+                if not ok:
+                    logger.warning(f"[入库通知] 频道 {t.get('name') or t['chat_id']} 发送失败: {err}")
+
+    # ==========================================================
+    # 频道发送（可换 bot）：主 bot 不在频道里时，用 channel_bot_token 代发
+    # ==========================================================
+
+    def _channel_token(self) -> str:
+        return (cfg.get("channel_bot_token") or "").strip() or (cfg.get("tg_bot_token") or "").strip()
+
+    def send_to_channel(self, chat_id, caption, img_bytes=None, reply_markup=None) -> tuple:
+        """直接打 Telegram API 发到指定频道，返回 (ok, 错误描述)。
+
+        不走 send_photo/send_message：那两个固定用主 token，且把所有异常吞掉，
+        频道发不出去时完全没有痕迹。
+        """
+        token = self._channel_token()
+        if not token:
+            return False, "没有可用的 bot token"
+        api = f"https://api.telegram.org/bot{token}"
+        proxies = self._get_proxies()
+        try:
+            if img_bytes:
+                data = {"chat_id": str(chat_id), "caption": caption, "parse_mode": "HTML"}
+                if reply_markup:
+                    data["reply_markup"] = json.dumps(reply_markup)
+                r = requests.post(
+                    f"{api}/sendPhoto", data=data,
+                    files={"photo": ("image.jpg", io.BytesIO(img_bytes), "image/jpeg")},
+                    proxies=proxies, timeout=25,
+                )
+                if r.status_code == 200:
+                    return True, ""
+                # 图片失败（尺寸/格式）时退回纯文字，别因为海报丢了通知
+                try:
+                    desc = r.json().get("description") or f"HTTP {r.status_code}"
+                except Exception:
+                    desc = f"HTTP {r.status_code}"
+                ok, err2 = self.send_to_channel(chat_id, caption, None, reply_markup)
+                return (True, f"图片失败({desc})，已改发文字") if ok else (False, f"{desc} / {err2}")
+
+            data = {"chat_id": str(chat_id), "text": caption, "parse_mode": "HTML",
+                    "disable_web_page_preview": True}
+            if reply_markup:
+                data["reply_markup"] = json.dumps(reply_markup)
+            r = requests.post(f"{api}/sendMessage", json=data, proxies=proxies, timeout=20)
+            if r.status_code == 200:
+                return True, ""
+            try:
+                return False, r.json().get("description") or f"HTTP {r.status_code}"
+            except Exception:
+                return False, f"HTTP {r.status_code}"
+        except Exception as e:
+            return False, f"{type(e).__name__}: {str(e)[:120]}"
 
     def on_gap_cleared(self, data):
         if not cfg.get("enable_library_notify"): return
@@ -494,6 +587,9 @@ class NotificationBot:
     def on_library_new_episode(self, data):
         if not cfg.get("enable_library_notify"): return
         series_id = data["series_id"]; episodes = data["episodes"]; series_info = data["series_info"]
+        # 按剧集 ID 记账：扫描线程只看 Movie/Series，记了它就不会为同一个剧再推一遍
+        self._lib_mark(series_id, "Series", series_info.get("Name", ""),
+                       series_info.get("DateCreated", ""), "webhook")
 
         season_groups = defaultdict(list)
         for ep in episodes: season_groups[ep.get('ParentIndexNumber', 1)].append(ep)
@@ -548,6 +644,9 @@ class NotificationBot:
 
     def on_library_new_item(self, item):
         if not cfg.get("enable_library_notify"): return
+        # 先记账再发：扫描线程靠这张表判断「这条推过没有」，避免 webhook 与扫描重复推
+        self._lib_mark(item.get("Id"), item.get("Type", ""), item.get("Name", ""),
+                       item.get("DateCreated", ""), "webhook")
         name = item.get("Name", "未知")
         year = item.get("ProductionYear", "")
         rating = item.get("CommunityRating", "N/A")
@@ -574,6 +673,114 @@ class NotificationBot:
             wecom_photo_io=backdrop_io or primary_io or REPORT_COVER_URL,
             kind=kind,
         )
+
+    # ==========================================================
+    # 库扫描兜底：不依赖 Emby Webhook，定时比对库里有没有新东西
+    # ==========================================================
+
+    def _lib_seen(self, item_id) -> bool:
+        if not item_id: return False
+        _ensure_lib_table()
+        try:
+            return bool(query_db("SELECT 1 FROM library_seen WHERE item_id = ? LIMIT 1", (str(item_id),)))
+        except Exception:
+            return False
+
+    def _lib_mark(self, item_id, item_type="", name="", date_created="", source="scan"):
+        if not item_id: return
+        _ensure_lib_table()
+        try:
+            query_db(
+                "INSERT OR IGNORE INTO library_seen (item_id, item_type, name, date_created, source) "
+                "VALUES (?,?,?,?,?)",
+                (str(item_id), str(item_type or ""), str(name or ""), str(date_created or ""), source),
+            )
+        except Exception as e:
+            logger.warning(f"[库扫描] 记账失败 {item_id}: {e}")
+
+    def _fetch_recent_items(self, limit=60):
+        """拉 Emby 最近入库的 Movie / Series。拿不到返回 None（区别于「拿到空列表」）。"""
+        host = (cfg.get("emby_host") or "").rstrip("/")
+        key = cfg.get("emby_api_key") or ""
+        admin_id = get_admin_id()
+        if not host or not key or not admin_id:
+            return None
+        try:
+            r = requests.get(
+                f"{host}/emby/Users/{admin_id}/Items",
+                params={
+                    "SortBy": "DateCreated", "SortOrder": "Descending",
+                    "IncludeItemTypes": "Movie,Series", "Recursive": "true",
+                    "Fields": "DateCreated,ProductionYear,CommunityRating,Overview",
+                    "Limit": limit, "api_key": key,
+                },
+                proxies=self._get_proxies(), timeout=25,
+            )
+            if r.status_code != 200:
+                logger.warning(f"[库扫描] Emby 返回 HTTP {r.status_code}")
+                return None
+            return r.json().get("Items", [])
+        except Exception as e:
+            logger.warning(f"[库扫描] 拉取失败: {type(e).__name__}: {str(e)[:120]}")
+            return None
+
+    def scan_library_new(self) -> dict:
+        """比对库里最近条目，把没推过的当「新入库」推出去。
+
+        只扫 Movie / Series：单集变化由 webhook 那条路负责，否则一部剧上新一季
+        会连发十几条。第一次运行（记账表为空）只建基线、一条都不发，
+        避免刚部署就把整个库当成新片刷屏。
+        """
+        if not cfg.get("enable_library_notify"):
+            return {"skipped": "入库通知未开启"}
+        _ensure_lib_table()
+        items = self._fetch_recent_items()
+        if items is None:
+            return {"skipped": "拿不到库数据（检查 EMBY_HOST / API Key / 管理员账号）"}
+
+        try:
+            seen = query_db("SELECT COUNT(*) AS c FROM library_seen")[0]["c"]
+        except Exception:
+            seen = 0
+
+        if seen == 0:
+            for it in items:
+                self._lib_mark(it.get("Id"), it.get("Type", ""), it.get("Name", ""),
+                               it.get("DateCreated", ""), "baseline")
+            logger.info(f"[库扫描] 首次运行，记录 {len(items)} 条基线（不发送）")
+            return {"baseline": len(items), "notified": 0}
+
+        fresh = [it for it in items if it.get("Id") and not self._lib_seen(it.get("Id"))]
+        if not fresh:
+            return {"checked": len(items), "notified": 0, "overflow": 0}
+
+        try:
+            limit = max(1, int(cfg.get("library_scan_limit") or 15))
+        except Exception:
+            limit = 15
+        # 接口按 DateCreated 倒序，取最新的 N 条推；剩余只记账
+        to_send, rest = fresh[:limit], fresh[limit:]
+        sent = 0
+        for it in to_send:
+            try:
+                # 先按 scan 记账再推：on_library_new_item 内部的记账是 INSERT OR IGNORE，
+                # 这里先写就能把来源标成 scan 而不是 webhook
+                self._lib_mark(it.get("Id"), it.get("Type", ""), it.get("Name", ""),
+                               it.get("DateCreated", ""), "scan")
+                self.on_library_new_item(it)
+                sent += 1
+            except Exception as e:
+                logger.warning(f"[库扫描] 推送失败 {it.get('Name')}: {e}")
+                self._lib_mark(it.get("Id"), it.get("Type", ""), it.get("Name", ""),
+                               it.get("DateCreated", ""), "scan-error")
+        for it in rest:
+            self._lib_mark(it.get("Id"), it.get("Type", ""), it.get("Name", ""),
+                           it.get("DateCreated", ""), "scan-skip")
+        if rest:
+            logger.info(f"[库扫描] 新增 {len(fresh)} 条，只推最新 {sent} 条，其余 {len(rest)} 条仅记账")
+        else:
+            logger.info(f"[库扫描] 推送 {sent} 条新入库")
+        return {"checked": len(items), "notified": sent, "overflow": len(rest)}
 
     def _format_ticks(self, ticks):
         if not ticks: return "00:00:00"

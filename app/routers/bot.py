@@ -36,6 +36,12 @@ def api_save_bot_settings(data: BotSettingsModel, request: Request):
         cfg.set("notify_channels", data.notify_channels)
     if data.library_notify_channels is not None:
         cfg.set("library_notify_channels", data.library_notify_channels)
+    if data.channel_bot_token is not None:
+        cfg.set("channel_bot_token", data.channel_bot_token.strip())
+    if data.library_scan_enable is not None:
+        cfg.set("library_scan_enable", data.library_scan_enable)
+    if data.library_scan_interval is not None:
+        cfg.set("library_scan_interval", max(1, int(data.library_scan_interval)))
     
     
     cfg.set("wecom_corpid", data.wecom_corpid)

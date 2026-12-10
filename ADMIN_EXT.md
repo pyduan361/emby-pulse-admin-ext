@@ -219,6 +219,16 @@ templates/layout.html         侧边栏与移动端菜单加入口
 - **`library_notify_channels`**：入库通知投递到哪些渠道，JSON 数组字符串，取值
   `tg_bot`（管理员私聊）/ `tg_channel`（上面那些频道）/ `wecom`（企业微信）。
   缺省 `["tg_bot"]`，与升级前行为一致。
+- **`channel_bot_token`**：发频道时用的 bot token。留空 = 用 `tg_bot_token`。
+  用途：Telegram 要求发件 bot 必须是频道成员，主 bot 不方便加进频道时，
+  可填一个「已在频道里」的 bot 的 token 代发，其余通知不受影响。
+- **`library_scan_enable`** / **`library_scan_interval`** / **`library_scan_limit`**：
+  库扫描兜底。定时查 Emby `DateCreated` 倒序条目，与 `library_seen` 表比对后推送。
+  首次运行只建基线不发消息；单次最多推 `library_scan_limit`（默认 15）条。
+  只扫 Movie / Series，单集交给 Webhook。
+
+配套新增表 `library_seen(item_id PRIMARY KEY, item_type, name, date_created, source, seen_at)`，
+webhook 与扫描共用它做去重，保证同一条目只推一次。
 
 两个键都可以在网页「机器人设置」里改；接口对 `null` 是"不覆盖"语义，
 所以老版本页面保存时不会把已配好的频道清空。
