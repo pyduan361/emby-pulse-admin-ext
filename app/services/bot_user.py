@@ -253,7 +253,8 @@ def _require_bind(bot, cid, platform="tg") -> bool:
         _say(
             bot, cid,
             "🔒 <b>请先绑定账号</b>\n\n"
-            "发送：<code>/bind 你的Emby用户名 你的密码</code>\n"
+            "点 <code>/start</code> 面板里的「🔍 绑定TG」，按提示输入用户名和密码即可。\n\n"
+            "也可以一条命令搞定：<code>/bind 用户名 密码</code>\n"
             "例：<code>/bind zhangsan 123456</code>\n\n"
             "绑定只需一次，密码仅用于验证，不会保存。",
             platform,
@@ -375,6 +376,50 @@ def _fmt_dur(seconds) -> str:
     return f"{m // 60} 小时 {m % 60} 分"
 
 
+# Emby 上报的 DeviceName 五花八门：有的是系统名（Windows）、有的是电脑名
+# （PC-20261110NMVN）、有的是手机型号（DBY2-W00 / 2410DPN6CC）。
+# 这里统一归到「系统 / 设备类型」这一层，避免同一个 Windows 被拆成好几台。
+_VENDORS = {
+    "huawei", "honor", "xiaomi", "redmi", "oppo", "vivo", "oneplus", "meizu",
+    "samsung", "sony", "tcl", "hisense", "realme", "motorola", "nokia", "lenovo",
+}
+
+
+def _os_family(device: str, client: str = "") -> str:
+    """把设备名归一成系统家族：Windows / iOS / Apple TV / macOS / Android / Android TV。"""
+    raw = str(device or "").strip()
+    d = raw.lower()
+    if not d:
+        return "未知设备"
+
+    if "windows" in d or re.match(r"^(pc|desktop|laptop|win)[-_]", d) or d in ("win32", "win64", "windows 10", "windows 11"):
+        return "Windows"
+    if "apple tv" in d or d.startswith("appletv"):
+        return "Apple TV"
+    if d.startswith("iphone") or d.startswith("ipod") or d.startswith("ipad"):
+        # iPhone / iPad 都是 iOS，合并成一个家族
+        return "iOS"
+    if "mac" in d or "macbook" in d or "imac" in d:
+        return "macOS"
+    if "android tv" in d or d.startswith("androidtv") or "google tv" in d or "googletv" in d:
+        return "Android TV"
+    if d.startswith("harmony") or "harmony" in d:
+        return "HarmonyOS"
+    if re.match(r"^(huawei|honor)", d) or "hos" in str(client or "").lower()[:6]:
+        return "HarmonyOS"
+    if "android" in d:
+        return "Android"
+    if d in ("arm64", "aarch64", "unknown", "linux"):
+        return "Android"
+    # 厂商名直接上报（HUAWEI / XIAOMI / vivo V2405A …）
+    if d in _VENDORS or (d.split() and d.split()[0] in _VENDORS):
+        return "Android"
+    # 手机型号：DBY2-W00 / 2410DPN6CC / M2012K11AC / SM-G991B / V2405A
+    if re.match(r"^[a-z]{1,4}[-_]?\d", d) or re.match(r"^\d{3,4}[a-z0-9]+", d):
+        return "Android"
+    return raw
+
+
 def _devices_from_api(uid) -> list:
     """插件不可用时的兜底：/emby/Devices 按 LastUserId 过滤。"""
     try:
@@ -385,13 +430,21 @@ def _devices_from_api(uid) -> list:
         return []
     mine = [i for i in items if (i.get("LastUserId") or "") == uid]
     mine.sort(key=lambda x: x.get("DateLastActivity") or "", reverse=True)
-    out = []
-    for i in mine[:5]:
+    out, agg = [], {}
+    for i in mine:
+        fam = _os_family(i.get("Name"), i.get("AppName"))
+        a = agg.setdefault(fam, {"count": 0, "last": "", "apps": {}})
+        a["count"] += 1
+        if str(i.get("DateLastActivity") or "") > str(a["last"] or ""):
+            a["last"] = i.get("DateLastActivity")
+        if i.get("AppName"):
+            a["apps"][i["AppName"]] = a["apps"].get(i["AppName"], 0) + 1
+    for fam, a in sorted(agg.items(), key=lambda kv: -kv[1]["count"])[:5]:
         out.append({
-            "name": i.get("Name") or "未知设备",
-            "client": i.get("AppName") or "",
+            "name": fam,
+            "client": "、".join([k for k, _ in sorted(a["apps"].items(), key=lambda kv: -kv[1])[:3]]),
             "count": 0,
-            "last": _rel_utc(i.get("DateLastActivity")),
+            "last": _rel_utc(a["last"]),
         })
     return out
 
@@ -425,14 +478,25 @@ def _watch_stats(uid) -> dict:
     devs = _usage_query(
         "SELECT DeviceName, ClientName, COUNT(*) as c, MAX(DateCreated) as last "
         "FROM PlaybackActivity "
-        f"WHERE UserId='{uid}' GROUP BY DeviceName, ClientName ORDER BY c DESC LIMIT 5"
+        f"WHERE UserId='{uid}' GROUP BY DeviceName, ClientName ORDER BY c DESC LIMIT 80"
     ) or []
+    # 先按「系统家族」合并，再取次数最多的 5 个
+    agg = {}
     for d in devs:
+        fam = _os_family(d[0], d[1])
+        a = agg.setdefault(fam, {"count": 0, "last": "", "clients": {}})
+        a["count"] += int(d[2] or 0)
+        if str(d[3] or "") > str(a["last"] or ""):
+            a["last"] = d[3]
+        if d[1]:
+            a["clients"][d[1]] = a["clients"].get(d[1], 0) + int(d[2] or 0)
+    for fam, a in sorted(agg.items(), key=lambda kv: -kv[1]["count"])[:5]:
+        top_clients = [k for k, _ in sorted(a["clients"].items(), key=lambda kv: -kv[1])[:3]]
         info["devices"].append({
-            "name": d[0] or "未知设备",
-            "client": d[1] or "",
-            "count": int(d[2] or 0),
-            "last": _rel(d[3]),
+            "name": fam,
+            "client": "、".join(top_clients),
+            "count": a["count"],
+            "last": _rel(a["last"]),
         })
 
     cutoff = (datetime.datetime.now() - datetime.timedelta(days=30)).strftime("%Y-%m-%d %H:%M:%S")
@@ -650,29 +714,25 @@ def cmd_quota(bot, cid, args, platform="tg"):
 # ==============================================================
 
 def _latest_items(limit=8):
+    """最近入库：走 Items + DateCreated 倒序（Items/Latest 出来的顺序不是纯时间序）。"""
     host, key = _emby_base(), cfg.get("emby_api_key")
-    uid = None
-    # 取任意管理员 ID 作为查询主体，没有就退回 api_key 直查
+    if not host:
+        return []
     try:
-        users = requests.get(f"{host}/emby/Users", headers=_emby_headers(), timeout=10).json()
-        for u in users or []:
-            if (u.get("Policy") or {}).get("IsAdministrator"):
-                uid = u.get("Id")
-                break
-    except Exception:
-        pass
-    try:
-        if uid:
-            url = f"{host}/emby/Users/{uid}/Items/Latest"
-            params = {"IncludeItemTypes": "Movie,Episode", "Limit": limit,
-                      "Fields": "DateCreated", "api_key": key}
-        else:
-            url = f"{host}/emby/Items/Latest"
-            params = {"IncludeItemTypes": "Movie,Episode", "Limit": limit,
-                      "Fields": "DateCreated", "api_key": key}
-        res = requests.get(url, params=params, timeout=12)
+        res = requests.get(
+            f"{host}/emby/Items",
+            params={
+                "Recursive": "true", "SortBy": "DateCreated", "SortOrder": "Descending",
+                "IncludeItemTypes": "Movie,Episode", "Limit": max(1, limit),
+                "Fields": "DateCreated,SeriesName,ParentIndexNumber,IndexNumber,ProductionYear",
+                "api_key": key,
+            },
+            timeout=20,
+        )
         if res.status_code == 200:
-            return res.json() or []
+            items = (res.json() or {}).get("Items") or []
+            items.sort(key=lambda x: str(x.get("DateCreated") or ""), reverse=True)
+            return items
     except Exception as e:
         logger.warning(f"[用户命令] 最新入库失败: {e}")
     return []
@@ -694,7 +754,8 @@ def cmd_latest(bot, cid, args, platform="tg"):
         elif t == "Movie":
             name = f"《{name}》"
         icon = "🎬" if t == "Movie" else "📺"
-        d = (i.get("DateCreated") or "")[:10]
+        # 时间精确到分钟，方便核对「是不是真按时间排」
+        d = str(i.get("DateCreated") or "").replace("T", " ")[5:16]
         lines.append(f"{icon} <code>{_e(d)}</code> {_e(name)}")
     _say(bot, cid, "\n".join(lines), platform)
 
@@ -1037,7 +1098,7 @@ def _do_buy(bot, cid, item_id, platform="tg"):
     """兑换：续期自动生效 / 邀请码自动发码 / 其余转人工。"""
     b = get_binding(cid)
     if not b:
-        return _say(bot, cid, "🔒 请先 /bind 绑定账号再兑换。", platform)
+        return _say(bot, cid, "🔒 请先在 /start 面板绑定账号（🔍 绑定TG）再兑换。", platform)
     uid, uname = b["user_id"], b["username"]
     if not _points_on():
         return _say(bot, cid, "⚠️ 茉莉币系统当前未开启", platform)
@@ -1962,8 +2023,7 @@ def cmd_help(bot, cid, args, platform="tg"):
         bot, cid,
         "❓ <b>用户命令</b>\n"
         "━━━━━━━━━━━━━━\n"
-        "<code>/start</code> 主面板（按钮操作）\n"
-        "<code>/bind 用户名 密码</code> 绑定 Emby 账号\n"
+        "<code>/start</code> 主面板（绑定、注册、签到、兑换都在按钮里）\n"
         "<code>/me</code> 我的账号信息\n"
         "<code>/mydevices</code> 观看记录与常用设备\n"
         "<code>/passwd 旧密码 新密码</code> 修改密码\n"
@@ -1977,11 +2037,11 @@ def cmd_help(bot, cid, args, platform="tg"):
         "<code>/rank</code> 近 30 天观看榜\n"
         "<code>/count</code> 媒体库统计\n"
         "<code>/requests</code> 我的求片\n"
-        "<code>/register 邀请码 用户名 密码</code> 注册新账号\n"
+        "<code>/register 邀请码 用户名 密码</code> 用注册码建号\n"
         "<code>/cancel</code> 取消进行中的操作\n"
         "<code>/unbind</code> 解绑\n"
         "<code>/whoami</code> 查自己的 ID 和权限\n\n"
-        "💡 主面板里点按钮就能兑换续期、注册码、解封，不用记命令。",
+        "💡 绑定账号、注册新号、兑换续期/注册码都在 <code>/start</code> 面板里点按钮，不用记命令。",
         platform,
     )
     if _can_manage(cid):
@@ -4348,7 +4408,6 @@ def handle_callback(cq, bot) -> bool:
 
 USER_COMMANDS_META = [
     {"command": "start", "description": "🏠 主菜单"},
-    {"command": "bind", "description": "🔗 绑定账号"},
     {"command": "me", "description": "👤 我的信息"},
     {"command": "quota", "description": "📊 我的配额"},
     {"command": "mydevices", "description": "📺 观看记录与设备"},
@@ -4362,7 +4421,7 @@ USER_COMMANDS_META = [
     {"command": "rank", "description": "🏆 观看排行榜"},
     {"command": "count", "description": "📚 媒体库统计"},
     {"command": "requests", "description": "🎬 求片 / 我的求片进度"},
-    {"command": "register", "description": "📝 注册账号"},
+    {"command": "register", "description": "📝 用注册码建号"},
     {"command": "whoami", "description": "🪪 我的ID与权限"},
     {"command": "cancel", "description": "❎ 取消当前操作"},
     {"command": "help", "description": "❓ 帮助"},

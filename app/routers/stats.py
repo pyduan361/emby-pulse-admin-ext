@@ -118,32 +118,49 @@ def api_get_libraries():
     return {"status": "error", "data": []}
 
 @router.get("/api/stats/recent")
-def api_recent_activity(user_id: Optional[str] = None):
+def api_recent_activity(user_id: Optional[str] = None, limit: int = 24):
+    """最近播放：同一条内容（同一 ItemId）只保留最近一次，避免同一集反复播放刷屏。"""
     try:
         where, params = get_base_filter(user_id)
-        results = query_db(f"SELECT DateCreated, UserId, ItemId, ItemName, ItemType FROM PlaybackActivity {where} ORDER BY DateCreated DESC LIMIT 50", params)
+        # 多取一些再按 ItemId 去重，保证去重后仍有足够卡片
+        results = query_db(f"SELECT DateCreated, UserId, ItemId, ItemName, ItemType FROM PlaybackActivity {where} ORDER BY DateCreated DESC LIMIT 400", params)
         if not results: return {"status": "success", "data": []}
         user_map = get_user_map_local()
-        data = []
+        data, seen = [], set()
         for row in results:
-            item = dict(row); item['UserName'] = user_map.get(item['UserId'], "User"); item['DisplayName'] = item.get('ItemName') or '未知记录'; data.append(item)
+            item = dict(row)
+            key = str(item.get('ItemId') or item.get('ItemName') or '')
+            if key in seen:
+                continue
+            seen.add(key)
+            item['UserName'] = user_map.get(item['UserId'], "User")
+            item['DisplayName'] = item.get('ItemName') or '未知记录'
+            data.append(item)
+            if len(data) >= max(1, limit):
+                break
         return {"status": "success", "data": data}
     except: return {"status": "error", "data": []}
 
 @router.get("/api/stats/latest")
 def api_latest_media(limit: int = 10):
+    """最近入库：直接用 Items + DateCreated 倒序，保证真的按时间排。"""
     try:
-        user_id = get_admin_user_id()
-        if not user_id: return {"status": "error", "data": []}
         # 🚀 替换为 media_api
-        params = {"Limit": 30, "MediaTypes": "Video", "Fields": "ProductionYear,CommunityRating,Path"}
-        res = media_api.get(f"/Users/{user_id}/Items/Latest", params=params, timeout=15)
+        params = {
+            "Recursive": "true", "SortBy": "DateCreated", "SortOrder": "Descending",
+            "IncludeItemTypes": "Movie,Episode", "Limit": max(1, limit),
+            "Fields": "ProductionYear,CommunityRating,DateCreated,SeriesName,ParentIndexNumber,IndexNumber",
+            "MediaTypes": "Video",
+        }
+        res = media_api.get("/Items", params=params, timeout=20)
         if res.status_code == 200:
+            items = (res.json() or {}).get("Items") or []
             data = []
-            for item in res.json():
+            for item in items:
                 if len(data) >= limit: break
-                if item.get("Type") not in ["Movie", "Series"]: continue
+                if item.get("Type") not in ["Movie", "Series", "Episode"]: continue
                 data.append({"Id": item.get("Id"), "Name": item.get("Name"), "SeriesName": item.get("SeriesName", ""), "Year": item.get("ProductionYear"), "Rating": item.get("CommunityRating"), "Type": item.get("Type"), "DateCreated": item.get("DateCreated")})
+            data.sort(key=lambda x: str(x.get("DateCreated") or ""), reverse=True)
             return {"status": "success", "data": data}
     except: pass
     return {"status": "error", "data": []}
