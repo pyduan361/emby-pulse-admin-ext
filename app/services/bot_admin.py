@@ -140,6 +140,60 @@ def cmd_clearcode(bot, cid, args, platform):
     )
 
 
+def cmd_testchan(bot, cid, args, platform):
+    """逐个试发到「通知频道」列表，返回 Telegram 的真实错误，方便排查权限问题。
+
+    bot 自带的发件层把所有异常都吞掉了（发到频道失败不会报错），
+    所以这里绕过去直接打 API，把 description 原样回显。
+    """
+    import requests
+
+    notifier = getattr(bot, "notifier", bot)
+    rows = notifier.channel_targets("movie") if hasattr(notifier, "channel_targets") else []
+    if not rows:
+        return _say(
+            bot, cid,
+            "ℹ️ 「频道列表」里没有启用的频道。\n\n"
+            "网页 → 机器人设置 → 新资源入库通知 → 频道列表 → 添加，"
+            "填 <code>-100</code> 开头的频道 ID。",
+            platform,
+        )
+
+    token = cfg.get("tg_bot_token") or ""
+    if not token:
+        return _say(bot, cid, "❌ 还没有配置 Bot Token", platform)
+
+    proxy = cfg.get("proxy_url") or ""
+    proxies = {"http": proxy, "https": proxy} if proxy else None
+    lines = []
+    for r in rows:
+        c_id = r["chat_id"]
+        name = r.get("name") or c_id
+        try:
+            resp = requests.post(
+                f"https://api.telegram.org/bot{token}/sendMessage",
+                json={"chat_id": c_id,
+                      "text": "🔔 频道连通性测试\n收到这条就说明入库通知能发到这里"},
+                proxies=proxies, timeout=15,
+            )
+            try:
+                j = resp.json()
+            except Exception:
+                j = {}
+            if resp.status_code == 200 and j.get("ok"):
+                lines.append(f"✅ <code>{_e(name)}</code> 发送成功")
+            else:
+                desc = j.get("description") or f"HTTP {resp.status_code}"
+                lines.append(f"❌ <code>{_e(name)}</code> {_e(desc)}")
+        except Exception as ex:
+            lines.append(f"❌ <code>{_e(name)}</code> {_e(type(ex).__name__)}")
+
+    body = "\n".join(lines)
+    tip = ("\n\n<i>失败常见原因：bot 没被拉进频道、不是管理员、"
+           "或没给「发布消息」权限。</i>")
+    return _say(bot, cid, f"🔎 <b>频道连通性检查</b>（共 {len(rows)} 个）\n\n{body}{tip}", platform)
+
+
 def cmd_reset(bot, cid, args, platform):
     if not args:
         return _say(bot, cid, "用法：<code>/reset 用户名 [新密码]</code>", platform)
@@ -783,6 +837,8 @@ _HANDLERS: dict[str, Callable] = {
     "reset": cmd_reset,
     "clearcode": cmd_clearcode,
     "clearsc": cmd_clearcode,
+    "testchan": cmd_testchan,
+    "chan": cmd_testchan,
     "renew": cmd_renew,
     "expire": cmd_expire,
     "users": cmd_users,
@@ -868,6 +924,7 @@ ADMIN_COMMANDS_META = [
     {"command": "check", "description": "🩺 连通性检测"},
     {"command": "reset", "description": "🔑 重置密码"},
     {"command": "clearcode", "description": "🔓 清空安全码（用户设错时）"},
+    {"command": "testchan", "description": "🔎 测试通知频道连通性"},
     {"command": "renew", "description": "📅 续期"},
     {"command": "coins", "description": "🍒 茉莉币（查/加减）"},
     {"command": "renewall", "description": "📆 全员续期"},
