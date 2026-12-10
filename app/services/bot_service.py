@@ -2344,32 +2344,31 @@ class NotificationBot:
     # 播放榜单（日榜 / 周榜）：统计 + 推送 + 定时
     # ==========================================================
 
-    _STATS_TITLES = {"day": "播放日榜", "yesterday": "播放日榜",
+    _STATS_TITLES = {"day": "播放日榜", "today": "播放日榜",
                      "week": "播放周榜", "month": "播放月榜"}
     _STATS_BRAND = "茉莉Emby"
-    _STATS_TAG = {"day": "DayRanks", "yesterday": "DayRanks",
+    _STATS_TAG = {"day": "DayRanks", "today": "DayRanks",
                   "week": "WeekRanks", "month": "MonthRanks"}
+    _VARIETY_GENRES = ("综艺", "真人秀", "脱口秀", "访谈", "选秀", "晚会", "talk show")
 
     def _stats_range(self, period="day"):
         """返回 (where, params, 统计区间说明)。
 
-        日榜口径取「昨天」：早上 9 点推「今日」大概率是一张空榜，
-        用户想看的是完整一天的榜单。
+        日榜算「当天 0 点到现在」（用户要求 18:30 推当天榜）；
+        周榜算「本周一到现在」，周日晚上推刚好覆盖周一到周日。
         """
-        if period == "day":
-            period = "yesterday"
         where, params = get_base_filter('all')
         today = datetime.date.today()
         if period == "week":
-            where += " AND DateCreated > date('now','localtime','-7 days')"
-            span = "%s ~ %s（近 7 天）" % (today - datetime.timedelta(days=6), today)
+            start = today - datetime.timedelta(days=today.weekday())
+            span = "%s ~ %s（本周）" % (start.strftime("%m-%d"), today.strftime("%m-%d"))
         elif period == "month":
-            where += " AND DateCreated > date('now','localtime','start of month')"
+            start = today.replace(day=1)
             span = "%s 至今" % today.strftime("%Y-%m")
         else:
-            where += (" AND DateCreated >= date('now','localtime','-1 day','start of day')"
-                      " AND DateCreated < date('now','localtime','start of day')")
-            span = str(today - datetime.timedelta(days=1))
+            start = today
+            span = str(today)
+        where += " AND DateCreated >= '%s 00:00:00'" % start.strftime("%Y-%m-%d")
         return where, params, span
 
     @staticmethod
@@ -2388,33 +2387,45 @@ class NotificationBot:
             return f"{h} 小时"
         return f"{mm} 分钟"
 
-    @staticmethod
-    def _rank_key(det):
-        """把一条 Emby 详情归到「电影」或「剧集」，返回 (kind, key, 显示名)。
+    @classmethod
+    def _is_variety(cls, genres):
+        """题材里带综艺 / 真人秀 / 脱口秀等就算综艺。"""
+        txt = " ".join(str(g) for g in (genres or []))
+        return any(k in txt for k in cls._VARIETY_GENRES)
+
+    @classmethod
+    def _rank_key(cls, det, series_det=None):
+        """归到「电影 / 电视剧 / 综艺」，返回 (kind, key, 显示名)。
 
         播放记录里的 ItemName 是「剧名 - s01e01 - 集名」这种单集名，
         直接按它分组会把一部剧拆成一堆单集，封面还会变成单集截图。
-        所以统一用详情的 SeriesId 归并，剧名用 SeriesName。
+        所以统一用详情的 SeriesId 归并；综艺靠剧集级 Genres 判断
+        （单集条目本身没有题材）。
         """
         d = det or {}
+        sd = series_det or {}
         if (d.get("Type") or "") == "Episode":
             sid = d.get("SeriesId") or d.get("ParentId") or d.get("Id")
-            return "series", "s:" + str(sid), d.get("SeriesName") or d.get("Name") or "未知剧集"
-        return "movie", "m:" + str(d.get("Id") or ""), d.get("Name") or "未知内容"
+            name = sd.get("Name") or d.get("SeriesName") or d.get("Name") or "未知剧集"
+            if cls._is_variety(sd.get("Genres")):
+                return "variety", "v:" + str(sid), name
+            return "series", "s:" + str(sid), name
+        name = d.get("Name") or "未知内容"
+        if cls._is_variety(d.get("Genres")):
+            return "variety", "v:" + str(d.get("Id")), name
+        return "movie", "m:" + str(d.get("Id") or ""), name
 
-    def _rank_entries(self, where, params, want=10, pool=56):
-        """按「电影 / 剧集」聚合，按累计观看时长降序，返回 dict。
+    def _rank_entries(self, where, params, want=10, pool=60):
+        """按「电影 / 电视剧 / 综艺」聚合，按播放次数降序。
 
-        排序口径用时长而不是次数：一部片被反复点开几次但只看了两分钟，
-        跟从头看到尾的不是一个量级。每一项：
-        {kind, name, plays, secs, item_id, series_id}
+        每一项：{kind, name, plays, secs, item_id, series_id}
         """
-        empty = {"movie": [], "series": []}
+        empty = {"movie": [], "series": [], "variety": []}
         try:
             raw = query_db(
                 f"SELECT ItemName, ItemId, COUNT(*) AS c, SUM(PlayDuration) AS d "
                 f"FROM PlaybackActivity {where} "
-                f"GROUP BY ItemName, ItemId ORDER BY d DESC LIMIT 120", params) or []
+                f"GROUP BY ItemName, ItemId ORDER BY c DESC LIMIT 120", params) or []
         except Exception as e:
             logger.warning(f"[榜单推送] 榜单查询失败: {e}")
             return empty
@@ -2422,25 +2433,43 @@ class NotificationBot:
             return empty
         raw = raw[:pool]
 
+        from concurrent.futures import ThreadPoolExecutor
+
         details = {}
 
         def fetch(row):
             iid = str(row.get("ItemId") or "")
             return iid, (self._lib_detail(iid) or {})
         try:
-            from concurrent.futures import ThreadPoolExecutor
             with ThreadPoolExecutor(max_workers=8) as ex:
                 for iid, det in ex.map(fetch, raw):
                     details[iid] = det
         except Exception as e:
             logger.warning(f"[榜单推送] 详情并发失败，改为串行: {type(e).__name__}")
+            for row in raw:
+                iid = str(row.get("ItemId") or "")
+                details[iid] = self._lib_detail(iid) or {}
+
+        # 单集没有题材，得再取一次所属剧集才知道是不是综艺
+        sids = {str(d.get("SeriesId")) for d in details.values()
+                if (d.get("Type") or "") == "Episode" and d.get("SeriesId")}
+        sdetails = {}
+        if sids:
+            def sfetch(sid):
+                return sid, (self._lib_detail(sid) or {})
+            try:
+                with ThreadPoolExecutor(max_workers=8) as ex:
+                    for sid, sd in ex.map(sfetch, sids):
+                        sdetails[sid] = sd
+            except Exception as e:
+                logger.warning(f"[榜单推送] 剧集详情失败: {type(e).__name__}")
 
         agg = {}
         for row in raw:
             iid = str(row.get("ItemId") or "")
             det = details.get(iid) or {}
             if det:
-                kind, key, name = self._rank_key(det)
+                kind, key, name = self._rank_key(det, sdetails.get(str(det.get("SeriesId") or "")))
             else:
                 # 详情取不到就按播放记录里的名字兜底，把「剧 - s01e01 - 集名」切回剧名
                 nm = str(row.get("ItemName") or "未知内容")
@@ -2468,17 +2497,23 @@ class NotificationBot:
             if not hit.get("series_id") and slot.get("series_id"):
                 hit["series_id"] = slot["series_id"]
 
-        out = {"movie": [], "series": []}
+        out = {"movie": [], "series": [], "variety": []}
         for slot in merged.values():
             if slot["kind"] in out:
                 out[slot["kind"]].append(slot)
         for k in out:
-            out[k].sort(key=lambda x: -(x["secs"] or 0))
+            out[k].sort(key=lambda x: (-(x["plays"] or 0), -(x["secs"] or 0)))
             out[k] = out[k][:want]
         return out
 
+    _STATS_SECTIONS = (("▎电影:", "movie"), ("▎电视剧:", "series"), ("▎综艺:", "variety"))
+
     def build_stats_report(self, period="day"):
-        """算出榜单文案 + 海报，返回 (caption, BytesIO|None)。"""
+        """算出榜单文案 + 海报，返回 (caption, BytesIO|None)。
+
+        三类各 10 条、每条两行，光文字就可能顶满 Telegram 图片说明的 1024 上限；
+        超了就把完整榜放进 self._stats_extra_text，推送时补发一条纯文字。
+        """
         where, params, span = self._stats_range(period)
         title = self._STATS_TITLES.get(period, "播放榜单")
         try:
@@ -2491,22 +2526,33 @@ class NotificationBot:
 
         hours = round(float(dur) / 3600, 1)
         ranks = self._rank_entries(where, params, want=10)
-        movies, series = ranks["movie"], ranks["series"]
 
         lines = [f"【{self._STATS_BRAND} {title}】", f"🕘 {span}", ""]
-        for sec_title, slots in (("▎电影:", movies), ("▎电视剧:", series)):
+        has_any = False
+        for sec_title, key in self._STATS_SECTIONS:
+            slots = ranks.get(key) or []
             if not slots:
                 continue
+            has_any = True
             lines.append(sec_title)
             for i, s in enumerate(slots):
                 lines.append(f"{i + 1}. {html.escape(str(s['name']))}")
                 lines.append(f"播放次数: {s['plays']}  时长: {self._fmt_dur(s['secs'])}")
             lines.append("")
-        if not movies and not series:
+        if not has_any:
             lines += ["😴 这段时间没人看片，服务器很安静~", ""]
         lines.append(f"#{self._STATS_TAG.get(period, 'Ranks')}  "
                      f"{datetime.date.today().strftime('%Y-%m-%d')}")
-        caption = self._clip_caption("\n".join(lines), 1000)
+        full = "\n".join(lines)
+
+        self._stats_extra_text = ""
+        if len(full) <= 1000:
+            caption = full
+        else:
+            head = "\n".join(lines[:2] + ["", f"📊 {plays} 次播放 / {hours} 小时 / {users} 人",
+                                          "", "完整榜单见下一条消息 →"])
+            caption = self._clip_caption(head, 1000)
+            self._stats_extra_text = self._clip_caption(full, 3800)
 
         img = self._render_stats_poster(period, plays, hours, users, ranks, span)
         if img is None and HAS_PIL:
@@ -2523,6 +2569,7 @@ class NotificationBot:
         caption, img = self.build_stats_report(period)
         if not caption:
             return False, "统计失败"
+        extra = getattr(self, "_stats_extra_text", "") or ""
         if chans is None:
             chans = self._cfg_json_list("stats_push_channels") or ["tg_channel"]
         img_bytes = self._img_bytes(img) if img is not None else None
@@ -2533,6 +2580,8 @@ class NotificationBot:
                 self.send_photo("sys_notify", img_bytes, caption, platform=plat)
             else:
                 self.send_message("sys_notify", caption, platform=plat)
+            if extra:
+                self.send_message("sys_notify", extra, platform=plat)
 
         sent_ch = 0
         if "tg_channel" in chans:
@@ -2540,6 +2589,10 @@ class NotificationBot:
                 ok, err = self.send_to_channel(t["chat_id"], caption, img_bytes)
                 if ok:
                     sent_ch += 1
+                    if extra:
+                        # 榜单太长塞不进图片说明，补一条纯文字把完整榜发全
+                        time.sleep(1)
+                        self.send_to_channel(t["chat_id"], extra, None)
                 else:
                     logger.warning(f"[榜单推送] 频道 {t.get('name') or t['chat_id']} 发送失败: {err}")
         logger.info(f"[榜单推送] {self._STATS_BRAND}{self._STATS_TITLES.get(period, period)} "
@@ -2555,7 +2608,7 @@ class NotificationBot:
         if not slot:
             return None
         try:
-            if slot.get("kind") == "series":
+            if slot.get("kind") in ("series", "variety"):
                 sid = slot.get("series_id") or slot.get("item_id")
                 return self._download_emby_image(sid, "Primary")
             return self._download_emby_image(slot.get("item_id"), "Primary")
@@ -2576,7 +2629,7 @@ class NotificationBot:
             return text[:8] + ("…" if len(text) > 8 else "")
 
     def _render_stats_poster(self, period, plays, hours, users, ranks, span):
-        """画榜单海报：模糊封面打底 + 数据卡 + 「电影 / 电视剧」两栏封面墙（各 10 格）。"""
+        """画榜单海报：模糊封面打底 + 数据卡 + 电影/电视剧/综艺 三栏封面墙。"""
         if not HAS_PIL:
             return None
         try:
@@ -2585,13 +2638,15 @@ class NotificationBot:
         except Exception:
             return None
 
-        movies = (ranks or {}).get("movie") or []
-        series = (ranks or {}).get("series") or []
-        blocks = [(t, v) for t, v in (("▎电影", movies), ("▎电视剧", series)) if v]
+        blocks = []
+        for sec_title, key in self._STATS_SECTIONS:
+            slots = (ranks or {}).get(key) or []
+            if slots:
+                blocks.append((sec_title.replace(":", ""), slots[:5]))
 
         W = 900
         HEAD, SEC_TITLE = 352, 78
-        COLS, TW, TH, GAP = 5, 136, 192, 18
+        COLS, TW, TH, GAP = 5, 152, 214, 18
         ROW = TH + 68
         rows_of = lambda n: (n + COLS - 1) // COLS
         H = HEAD + sum(SEC_TITLE + rows_of(len(v)) * ROW for _, v in blocks) + 56
@@ -2627,7 +2682,7 @@ class NotificationBot:
                     im = im.resize((int(im.width * sc) + 1, int(im.height * sc) + 1), Image.LANCZOS)
                     l, t = (im.width - W) // 2, (im.height - H) // 2
                     img = im.crop((l, t, l + W, t + H)).filter(ImageFilter.GaussianBlur(16))
-                    img = Image.blend(img, Image.new("RGB", (W, H), DARK), 0.74)
+                    img = Image.blend(img, Image.new("RGB", (W, H), DARK), 0.66)
                 except Exception:
                     img = Image.new("RGB", (W, H), DARK)
 
@@ -2693,12 +2748,12 @@ class NotificationBot:
                     rr(box, CARD, 14)
                     d.text((x + TW // 2 - 18, yy + TH // 2 - 12), "无图", font=f_tiny, fill=DIM)
 
-                rr((x + 6, yy + 6, x + 38, yy + 34), (0, 0, 0), 10)
-                d.text((x + 15, yy + 9), str(i + 1), font=f_tiny, fill=GOLD)
+                rr((x + 8, yy + 8, x + 44, yy + 40), (0, 0, 0), 10)
+                d.text((x + 18, yy + 12), str(i + 1), font=f_tiny, fill=GOLD)
 
                 nm = self._fit_text(slot.get("name"), f_tiny, TW - 2)
-                d.text((x, yy + TH + 8), nm, font=f_tiny, fill=TXT)
-                d.text((x, yy + TH + 34), f"{slot.get('plays')} 次", font=f_tiny, fill=GOLD)
+                d.text((x, yy + TH + 10), nm, font=f_tiny, fill=TXT)
+                d.text((x, yy + TH + 38), f"{slot.get('plays')} 次", font=f_tiny, fill=GOLD)
 
             y += rows_of(len(slots)) * ROW
 
