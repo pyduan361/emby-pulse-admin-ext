@@ -125,8 +125,10 @@ def touch_tg_profile(cid, from_user=None) -> None:
         ensure_bind_schema()
         conn = sqlite3.connect(DB_PATH, timeout=15)
         conn.execute(
+            # tg_username 直接覆盖：from 里没有 username 就是用户取消了 @用户名，
+            # 用 COALESCE 会一直留着旧名字，页面就会显示一个已经不存在的 @。
             f"""UPDATE {BIND_TABLE}
-                   SET tg_username = COALESCE(?, tg_username),
+                   SET tg_username = ?,
                        tg_first_name = COALESCE(?, tg_first_name),
                        tg_synced_at = ?,
                        last_seen = ?
@@ -189,10 +191,11 @@ def sync_tg_usernames(force: bool = False, limit: int = 0) -> dict:
             fname = str(chat.get("first_name") or "").strip() or None
             got += 1
             conn = sqlite3.connect(DB_PATH, timeout=15)
-            # 即使这次没 username 也写 synced_at，6 小时内不再重复打接口
+            # 即使这次没 username 也写 synced_at，6 小时内不再重复打接口；
+            # username 用覆盖而不是 COALESCE，否则用户取消 @用户名后永远是旧值
             conn.execute(
                 f"""UPDATE {BIND_TABLE}
-                       SET tg_username = COALESCE(?, tg_username),
+                       SET tg_username = ?,
                            tg_first_name = COALESCE(?, tg_first_name),
                            tg_synced_at = ?
                      WHERE chat_id = ?""",
