@@ -1234,7 +1234,13 @@ class NotificationBot:
             wecom_photo_io=backdrop_io or primary_io or REPORT_COVER_URL,
             kind=kind,
         )
-        chan_ok = (chan or (0, []))[0] if isinstance(chan, tuple) else 0
+        # send_library 返回 (全部送达, (成功数, 错误列表))；这里拆开一起往上传，
+        # 上层要能区分「全到了」和「只到了一部分」——之前只传 int，上层按二元组解包
+        # 直接抛 TypeError，被记成 scan-error，下一轮又当新条目重推，等于重复轰炸。
+        try:
+            chan_ok, chan_errs = (chan or (0, []))[0], (chan or (0, []))[1]
+        except Exception:
+            chan_ok, chan_errs = 0, [f"send_library 返回异常: {chan!r}"]
 
         # 追剧订阅：只私聊订了这部剧的人，跟群广播互不影响
         try:
@@ -1244,7 +1250,7 @@ class NotificationBot:
                 logger.info(f"[追剧提醒] {self._lib_title(it)} → {n} 位订阅者")
         except Exception as e:
             logger.warning(f"[追剧提醒] 异常: {e}")
-        return bot_ok, chan_ok
+        return bot_ok, chan_ok, chan_errs
 
     @staticmethod
     def _lib_bootstrap_cutoff() -> str:
@@ -1412,7 +1418,7 @@ class NotificationBot:
                      if len(payload) > 1 else self._lib_title(head))
             try:
                 logger.info(f"[库扫描] 推送 {idx + 1}/{len(jobs)} {label}")
-                ok_all, (chan_ok, chan_errs) = self._push_library_entry(head, mode, old_size, group=payload)
+                ok_all, chan_ok, chan_errs = self._push_library_entry(head, mode, old_size, group=payload)
                 if not ok_all:
                     # 记账但不静默：这条只到了一部分收件人，日志里能查得到
                     logger.warning(
