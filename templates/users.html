@@ -867,7 +867,9 @@ function renderUsers() {
                         ? `<span class="inline-flex flex-col leading-tight gap-0.5" title="${u.TgSyncedAt ? '资料同步于 ' + escHtml(u.TgSyncedAt) : '尚未同步 TG 资料'}">
                                ${u.TgUsername
                                    ? `<span class="text-sky-600 dark:text-sky-400 font-bold">@${escHtml(u.TgUsername)}</span>`
-                                   : `<span class="text-amber-600 dark:text-amber-400 font-bold">${u.TgFirstName ? escHtml(u.TgFirstName) : '已绑定·未同步'}</span>`}
+                                   : (u.TgSyncedAt
+                                       ? `<span class="text-gray-600 dark:text-gray-300 font-bold">${escHtml(u.TgFirstName || '未设用户名')}</span>`
+                                       : `<span class="text-amber-600 dark:text-amber-400 font-bold">${u.TgFirstName ? escHtml(u.TgFirstName) : '已绑定·未同步'}</span>`)}
                                <span class="text-[10px] text-gray-500 dark:text-gray-400">${escHtml(u.TgName || '')}</span>
                                <span class="text-[10px] text-gray-400 font-mono">${escHtml(u.TgChatId)}</span>
                            </span>`
@@ -907,7 +909,7 @@ function renderUsers() {
                                 <div class="font-bold text-gray-900 dark:text-white text-[15px] flex items-center max-w-full overflow-hidden">${u.Name} ${vipBadge} ${remarkHtml}</div>
                                 ${u.TgChatId ? `<div class="text-[10px] mt-1 flex items-center gap-1 flex-wrap">
                                     <i class="fa-brands fa-telegram text-sky-500"></i>
-                                    <span class="text-sky-600 dark:text-sky-400 font-bold">${u.TgUsername ? '@' + escHtml(u.TgUsername) : escHtml(u.TgFirstName || '已绑定·未同步')}</span>
+                                    <span class="${u.TgUsername ? 'text-sky-600 dark:text-sky-400' : (u.TgSyncedAt ? 'text-gray-600 dark:text-gray-300' : 'text-amber-600 dark:text-amber-400')} font-bold">${u.TgUsername ? '@' + escHtml(u.TgUsername) : escHtml(u.TgFirstName || (u.TgSyncedAt ? '未设用户名' : '已绑定·未同步'))}</span>
                                     <span class="text-gray-400 font-mono">${escHtml(u.TgChatId)}</span>
                                 </div>` : ''}
                                 <div class="text-[10px] text-gray-400 uppercase font-mono mt-0.5 flex gap-2">

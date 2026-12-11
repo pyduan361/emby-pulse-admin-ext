@@ -157,7 +157,9 @@ def sync_tg_usernames(force: bool = False, limit: int = 0) -> dict:
         cid = str(d.get("chat_id") or "").strip()
         if not cid:
             continue
-        if not force and d.get("tg_username") and str(d.get("tg_synced_at") or "") >= cutoff:
+        # 只要有同步时间且没过期就跳过：没设置公开用户名的用户也算「同步过」，
+        # 否则每小时都会对他重复调一次 getChat，白白吃限流。
+        if not force and str(d.get("tg_synced_at") or "") >= cutoff:
             continue
         todo.append(cid)
     if limit and limit > 0:
@@ -2112,7 +2114,7 @@ def cmd_store(bot, cid, args, platform="tg"):
 
 
 def _do_buy(bot, cid, item_id, platform="tg"):
-    """兑换：续期自动生效 / 邀请码自动发码 / 其余转人工。"""
+    """兑换：续期自动生效 / 其余一律自动发邀请码（人工对接已取消）。"""
     b = get_binding(cid)
     if not b:
         return _say(bot, cid, "🔒 请先在 /start 面板绑定账号（🔍 绑定TG）再兑换。", platform)
@@ -2135,7 +2137,7 @@ def _do_buy(bot, cid, item_id, platform="tg"):
             platform,
         )
 
-    typ = str(item.get("type") or "manual")
+    typ = str(item.get("type") or "invite")
     from app.services import admin_ops
     from app.services.admin_ops import OpError
 
@@ -2163,14 +2165,18 @@ def _do_buy(bot, cid, item_id, platform="tg"):
         _notify_admins(bot, f"🎁 <b>商城兑换</b>\n\n👤 {_e(uname)}\n🛒 {_e(name)}\n💰 {cost} 币\n📅 已续期至 {_e(r['expire'])}")
         return
 
-    # ---------- 2) 邀请码（自动发码） ----------
-    if typ == "invite" or str(item.get("id")) == "invite_code":
+    # ---------- 2) 其余一律自动发邀请码 ----------
+    # 原「仅扣费人工对接」已取消：任何非续期商品都当场发码，发不出就不扣币。
+    if typ != "renew":
         days = int(item.get("val") or 30)
         try:
             codes = admin_ops.gen_invites(days, 1)
         except Exception as e:
             return _say(bot, cid, f"❌ 发码失败：{_e(e)}\n本次未扣币，请联系管理员。", platform)
         code = codes[0] if codes else ""
+        if not code:
+            # 发不出码就不许扣币（Bot 侧同网页商城保持一致）
+            return _say(bot, cid, "❌ 发码失败：没生成出注册码\n本次未扣币，请联系管理员。", platform)
         new_bal = _add_points(uid, uname, -cost, f"商城兑换: {name} → {code}")
         _say(
             bot, cid,
@@ -2185,17 +2191,6 @@ def _do_buy(bot, cid, item_id, platform="tg"):
         _notify_admins(bot, f"🎁 <b>商城兑换</b>\n\n👤 {_e(uname)}\n🛒 {_e(name)}\n🎟 已自动发码 {_e(code)}（{days} 天）")
         return
 
-    # ---------- 3) 人工发货 ----------
-    new_bal = _add_points(uid, uname, -cost, f"商城兑换: {name}")
-    _say(
-        bot, cid,
-        f"✅ <b>兑换成功</b>\n\n"
-        f"🛒 商品：{_e(name)}\n"
-        f"💰 花费：{cost} 币，余额 <b>{new_bal}</b>\n\n"
-        f"该商品需人工发放，已通知管理员，请稍候或主动联系服主。",
-        platform,
-    )
-    _notify_admins(bot, f"🎁 <b>商城兑换（待人工发货）</b>\n\n👤 {_e(uname)}\n🛒 {_e(name)}\n💰 {cost} 币")
 
 
 def cmd_rank(bot, cid, args, platform="tg"):

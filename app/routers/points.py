@@ -33,7 +33,7 @@ def ensure_points_schema():
         if c.fetchone()[0] == 0:
             default_store = [
                 {"id": "renew_30", "type": "renew", "name": "账号续期 30 天", "cost": 500, "val": 30, "icon": "fa-battery-half", "color": "text-emerald-500", "desc": "延长一个月欢乐时光"},
-                {"id": "invite_code", "type": "manual", "name": "购买一枚邀请码", "cost": 2000, "icon": "fa-ticket", "color": "text-amber-500", "desc": "兑换后请凭截图联系服主发放"}
+                {"id": "invite_code", "type": "invite", "val": 30, "name": "购买一枚邀请码", "cost": 2000, "icon": "fa-ticket", "color": "text-amber-500", "desc": "自动发放 30 天注册码"}
             ]
             defaults = [
                 ("enable_points", "1"), ("checkin_min", "10"), ("checkin_max", "30"),          
@@ -75,6 +75,11 @@ async def save_points_config(request: Request):
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     for k, v in data.get('configs', {}).items():
+        if k == 'store_items' and isinstance(v, list):
+            # 已取消「仅扣费人工对接」：除续期外全部按自动发码处理
+            for _it in v:
+                if isinstance(_it, dict) and _it.get('type') != 'renew':
+                    _it['type'] = 'invite'
         if isinstance(v, (dict, list)): v = json.dumps(v, ensure_ascii=False)
         c.execute("INSERT OR REPLACE INTO point_config (key, value) VALUES (?, ?)", (k, str(v)))
     conn.commit(); conn.close()
@@ -232,15 +237,18 @@ def user_redeem(data: RedeemModel, request: Request):
             try: requests.post(f"{cfg.get('emby_host')}/emby/Users/{user['Id']}/Policy?api_key={cfg.get('emby_api_key')}", json={"IsDisabled": False}, timeout=3)
             except: pass
         else: 
-            # 邀请码类商品：自动发码（与 Bot 商城 /store 行为保持一致）
-            if str(target_item.get("id")) == "invite_code" or target_item.get("type") == "invite":
-                try:
-                    from app.services.admin_ops import gen_invites
-                    _codes = gen_invites(int(target_item.get("val") or 30), 1)
-                    new_code = _codes[0] if _codes else ""
-                except Exception as _e:
-                    print(f"商城自动发码失败: {_e}")
-            action_desc = f"商城兑换: {target_item.get('name')}" + (f" → {new_code}" if new_code else "")
+            # 非续期商品一律自动发邀请码：原「仅扣费人工对接」已取消。
+            try:
+                from app.services.admin_ops import gen_invites
+                _codes = gen_invites(int(target_item.get("val") or 30), 1)
+                new_code = _codes[0] if _codes else ""
+            except Exception as _e:
+                print(f"商城自动发码失败: {_e}")
+            if not new_code:
+                # 发不出码就不许扣币：事务未提交，关连接即回滚
+                conn.close()
+                return {"status": "error", "message": "发码失败，本次未扣币，请联系管理员处理"}
+            action_desc = f"商城兑换: {target_item.get('name')} → {new_code}"
 
         c.execute("INSERT INTO point_logs (user_id, username, action, amount, balance) VALUES (?, ?, ?, ?, ?)", (user['Id'], user['Name'], action_desc, -cost, new_points))
         conn.commit(); conn.close()
@@ -252,8 +260,6 @@ def user_redeem(data: RedeemModel, request: Request):
                 msg += f"⏳ <b>结果</b>: 账号已自动续期至 {new_exp_str}"
             elif new_code:
                 msg += f"🎟 <b>结果</b>: 已自动发放邀请码 <code>{new_code}</code>"
-            else:
-                msg += f"⚠️ <b>结果</b>: 此商品需人工发货，请尽快联系用户！"
             
             bot.send_message("sys_notify", msg, platform="all")
             add_sys_notification("points", f"商城订单: {target_item.get('name')}", f"用户 {user['Name']} 兑换了该商品", "/points")
@@ -262,8 +268,6 @@ def user_redeem(data: RedeemModel, request: Request):
         # 🔥 给用户的差异化反馈提示
         if new_code:
             return {"status": "success", "message": f"兑换成功！注册码：{new_code}（30 天）", "code": new_code}
-        if target_item.get("type") == "manual":
-            return {"status": "success", "message": f"兑换成功！已提醒管理员，请凭账号名主动联系服主领取奖励！"}
         return {"status": "success", "message": f"兑换成功！{target_item.get('name')}已生效。"}
         
     except Exception as e: return {"status": "error", "message": str(e)}

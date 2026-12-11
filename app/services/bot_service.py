@@ -79,6 +79,8 @@ class SystemDaemon:
         self.scan_thread.start()
         self.stats_thread = threading.Thread(target=self._stats_push_loop, daemon=True)
         self.stats_thread.start()
+        self.tg_sync_thread = threading.Thread(target=self._tg_sync_loop, daemon=True)
+        self.tg_sync_thread.start()
         print("🧠 System Daemon Started (Event Subsystem Online)")
 
     def stop(self): self.running = False
@@ -140,6 +142,34 @@ class SystemDaemon:
             except Exception as e:
                 logger.warning(f"[榜单推送] 循环异常: {type(e).__name__}: {e}")
             for _ in range(12):
+                if not self.running:
+                    break
+                time.sleep(5)
+
+    def _tg_sync_loop(self):
+        """TG 资料回填线程：每小时一次，补「很久没说话」用户的 @username / 昵称。
+
+        活跃用户靠每条消息实时刷新（bot_user.touch_tg_profile），这里只兜沉默的那部分。
+        sync_tg_usernames 内部有 6 小时节流，所以每小时调一次不会打爆 Telegram 接口。
+        启动后先等 3 分钟，避开启动风暴和首轮库扫描。
+        """
+        logger.info("[TG资料] 自动回填线程已启动")
+        for _ in range(36):
+            if not self.running:
+                return
+            time.sleep(5)
+        while self.running:
+            try:
+                from app.services.bot_user import sync_tg_usernames
+                r = sync_tg_usernames()
+                # 每小时一条，方便确认回填线程真的在跑（checked=0 说明都在 6 小时节流窗口内）
+                logger.info(
+                    f"[TG资料] 自动回填一轮 checked={r.get('checked')} got={r.get('got')} "
+                    f"updated={r.get('updated')} failed={r.get('failed')}"
+                )
+            except Exception as e:
+                logger.warning(f"[TG资料] 自动回填异常: {type(e).__name__}: {e}")
+            for _ in range(720):  # 720 * 5s = 3600s
                 if not self.running:
                     break
                 time.sleep(5)
