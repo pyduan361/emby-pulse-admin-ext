@@ -670,6 +670,107 @@ def api_user_report(user_id: str,
 
 
 # --------------------------------------------------------------------------
+# 用户排行（播放报表页主体：谁在看、看多久、什么时候看）
+# --------------------------------------------------------------------------
+@router.get("/api/stats/user_rank")
+def api_user_rank(range: str = "7d",
+                  start: Optional[str] = None,
+                  end: Optional[str] = None,
+                  limit: int = 30):
+    """按用户聚合：时长 / 次数 / 内容数 / 活跃天数 / 最近一次，附 24 小时分布。
+
+    仪表盘回答「全站现在什么样」，这个接口回答「具体是谁在看」——
+    播放报表页整个主体都建在它上面，和仪表盘刻意不重叠。
+    """
+    limit = max(1, min(200, int(limit or 30)))
+    ck = "urank:%s:%s:%s:%s" % (range, start, end, limit)
+    cached = _cache_get(ck)
+    if cached:
+        return {"status": "success", "data": cached}
+
+    s, e, _ps, label, bucket = resolve_range(range, start, end)
+    w, p = _where(None, s, e)
+    params = tuple(p)
+
+    rows = _rows(
+        f"SELECT UserId AS uid, COUNT(*) AS plays, SUM(PlayDuration) AS secs, "
+        f"COUNT(DISTINCT ItemId) AS items, "
+        f"COUNT(DISTINCT substr(DateCreated,1,10)) AS days, "
+        f"MAX(DateCreated) AS last "
+        f"FROM PlaybackActivity {w} GROUP BY UserId ORDER BY secs DESC LIMIT ?",
+        params + (limit,))
+
+    total = _one(
+        f"SELECT COUNT(DISTINCT UserId) AS users, COUNT(*) AS plays, "
+        f"COUNT(DISTINCT ItemId) AS items, "
+        f"SUM(PlayDuration) AS secs FROM PlaybackActivity {w}", params)
+
+    # 每个用户最常用的客户端 / 设备：先按次数全局降排，取每个用户第一次出现的
+    pref = _rows(
+        f"SELECT UserId AS uid, ClientName AS c, DeviceName AS d, COUNT(*) AS n "
+        f"FROM PlaybackActivity {w} GROUP BY UserId, ClientName, DeviceName "
+        f"ORDER BY n DESC", params)
+    cli, dev = {}, {}
+    for r in pref:
+        u = str(r.get("uid") or "")
+        if not u:
+            continue
+        c = str(r.get("c") or "").strip()
+        d = str(r.get("d") or "").strip()
+        if c and u not in cli:
+            cli[u] = c
+        if d and u not in dev:
+            dev[u] = d
+
+    hrows = _rows(
+        f"SELECT UserId AS uid, substr(DateCreated,12,2) AS h, COUNT(*) AS n "
+        f"FROM PlaybackActivity {w} GROUP BY UserId, substr(DateCreated,12,2)", params)
+    hours: Dict[str, List[int]] = {}
+    for r in hrows:
+        u = str(r.get("uid") or "")
+        try:
+            h = int(str(r.get("h") or 0))
+        except (TypeError, ValueError):
+            continue
+        if u and 0 <= h < 24:
+            hours.setdefault(u, [0] * 24)[h] += int(_num(r.get("n")))
+
+    names = _user_name_map()
+    users = []
+    for r in rows:
+        u = str(r.get("uid") or "")
+        secs = int(_num(r.get("secs")))
+        plays = int(_num(r.get("plays")))
+        users.append({
+            "id": u,
+            "name": names.get(u) or (u[:8] if u else "未知"),
+            "plays": plays,
+            "secs": secs,
+            "avg_secs": int(secs / plays) if plays else 0,
+            "items": int(_num(r.get("items"))),
+            "days": int(_num(r.get("days"))),
+            "last": str(r.get("last") or ""),
+            "client": cli.get(u, ""),
+            "device": dev.get(u, ""),
+            "hours": hours.get(u) or [0] * 24,
+        })
+
+    data = {
+        "label": label,
+        "bucket": bucket,
+        "total": {
+            "users": int(_num(total.get("users"))),
+            "plays": int(_num(total.get("plays"))),
+            "items": int(_num(total.get("items"))),
+            "secs": int(_num(total.get("secs"))),
+        },
+        "users": users,
+    }
+    _cache_set(ck, data)
+    return {"status": "success", "data": data}
+
+
+# --------------------------------------------------------------------------
 # 用户名映射（远端播放表没有 UserName 字段）
 # --------------------------------------------------------------------------
 def _user_name_map():

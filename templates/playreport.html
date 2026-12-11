@@ -2,15 +2,100 @@
 {% block title %}播放报表 - EmbyPulse{% endblock %}
 
 {% block content %}
-<div class="p-page">
+<style>
+/* 播放报表专属：用户排行 + 时段矩阵 + 单用户画像 */
+.pr-page .p-col-7 { grid-column: span 7 / span 7; }
+.pr-page .p-col-5 { grid-column: span 5 / span 5; }
+@media (max-width: 1100px) {
+    .pr-page .p-col-7, .pr-page .p-col-5 { grid-column: span 12 / span 12; }
+}
+.pr-kpi .p-kpi-value { white-space: nowrap; }
+.pr-kpi .p-kpi-value .p-kpi-unit { margin-left: 3px; }
+.pr-kpi { display: grid; gap: var(--p-gap); grid-template-columns: repeat(5, minmax(0, 1fr)); margin-bottom: 16px; }
+@media (max-width: 1100px) { .pr-kpi { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 640px)  { .pr-kpi { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+.pr-page .p-table thead th { position: sticky; top: 0; z-index: 2;
+    background: var(--p-surface); backdrop-filter: blur(6px); }
+.pr-row { cursor: pointer; transition: background .12s; }
+.pr-row:hover { background: rgba(37,99,235,.05); }
+.dark .pr-row:hover { background: rgba(96,165,250,.10); }
+.pr-row.is-on { background: rgba(37,99,235,.09); box-shadow: inset 3px 0 0 #2563eb; }
+.dark .pr-row.is-on { background: rgba(96,165,250,.14); }
+
+.pr-ava { width: 28px; height: 28px; border-radius: 9px; display: flex; align-items: center;
+          justify-content: center; color: #fff; font-size: 12px; font-weight: 800; flex: 0 0 auto; }
+
+.pr-dur { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.pr-dur-bar { height: 5px; border-radius: 3px; background: #2563eb; opacity: .75; flex: 0 0 auto; max-width: 76px; }
+
+.pr-hm, .pr-hm-axis { width: 100%; min-width: 0; }
+.pr-hm { display: grid; grid-template-columns: 88px repeat(24, minmax(0, 1fr)); gap: 3px; align-items: center; }
+.pr-hm-label { font-size: 11.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis;
+               white-space: nowrap; padding-right: 6px; }
+.pr-hm-cell { height: 20px; border-radius: 3px; background: rgba(148,163,184,.16); }
+.pr-hm-axis { display: grid; grid-template-columns: 88px repeat(24, minmax(0, 1fr)); gap: 3px; margin-top: 6px; }
+.pr-hm-axis span { font-size: 9.5px; text-align: center; opacity: .55; }
+
+@media (max-width: 640px) {
+    .pr-hide-sm { display: none !important; }
+    .pr-dur-bar { display: none !important; }
+    .pr-page .p-table { font-size: 12px; }
+    .pr-page .p-table th, .pr-page .p-table td { padding-left: 8px; padding-right: 8px; }
+    .pr-dur-bar { display: none !important; }
+    .pr-page .p-table { font-size: 12px; }
+    .pr-page .p-table th, .pr-page .p-table td { padding-left: 8px; padding-right: 8px; }
+    .pr-page { padding-bottom: 76px; }
+    .pr-kpi .p-kpi-value { font-size: 24px; }
+}
+@media (max-width: 640px) {
+    .pr-hide-sm { display: none !important; }
+    .pr-dur-bar { display: none !important; }
+    .pr-page .p-table { font-size: 12px; }
+    .pr-page .p-table th, .pr-page .p-table td { padding-left: 8px; padding-right: 8px; }
+    .pr-dur-bar { display: none !important; }
+    .pr-page .p-table { font-size: 12px; }
+    .pr-page .p-table th, .pr-page .p-table td { padding-left: 8px; padding-right: 8px; }
+    .pr-page { padding-bottom: 76px; }
+    .pr-kpi .p-kpi-value { font-size: 24px; }
+}
+.pr-tag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 999px;
+          font-size: 11px; font-weight: 600; background: rgba(37,99,235,.10); color: #2563eb; }
+.dark @media (max-width: 640px) {
+    .pr-hide-sm { display: none !important; }
+    .pr-dur-bar { display: none !important; }
+    .pr-page .p-table { font-size: 12px; }
+    .pr-page .p-table th, .pr-page .p-table td { padding-left: 8px; padding-right: 8px; }
+    .pr-dur-bar { display: none !important; }
+    .pr-page .p-table { font-size: 12px; }
+    .pr-page .p-table th, .pr-page .p-table td { padding-left: 8px; padding-right: 8px; }
+    .pr-page { padding-bottom: 76px; }
+    .pr-kpi .p-kpi-value { font-size: 24px; }
+}
+@media (max-width: 640px) {
+    .pr-hide-sm { display: none !important; }
+    .pr-dur-bar { display: none !important; }
+    .pr-page .p-table { font-size: 12px; }
+    .pr-page .p-table th, .pr-page .p-table td { padding-left: 8px; padding-right: 8px; }
+    .pr-dur-bar { display: none !important; }
+    .pr-page .p-table { font-size: 12px; }
+    .pr-page .p-table th, .pr-page .p-table td { padding-left: 8px; padding-right: 8px; }
+    .pr-page { padding-bottom: 76px; }
+    .pr-kpi .p-kpi-value { font-size: 24px; }
+}
+.pr-tag { background: rgba(96,165,250,.16); color: #93c5fd; }
+.pr-empty-mini { padding: 26px 0; text-align: center; font-size: 12px; opacity: .55; }
+</style>
+
+<div class="p-page pr-page">
 
     <!-- ============ 页头 ============ -->
     <div class="p-page-head">
         <div>
             <h1 class="p-page-title">
-                <i class="fa-solid fa-chart-column text-brand-500 text-[20px]"></i> 播放报表
+                <i class="fa-solid fa-users-viewfinder text-brand-500 text-[20px]"></i> 播放报表
             </h1>
-            <p class="p-page-desc">多维度统计用户播放情况 · 时长、次数、趋势、偏好、设备</p>
+            <p class="p-page-desc">按用户看谁在看、看多久、什么时候看 · <span id="range-label">近 7 天</span></p>
         </div>
         <div class="flex items-center gap-2.5 flex-wrap">
             <div class="p-seg" id="range-seg">
@@ -23,7 +108,7 @@
             <button onclick="exportCsv()" class="p-btn p-btn-ghost">
                 <i class="fa-solid fa-file-arrow-down"></i> 导出 CSV
             </button>
-            <button onclick="loadReport(true)" class="p-btn p-btn-ghost p-btn-icon" title="刷新">
+            <button onclick="loadAll(true)" class="p-btn p-btn-ghost p-btn-icon" title="刷新">
                 <i class="fa-solid fa-rotate" id="refresh-icon"></i>
             </button>
         </div>
@@ -44,147 +129,109 @@
         </div>
     </div>
 
-    <!-- ============ 模式切换：全站 / 单用户 ============ -->
-    <div class="p-card p-card-pad mb-4">
-        <div class="flex items-center gap-3 flex-wrap">
-            <div class="p-seg" id="mode-seg">
-                <button class="p-seg-item active" data-mode="all">全站统计</button>
-                <button class="p-seg-item" data-mode="user">单用户分析</button>
-            </div>
-            <div id="user-picker" class="hidden flex items-center gap-2 flex-1 min-w-[240px]">
-                <i class="fa-solid fa-user text-[13px] p-muted"></i>
-                <select id="user-select" onchange="onUserChange()"
-                        class="flex-1 max-w-xs px-3 py-2 rounded-lg border border-gray-200 dark:border-white/10 bg-transparent text-[13px] font-medium">
-                    <option value="">加载用户中…</option>
-                </select>
-                <span class="text-[12px] p-muted" id="user-hint">选一个用户看他的个人报表</span>
-            </div>
-        </div>
-    </div>
-
     <!-- ============ KPI ============ -->
-    <div class="p-grid p-grid-4 mb-4">
+    <div class="pr-kpi">
         <div class="p-kpi">
-            <div class="p-kpi-label"><i class="fa-solid fa-play"></i> 播放次数</div>
-            <div class="p-kpi-value"><span id="kpi-plays" class="p-num">—</span></div>
-            <div class="p-kpi-foot" id="foot-plays"></div>
+            <div class="p-kpi-label"><i class="fa-solid fa-users"></i> 活跃用户</div>
+            <div class="p-kpi-value"><span id="kpi-users" class="p-num">—</span><span class="p-kpi-unit">人</span></div>
+            <div class="p-kpi-foot" id="foot-users">该区间有播放记录的人</div>
         </div>
         <div class="p-kpi">
-            <div class="p-kpi-label"><i class="fa-solid fa-users"></i> <span id="lbl-users">活跃用户</span></div>
-            <div class="p-kpi-value"><span id="kpi-users" class="p-num">—</span></div>
-            <div class="p-kpi-foot" id="foot-users"></div>
-        </div>
-        <div class="p-kpi">
-            <div class="p-kpi-label"><i class="fa-solid fa-clock"></i> 观看时长</div>
+            <div class="p-kpi-label"><i class="fa-solid fa-clock"></i> 总观看时长</div>
             <div class="p-kpi-value"><span id="kpi-dur" class="p-num">—</span><span class="p-kpi-unit" id="kpi-dur-unit">小时</span></div>
-            <div class="p-kpi-foot" id="foot-dur"></div>
+            <div class="p-kpi-foot" id="foot-dur">全部用户累计</div>
         </div>
         <div class="p-kpi">
-            <div class="p-kpi-label"><i class="fa-solid fa-film"></i> <span id="lbl-items">不同内容</span></div>
-            <div class="p-kpi-value"><span id="kpi-items" class="p-num">—</span></div>
-            <div class="p-kpi-foot" id="foot-items"></div>
+            <div class="p-kpi-label"><i class="fa-solid fa-circle-play"></i> 总播放次数</div>
+            <div class="p-kpi-value"><span id="kpi-plays" class="p-num">—</span></div>
+            <div class="p-kpi-foot" id="foot-plays">开始播放即计一次</div>
+        </div>
+        <div class="p-kpi">
+            <div class="p-kpi-label"><i class="fa-solid fa-user-clock"></i> 人均时长</div>
+            <div class="p-kpi-value"><span id="kpi-avg" class="p-num">—</span><span class="p-kpi-unit" id="kpi-avg-unit">小时</span></div>
+            <div class="p-kpi-foot" id="foot-avg">总时长 ÷ 活跃用户</div>
+        </div>
+        <div class="p-kpi">
+            <div class="p-kpi-label"><i class="fa-solid fa-film"></i> 人均内容数</div>
+            <div class="p-kpi-value"><span id="kpi-items" class="p-num">—</span><span class="p-kpi-unit">部</span></div>
+            <div class="p-kpi-foot" id="foot-items">不同影视条目</div>
         </div>
     </div>
 
-    <!-- ============ 趋势 ============ -->
-    <div class="p-card mb-4">
-        <div class="p-card-head">
-            <div>
-                <div class="p-card-title"><i class="fa-solid fa-chart-area"></i> 播放趋势</div>
-                <div class="p-card-sub" id="trend-sub">按天聚合</div>
-            </div>
-            <div class="p-seg" id="trend-metric">
-                <button class="p-seg-item active" data-metric="plays">播放次数</button>
-                <button class="p-seg-item" data-metric="hours">观看时长</button>
-                <button class="p-seg-item" data-metric="users" id="metric-users">活跃用户</button>
-            </div>
-        </div>
-        <div class="p-card-body">
-            <div class="relative w-full" style="height: 320px;">
-                <canvas id="trendChart"></canvas>
-            </div>
-        </div>
-    </div>
-
-    <!-- ============ 分布 ============ -->
+    <!-- ============ 用户排行 + 时段矩阵 ============ -->
     <div class="p-grid p-grid-12 mb-4">
-        <div class="p-card p-col-4">
-            <div class="p-card-head"><div class="p-card-title"><i class="fa-solid fa-mobile-screen"></i> 客户端</div></div>
-            <div class="p-card-body"><div class="p-bar-list" id="dist-clients"></div></div>
+        <div class="p-card p-col-8">
+            <div class="p-card-head">
+                <div>
+                    <div class="p-card-title"><i class="fa-solid fa-ranking-star"></i> 用户播放排行</div>
+                    <div class="p-card-sub">点任意一行看这个人的播放画像</div>
+                </div>
+                <div class="p-seg" id="rank-sort">
+                    <button class="p-seg-item active" data-sort="secs">按时长</button>
+                    <button class="p-seg-item" data-sort="plays">按次数</button>
+                </div>
+            </div>
+            <div class="p-card-body p-0">
+                <div class="p-table-wrap" style="border:none;border-radius:0;max-height:548px;overflow-y:auto">
+                    <table class="p-table">
+                        <thead>
+                            <tr>
+                                <th style="width:38px">#</th>
+                                <th>用户</th>
+                                <th>观看时长</th>
+                                <th class="num">次数</th>
+                                <th class="num pr-hide-sm">内容</th>
+                                <th class="num pr-hide-sm">活跃天</th>
+                                <th class="pr-hide-sm">最近播放</th>
+                            </tr>
+                        </thead>
+                        <tbody id="rank-body">
+                            <tr><td colspan="7" class="text-center p-muted py-8">加载中…</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
         </div>
+
         <div class="p-card p-col-4">
-            <div class="p-card-head"><div class="p-card-title"><i class="fa-solid fa-tv"></i> 设备</div></div>
-            <div class="p-card-body"><div class="p-bar-list" id="dist-devices"></div></div>
-        </div>
-        <div class="p-card p-col-4">
-            <div class="p-card-head"><div class="p-card-title"><i class="fa-solid fa-gauge-high"></i> 播放方式</div></div>
-            <div class="p-card-body"><div class="p-bar-list" id="dist-methods"></div></div>
+            <div class="p-card-head">
+                <div>
+                    <div class="p-card-title"><i class="fa-solid fa-grip"></i> 各用户时段偏好</div>
+                    <div class="p-card-sub">颜色越深 = 这个时段播放越多</div>
+                </div>
+            </div>
+            <div class="p-card-body">
+                <div id="hm-wrap">
+                    <div class="pr-empty-mini">加载中…</div>
+                </div>
+            </div>
         </div>
     </div>
 
-    <!-- ============ 24 小时 ============ -->
-    <div class="p-card mb-4">
+    <!-- ============ 单用户画像 ============ -->
+    <div class="p-card mb-4" id="user-card">
         <div class="p-card-head">
-            <div>
-                <div class="p-card-title"><i class="fa-solid fa-fire"></i> 24 小时活跃分布</div>
-                <div class="p-card-sub" id="heat-sub">按开始播放次数统计</div>
-            </div>
-        </div>
-        <div class="p-card-body">
-            <div class="p-heat" id="heat-bars"></div>
-            <div class="p-heat-axis" id="heat-axis"></div>
-        </div>
-    </div>
-
-    <!-- ============ 内容榜 ============ -->
-    <div class="p-card mb-4">
-        <div class="p-card-head">
-            <div>
-                <div class="p-card-title"><i class="fa-solid fa-ranking-star"></i> <span id="top-title">热门内容</span></div>
-                <div class="p-card-sub">按剧名聚合，同片多版本自动合并</div>
-            </div>
-            <div class="p-seg" id="top-cat">
-                <button class="p-seg-item active" data-cat="all">全部</button>
-                <button class="p-seg-item" data-cat="Movie">电影</button>
-                <button class="p-seg-item" data-cat="Episode">剧集</button>
-            </div>
-        </div>
-        <div class="p-card-body">
-            <div class="p-poster-grid" id="top-grid"></div>
-        </div>
-    </div>
-
-    <!-- ============ 明细表 ============ -->
-    <div class="p-card">
-        <div class="p-card-head">
-            <div>
-                <div class="p-card-title"><i class="fa-solid fa-table-list"></i> 播放明细</div>
-                <div class="p-card-sub" id="detail-sub">最近 100 条</div>
+            <div class="flex items-center gap-3 min-w-0">
+                <div class="pr-ava" id="u-ava" style="background:#2563eb">—</div>
+                <div class="min-w-0">
+                    <div class="p-card-title" id="u-title">选一个用户</div>
+                    <div class="p-card-sub" id="u-sub">点上方排行的任意一行，这里会展开他的播放画像</div>
+                </div>
             </div>
             <button onclick="exportCsv()" class="p-btn p-btn-soft p-btn-sm">
-                <i class="fa-solid fa-download"></i> 导出全部
+                <i class="fa-solid fa-download"></i> 导出此人记录
             </button>
         </div>
-        <div class="p-card-body p-0">
-            <div class="p-table-wrap" style="border:none;border-radius:0">
-                <table class="p-table">
-                    <thead>
-                        <tr>
-                            <th>时间</th>
-                            <th>用户</th>
-                            <th>内容</th>
-                            <th>客户端</th>
-                            <th>设备</th>
-                            <th class="num">时长</th>
-                        </tr>
-                    </thead>
-                    <tbody id="detail-body">
-                        <tr><td colspan="6" class="text-center p-muted py-8">加载中…</td></tr>
-                    </tbody>
-                </table>
-            </div>
+        <div class="p-card-body" id="u-body">
+            <div class="pr-empty-mini">还没有选中用户</div>
         </div>
     </div>
+
+    <p class="text-[12px] p-muted mb-6" style="line-height:1.7">
+        <i class="fa-solid fa-circle-info mr-1"></i>
+        这里是「人」的视角：谁看得最多、什么时段活跃、偏爱什么内容。
+        全站概览在「仪表盘」，逐条播放记录在「播放历史」，三个页面各管一段，不重复。
+    </p>
 
 </div>
 {% endblock %}
@@ -192,37 +239,27 @@
 {% block scripts %}
 <script>
 /* ============================================================
-   播放报表
-   全站模式：/api/stats/overview + distribution + heatmap + top_content
-   单用户：  /api/stats/user_report
-   明细：    /api/stats/export.csv 同源区间（这里取前 100 条渲染）
+   播放报表 —— 以「用户」为主体的分析页
+   排行/热力：/api/stats/user_rank      画像：/api/stats/user_report
+   导出：    /api/stats/export.csv
    ============================================================ */
-const ST = { range: '7d', start: '', end: '', metric: 'plays', cat: 'all', mode: 'all', userId: '' };
+const ST = { range: '7d', start: '', end: '', sort: 'secs', userId: '', users: [] };
 const COLORS = ['#2563eb','#06b6d4','#8b5cf6','#f59e0b','#10b981','#ef4444','#ec4899','#64748b'];
-let trendChart = null;
-let lastSeries = [], lastBucket = 'day';
+let uChart = null;
 
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => (
     { '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
 const fmtInt = n => (n == null || isNaN(n)) ? '—' : Number(n).toLocaleString('zh-CN');
-function fmtDurParts(sec) {
+function fmtDur(sec) {
     sec = Number(sec) || 0;
-    const h = Math.floor(sec / 3600);
+    const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60);
     if (h >= 100) return { v: (sec / 3600).toFixed(0), u: '小时' };
-    if (h > 0) return { v: h + '.' + String(Math.round((sec % 3600) / 360)).slice(0, 1), u: '小时' };
-    return { v: String(Math.round(sec / 60)), u: '分钟' };
+    if (h > 0) return { v: h + '.' + String(Math.round(m / 6)).slice(0, 1), u: '小时' };
+    return { v: String(m), u: '分钟' };
 }
-function fmtClock(sec) {
-    sec = Number(sec) || 0;
-    const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = Math.floor(sec % 60);
-    const p = n => String(n).padStart(2, '0');
-    return h > 0 ? `${h}:${p(m)}:${p(s)}` : `${p(m)}:${p(s)}`;
-}
-function deltaHtml(v) {
-    if (v == null) return '<span class="p-delta flat">—</span>';
-    if (v > 0) return `<span class="p-delta up"><i class="fa-solid fa-arrow-trend-up text-[10px]"></i>+${v}%</span>`;
-    if (v < 0) return `<span class="p-delta down"><i class="fa-solid fa-arrow-trend-down text-[10px]"></i>${v}%</span>`;
-    return '<span class="p-delta flat">持平</span>';
+function fmtWhen(s) {
+    s = String(s || '');
+    return s.length >= 16 ? s.slice(5, 16) : (s || '—');
 }
 function qs(extra) {
     const p = new URLSearchParams({ range: ST.range });
@@ -235,332 +272,272 @@ async function getJSON(url) {
         const r = await fetch(url);
         if (!r.ok) throw new Error('HTTP ' + r.status);
         return await r.json();
-    } catch (e) { console.warn('[报表]', url, e.message); return null; }
+    } catch (e) { console.warn('[播放报表]', url, e.message); return null; }
 }
+const short = n => {
+    n = String(n || '');
+    return n.length > 10 ? n.slice(0, 10) + '…' : n;
+};
 
-/* ---------- 渲染 ---------- */
-function renderBars(elId, rows) {
-    const el = document.getElementById(elId);
-    if (!el) return;
-    if (!rows || !rows.length) {
-        el.innerHTML = '<div class="p-empty"><i class="fa-solid fa-chart-simple"></i><span>暂无数据</span></div>';
+/* ---------- 主加载 ---------- */
+async function loadAll(manual) {
+    const icon = document.getElementById('refresh-icon');
+    if (manual && icon) icon.classList.add('fa-spin');
+    const j = await getJSON('/api/stats/user_rank?' + qs({ limit: 50 }));
+    if (icon) setTimeout(() => icon.classList.remove('fa-spin'), 400);
+    const d = j && j.data ? j.data : null;
+    if (!d) {
+        document.getElementById('rank-body').innerHTML =
+            '<tr><td colspan="7" class="text-center p-muted py-8">数据读取失败，点右上角刷新重试</td></tr>';
         return;
     }
-    el.innerHTML = rows.map((r, i) => `
-        <div class="p-bar-row">
-            <div class="p-bar-head">
-                <span class="p-bar-name">
-                    <span style="width:8px;height:8px;border-radius:2px;background:${COLORS[i % COLORS.length]};flex-shrink:0"></span>
-                    ${esc(r.name)}
-                </span>
-                <span class="p-bar-val"><b>${fmtInt(r.count)}</b> · ${r.pct}%</span>
-            </div>
-            <div class="p-bar-track">
-                <div class="p-bar-fill" style="width:${Math.max(2, r.pct)}%;background:${COLORS[i % COLORS.length]}"></div>
-            </div>
-        </div>`).join('');
+    ST.users = d.users || [];
+    document.getElementById('range-label').textContent = d.label || '';
+
+    const t = d.total || {};
+    const dur = fmtDur(t.secs);
+    document.getElementById('kpi-users').textContent = fmtInt(t.users);
+    document.getElementById('kpi-dur').textContent = dur.v;
+    document.getElementById('kpi-dur-unit').textContent = dur.u;
+    document.getElementById('kpi-plays').textContent = fmtInt(t.plays);
+    const avg = t.users ? fmtDur(Math.round((t.secs || 0) / t.users)) : { v: '—', u: '' };
+    document.getElementById('kpi-avg').textContent = avg.v;
+    document.getElementById('kpi-avg-unit').textContent = avg.u;
+    document.getElementById('kpi-items').textContent = t.users ? ((t.items || 0) / t.users).toFixed(1) : '—';
+
+    renderRank();
+    renderMatrix();
+
+    // 选中用户还在列表里就保留，否则默认选第一名
+    const keep = ST.users.some(u => u.id === ST.userId);
+    if (!keep) ST.userId = ST.users.length ? ST.users[0].id : '';
+    if (ST.userId) selectUser(ST.userId, true);
+    else renderUserEmpty();
 }
 
-function renderHeatFromArray(hours, sub) {
-    const bars = document.getElementById('heat-bars');
-    const axis = document.getElementById('heat-axis');
-    if (!bars) return;
-    const arr = hours.map(h => (typeof h === 'object' ? h.plays : h) || 0);
-    const max = Math.max(1, ...arr);
-    bars.innerHTML = arr.map((v, h) => {
-        const pct = Math.max(3, Math.round(v / max * 100));
-        const op = (0.35 + 0.65 * (v / max)).toFixed(2);
-        return `<div class="p-heat-cell" style="height:${pct}%;opacity:${op}"
-                     title="${h}:00 — ${fmtInt(v)} 次"></div>`;
+/* ---------- 排行表 ---------- */
+function renderRank() {
+    const tb = document.getElementById('rank-body');
+    let rows = ST.users.slice();
+    if (!rows.length) {
+        tb.innerHTML = '<tr><td colspan="7" class="text-center p-muted py-8">这个区间还没有播放记录</td></tr>';
+        return;
+    }
+    if (ST.sort === 'plays') rows.sort((a, b) => b.plays - a.plays || b.secs - a.secs);
+    const maxSecs = Math.max(1, ...rows.map(r => r.secs));
+    tb.innerHTML = rows.map((r, i) => {
+        const dur = fmtDur(r.secs);
+        const w = Math.max(6, Math.round(r.secs / maxSecs * 64));
+        const on = r.id === ST.userId ? ' is-on' : '';
+        return `<tr class="pr-row${on}" onclick="selectUser('${esc(r.id)}')">
+            <td class="p-muted" style="font-weight:700">${i + 1}</td>
+            <td>
+                <div class="flex items-center gap-2.5 min-w-0">
+                    <span class="pr-ava" style="background:${COLORS[i % COLORS.length]}">${esc((r.name || '?').slice(0, 1).toUpperCase())}</span>
+                    <div class="min-w-0">
+                        <div class="truncate" style="font-weight:650">${esc(short(r.name))}</div>
+                        <div class="text-[11px] p-muted truncate" title="${esc(r.device || r.client || '')}">${esc(r.client || r.device || '—')}</div>
+                    </div>
+                </div>
+            </td>
+            <td>
+                <div class="pr-dur">
+                    <span class="pr-dur-bar" style="width:${w}px"></span>
+                    <b>${dur.v}</b><span class="p-muted text-[11px]">${dur.u}</span>
+                </div>
+            </td>
+            <td class="num">${fmtInt(r.plays)}</td>
+            <td class="num pr-hide-sm">${fmtInt(r.items)}</td>
+            <td class="num pr-hide-sm">${fmtInt(r.days)}</td>
+            <td class="p-muted text-[12px] pr-hide-sm" style="white-space:nowrap">${esc(fmtWhen(r.last))}</td>
+        </tr>`;
     }).join('');
-    axis.innerHTML = arr.map((_, h) => `<span>${h % 3 === 0 ? h : ''}</span>`).join('');
-    const peak = arr.indexOf(Math.max(...arr));
-    if (sub) document.getElementById('heat-sub').textContent = `按开始播放次数统计 · 峰值在 ${peak} 点`;
 }
 
-function renderTop(items, title) {
-    const el = document.getElementById('top-grid');
-    if (title) document.getElementById('top-title').textContent = title;
-    if (!el) return;
-    if (!items || !items.length) {
-        el.innerHTML = '<div class="p-empty col-span-full"><i class="fa-solid fa-film"></i><span>这段时间没有播放记录</span></div>';
+/* ---------- 时段矩阵 ---------- */
+function renderMatrix() {
+    const wrap = document.getElementById('hm-wrap');
+    const rows = ST.users.slice(0, 10);
+    if (!rows.length) {
+        wrap.innerHTML = '<div class="pr-empty-mini">暂无数据</div>';
         return;
     }
-    el.innerHTML = items.map((it, i) => `
-        <div class="p-poster">
-            ${it.poster ? `<img src="${esc(it.poster)}" loading="lazy" alt="${esc(it.name)}"
-                 onerror="this.style.display='none'">` : ''}
-            <span class="p-poster-rank ${i < 3 ? 'top' : ''}">${i + 1}</span>
-            <span class="p-poster-tag">${it.kind === 'movie' ? '电影' : '剧集'}</span>
-            <div class="p-poster-cap">
-                <div class="p-poster-name">${esc(it.name)}</div>
-                <div class="p-poster-meta">${fmtInt(it.plays)} 次 · 共 ${fmtClock(it.secs)}</div>
-            </div>
-        </div>`).join('');
+    const max = Math.max(1, ...rows.flatMap(r => r.hours || []));
+    let html = '<div class="pr-hm">';
+    rows.forEach(r => {
+        html += `<div class="pr-hm-label" title="${esc(r.name)}">${esc(short(r.name))}</div>`;
+        (r.hours || new Array(24).fill(0)).forEach((v, h) => {
+            const a = v ? (0.12 + 0.88 * Math.min(1, v / max)).toFixed(2) : 0.05;
+            html += `<div class="pr-hm-cell" style="background:rgba(37,99,235,${a})"
+                          title="${esc(r.name)} · ${h}:00 — ${v} 次"></div>`;
+        });
+    });
+    html += '</div>';
+    html += '<div class="pr-hm-axis"><span></span>';
+    for (let h = 0; h < 24; h++) html += `<span>${h % 6 === 0 ? h : ''}</span>`;
+    html += '</div>';
+    wrap.innerHTML = html;
 }
 
-function renderTrend() {
-    const ctx = document.getElementById('trendChart');
-    if (!ctx || !lastSeries.length) return;
-    const labels = lastSeries.map(x => lastBucket === 'hour'
-        ? String(x.k).slice(11) + ':00' : String(x.k).slice(5));
-    const data = lastSeries.map(x => {
-        if (ST.metric === 'users') return x.users || 0;
-        if (ST.metric === 'hours') return +((x.secs || 0) / 3600).toFixed(1);
-        return x.plays || 0;
-    });
-    const isDark = document.documentElement.classList.contains('dark');
-    const grid = isDark ? 'rgba(255,255,255,.07)' : 'rgba(0,0,0,.06)';
-    const tick = isDark ? '#9ca3af' : '#6b7280';
+/* ---------- 单用户画像 ---------- */
+function renderUserEmpty() {
+    document.getElementById('u-title').textContent = '选一个用户';
+    document.getElementById('u-sub').textContent = '点上方排行的任意一行，这里会展开他的播放画像';
+    document.getElementById('u-body').innerHTML = '<div class="pr-empty-mini">还没有选中用户</div>';
+}
 
-    if (trendChart) trendChart.destroy();
-    trendChart = new Chart(ctx, {
-        type: 'line',
-        data: {
-            labels,
-            datasets: [{
-                label: { plays: '播放次数', users: '活跃用户', hours: '观看时长(小时)' }[ST.metric],
-                data, borderColor: '#2563eb', backgroundColor: 'rgba(37,99,235,.12)',
-                borderWidth: 2, fill: true, tension: .35,
-                pointRadius: lastSeries.length > 40 ? 0 : 2.5, pointHoverRadius: 5,
-            }]
-        },
+async function selectUser(uid, quiet) {
+    if (!uid) return;
+    ST.userId = uid;
+    const idx = ST.users.findIndex(u => u.id === uid);
+    const meta = idx >= 0 ? ST.users[idx] : { name: uid };
+    if (!quiet) renderRank();
+
+    const ava = document.getElementById('u-ava');
+    ava.textContent = (meta.name || '?').slice(0, 1).toUpperCase();
+    ava.style.background = COLORS[(idx < 0 ? 0 : idx) % COLORS.length];
+    document.getElementById('u-title').textContent = short(meta.name) + ' 的播放画像';
+    document.getElementById('u-sub').textContent = '排行第 ' + (idx + 1) + ' 名 · ' + (meta.client || '未知客户端');
+    document.getElementById('u-body').innerHTML = '<div class="pr-empty-mini">加载中…</div>';
+
+    const j = await getJSON('/api/stats/user_report?' + qs({ user_id: uid }));
+    const d = j && j.data ? j.data : null;
+    if (!d) {
+        document.getElementById('u-body').innerHTML = '<div class="pr-empty-mini">这个用户的数据读不到</div>';
+        return;
+    }
+    const k = d.kpi || {};
+    const plays = k.plays || (k.current || {}).plays || 0;
+    const secs = k.duration || (k.current || {}).duration || 0;
+    const avg = plays ? fmtDur(Math.round(secs / plays)) : { v: '—', u: '' };
+    const fav = (d.favorites || []).slice(0, 6);
+    const maxFav = Math.max(1, ...fav.map(x => x.plays));
+
+    const card = (t, v) => `<div style="flex:1;min-width:104px">
+        <div class="text-[11.5px] p-muted mb-1" style="font-weight:600">${t}</div>
+        <div style="font-size:19px;font-weight:750" class="p-num">${v}</div>
+    </div>`;
+
+    let bars = '<div class="pr-empty-mini">暂无偏好数据</div>';
+    if (fav.length) {
+        bars = fav.map((x, i) => `
+            <div class="p-bar-row">
+                <div class="p-bar-head">
+                    <span class="p-bar-name">
+                        <span style="width:8px;height:8px;border-radius:2px;background:${COLORS[i % COLORS.length]};flex-shrink:0"></span>
+                        <span class="truncate">${esc(x.name)}</span>
+                    </span>
+                    <span class="p-bar-val"><b>${fmtInt(x.plays)}</b> 次</span>
+                </div>
+                <div class="p-bar-track">
+                    <div class="p-bar-fill" style="width:${Math.max(3, Math.round(x.plays / maxFav * 100))}%;background:${COLORS[i % COLORS.length]}"></div>
+                </div>
+            </div>`).join('');
+    }
+
+    const mini = (id, rows) => {
+        if (!rows || !rows.length) return `<div class="pr-empty-mini">暂无</div>`;
+        const mx = Math.max(1, ...rows.map(r => r.count));
+        return rows.slice(0, 5).map(r => `
+            <div class="flex items-center gap-2 mb-1.5">
+                <span class="text-[12px] truncate" style="flex:0 0 96px" title="${esc(r.name)}">${esc(short(r.name))}</span>
+                <span style="flex:1;height:5px;border-radius:3px;background:rgba(148,163,184,.22);overflow:hidden">
+                    <span style="display:block;height:100%;width:${Math.max(3, Math.round(r.count / mx * 100))}%;background:#2563eb;opacity:.75"></span>
+                </span>
+                <span class="text-[11px] p-muted p-num" style="flex:0 0 34px;text-align:right">${fmtInt(r.count)}</span>
+            </div>`).join('');
+    };
+
+    document.getElementById('u-body').innerHTML = `
+        <div class="flex gap-4 flex-wrap mb-4 pb-4" style="border-bottom:1px solid rgba(148,163,184,.18)">
+            ${card('观看时长', fmtDur(secs).v + ' ' + fmtDur(secs).u)}
+            ${card('播放次数', fmtInt(plays))}
+            ${card('平均单次', avg.v + ' ' + avg.u)}
+            ${card('活跃天数', fmtInt(meta.days || 0) + ' 天')}
+            ${card('偏爱内容', fav.length ? esc(short(fav[0].name)) : '—')}
+        </div>
+        <div class="p-grid p-grid-12">
+            <div class="p-col-8">
+                <div class="text-[12.5px] font-semibold mb-2"><i class="fa-solid fa-chart-area mr-1.5 text-brand-500"></i>他的观看趋势</div>
+                <div class="relative w-full" style="height:210px"><canvas id="u-trend"></canvas></div>
+            </div>
+            <div class="p-col-4">
+                <div class="text-[12.5px] font-semibold mb-2"><i class="fa-solid fa-heart mr-1.5 text-brand-500"></i>最常看的内容</div>
+                <div class="p-bar-list">${bars}</div>
+            </div>
+        </div>
+        <div class="p-grid p-grid-3 mt-4">
+            <div>
+                <div class="text-[12px] font-semibold mb-2 p-muted">设备</div>
+                ${mini('dev', d.devices)}
+            </div>
+            <div>
+                <div class="text-[12px] font-semibold mb-2 p-muted">客户端</div>
+                ${mini('cli', d.clients)}
+            </div>
+            <div>
+                <div class="text-[12px] font-semibold mb-2 p-muted">播放方式</div>
+                ${mini('mtd', d.methods)}
+            </div>
+        </div>`;
+    renderUserTrend(d);
+}
+
+function renderUserTrend(d) {
+    const el = document.getElementById('u-trend');
+    if (!el || !window.Chart) return;
+    const isDark = document.documentElement.classList.contains('dark');
+    const labels = (d.series || []).map(x => d.bucket === 'hour' ? String(x.k).slice(11) + ':00' : String(x.k).slice(5));
+    const data = (d.series || []).map(x => +(x.secs / 3600).toFixed(2));
+    if (uChart) { uChart.destroy(); uChart = null; }
+    uChart = new Chart(el, {
+        type: 'bar',
+        data: { labels, datasets: [{
+            label: '观看时长(小时)', data,
+            backgroundColor: 'rgba(37,99,235,.55)', borderRadius: 4, maxBarThickness: 22,
+        }] },
         options: {
             responsive: true, maintainAspectRatio: false,
-            interaction: { mode: 'index', intersect: false },
-            plugins: {
-                legend: { display: false },
-                tooltip: { backgroundColor: isDark ? '#1f2937' : '#111827', padding: 10, cornerRadius: 8, displayColors: false }
-            },
+            plugins: { legend: { display: false },
+                       tooltip: { backgroundColor: isDark ? '#1f2937' : '#111827', cornerRadius: 8, padding: 10 } },
             scales: {
-                x: { grid: { display: false }, ticks: { color: tick, font: { size: 11 }, maxTicksLimit: 12 } },
-                y: { beginAtZero: true, grid: { color: grid }, border: { display: false },
-                     ticks: { color: tick, font: { size: 11 }, precision: 0 } }
+                x: { grid: { display: false }, ticks: { color: isDark ? '#9ca3af' : '#6b7280', font: { size: 10 }, maxTicksLimit: 12 } },
+                y: { beginAtZero: true, grid: { color: isDark ? 'rgba(255,255,255,.07)' : 'rgba(0,0,0,.06)' },
+                     border: { display: false }, ticks: { color: isDark ? '#9ca3af' : '#6b7280', font: { size: 10 } } }
             }
         }
     });
 }
 
-function renderDetail(rows) {
-    const body = document.getElementById('detail-body');
-    if (!body) return;
-    if (!rows || !rows.length) {
-        body.innerHTML = '<tr><td colspan="6" class="text-center p-muted py-8">暂无记录</td></tr>';
-        return;
-    }
-    body.innerHTML = rows.map(r => `
-        <tr>
-            <td class="p-num whitespace-nowrap">${esc(String(r.DateCreated || '').slice(0, 16))}</td>
-            <td class="font-medium">${esc(r._name || '—')}</td>
-            <td class="max-w-[320px] truncate" title="${esc(r.ItemName)}">${esc(r.ItemName || '—')}</td>
-            <td>${esc(r.ClientName || '—')}</td>
-            <td>${esc(r.DeviceName || '—')}</td>
-            <td class="num">${fmtClock(r.PlayDuration)}</td>
-        </tr>`).join('');
-}
-
-/* ---------- 全站模式 ---------- */
-async function loadAllSite() {
-    const [ov, dist, heat, top] = await Promise.all([
-        getJSON('/api/stats/overview?' + qs()),
-        getJSON('/api/stats/distribution?' + qs()),
-        getJSON('/api/stats/heatmap?' + qs()),
-        getJSON('/api/stats/top_content?' + qs({ limit: 18, category: ST.cat })),
-    ]);
-
-    if (ov && ov.status === 'success') {
-        const d = ov.data;
-        document.getElementById('kpi-plays').textContent = fmtInt(d.current.plays);
-        document.getElementById('kpi-users').textContent = fmtInt(d.current.users);
-        const dur = fmtDurParts(d.current.duration);
-        document.getElementById('kpi-dur').textContent = dur.v;
-        document.getElementById('kpi-dur-unit').textContent = dur.u;
-        document.getElementById('kpi-items').textContent = fmtInt(d.current.items);
-        document.getElementById('foot-plays').innerHTML = deltaHtml(d.delta.plays) + '<span>环比</span>';
-        document.getElementById('foot-users').innerHTML = deltaHtml(d.delta.users) + '<span>环比</span>';
-        document.getElementById('foot-dur').innerHTML   = deltaHtml(d.delta.duration) + '<span>环比</span>';
-        document.getElementById('foot-items').innerHTML = deltaHtml(d.delta.items) + '<span>环比</span>';
-        document.getElementById('trend-sub').textContent =
-            (d.bucket === 'hour' ? '按小时聚合' : '按天聚合') + ' · ' + d.label;
-        lastSeries = d.series || [];
-        lastBucket = d.bucket;
-        renderTrend();
-    }
-    if (dist && dist.status === 'success') {
-        renderBars('dist-clients', dist.data.clients);
-        renderBars('dist-devices', dist.data.devices);
-        renderBars('dist-methods', dist.data.methods);
-    }
-    if (heat && heat.status === 'success') renderHeatFromArray(heat.data.hours, true);
-    if (top && top.status === 'success') renderTop(top.data.items, '热门内容');
-
-    document.getElementById('lbl-users').textContent = '活跃用户';
-    document.getElementById('lbl-items').textContent = '不同内容';
-    document.getElementById('metric-users').classList.remove('hidden');
-}
-
-/* ---------- 单用户模式 ---------- */
-async function loadUserReport() {
-    if (!ST.userId) {
-        document.getElementById('user-hint').textContent = '请先选择一个用户';
-        return;
-    }
-    const j = await getJSON('/api/stats/user_report?' + qs({ user_id: ST.userId }));
-    if (!j || j.status !== 'success') return;
-    const d = j.data;
-
-    document.getElementById('kpi-plays').textContent = fmtInt(d.kpi.plays);
-    document.getElementById('kpi-users').textContent = '1';
-    const dur = fmtDurParts(d.kpi.duration);
-    document.getElementById('kpi-dur').textContent = dur.v;
-    document.getElementById('kpi-dur-unit').textContent = dur.u;
-    document.getElementById('kpi-items').textContent = fmtInt(d.kpi.items);
-    document.getElementById('lbl-users').textContent = '当前用户';
-    document.getElementById('lbl-items').textContent = '看过的内容';
-    ['foot-plays', 'foot-users', 'foot-dur', 'foot-items'].forEach(id => {
-        document.getElementById(id).innerHTML = '<span>个人口径</span>';
-    });
-    document.getElementById('trend-sub').textContent =
-        (d.bucket === 'hour' ? '按小时聚合' : '按天聚合') + ' · ' + d.label;
-    document.getElementById('metric-users').classList.add('hidden');
-    if (ST.metric === 'users') {
-        ST.metric = 'plays';
-        document.querySelectorAll('#trend-metric .p-seg-item').forEach(b =>
-            b.classList.toggle('active', b.dataset.metric === 'plays'));
-    }
-
-    lastSeries = d.series || [];
-    lastBucket = d.bucket;
-    renderTrend();
-    renderBars('dist-clients', d.clients);
-    renderBars('dist-devices', d.devices);
-    renderBars('dist-methods', d.methods || []);
-    renderHeatFromArray(d.hours, true);
-    renderTop(d.favorites, '常看内容');
-}
-
-/* ---------- 明细（复用导出接口取前 100 条） ---------- */
-async function loadDetail() {
-    const body = document.getElementById('detail-body');
-    try {
-        const url = '/api/stats/export.csv?' + qs({ limit: 100 }) + (ST.userId ? '&user_id=' + encodeURIComponent(ST.userId) : '');
-        const r = await fetch(url);
-        if (!r.ok) throw new Error('HTTP ' + r.status);
-        const text = (await r.text()).replace(/^\ufeff/, '');
-        const lines = text.split('\n').filter(Boolean).slice(1);
-        const rows = lines.map(ln => {
-            // 简单 CSV 解析（字段里可能有引号）
-            const out = []; let cur = '', q = false;
-            for (const ch of ln) {
-                if (ch === '"') { q = !q; continue; }
-                if (ch === ',' && !q) { out.push(cur); cur = ''; continue; }
-                cur += ch;
-            }
-            out.push(cur);
-            return { DateCreated: out[0], _name: out[1], ItemName: out[3],
-                     PlayDuration: out[5], ClientName: out[6], DeviceName: out[7] };
-        });
-        renderDetail(rows);
-        document.getElementById('detail-sub').textContent = `最近 ${rows.length} 条`;
-    } catch (e) {
-        if (body) body.innerHTML = '<tr><td colspan="6" class="text-center p-muted py-8">明细加载失败</td></tr>';
-    }
-}
-
-/* ---------- 导出 ---------- */
-function exportCsv() {
-    const url = '/api/stats/export.csv?' + qs({ limit: 20000 }) +
-        (ST.userId ? '&user_id=' + encodeURIComponent(ST.userId) : '');
-    window.open(url, '_blank');
-}
-
-/* ---------- 加载 ---------- */
-async function loadReport(manual) {
-    const icon = document.getElementById('refresh-icon');
-    if (manual && icon) icon.classList.add('fa-spin');
-    if (ST.mode === 'user') await loadUserReport();
-    else await loadAllSite();
-    await loadDetail();
-    if (manual && icon) setTimeout(() => icon.classList.remove('fa-spin'), 400);
-}
-
-function applyCustomRange() {
-    const s = document.getElementById('custom-start').value;
-    const e = document.getElementById('custom-end').value;
-    if (!s || !e) { if (window.showGlobalToast) showGlobalToast('请选择起止时间', 'error'); return; }
-    ST.start = s.replace('T', ' ');
-    ST.end = e.replace('T', ' ');
-    loadReport(true);
-}
-
-async function onUserChange() {
-    ST.userId = document.getElementById('user-select').value;
-    document.getElementById('user-hint').textContent = ST.userId ? '' : '选一个用户看他的个人报表';
-    loadReport(true);
-}
-
-async function loadUsers() {
-    const j = await getJSON('/api/users');
-    const sel = document.getElementById('user-select');
-    if (!sel) return;
-    const list = (j && j.data) || [];
-    if (!list.length) { sel.innerHTML = '<option value="">没有用户</option>'; return; }
-    sel.innerHTML = '<option value="">请选择用户…</option>' +
-        list.map(u => `<option value="${esc(u.UserId)}">${esc(u.UserName)}${u.IsHidden ? '（已隐藏）' : ''}</option>`).join('');
-}
-
-document.addEventListener('DOMContentLoaded', () => {
-    document.getElementById('range-seg').addEventListener('click', ev => {
-        const btn = ev.target.closest('.p-seg-item');
-        if (!btn) return;
-        document.querySelectorAll('#range-seg .p-seg-item').forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
-        ST.range = btn.dataset.range;
+/* ---------- 交互 ---------- */
+document.querySelectorAll('#range-seg .p-seg-item').forEach(b => {
+    b.onclick = () => {
+        document.querySelectorAll('#range-seg .p-seg-item').forEach(x => x.classList.remove('active'));
+        b.classList.add('active');
+        ST.range = b.dataset.range;
         document.getElementById('custom-range').classList.toggle('hidden', ST.range !== 'custom');
-        if (ST.range !== 'custom') loadReport(true);
-    });
-
-    document.getElementById('mode-seg').addEventListener('click', ev => {
-        const btn = ev.target.closest('.p-seg-item');
-        if (!btn) return;
-        document.querySelectorAll('#mode-seg .p-seg-item').forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
-        ST.mode = btn.dataset.mode;
-        document.getElementById('user-picker').classList.toggle('hidden', ST.mode !== 'user');
-        document.getElementById('top-cat').classList.toggle('hidden', ST.mode === 'user');
-        if (ST.mode === 'all') { ST.userId = ''; document.getElementById('user-select').value = ''; }
-        loadReport(true);
-    });
-
-    document.getElementById('trend-metric').addEventListener('click', ev => {
-        const btn = ev.target.closest('.p-seg-item');
-        if (!btn) return;
-        document.querySelectorAll('#trend-metric .p-seg-item').forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
-        ST.metric = btn.dataset.metric;
-        renderTrend();
-    });
-
-    document.getElementById('top-cat').addEventListener('click', async ev => {
-        const btn = ev.target.closest('.p-seg-item');
-        if (!btn) return;
-        document.querySelectorAll('#top-cat .p-seg-item').forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
-        ST.cat = btn.dataset.cat;
-        const top = await getJSON('/api/stats/top_content?' + qs({ limit: 18, category: ST.cat }));
-        if (top && top.status === 'success') renderTop(top.data.items, '热门内容');
-    });
-
-    const now = new Date();
-    const weekAgo = new Date(now.getTime() - 7 * 86400000);
-    const toLocal = d => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-    document.getElementById('custom-start').value = toLocal(weekAgo);
-    document.getElementById('custom-end').value = toLocal(now);
-
-    loadUsers();
-    loadReport(false);
+        if (ST.range !== 'custom') loadAll(true);
+    };
 });
-
-window.addEventListener('theme-changed', () => renderTrend());
+document.querySelectorAll('#rank-sort .p-seg-item').forEach(b => {
+    b.onclick = () => {
+        document.querySelectorAll('#rank-sort .p-seg-item').forEach(x => x.classList.remove('active'));
+        b.classList.add('active');
+        ST.sort = b.dataset.sort;
+        renderRank();
+    };
+});
+function applyCustomRange() {
+    ST.start = document.getElementById('custom-start').value;
+    ST.end = document.getElementById('custom-end').value;
+    if (!ST.start || !ST.end) return;
+    loadAll(true);
+}
+function exportCsv() {
+    let url = '/api/stats/export.csv?' + qs({ limit: 20000 });
+    if (ST.userId) url += '&user_id=' + encodeURIComponent(ST.userId);
+    window.location.href = url;
+}
+loadAll(false);
 </script>
 {% endblock %}
