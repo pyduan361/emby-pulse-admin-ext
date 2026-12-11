@@ -59,6 +59,7 @@ DEFAULT_CONFIG = {
     # 库扫描兜底：不依赖 Emby Webhook，定时比对库里的新增条目
     "library_scan_enable": True,
     "library_scan_interval": 10,
+    "library_probe_interval": 30,  # 热探针：每 N 秒问一次 Emby「最新那条变了没」，变了立刻比对
     "library_scan_limit": 0,      # 0 = 不限，新增多少条就推多少条
     "library_push_delay": 3,      # 连发多条时每条之间停几秒，避开频道限流
     # 播放榜单定时推送：日榜（每天，口径=昨天）/ 周榜（每周某天，口径=近 7 天）

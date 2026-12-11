@@ -84,19 +84,48 @@ class SystemDaemon:
     def stop(self): self.running = False
 
     def _library_scan_loop(self):
-        """库扫描独立线程：每 interval 分钟比对一次 Emby，不跟业务调度抢时间片。"""
+        """库扫描线程：30 秒热探针 + 按 library_scan_interval 的全量兜底。
+
+        原来只有 10 分钟一次全量比对：文件落盘到收到通知，平均等 5 分钟、
+        最坏 11 分钟，这就是「入库通知有延迟」的主因。现在先花 0.3 秒问一句
+        「最新那条变了没有」，变了立刻跑一次窄窗口（800 条）比对；每 10 分钟
+        再全量扫一遍，兜住换源 / 补扫这类 DateCreated 不变的变化。
+        """
         logger.info("[库扫描] 独立扫描线程已启动")
+        last_full = 0.0
+        sig = None
         while self.running:
             try:
-                interval = max(1, int(cfg.get("library_scan_interval") or 10))
                 if cfg.get("library_scan_enable") and self.notifier is not None:
-                    logger.info("[库扫描] 开始本轮比对")
-                    self.notifier.scan_library_new()
+                    probe = max(15, int(cfg.get("library_probe_interval") or 30))
+                    full_every = max(60, int(cfg.get("library_scan_interval") or 10) * 60)
+                    now = time.time()
+                    if (now - last_full) >= full_every:
+                        logger.info("[库扫描] 开始本轮全量比对")
+                        self.notifier.scan_library_new()
+                        last_full = time.time()
+                        sig = self.notifier.library_probe_sig() or sig
+                    else:
+                        cur = self.notifier.library_probe_sig()
+                        if cur and sig and cur != sig:
+                            # 停 20 秒再比一次：Emby 扫完一部剧时多集的 DateCreated
+                            # 几乎同时写入，等一拍能把整批收进同一条通知，
+                            # 又不至于像原来那样干等 10 分钟。
+                            if self.running:
+                                time.sleep(20)
+                            logger.info("[库扫描] 探针发现新条目，立即比对")
+                            self.notifier.scan_library_new(window=800)
+                            sig = self.notifier.library_probe_sig() or cur
+                        elif cur and not sig:
+                            sig = cur
             except Exception as e:
                 logger.warning(f"[库扫描] 循环异常: {type(e).__name__}: {e}")
-                interval = 10
             # 分片睡：改配置能较快生效，停服也能及时退出
-            for _ in range(max(1, int(interval * 60 / 5))):
+            try:
+                tick = max(5, int(cfg.get("library_probe_interval") or 30))
+            except Exception:
+                tick = 30
+            for _ in range(max(1, int(tick / 5))):
                 if not self.running:
                     break
                 time.sleep(5)
@@ -547,6 +576,11 @@ class NotificationBot:
         """入库类通知的统一出口，按「入库通知渠道」决定投递到哪。
 
         photo_io 传 None 就发纯文字；图片只下载一次，多个收件人复用同一份字节。
+        返回 (bot_ok, chan_ok, chan_errs)，供上层判断要不要重发。
+
+        两路并发：原来先发私聊/群、再发频道，串行跑；私聊那一路只要慢一点
+        （图片上传、429 重试），频道就得干等，表现出来就是「bot 先到、频道
+        几分钟后才到」。改成两条腿同时出发，整体耗时取较长的那条。
         """
         chans = self.library_channels()
         plat = self._lib_platform(chans)
@@ -564,15 +598,54 @@ class NotificationBot:
             else:
                 self.send_message(target, caption, reply_markup=reply_markup, platform=platform)
 
+        out = {"bot": (True, ""), "chan": (0, [])}
+        legs = []
+
         if plat != "none":
-            _push("sys_notify", plat)
+            # 关键：platform="tg" 时 chat_id 会被原样使用，"sys_notify" 不是真
+            # chat_id，Telegram 直接回 400，异常还被 send_photo 吞掉 —— 表现为
+            # 「勾了 TG 机器人却一条也收不到」。只有 "all" 才会展开成 tg_chat_id。
+            def _bot_leg():
+                _push("sys_notify", "all" if plat == "tg" else plat)
+            legs.append(("bot", _bot_leg))
+
         if "tg_channel" in chans:
-            for t in self.channel_targets(kind):
-                # 频道走独立 token：主 bot 可能根本不在频道里，
-                # 而「已经在频道里」的那个 bot 才能发（Telegram 硬约束）。
-                ok, err = self.send_to_channel(t["chat_id"], caption, img, reply_markup)
-                if not ok:
-                    logger.warning(f"[入库通知] 频道 {t.get('name') or t['chat_id']} 发送失败: {err}")
+            targets = self.channel_targets(kind)
+            if targets:
+                def _chan_leg(targets=targets):
+                    n, errs = 0, []
+                    for t in targets:
+                        # 频道走独立 token：主 bot 可能根本不在频道里，
+                        # 而「已经在频道里」的那个 bot 才能发（Telegram 硬约束）。
+                        ok, err = self.send_to_channel(t["chat_id"], caption, img, reply_markup)
+                        if ok:
+                            n += 1
+                        else:
+                            errs.append(f"{t.get('name') or t['chat_id']}: {err}")
+                    return n, errs
+                legs.append(("chan", _chan_leg))
+
+        def _run(name, fn):
+            t0 = time.time()
+            try:
+                out[name] = (True, fn()) if name == "bot" else (fn())
+            except Exception as e:
+                out[name] = (False, str(e)) if name == "bot" else (0, [f"{type(e).__name__}: {e}"])
+            logger.info(f"[入库通知] {name} 通道耗时 {time.time() - t0:.1f}s")
+
+        threads = []
+        for name, fn in legs:
+            th = threading.Thread(target=_run, args=(name, fn), daemon=True)
+            th.start()
+            threads.append(th)
+        for th in threads:
+            th.join()   # 等两条腿都落地，上层才知道有没有漏发
+
+        for e in (out.get("chan") or (0, []))[1]:
+            logger.warning(f"[入库通知] 频道发送失败: {e}")
+        if not (out.get("bot") or (True, ""))[0]:
+            logger.warning(f"[入库通知] 私聊/群发送异常: {(out.get('bot') or ('', ''))[1]}")
+
         # 钉钉：勾了才发。钉钉失败不能影响 TG，单独吞掉
         if "dingtalk" in [str(c).strip().lower() for c in chans]:
             try:
@@ -583,6 +656,7 @@ class NotificationBot:
                         logger.warning(f"[入库通知] 钉钉发送失败: {r.get('message')}")
             except Exception as e:
                 logger.warning(f"[入库通知] 钉钉异常: {e}")
+        return out.get("bot", (True, ""))[0], (out.get("chan") or (0, []))
 
     # ==========================================================
     # 频道发送（可换 bot）：主 bot 不在频道里时，用 channel_bot_token 代发
@@ -711,12 +785,18 @@ class NotificationBot:
         # 不挂「立即播放」按钮：按钮里的 URL 带服务器公网地址，发到频道等于把入口公开
         primary_io = self._download_emby_image(series_id, 'Primary')
         backdrop_io = self._download_emby_image(series_id, 'Backdrop') 
-        self.send_library(
+        bot_ok, chan = self.send_library(
             caption,
             primary_io or backdrop_io or REPORT_COVER_URL,
             wecom_photo_io=backdrop_io or primary_io or REPORT_COVER_URL,
             kind="episode",
         )
+        # 逐集记账：扫描线程追踪的是 Episode，只记 Series 的话，10 分钟后扫描
+        # 会把刚推过的这几集当成新入库再推一遍。
+        if bot_ok or (isinstance(chan, tuple) and (chan[0] or 0) > 0):
+            for ep in episodes:
+                if ep.get("Id"):
+                    self._lib_book(ep, "webhook")
 
     def on_library_new_item(self, item):
         if not cfg.get("enable_library_notify"): return
@@ -1184,12 +1264,13 @@ class NotificationBot:
         primary_io = self._download_emby_image(poster_id, "Primary") if poster_id else None
         backdrop_io = self._download_emby_image(poster_id, "Backdrop") if poster_id else None
         # 不挂「立即播放」按钮：按钮 URL 带公网地址，发到频道等于公开入口
-        self.send_library(
+        bot_ok, chan = self.send_library(
             caption,
             primary_io or backdrop_io or REPORT_COVER_URL,
             wecom_photo_io=backdrop_io or primary_io or REPORT_COVER_URL,
             kind=kind,
         )
+        chan_ok = (chan or (0, []))[0] if isinstance(chan, tuple) else 0
 
         # 追剧订阅：只私聊订了这部剧的人，跟群广播互不影响
         try:
@@ -1199,6 +1280,7 @@ class NotificationBot:
                 logger.info(f"[追剧提醒] {self._lib_title(it)} → {n} 位订阅者")
         except Exception as e:
             logger.warning(f"[追剧提醒] 异常: {e}")
+        return bot_ok, chan_ok
 
     @staticmethod
     def _lib_bootstrap_cutoff() -> str:
@@ -1210,7 +1292,38 @@ class NotificationBot:
         t = datetime.datetime.now() - datetime.timedelta(minutes=15)
         return (t - datetime.timedelta(hours=8)).strftime("%Y-%m-%dT%H:%M:%S")
 
-    def scan_library_new(self) -> dict:
+    def library_probe_sig(self):
+        """只问一句「最新入库的那条是什么」，供 30 秒热探针用，不写库。
+
+        返回 "itemId|DateCreated"；拿不到返回 None（调用方保持上一轮的签名，
+        不会因为一次网络抖动就去跑全量）。
+        """
+        host = (cfg.get("emby_host") or "").rstrip("/")
+        key = cfg.get("emby_api_key") or ""
+        admin_id = get_admin_id()
+        if not host or not key or not admin_id:
+            return None
+        try:
+            r = requests.get(
+                f"{host}/emby/Users/{admin_id}/Items",
+                params={
+                    "SortBy": "DateCreated", "SortOrder": "Descending",
+                    "IncludeItemTypes": self._SCAN_TYPES, "Recursive": "true",
+                    "Fields": "DateCreated", "Limit": 1, "api_key": key,
+                },
+                proxies=self._get_proxies(), timeout=12,
+            )
+            if r.status_code != 200:
+                return None
+            items = (r.json() or {}).get("Items") or []
+            if not items:
+                return None
+            it = items[0]
+            return f"{it.get('Id')}|{it.get('DateCreated')}"
+        except Exception:
+            return None
+
+    def scan_library_new(self, window: int = 0) -> dict:
         """比对库里的 Movie / Episode，没见过的推「新入库」，文件换过的推「资源已更新」。
 
         判定口径：
@@ -1218,6 +1331,9 @@ class NotificationBot:
         - 表里有，但 Size 变了（>5MB 且 >1%）   → 资源已更新（滤掉 .strm 探测抖动）
         - 表里有，但 Path 变了                  → 资源已更新（同一集换了片源）
         - 首次切换口径时只补推当天，更早的只记账，避免整库刷屏
+
+        window>0 时只拉最近这么多条（探针触发用，800 条够覆盖一次入库高峰），
+        省掉每次 5 页 5000 条的拉取时间。
         """
         if not cfg.get("enable_library_notify"):
             return {"skipped": "入库通知未开启"}
@@ -1228,7 +1344,10 @@ class NotificationBot:
         except Exception:
             limit = 0
         # limit<=0 表示不限：一次涌入多少条就推多少条
-        items = self._fetch_recent_items(0 if limit <= 0 else max(limit, 200) * 3)
+        want = 0 if limit <= 0 else max(limit, 200) * 3
+        if window and window > 0:
+            want = max(int(window), int(want or 0))
+        items = self._fetch_recent_items(want)
         if items is None:
             return {"skipped": "拿不到库数据（检查 EMBY_HOST / API Key / 管理员账号）"}
         logger.info(f"[库扫描] 拉到 {len(items)} 条，开始比对")
@@ -1243,10 +1362,14 @@ class NotificationBot:
         bootstrap = ep_seen == 0 or self._lib_state("ep_bootstrap") != "done"
         cutoff = self._lib_bootstrap_cutoff() if bootstrap else ""
 
-        # 一次性把记账表载进内存：逐条查库在 5000 条窗口下要开 5000 次连接，慢得离谱
+        # 一次性把记账表载进内存：逐条查库在 5000 条窗口下要开 5000 次连接，慢得离谱。
+        # source='scan-error' 的行不放进 known —— 上一轮推送失败的条目要当成「没推过」
+        # 再试一次，否则记了账就永远不会重发，这正是「有些入库一直没通知」的来源。
         known = {}
         try:
-            for r in query_db("SELECT item_id, size, path FROM library_seen"):
+            for r in query_db("SELECT item_id, size, path, source FROM library_seen"):
+                if str(r["source"] or "") == "scan-error":
+                    continue
                 known[str(r["item_id"])] = (int(r["size"] or 0), (r["path"] or ""))
         except Exception as e:
             logger.warning(f"[库扫描] 读取记账表失败: {e}")
@@ -1325,7 +1448,12 @@ class NotificationBot:
                      if len(payload) > 1 else self._lib_title(head))
             try:
                 logger.info(f"[库扫描] 推送 {idx + 1}/{len(jobs)} {label}")
-                self._push_library_entry(head, mode, old_size, group=payload)
+                bot_ok, chan_ok = self._push_library_entry(head, mode, old_size, group=payload)
+                if not bot_ok or chan_ok == 0:
+                    # 记账但不静默：这条只到了一部分收件人，日志里能查得到
+                    logger.warning(
+                        f"[库扫描] 部分通道未送达 {label}（私聊 {'ok' if bot_ok else '失败'}，"
+                        f"频道 {chan_ok} 个）")
                 # 推成功再记账：失败留在表外，下一轮还会重试，不会静默丢通知
                 for it in payload:
                     self._lib_book(it, "update" if mode == "update" else "scan")
@@ -2618,6 +2746,9 @@ class NotificationBot:
 
         plat = self._lib_platform([c for c in chans if c != "tg_channel"])
         if plat != "none":
+            # 同 send_library：platform="tg" 会把占位符 sys_notify 当 chat_id 发（400），
+            # 只有 "all" 才展开成 tg_chat_id 里的管理员/群
+            plat = "all" if plat == "tg" else plat
             if img_bytes:
                 self.send_photo("sys_notify", img_bytes, caption, platform=plat)
             else:
