@@ -36,6 +36,14 @@ _CACHE_LOCK = threading.Lock()
 _CACHE_TTL = 60.0
 _CACHE_MAX = 200
 
+# 请求频率页在插件上跑一次要 3~4 秒（插件是串行执行 SQL 的），
+# 有人看的时候后台每 80 秒预热一次，页面永远是热的；没人看 30 分钟后自动停。
+_RF_WARM_LOCK = threading.Lock()
+_RF_WARM_ON = False
+_RF_WARM_GAP = 50.0
+_RF_WARM_IDLE = 1800.0
+_RF_LAST_HIT = [0.0]
+
 # 注意：接口参数名叫 range，会遮蔽内置 range()，所以 0..23 在模块级先算好
 _HOURS24 = tuple(range(24))
 
@@ -58,6 +66,34 @@ def _cache_set(key: str, val):
         if len(_CACHE) > _CACHE_MAX:
             _CACHE.clear()
         _CACHE[key] = (time.time(), val)
+
+
+def _rf_warm_loop():
+    """后台预热 24h / 7d 两个常用区间，页面打开即命中缓存。"""
+    global _RF_WARM_ON
+    time.sleep(5)
+    while True:
+        if time.time() - _RF_LAST_HIT[0] > _RF_WARM_IDLE:
+            with _RF_WARM_LOCK:
+                _RF_WARM_ON = False
+            logger.info("[请求频率] 无人访问，停止预热")
+            return
+        for rg in ("24h", "7d"):
+            try:
+                api_reqfreq_overview(range=rg)
+            except Exception as e:
+                logger.warning("[请求频率] 预热 %s 失败: %s | %s",
+                               rg, type(e).__name__, str(e)[:100])
+        time.sleep(_RF_WARM_GAP)
+
+
+def _rf_warm_start():
+    global _RF_WARM_ON
+    with _RF_WARM_LOCK:
+        if _RF_WARM_ON:
+            return
+        _RF_WARM_ON = True
+    threading.Thread(target=_rf_warm_loop, daemon=True, name="rf-warm").start()
 
 
 # --------------------------------------------------------------------------
@@ -928,3 +964,258 @@ def api_live_sessions():
 
     out.sort(key=lambda x: -x["percent"])
     return {"status": "success", "data": out, "count": len(out)}
+
+
+# --------------------------------------------------------------------------
+# 播放器请求频率
+# --------------------------------------------------------------------------
+# 口径说明：PlaybackActivity 里每条记录 = 播放器向 Emby 上报的一次播放请求
+# （点开一集/一部片，客户端 POST /Sessions/Playing）。插件只记播放类请求，
+# 不记图片/搜索这类噪音，所以这个数正好是「播放器要了几次流」。
+# 频率统一换算成「次/小时」，不同时间窗才能横向比较。
+_RF_STEP_MIN = {"24h": 10, "7d": 60, "30d": 1440, "90d": 1440}
+
+# 高频道阈值：按「单小时峰值」判，不用窗口平均值——
+# 24h 里有人一小时点了 25 次，平均下来只有 1 次/时，用均值会全部漏掉。
+_RF_HOT_HOUR = 6    # 单小时 6 次以上算偏高
+_RF_BAD_HOUR = 12   # 单小时 12 次以上基本是脚本/共享
+# 同账号同条目重复请求的嫌疑线
+_RF_REPEAT = 3
+
+
+def _rf_mask_ip(ip) -> str:
+    """IP 打码：管理页会被人围观，只留前两段，完整值放 title。"""
+    ip = str(ip or "").strip()
+    if not ip:
+        return "—"
+    if ":" in ip:
+        return ip[:12] + "…"
+    parts = ip.split(".")
+    if len(parts) == 4:
+        return "%s.%s.*.*" % (parts[0], parts[1])
+    return ip
+
+
+def _rf_int(v) -> int:
+    try:
+        return int(float(v))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _rf_series(rows, s: datetime.datetime, e: datetime.datetime, step_min: int):
+    """把分钟桶聚合成固定步长的连续序列，空桶补 0，避免折线断掉。"""
+    step = max(1, int(step_min))
+    span_min = max(1, int((e - s).total_seconds() // 60) + step)
+    n = span_min // step + 1
+    # 对齐到步长边界
+    base = s.replace(second=0, microsecond=0)
+    base = base - datetime.timedelta(minutes=(base.minute % step))
+
+    buckets = [0] * n
+    for r in rows:
+        raw = str(r.get("k") or "")
+        try:
+            dt = datetime.datetime.strptime(raw[:16], "%Y-%m-%d %H:%M")
+        except ValueError:
+            continue
+        idx = int((dt - base).total_seconds() // 60 // step)
+        if 0 <= idx < n:
+            buckets[idx] += _rf_int(r.get("c"))
+
+    labels = []
+    for i in range(n):
+        t = base + datetime.timedelta(minutes=step * i)
+        if step >= 1440:
+            labels.append(t.strftime("%m-%d"))
+        elif step >= 60:
+            labels.append(t.strftime("%H:00") if step == 60 else t.strftime("%m-%d %H:%M"))
+        else:
+            labels.append(t.strftime("%H:%M"))
+    return labels, buckets, step
+
+
+@router.get("/api/reqfreq/overview")
+def api_reqfreq_overview(range: str = "24h",
+                         start: Optional[str] = None,
+                         end: Optional[str] = None):
+    """播放器请求频率总览：密度趋势 + 客户端/账号排行 + 异常线索。"""
+    ck = "reqfreq:%s:%s:%s" % (range, start, end)
+    if threading.current_thread().name != "rf-warm":
+        _RF_LAST_HIT[0] = time.time()
+        _rf_warm_start()
+    cached = _cache_get(ck)
+    if cached:
+        return {"status": "success", "data": cached}
+
+    s, e, _ps, label, bucket = resolve_range(range, start, end)
+    w, p = _where(None, s, e)
+    params = tuple(p)
+    span_h = max(0.1, (e - s).total_seconds() / 3600.0)
+
+    step_min = _RF_STEP_MIN.get(range)
+    if not step_min:
+        step_min = 10 if span_h <= 48 else 60
+
+    # 序列按分钟取（24h 最多 1440 行），其余按小时/天，Python 再合并
+    sql_series_key = "substr(DateCreated,1,16)" if step_min < 60 else (
+        "substr(DateCreated,1,13)" if step_min < 1440 else "substr(DateCreated,1,10)")
+
+    sqls = {
+        "kpi": (f"SELECT COUNT(*) AS reqs, COUNT(DISTINCT ClientName) AS clients, "
+                f"COUNT(DISTINCT UserId) AS users, COUNT(DISTINCT RemoteAddress) AS ips "
+                f"FROM PlaybackActivity {w}"),
+        "peak": (f"SELECT substr(DateCreated,1,16) AS m, COUNT(*) AS c "
+                 f"FROM PlaybackActivity {w} GROUP BY substr(DateCreated,1,16) "
+                 f"ORDER BY c DESC LIMIT 1"),
+        "series": (f"SELECT {sql_series_key} AS k, COUNT(*) AS c "
+                   f"FROM PlaybackActivity {w} GROUP BY {sql_series_key}"),
+        "clients": (f"SELECT ClientName AS n, COUNT(*) AS c, "
+                    f"COUNT(DISTINCT UserId) AS u, COUNT(DISTINCT DeviceName) AS d "
+                    f"FROM PlaybackActivity {w} GROUP BY ClientName "
+                    f"ORDER BY c DESC LIMIT 12"),
+        "users": (f"SELECT UserId AS uid, COUNT(*) AS c, "
+                  f"COUNT(DISTINCT DeviceName) AS d, "
+                  f"COUNT(DISTINCT RemoteAddress) AS ips, MAX(DateCreated) AS last "
+                  f"FROM PlaybackActivity {w} GROUP BY UserId "
+                  f"ORDER BY c DESC LIMIT 20"),
+        "peak_hour": (f"SELECT uid, MAX(c) AS mx FROM ("
+                      f"SELECT UserId AS uid, substr(DateCreated,1,13) AS h, COUNT(*) AS c "
+                      f"FROM PlaybackActivity {w} GROUP BY UserId, substr(DateCreated,1,13)"
+                      f") GROUP BY uid ORDER BY mx DESC LIMIT 12"),
+        "multi_ip": (f"SELECT UserId AS uid, COUNT(DISTINCT RemoteAddress) AS ips, "
+                     f"COUNT(*) AS c FROM PlaybackActivity {w} GROUP BY UserId "
+                     f"HAVING COUNT(DISTINCT RemoteAddress) >= 3 "
+                     f"ORDER BY COUNT(DISTINCT RemoteAddress) DESC LIMIT 10"),
+        "repeat": (f"SELECT UserId AS uid, ItemName AS item, COUNT(*) AS c, "
+                   f"MAX(DateCreated) AS last FROM PlaybackActivity {w} "
+                   f"GROUP BY UserId, ItemName HAVING COUNT(*) >= {_RF_REPEAT} "
+                   f"ORDER BY COUNT(*) DESC LIMIT 10"),
+        "recent": (f"SELECT DateCreated AS t, UserId AS uid, ClientName AS cl, "
+                   f"DeviceName AS dv, ItemName AS it, RemoteAddress AS ip "
+                   f"FROM PlaybackActivity {w} ORDER BY DateCreated DESC LIMIT 20"),
+    }
+
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        futs = {k: ex.submit(_rows, q, params) for k, q in sqls.items()}
+        res = {}
+        for k, f in futs.items():
+            try:
+                res[k] = f.result() or []
+            except Exception:
+                res[k] = []
+
+    kpi_row = (res.get("kpi") or [{}])[0] or {}
+    reqs = _rf_int(kpi_row.get("reqs"))
+    peak_row = (res.get("peak") or [{}])[0] or {}
+    peak_at = str(peak_row.get("m") or "")
+    peak_val = _rf_int(peak_row.get("c"))
+
+    # 平均间隔：窗口时长 / 请求数
+    avg_gap = int(span_h * 3600 / reqs) if reqs else 0
+
+    labels, values, step = _rf_series(res.get("series") or [], s, e, step_min)
+
+    names = _user_name_map()
+
+    def _uname(uid):
+        uid = str(uid or "")
+        return names.get(uid) or (uid[:8] if uid else "未知")
+
+    clients = []
+    total_c = reqs or 1
+    for r in (res.get("clients") or []):
+        c = _rf_int(r.get("c"))
+        clients.append({
+            "name": str(r.get("n") or "未知客户端"),
+            "reqs": c,
+            "users": _rf_int(r.get("u")),
+            "devs": _rf_int(r.get("d")),
+            "rph": round(c / span_h, 2),
+            "share": round(c * 100.0 / total_c, 1),
+        })
+
+    # 每用户单小时峰值：判断「刷」比均值准得多
+    peak_map = {}
+    for r in (res.get("peak_hour") or []):
+        peak_map[str(r.get("uid") or "")] = _rf_int(r.get("mx"))
+
+    users = []
+    for r in (res.get("users") or []):
+        c = _rf_int(r.get("c"))
+        uid = str(r.get("uid") or "")
+        users.append({
+            "uid": uid,
+            "name": _uname(uid),
+            "reqs": c,
+            "devs": _rf_int(r.get("d")),
+            "ips": _rf_int(r.get("ips")),
+            "last": str(r.get("last") or "")[:19],
+            "rph": round(c / span_h, 2),
+            "peak": peak_map.get(uid, 0),
+        })
+
+    hot = []
+    for r in (res.get("peak_hour") or []):
+        mx = _rf_int(r.get("mx"))
+        if mx < _RF_HOT_HOUR:
+            continue
+        hot.append({
+            "name": _uname(r.get("uid")),
+            "peak": mx,
+            "level": "bad" if mx >= _RF_BAD_HOUR else "warn",
+        })
+    hot = hot[:8]
+
+    multi_ip = []
+    for r in (res.get("multi_ip") or []):
+        multi_ip.append({
+            "name": _uname(r.get("uid")),
+            "ips": _rf_int(r.get("ips")),
+            "reqs": _rf_int(r.get("c")),
+        })
+
+    repeat = []
+    for r in (res.get("repeat") or []):
+        repeat.append({
+            "name": _uname(r.get("uid")),
+            "item": str(r.get("item") or "")[:42],
+            "times": _rf_int(r.get("c")),
+            "last": str(r.get("last") or "")[:19],
+        })
+
+    recent = []
+    for r in (res.get("recent") or []):
+        ip = str(r.get("ip") or "")
+        recent.append({
+            "t": str(r.get("t") or "")[:19],
+            "name": _uname(r.get("uid")),
+            "client": str(r.get("cl") or "—"),
+            "device": str(r.get("dv") or "—"),
+            "item": str(r.get("it") or "")[:46],
+            "ip": _rf_mask_ip(ip),
+            "ip_full": ip,
+        })
+
+    data = {
+        "label": label,
+        "span_hours": round(span_h, 1),
+        "kpi": {
+            "reqs": reqs,
+            "clients": _rf_int(kpi_row.get("clients")),
+            "users": _rf_int(kpi_row.get("users")),
+            "ips": _rf_int(kpi_row.get("ips")),
+            "peak_rpm": peak_val,
+            "peak_at": peak_at[11:16] if len(peak_at) >= 16 else "",
+            "avg_gap": avg_gap,
+            "rph": round(reqs / span_h, 2),
+        },
+        "series": {"labels": labels, "values": values, "step_min": step},
+        "clients": clients,
+        "users": users,
+        "anomalies": {"hot": hot, "multi_ip": multi_ip, "repeat": repeat},
+        "recent": recent,
+    }
+    _cache_set(ck, data)
+    return {"status": "success", "data": data}

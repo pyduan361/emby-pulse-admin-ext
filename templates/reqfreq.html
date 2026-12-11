@@ -1,0 +1,443 @@
+{% extends "layout.html" %}
+{% block title %}请求频率 - EmbyPulse{% endblock %}
+
+{% block content %}
+<style>
+/* 播放器请求频率：密度趋势 + 客户端/账号排行 + 异常线索 */
+.rf-page .rf-kpi { display: grid; gap: var(--p-gap); grid-template-columns: repeat(5, minmax(0, 1fr)); margin-bottom: 16px; }
+@media (max-width: 1100px) { .rf-page .rf-kpi { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 640px)  { .rf-page .rf-kpi { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+.rf-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: var(--p-gap); margin-bottom: 16px; }
+@media (max-width: 1100px) { .rf-grid2 { grid-template-columns: 1fr; } }
+
+.rf-chart-box { position: relative; width: 100%; height: 260px; }
+@media (max-width: 640px) { .rf-chart-box { height: 210px; } }
+
+.rf-ava { width: 26px; height: 26px; border-radius: 8px; display: inline-flex; align-items: center;
+          justify-content: center; color: #fff; font-size: 11px; font-weight: 800; flex: 0 0 auto;
+          background: linear-gradient(135deg, #2563eb, #06b6d4); }
+.rf-u { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.rf-u b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.rf-alert-row { display: flex; align-items: center; justify-content: space-between; gap: 10px;
+                padding: 9px 0; border-bottom: 1px dashed var(--p-border-soft); }
+.rf-alert-row:last-child { border-bottom: none; }
+.rf-alert-name { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rf-alert-sub { font-size: 11.5px; color: var(--p-text-4); margin-top: 1px; }
+
+.rf-blk { margin-bottom: 14px; }
+.rf-blk:last-child { margin-bottom: 0; }
+.rf-blk-title { font-size: 12px; font-weight: 700; color: var(--p-text-3); letter-spacing: .02em;
+                margin-bottom: 4px; display: flex; align-items: center; gap: 6px; }
+.rf-empty { padding: 18px 0; text-align: center; font-size: 12px; color: var(--p-text-4); }
+
+.rf-ip { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; color: var(--p-text-3); }
+.rf-flag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border-radius: 999px;
+           font-size: 10.5px; font-weight: 700; }
+.rf-flag.warn { color: var(--p-warn); background: var(--p-warn-soft); }
+.rf-flag.bad  { color: var(--p-danger); background: var(--p-danger-soft); }
+
+.rf-page .p-table td, .rf-page .p-table th { white-space: nowrap; }
+.rf-page .p-table td.rf-item { white-space: normal; min-width: 180px; }
+@media (max-width: 640px) {
+    .rf-hide-sm { display: none !important; }
+    .rf-page .p-table { font-size: 12px; }
+    .rf-page .p-table th, .rf-page .p-table td { padding-left: 8px; padding-right: 8px; }
+    .rf-page { padding-bottom: 76px; }
+    .rf-kpi .p-kpi-value { font-size: 23px; }
+}
+</style>
+
+<div class="p-page rf-page">
+
+    <!-- ============ 页头 ============ -->
+    <div class="p-page-head">
+        <div>
+            <h1 class="p-page-title">
+                <i class="fa-solid fa-wave-square text-brand-500 text-[20px]"></i> 播放器请求频率
+            </h1>
+            <p class="p-page-desc">谁在频繁向服务器要流 · <span id="range-label">近 24 小时</span></p>
+        </div>
+        <div class="flex items-center gap-2.5 flex-wrap">
+            <div class="p-seg" id="range-seg">
+                <button class="p-seg-item active" data-range="24h">24 小时</button>
+                <button class="p-seg-item" data-range="7d">近 7 天</button>
+                <button class="p-seg-item" data-range="30d">近 30 天</button>
+            </div>
+            <button class="p-btn p-btn-ghost" id="btn-refresh">
+                <i class="fa-solid fa-rotate"></i> 刷新
+            </button>
+        </div>
+    </div>
+
+    <!-- ============ KPI ============ -->
+    <div class="rf-kpi">
+        <div class="p-kpi">
+            <div class="p-kpi-label"><i class="fa-solid fa-arrow-right-to-bracket"></i> 播放请求</div>
+            <div class="p-kpi-value"><span id="kpi-reqs" class="p-num">—</span><span class="p-kpi-unit">次</span></div>
+            <div class="p-kpi-foot" id="foot-reqs">区间内播放器上报的播放次数</div>
+        </div>
+        <div class="p-kpi">
+            <div class="p-kpi-label"><i class="fa-solid fa-desktop"></i> 活跃播放器</div>
+            <div class="p-kpi-value"><span id="kpi-clients" class="p-num">—</span><span class="p-kpi-unit">种</span></div>
+            <div class="p-kpi-foot" id="foot-clients">按客户端类型去重</div>
+        </div>
+        <div class="p-kpi">
+            <div class="p-kpi-label"><i class="fa-solid fa-users"></i> 活跃账号</div>
+            <div class="p-kpi-value"><span id="kpi-users" class="p-num">—</span><span class="p-kpi-unit">人</span></div>
+            <div class="p-kpi-foot" id="foot-users">区间内有播放请求的账号</div>
+        </div>
+        <div class="p-kpi">
+            <div class="p-kpi-label"><i class="fa-solid fa-gauge-high"></i> 峰值 / 分钟</div>
+            <div class="p-kpi-value"><span id="kpi-peak" class="p-num">—</span><span class="p-kpi-unit">次</span></div>
+            <div class="p-kpi-foot" id="foot-peak">最热那一分钟</div>
+        </div>
+        <div class="p-kpi">
+            <div class="p-kpi-label"><i class="fa-solid fa-stopwatch"></i> 平均间隔</div>
+            <div class="p-kpi-value"><span id="kpi-gap" class="p-num">—</span><span class="p-kpi-unit">秒</span></div>
+            <div class="p-kpi-foot" id="foot-gap">相邻两次请求的平均间隔</div>
+        </div>
+    </div>
+
+    <!-- ============ 趋势 ============ -->
+    <div class="p-card mb-4">
+        <div class="p-card-head">
+            <div class="p-card-title"><i class="fa-solid fa-chart-area"></i> 请求密度趋势
+                <span class="p-card-sub" id="series-sub">按 10 分钟聚合</span>
+            </div>
+            <div class="p-badge brand" id="rph-badge">— 次/小时</div>
+        </div>
+        <div class="p-card-body">
+            <div class="rf-chart-box"><canvas id="rf-chart"></canvas></div>
+        </div>
+    </div>
+
+    <!-- ============ 客户端 + 异常 ============ -->
+    <div class="rf-grid2">
+        <div class="p-card">
+            <div class="p-card-head">
+                <div class="p-card-title"><i class="fa-solid fa-tv"></i> 客户端排行
+                    <span class="p-card-sub">按请求数</span>
+                </div>
+            </div>
+            <div class="p-card-body">
+                <div id="client-list" class="p-bar-list"></div>
+            </div>
+        </div>
+
+        <div class="p-card">
+            <div class="p-card-head">
+                <div class="p-card-title"><i class="fa-solid fa-triangle-exclamation"></i> 异常雷达
+                    <span class="p-card-sub">高密度 / 多 IP / 反复请求</span>
+                </div>
+            </div>
+            <div class="p-card-body">
+                <div class="rf-blk">
+                    <div class="rf-blk-title"><i class="fa-solid fa-fire"></i> 高频账号</div>
+                    <div id="anom-hot"></div>
+                </div>
+                <div class="rf-blk">
+                    <div class="rf-blk-title"><i class="fa-solid fa-location-crosshairs"></i> 多 IP 账号</div>
+                    <div id="anom-ip"></div>
+                </div>
+                <div class="rf-blk">
+                    <div class="rf-blk-title"><i class="fa-solid fa-repeat"></i> 同片反复请求</div>
+                    <div id="anom-repeat"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ============ 账号排行 ============ -->
+    <div class="p-card mb-4">
+        <div class="p-card-head">
+            <div class="p-card-title"><i class="fa-solid fa-ranking-star"></i> 账号请求排行
+                <span class="p-card-sub">次/小时 = 该账号在这个区间里的平均请求密度</span>
+            </div>
+        </div>
+        <div class="p-table-wrap" style="max-height:420px;overflow:auto">
+            <table class="p-table">
+                <thead>
+                    <tr>
+                        <th>账号</th>
+                        <th class="num">请求数</th>
+                        <th class="num">次/小时</th>
+                        <th class="num rf-hide-sm">设备</th>
+                        <th class="num rf-hide-sm">IP</th>
+                        <th>最近一次</th>
+                    </tr>
+                </thead>
+                <tbody id="user-body">
+                    <tr><td colspan="6" class="rf-empty">加载中…</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- ============ 最近请求 ============ -->
+    <div class="p-card">
+        <div class="p-card-head">
+            <div class="p-card-title"><i class="fa-solid fa-list-ul"></i> 最近请求
+                <span class="p-card-sub">最新 20 条</span>
+            </div>
+        </div>
+        <div class="p-table-wrap" style="max-height:420px;overflow:auto">
+            <table class="p-table">
+                <thead>
+                    <tr>
+                        <th>时间</th>
+                        <th>账号</th>
+                        <th class="rf-hide-sm">客户端</th>
+                        <th class="rf-hide-sm">设备</th>
+                        <th class="rf-item">内容</th>
+                        <th class="rf-hide-sm">IP</th>
+                    </tr>
+                </thead>
+                <tbody id="recent-body">
+                    <tr><td colspan="6" class="rf-empty">加载中…</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<script>
+(function () {
+    const ST = { range: '24h', chart: null };
+
+    const $ = id => document.getElementById(id);
+    const esc = s => String(s == null ? '' : s)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+    function fmtInt(n) {
+        n = Number(n || 0);
+        return n.toLocaleString('zh-CN');
+    }
+
+    function fmtGap(sec) {
+        sec = Number(sec || 0);
+        if (!sec) return '—';
+        if (sec < 90) return sec + '';
+        if (sec < 5400) return Math.round(sec / 60) + ' 分';
+        return (sec / 3600).toFixed(1) + ' 时';
+    }
+
+    function emptyRow(msg) {
+        return '<div class="rf-empty">' + esc(msg) + '</div>';
+    }
+
+    /* ---------- 折线图 ---------- */
+    function renderChart(d) {
+        const el = $('rf-chart');
+        if (!el || !window.Chart) return;
+        const isDark = document.documentElement.classList.contains('dark');
+        const labels = (d.series && d.series.labels) || [];
+        const values = (d.series && d.series.values) || [];
+        const step = (d.series && d.series.step_min) || 10;
+        $('series-sub').textContent = step >= 1440 ? '按天聚合'
+            : (step >= 60 ? '按小时聚合' : '按 ' + step + ' 分钟聚合');
+
+        if (ST.chart) { ST.chart.destroy(); ST.chart = null; }
+        ST.chart = new Chart(el, {
+            type: 'line',
+            data: {
+                labels: labels,
+                datasets: [{
+                    label: '请求数',
+                    data: values,
+                    borderColor: '#2563eb',
+                    backgroundColor: 'rgba(37,99,235,.12)',
+                    borderWidth: 2,
+                    fill: true,
+                    tension: .32,
+                    pointRadius: 0,
+                    pointHoverRadius: 4,
+                    pointHoverBackgroundColor: '#2563eb',
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: 'index', intersect: false },
+                plugins: {
+                    legend: { display: false },
+                    tooltip: {
+                        backgroundColor: isDark ? '#1f2937' : '#111827',
+                        cornerRadius: 8, padding: 10, displayColors: false,
+                        callbacks: { label: c => '请求 ' + c.parsed.y + ' 次' }
+                    }
+                },
+                scales: {
+                    x: {
+                        grid: { display: false },
+                        ticks: { color: isDark ? '#9ca3af' : '#6b7280', font: { size: 10 }, maxTicksLimit: 10, autoSkip: true }
+                    },
+                    y: {
+                        beginAtZero: true,
+                        grid: { color: isDark ? 'rgba(255,255,255,.07)' : 'rgba(0,0,0,.06)' },
+                        border: { display: false },
+                        ticks: { color: isDark ? '#9ca3af' : '#6b7280', font: { size: 10 }, precision: 0 }
+                    }
+                }
+            }
+        });
+    }
+
+    /* ---------- 客户端排行 ---------- */
+    function renderClients(list) {
+        const box = $('client-list');
+        if (!list || !list.length) { box.innerHTML = emptyRow('区间内没有播放请求'); return; }
+        const max = Math.max.apply(null, list.map(x => x.reqs)) || 1;
+        box.innerHTML = list.map(c => {
+            const w = Math.max(3, Math.round(c.reqs / max * 100));
+            return '<div class="p-bar-row">' +
+                '<div class="p-bar-head">' +
+                    '<span class="p-bar-name" title="' + esc(c.name) + '">' + esc(c.name) + '</span>' +
+                    '<span class="p-bar-val"><b>' + fmtInt(c.reqs) + '</b> 次 · ' +
+                        (c.users || 0) + ' 人 · ' + (c.devs || 0) + ' 台</span>' +
+                '</div>' +
+                '<div class="p-bar-track"><div class="p-bar-fill" style="width:' + w + '%"></div></div>' +
+            '</div>';
+        }).join('');
+    }
+
+    /* ---------- 异常雷达 ---------- */
+    function renderHot(list) {
+        const box = $('anom-hot');
+        if (!list || !list.length) { box.innerHTML = emptyRow('没有明显高频账号'); return; }
+        box.innerHTML = list.map(u =>
+            '<div class="rf-alert-row">' +
+                '<div style="min-width:0">' +
+                    '<div class="rf-alert-name">' + esc(u.name) + '</div>' +
+                    '<div class="rf-alert-sub">单小时最高 ' + fmtInt(u.peak) + ' 次请求</div>' +
+                '</div>' +
+                '<span class="rf-flag ' + (u.level === 'bad' ? 'bad' : 'warn') + '">' +
+                    fmtInt(u.peak) + ' 次/时</span>' +
+            '</div>'
+        ).join('');
+    }
+
+    function renderMultiIp(list) {
+        const box = $('anom-ip');
+        if (!list || !list.length) { box.innerHTML = emptyRow('没有跨 3 个以上 IP 的账号'); return; }
+        box.innerHTML = list.map(u =>
+            '<div class="rf-alert-row">' +
+                '<div style="min-width:0">' +
+                    '<div class="rf-alert-name">' + esc(u.name) + '</div>' +
+                    '<div class="rf-alert-sub">' + fmtInt(u.reqs) + ' 次请求</div>' +
+                '</div>' +
+                '<span class="rf-flag warn">' + u.ips + ' 个 IP</span>' +
+            '</div>'
+        ).join('');
+    }
+
+    function renderRepeat(list) {
+        const box = $('anom-repeat');
+        if (!list || !list.length) { box.innerHTML = emptyRow('没有短时间内反复点同一部片的记录'); return; }
+        box.innerHTML = list.map(u =>
+            '<div class="rf-alert-row">' +
+                '<div style="min-width:0">' +
+                    '<div class="rf-alert-name">' + esc(u.name) + '</div>' +
+                    '<div class="rf-alert-sub" title="' + esc(u.item) + '">' + esc(u.item) + '</div>' +
+                '</div>' +
+                '<span class="rf-flag bad">' + u.times + ' 次</span>' +
+            '</div>'
+        ).join('');
+    }
+
+    /* ---------- 表格 ---------- */
+    function renderUsers(list) {
+        const body = $('user-body');
+        if (!list || !list.length) {
+            body.innerHTML = '<tr><td colspan="6" class="rf-empty">区间内没有播放请求</td></tr>';
+            return;
+        }
+        body.innerHTML = list.map(u => {
+            const initial = (u.name || '?').trim().charAt(0).toUpperCase();
+            const flag = u.peak >= 12 ? 'bad' : (u.peak >= 6 ? 'warn' : '');
+            return '<tr>' +
+                '<td><div class="rf-u"><span class="rf-ava">' + esc(initial) + '</span>' +
+                    '<b title="' + esc(u.name) + '">' + esc(u.name) + '</b>' +
+                    (flag ? '<span class="rf-flag ' + flag + '">高</span>' : '') +
+                '</div></td>' +
+                '<td class="num">' + fmtInt(u.reqs) + '</td>' +
+                '<td class="num">' + Number(u.rph || 0).toFixed(2) + '</td>' +
+                '<td class="num rf-hide-sm">' + (u.devs || 0) + '</td>' +
+                '<td class="num rf-hide-sm">' + (u.ips || 0) + '</td>' +
+                '<td>' + esc((u.last || '').slice(5, 16)) + '</td>' +
+            '</tr>';
+        }).join('');
+    }
+
+    function renderRecent(list) {
+        const body = $('recent-body');
+        if (!list || !list.length) {
+            body.innerHTML = '<tr><td colspan="6" class="rf-empty">暂无记录</td></tr>';
+            return;
+        }
+        body.innerHTML = list.map(r =>
+            '<tr>' +
+                '<td class="rf-ip">' + esc((r.t || '').slice(5, 19)) + '</td>' +
+                '<td>' + esc(r.name) + '</td>' +
+                '<td class="rf-hide-sm">' + esc(r.client) + '</td>' +
+                '<td class="rf-hide-sm">' + esc(r.device) + '</td>' +
+                '<td class="rf-item" title="' + esc(r.item) + '">' + esc(r.item) + '</td>' +
+                '<td class="rf-ip rf-hide-sm" title="' + esc(r.ip_full || '') + '">' + esc(r.ip) + '</td>' +
+            '</tr>'
+        ).join('');
+    }
+
+    /* ---------- 加载 ---------- */
+    async function load() {
+        const btn = $('btn-refresh');
+        btn.disabled = true;
+        try {
+            const res = await fetch('/api/reqfreq/overview?range=' + encodeURIComponent(ST.range));
+            const js = await res.json();
+            if (js.status !== 'success') throw new Error(js.message || '接口返回异常');
+            const d = js.data || {};
+            const k = d.kpi || {};
+
+            $('range-label').textContent = d.label || '';
+            $('kpi-reqs').textContent = fmtInt(k.reqs);
+            $('kpi-clients').textContent = k.clients || 0;
+            $('kpi-users').textContent = k.users || 0;
+            $('kpi-peak').textContent = k.peak_rpm || 0;
+            $('kpi-gap').textContent = fmtGap(k.avg_gap);
+            $('foot-peak').textContent = k.peak_at ? ('最热一分钟 · ' + k.peak_at) : '最热那一分钟';
+            $('foot-users').textContent = '来自 ' + (k.ips || 0) + ' 个 IP';
+            $('rph-badge').textContent = (k.rph || 0) + ' 次/小时';
+
+            renderChart(d);
+            renderClients(d.clients);
+            const a = d.anomalies || {};
+            renderHot(a.hot);
+            renderMultiIp(a.multi_ip);
+            renderRepeat(a.repeat);
+            renderUsers(d.users);
+            renderRecent(d.recent);
+        } catch (e) {
+            console.error(e);
+            $('user-body').innerHTML = '<tr><td colspan="6" class="rf-empty">加载失败：' + esc(e.message) + '</td></tr>';
+            $('recent-body').innerHTML = '<tr><td colspan="6" class="rf-empty">加载失败</td></tr>';
+        } finally {
+            btn.disabled = false;
+        }
+    }
+
+    document.querySelectorAll('#range-seg .p-seg-item').forEach(b => {
+        b.onclick = () => {
+            document.querySelectorAll('#range-seg .p-seg-item').forEach(x => x.classList.remove('active'));
+            b.classList.add('active');
+            ST.range = b.dataset.range;
+            load();
+        };
+    });
+    $('btn-refresh').onclick = load;
+
+    load();
+})();
+</script>
+{% endblock %}

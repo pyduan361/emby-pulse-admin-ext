@@ -200,6 +200,11 @@ async def playreport_page(request: Request):
     if not check_login(request): return RedirectResponse("/login")
     return templates.TemplateResponse("playreport.html", get_common_vars(request, "playreport"))
 
+@router.get("/reqfreq", response_class=HTMLResponse)
+async def reqfreq_page(request: Request):
+    if not check_login(request): return RedirectResponse("/login")
+    return templates.TemplateResponse("reqfreq.html", get_common_vars(request, "reqfreq"))
+
 @router.get("/content", response_class=HTMLResponse)
 async def content_page(request: Request):
     if not check_login(request): return RedirectResponse("/login")
