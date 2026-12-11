@@ -147,7 +147,7 @@ def api_manage_users(request: Request):
         # TG 绑定 / 求片数：列表页要显示，顺手一次查出来
         tg_map = {}
         try:
-            for r in query_db("SELECT chat_id, user_id, username, bound_at FROM tg_bindings") or []:
+            for r in query_db("SELECT chat_id, user_id, username, bound_at, tg_username, tg_first_name, tg_synced_at FROM tg_bindings") or []:
                 tg_map[r["user_id"]] = dict(r)
         except Exception:
             pass
@@ -179,7 +179,11 @@ def api_manage_users(request: Request):
                 "IsVIP": bool(meta.get('is_vip', 0)),
                 "Remark": meta.get('remark', ''),
                 "TgChatId": tg.get('chat_id'),
+                # TgName 历史上是 Emby 用户名，保留不动；下面三个才是真 Telegram 资料
                 "TgName": tg.get('username'),
+                "TgUsername": tg.get('tg_username'),
+                "TgFirstName": tg.get('tg_first_name'),
+                "TgSyncedAt": tg.get('tg_synced_at'),
                 "TgBoundAt": tg.get('bound_at'),
                 "RequestCount": req_map.get(uid, 0),
                 "ReqQuota": -1 if meta.get('req_quota') is None else int(meta.get('req_quota')),
@@ -188,6 +192,21 @@ def api_manage_users(request: Request):
             })
         return {"status": "success", "data": final_list, "emby_url": public_host}
     except Exception as e: return {"status": "error", "message": str(e)}
+
+@router.post("/api/manage/tg_sync")
+def api_sync_tg_profiles(request: Request, force: bool = False):
+    """回填沉默用户的 Telegram 用户名（给已经绑定、但很久没跟 bot 说过话的人用）。"""
+    if not request.session.get("user"):
+        return {"status": "error", "message": "无权访问"}
+    try:
+        from app.services.bot_user import sync_tg_usernames
+        res = sync_tg_usernames(force=force)
+        if not res.get("ok"):
+            return {"status": "error", "message": res.get("msg") or "同步失败"}
+        return {"status": "success", "data": res}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
 
 @router.get("/api/manage/user/{user_id}")
 def api_get_single_user(user_id: str, request: Request):
@@ -518,7 +537,7 @@ def api_manage_users_export(request: Request):
         res = media_api.get("/Users", timeout=8)
         emby_users = res.json() if res.status_code == 200 else []
         meta_map = {r["user_id"]: dict(r) for r in (query_db("SELECT * FROM users_meta") or [])}
-        tg_map = {r["user_id"]: dict(r) for r in (query_db("SELECT chat_id, user_id, username FROM tg_bindings") or [])}
+        tg_map = {r["user_id"]: dict(r) for r in (query_db("SELECT chat_id, user_id, username, tg_username, tg_first_name FROM tg_bindings") or [])}
         req_map = {r["user_id"]: int(r["n"] or 0)
                    for r in (query_db("SELECT user_id, COUNT(*) AS n FROM request_users GROUP BY user_id") or [])}
 
@@ -526,7 +545,7 @@ def api_manage_users_export(request: Request):
         import io as _io
         buf = _io.StringIO()
         w = _csv.writer(buf)
-        w.writerow(["用户名", "EmbyID", "到期日", "VIP", "并发", "状态", "TG绑定", "TG用户名", "求片数", "积分", "备注", "注册时间", "最后登录"])
+        w.writerow(["用户名", "EmbyID", "到期日", "VIP", "并发", "状态", "TG绑定", "TG用户名", "TG昵称", "求片数", "积分", "备注", "注册时间", "最后登录"])
         for u in emby_users:
             uid = u.get("Id")
             m = meta_map.get(uid, {})
@@ -542,7 +561,8 @@ def api_manage_users_export(request: Request):
                 u.get("Name", ""), uid, m.get("expire_date") or "永久",
                 "是" if m.get("is_vip") else "否",
                 m.get("max_concurrent") if m.get("max_concurrent") is not None else "",
-                state, "是" if t.get("chat_id") else "否", t.get("username") or "",
+                state, "是" if t.get("chat_id") else "否",
+                (t.get("tg_username") or "") or (t.get("username") or ""), t.get("tg_first_name") or "",
                 req_map.get(uid, 0), m.get("points") or 0, m.get("remark") or "",
                 str(m.get("created_at") or "")[:19], str(u.get("LastLoginDate") or "")[:19],
             ])

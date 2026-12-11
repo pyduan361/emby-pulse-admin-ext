@@ -2046,6 +2046,13 @@ class NotificationBot:
                         # 权限判断交给 bot_admin（白名单）与 bot_user（绑定校验）各自把关。
                         if "message" in u:
                             cid = str(u["message"]["chat"]["id"])
+                            # 顺手把 TG 用户名/昵称落库：用户改 @username 后，下一条消息就同步过来
+                            try:
+                                _frm = u["message"].get("from") or {}
+                                bot_user.set_tg_from(_frm)
+                                bot_user.touch_tg_profile(cid, _frm)
+                            except Exception:
+                                pass
                             self._handle_message(u["message"].get("text", ""), cid, platform="tg")
                         elif "callback_query" in u:
                             cq = u["callback_query"]
@@ -2060,6 +2067,15 @@ class NotificationBot:
                 time.sleep(5)
 
     def _handle_callback(self, cq):
+        # 回调也要记 TG 身份：按钮里也能完成绑定，上下文必须在分发之前放好
+        try:
+            _frm = cq.get("from") or {}
+            bot_user.set_tg_from(_frm)
+            _cb_cid = str(((cq.get("message") or {}).get("chat") or {}).get("id") or "")
+            if _cb_cid:
+                bot_user.touch_tg_profile(_cb_cid, _frm)
+        except Exception:
+            pass
         # 会员菜单按钮（u_ 前缀）先交给用户命令层，避免落进管理端的回调分支
         if bot_user.handle_callback(cq, self):
             return

@@ -63,14 +63,147 @@ def ensure_bind_schema() -> None:
             )"""
         )
         c.execute(f"CREATE INDEX IF NOT EXISTS idx_bind_uid ON {BIND_TABLE}(user_id)")
+        # Telegram 资料列：username 这一列历史上存的是「Emby 用户名」，不能动它
+        # （8 处代码按它显示/校验）；新增独立列存真实 TG 用户名与昵称。
+        c.execute(f"PRAGMA table_info({BIND_TABLE})")
+        _cols = {r[1] for r in c.fetchall()}
+        for _col, _ddl in (("tg_username", "TEXT"), ("tg_first_name", "TEXT"), ("tg_synced_at", "TEXT")):
+            if _col not in _cols:
+                c.execute(f"ALTER TABLE {BIND_TABLE} ADD COLUMN {_col} {_ddl}")
         conn.commit()
         conn.close()
     except Exception as e:
         logger.error(f"[用户命令] 绑定表初始化失败: {e}")
 
 
+# 进程启动就把 tg_* 三列补上：否则要等到第一条消息进 get_binding 才迁移，
+# 面板在「刚部署、还没人说话」的窗口里会读到旧表结构。
+try:
+    ensure_bind_schema()
+except Exception:
+    pass
+
+
 def _now() -> str:
     return (datetime.datetime.utcnow() + datetime.timedelta(hours=8)).strftime("%Y-%m-%d %H:%M:%S")
+
+# 每条 update 的 from 对象挂在当前线程上：轮询线程与回调线程各 set 各的。
+# 绑定落库时顺手把 TG 用户名带进去，做到「绑完立刻能看到」。
+_TG_CTX = threading.local()
+
+
+def set_tg_from(from_user) -> None:
+    """把本条消息/回调的 Telegram 发送者挂到当前线程。"""
+    try:
+        _TG_CTX.from_user = dict(from_user or {})
+    except Exception:
+        _TG_CTX.from_user = {}
+
+
+def get_tg_from() -> dict:
+    return getattr(_TG_CTX, "from_user", None) or {}
+
+
+def _tg_profile(from_user=None):
+    f = from_user if from_user is not None else get_tg_from()
+    if not isinstance(f, dict):
+        try:
+            f = dict(f or {})
+        except Exception:
+            f = {}
+    uname = str(f.get("username") or "").strip()
+    fname = str(f.get("first_name") or "").strip() or str(f.get("last_name") or "").strip()
+    return (uname or None), (fname or None)
+
+
+def touch_tg_profile(cid, from_user=None) -> None:
+    """用户每次发消息/点按钮都刷新一次：改了 @username 后下一条消息就是新的。"""
+    uname, fname = _tg_profile(from_user)
+    if not uname and not fname:
+        return
+    try:
+        ensure_bind_schema()
+        conn = sqlite3.connect(DB_PATH, timeout=15)
+        conn.execute(
+            f"""UPDATE {BIND_TABLE}
+                   SET tg_username = COALESCE(?, tg_username),
+                       tg_first_name = COALESCE(?, tg_first_name),
+                       tg_synced_at = ?,
+                       last_seen = ?
+                 WHERE chat_id = ?""",
+            (uname, fname, _now(), _now(), str(cid)),
+        )
+        conn.commit()
+        conn.close()
+    except Exception as e:
+        logger.warning(f"[TG资料] 刷新失败 {cid}: {e}")
+
+
+def sync_tg_usernames(force: bool = False, limit: int = 0) -> dict:
+    """沉默用户回填：用 getChat 拉 @username。
+
+    只处理「从没同步过」或「超过 6 小时」的行，避免每次刷整表打爆 Telegram 限流。
+    TG 对私聊才返回 username；群/频道返回 title，这里直接跳过（绑定表里只有私聊）。
+    """
+    token = str(cfg.get("tg_bot_token") or "").strip()
+    if not token:
+        return {"ok": False, "msg": "未配置会员 bot token", "checked": 0, "got": 0, "updated": 0, "failed": 0}
+    ensure_bind_schema()
+    cutoff = ((datetime.datetime.utcnow() + datetime.timedelta(hours=8))
+              - datetime.timedelta(hours=6)).strftime("%Y-%m-%d %H:%M:%S")
+    todo = []
+    for r in query_db(f"SELECT chat_id, tg_username, tg_synced_at FROM {BIND_TABLE}") or []:
+        d = dict(r)
+        cid = str(d.get("chat_id") or "").strip()
+        if not cid:
+            continue
+        if not force and d.get("tg_username") and str(d.get("tg_synced_at") or "") >= cutoff:
+            continue
+        todo.append(cid)
+    if limit and limit > 0:
+        todo = todo[:limit]
+
+    proxies = None
+    try:
+        from app.services.bot_service import bot as _bot
+        proxies = _bot._get_proxies()
+    except Exception:
+        proxies = None
+
+    got = upd = fail = 0
+    for cid in todo:
+        try:
+            r = requests.get(f"https://api.telegram.org/bot{token}/getChat",
+                             params={"chat_id": cid}, proxies=proxies, timeout=8)
+            j = r.json() if r.content else {}
+            if not j.get("ok"):
+                fail += 1
+                continue
+            chat = j.get("result") or {}
+            if chat.get("type") != "private":
+                fail += 1
+                continue
+            uname = str(chat.get("username") or "").strip() or None
+            fname = str(chat.get("first_name") or "").strip() or None
+            got += 1
+            conn = sqlite3.connect(DB_PATH, timeout=15)
+            # 即使这次没 username 也写 synced_at，6 小时内不再重复打接口
+            conn.execute(
+                f"""UPDATE {BIND_TABLE}
+                       SET tg_username = COALESCE(?, tg_username),
+                           tg_first_name = COALESCE(?, tg_first_name),
+                           tg_synced_at = ?
+                     WHERE chat_id = ?""",
+                (uname, fname, _now(), cid),
+            )
+            conn.commit()
+            conn.close()
+            if uname:
+                upd += 1
+        except Exception:
+            fail += 1
+    return {"ok": True, "checked": len(todo), "got": got, "updated": upd, "failed": fail}
+
 
 def get_binding(cid):
     ensure_bind_schema()
@@ -82,15 +215,22 @@ def get_binding(cid):
 
 def _save_binding(cid, user_id, username) -> None:
     ensure_bind_schema()
+    # 绑定这一刻的 TG 身份就在线程上下文里，直接写进去，用户不用等下一轮同步
+    tg_uname, tg_fname = _tg_profile()
+    tg_synced = _now() if (tg_uname or tg_fname) else None
     conn = sqlite3.connect(DB_PATH, timeout=15)
     c = conn.cursor()
     c.execute(
-        f"""INSERT INTO {BIND_TABLE} (chat_id, user_id, username, bound_at, last_seen)
-            VALUES (?, ?, ?, ?, ?)
+        f"""INSERT INTO {BIND_TABLE}
+                (chat_id, user_id, username, bound_at, last_seen, tg_username, tg_first_name, tg_synced_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(chat_id) DO UPDATE SET
                 user_id=excluded.user_id, username=excluded.username,
-                bound_at=excluded.bound_at, last_seen=excluded.last_seen""",
-        (str(cid), str(user_id), username, _now(), _now()),
+                bound_at=excluded.bound_at, last_seen=excluded.last_seen,
+                tg_username=COALESCE(excluded.tg_username, {BIND_TABLE}.tg_username),
+                tg_first_name=COALESCE(excluded.tg_first_name, {BIND_TABLE}.tg_first_name),
+                tg_synced_at=COALESCE(excluded.tg_synced_at, {BIND_TABLE}.tg_synced_at)""",
+        (str(cid), str(user_id), username, _now(), _now(), tg_uname, tg_fname, tg_synced),
     )
     conn.commit()
     conn.close()

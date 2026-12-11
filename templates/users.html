@@ -51,6 +51,10 @@
                 <i class="fa-solid fa-cloud-arrow-down"></i>
                 <span>从 Emby 导入</span>
             </button>
+            <button onclick="syncTgProfiles(this)" class="flex-1 md:flex-none flex items-center justify-center gap-2 bg-sky-50 hover:bg-sky-100 dark:bg-sky-500/10 dark:hover:bg-sky-500/20 text-sky-600 dark:text-sky-400 px-4 py-2.5 rounded-xl transition-colors shadow-sm font-semibold text-[13px] border border-sky-200/50 dark:border-sky-500/20" title="给已绑定但很久没和 bot 说话的用户补拉 @用户名">
+                <i class="fa-brands fa-telegram"></i>
+                <span>同步 TG 资料</span>
+            </button>
             <button onclick="exportUsersCsv()" class="flex-1 md:flex-none flex items-center justify-center gap-2 bg-violet-50 hover:bg-violet-100 dark:bg-violet-500/10 dark:hover:bg-violet-500/20 text-violet-600 dark:text-violet-400 px-4 py-2.5 rounded-xl transition-colors shadow-sm font-semibold text-[13px] border border-violet-200/50 dark:border-violet-500/20">
                 <i class="fa-solid fa-file-arrow-down"></i>
                 <span>导出 CSV</span>
@@ -719,6 +723,10 @@ function syncChips() {
     });
 }
 
+function escHtml(v) {
+    return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
 function renderUsers() {
     const desktopBody = document.getElementById('user-list-body-desktop'); 
     const mobileBody = document.getElementById('user-list-body-mobile');
@@ -754,11 +762,15 @@ function renderUsers() {
     let filtered = users.filter(u => {
         const remarkVal = u.remark || u.Remark || "";
         const tgName = (u.TgName || "").toLowerCase();
+        const tgUname = (u.TgUsername || "").toLowerCase();
+        const tgFname = (u.TgFirstName || "").toLowerCase();
         const tgId = String(u.TgChatId || "");
         const matchSearch = !searchQ
             || u.Name.toLowerCase().includes(searchQ)
             || remarkVal.toLowerCase().includes(searchQ)
             || tgName.includes(searchQ)
+            || tgUname.includes(searchQ)
+            || tgFname.includes(searchQ)
             || tgId.includes(searchQ);
         if (!matchSearch) return false;
 
@@ -852,7 +864,13 @@ function renderUsers() {
                 </td>
                 <td class="px-4 py-4 text-[12px] whitespace-nowrap">
                     ${u.TgChatId
-                        ? `<span class="inline-flex flex-col leading-tight"><span class="text-sky-600 dark:text-sky-400 font-bold">${u.TgName ? '@' + u.TgName : '已绑定'}</span><span class="text-[10px] text-gray-400 font-mono">${u.TgChatId}</span></span>`
+                        ? `<span class="inline-flex flex-col leading-tight gap-0.5" title="${u.TgSyncedAt ? '资料同步于 ' + escHtml(u.TgSyncedAt) : '尚未同步 TG 资料'}">
+                               ${u.TgUsername
+                                   ? `<span class="text-sky-600 dark:text-sky-400 font-bold">@${escHtml(u.TgUsername)}</span>`
+                                   : `<span class="text-amber-600 dark:text-amber-400 font-bold">${u.TgFirstName ? escHtml(u.TgFirstName) : '已绑定·未同步'}</span>`}
+                               <span class="text-[10px] text-gray-500 dark:text-gray-400">${escHtml(u.TgName || '')}</span>
+                               <span class="text-[10px] text-gray-400 font-mono">${escHtml(u.TgChatId)}</span>
+                           </span>`
                         : '<span class="text-gray-300 dark:text-gray-600">未绑定</span>'}
                 </td>
                 <td class="px-4 py-4 text-[12px] whitespace-nowrap">
@@ -887,6 +905,11 @@ function renderUsers() {
                             ${avatarTag}
                             <div>
                                 <div class="font-bold text-gray-900 dark:text-white text-[15px] flex items-center max-w-full overflow-hidden">${u.Name} ${vipBadge} ${remarkHtml}</div>
+                                ${u.TgChatId ? `<div class="text-[10px] mt-1 flex items-center gap-1 flex-wrap">
+                                    <i class="fa-brands fa-telegram text-sky-500"></i>
+                                    <span class="text-sky-600 dark:text-sky-400 font-bold">${u.TgUsername ? '@' + escHtml(u.TgUsername) : escHtml(u.TgFirstName || '已绑定·未同步')}</span>
+                                    <span class="text-gray-400 font-mono">${escHtml(u.TgChatId)}</span>
+                                </div>` : ''}
                                 <div class="text-[10px] text-gray-400 uppercase font-mono mt-0.5 flex gap-2">
                                     <span>到期: ${u.ExpireDate||'永久'}</span>
                                     <span class="text-gray-300 dark:text-gray-600">|</span>
@@ -1059,12 +1082,12 @@ function exportUsersCsv() {
 
 function exportSelectedCsv() {
     if (selectedUsers.size === 0) return alert('先勾选用户');
-    const rows = [['用户名', 'EmbyID', '到期日', 'VIP', '状态', 'TG绑定', 'TG用户名', '求片数', '积分', '备注']];
+    const rows = [['用户名', 'EmbyID', '到期日', 'VIP', '状态', 'TG绑定', 'TG用户名', 'TG昵称', '求片数', '积分', '备注']];
     users.filter(u => selectedUsers.has(u.Id)).forEach(u => {
         rows.push([
             u.Name, u.Id, u.ExpireDate || '永久', u.IsVIP ? '是' : '否',
             u.StatusCat === 'disabled' ? '已禁用' : (u.StatusCat === 'expired' ? '已过期' : '正常'),
-            u.TgChatId ? '是' : '否', u.TgName || '', u.RequestCount || 0, u.Points || 0,
+            u.TgChatId ? '是' : '否', u.TgUsername || u.TgName || '', u.TgFirstName || '', u.RequestCount || 0, u.Points || 0,
             (u.remark || u.Remark || '')
         ]);
     });
@@ -1075,6 +1098,21 @@ function exportSelectedCsv() {
     a.download = `users-selected-${new Date().toISOString().slice(0,10)}.csv`;
     a.click();
     URL.revokeObjectURL(a.href);
+}
+
+async function syncTgProfiles(btn) {
+    const old = btn ? btn.innerHTML : '';
+    if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin"></i> <span>同步中</span>'; }
+    try {
+        const res = await fetch('/api/manage/tg_sync', { method: 'POST' });
+        const json = await res.json();
+        if (json.status === 'success') {
+            const d = json.data || {};
+            alert(`同步完成：待查 ${d.checked || 0} 个，成功 ${d.got || 0} 个，其中补到 @用户名 ${d.updated || 0} 个，失败 ${d.failed || 0} 个。\n\n刚发过消息的用户本来就会实时同步，这里只补沉默账号。`);
+            loadUsers();
+        } else alert(json.message || '同步失败');
+    } catch (e) { alert('网络异常'); }
+    if (btn) { btn.disabled = false; btn.innerHTML = old; }
 }
 
 async function syncFromEmby(btn) {
