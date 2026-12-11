@@ -515,10 +515,15 @@ class NotificationBot:
             return []
 
     def library_channels(self) -> list:
-        """入库通知发到哪些渠道：tg_bot / tg_channel / wecom。"""
+        """入库通知发到哪些渠道：只认 tg_channel / wecom / dingtalk。
+
+        「tg_bot」是历史配置项，含义是「用 tg_bot_token 发管理员私聊」。现在
+        tg_bot_token 是给会员用命令的新 bot，运营通知发过去等于把用户私聊刷满，
+        所以这里直接过滤掉 —— 老配置留着也不会再走那条路。
+        """
         chans = [str(x).strip() for x in self._cfg_json_list("library_notify_channels")]
-        # 老数据没这一项时保持原行为：只发管理员私聊
-        return chans or ["tg_bot"]
+        chans = [c for c in chans if c.lower() != "tg_bot"]
+        return chans or ["tg_channel"]
 
     def channel_targets(self, kind="library_new") -> list:
         """频道列表里命中的收件人：启用中、有 chat_id、类型匹配。"""
@@ -537,18 +542,6 @@ class NotificationBot:
                 continue
             out.append({"chat_id": cid, "name": row.get("name") or cid})
         return out
-
-    def _lib_platform(self, chans) -> str:
-        """把勾选的渠道折成 send_message / send_photo 认识的 platform 值。"""
-        tg = "tg_bot" in chans
-        wc = "wecom" in chans and bool(cfg.get("wecom_corpid"))
-        if tg and wc:
-            return "all"
-        if tg:
-            return "tg"
-        if wc:
-            return "wecom"
-        return "none"
 
     def _img_bytes(self, src):
         """BytesIO / bytes / 网址 统一成 bytes，方便一次取回多处复用。"""
@@ -573,17 +566,20 @@ class NotificationBot:
             return None
 
     def send_library(self, caption, photo_io=None, reply_markup=None, kind="library_new", wecom_photo_io=None):
-        """入库类通知的统一出口，按「入库通知渠道」决定投递到哪。
+        """入库类通知的唯一出口：一份正文、同一瞬间发给所有目标。
+
+        投递目标 = 「通知频道」列表里勾了这类内容的 chat（频道 / 群 / 管理员私聊），
+        统一用 channel_bot_token（旧 bot）发。tg_bot_token 是会员命令用的新 bot，
+        这里绝不碰 —— 那一路发出去就是把用户的私聊刷满，也不是它该干的事。
+
+        每个目标单独一个线程，并用 Barrier 对齐起跑。原来 for 循环顺序发，
+        第 3 个目标会比第 1 个晚好几秒（每条都要传图），看起来就是
+        「旧 bot 和频道消息不同步」。
 
         photo_io 传 None 就发纯文字；图片只下载一次，多个收件人复用同一份字节。
-        返回 (bot_ok, chan_ok, chan_errs)，供上层判断要不要重发。
-
-        两路并发：原来先发私聊/群、再发频道，串行跑；私聊那一路只要慢一点
-        （图片上传、429 重试），频道就得干等，表现出来就是「bot 先到、频道
-        几分钟后才到」。改成两条腿同时出发，整体耗时取较长的那条。
+        返回 (全部送达, (成功数, 错误列表))。
         """
         chans = self.library_channels()
-        plat = self._lib_platform(chans)
         img = self._img_bytes(photo_io) if photo_io is not None else None
         wimg = self._img_bytes(wecom_photo_io) if photo_io is not None else None
         if img is None:
@@ -591,60 +587,60 @@ class NotificationBot:
         elif wimg is None:
             wimg = img
 
-        def _push(target, platform):
-            if img:
-                self.send_photo(target, img, caption, reply_markup=reply_markup,
-                                platform=platform, wecom_photo_io=wimg)
-            else:
-                self.send_message(target, caption, reply_markup=reply_markup, platform=platform)
+        targets = self.channel_targets(kind) if "tg_channel" in chans else []
+        token = (cfg.get("channel_bot_token") or "").strip()
+        n, errs = 0, []
 
-        out = {"bot": (True, ""), "chan": (0, [])}
-        legs = []
+        if targets and not token:
+            # 没有旧 bot 就宁可不发：退回主 bot 等于把入库通知塞进会员 bot 的私聊
+            msg = "未配置 channel_bot_token（旧 bot），入库通知未发送"
+            logger.warning(f"[入库通知] {msg}")
+            errs.append(msg)
+        elif targets:
+            barrier = threading.Barrier(len(targets))
+            box = {}
 
-        if plat != "none":
-            # 关键：platform="tg" 时 chat_id 会被原样使用，"sys_notify" 不是真
-            # chat_id，Telegram 直接回 400，异常还被 send_photo 吞掉 —— 表现为
-            # 「勾了 TG 机器人却一条也收不到」。只有 "all" 才会展开成 tg_chat_id。
-            def _bot_leg():
-                _push("sys_notify", "all" if plat == "tg" else plat)
-            legs.append(("bot", _bot_leg))
+            def _one(t):
+                try:
+                    barrier.wait(timeout=10)   # 等所有目标就位，同一瞬间起跑
+                except Exception:
+                    pass
+                t0 = time.time()
+                try:
+                    ok, err = self.send_to_channel(t["chat_id"], caption, img, reply_markup)
+                except Exception as e:
+                    ok, err = False, f"{type(e).__name__}: {e}"
+                box[t["chat_id"]] = (ok, err, time.time() - t0)
 
-        if "tg_channel" in chans:
-            targets = self.channel_targets(kind)
-            if targets:
-                def _chan_leg(targets=targets):
-                    n, errs = 0, []
-                    for t in targets:
-                        # 频道走独立 token：主 bot 可能根本不在频道里，
-                        # 而「已经在频道里」的那个 bot 才能发（Telegram 硬约束）。
-                        ok, err = self.send_to_channel(t["chat_id"], caption, img, reply_markup)
-                        if ok:
-                            n += 1
-                        else:
-                            errs.append(f"{t.get('name') or t['chat_id']}: {err}")
-                    return n, errs
-                legs.append(("chan", _chan_leg))
+            ths = [threading.Thread(target=_one, args=(t,), daemon=True) for t in targets]
+            for th in ths:
+                th.start()
+            for th in ths:
+                th.join()   # 等所有目标落地，上层才知道有没有漏发
 
-        def _run(name, fn):
-            t0 = time.time()
+            for t in targets:
+                ok, err, cost = box.get(t["chat_id"], (False, "未执行", 0.0))
+                name = t.get("name") or t["chat_id"]
+                if ok:
+                    n += 1
+                    logger.info(f"[入库通知] {name} ok {cost:.1f}s")
+                else:
+                    errs.append(f"{name}: {err}")
+                    logger.warning(f"[入库通知] {name} 失败 {cost:.1f}s: {err}")
+        else:
+            logger.warning(f"[入库通知] 没有命中任何投递目标（kind={kind}）")
+
+        # 企业微信：勾了才发，且只在真配了 corp 时走；跟 TG 互不影响
+        if "wecom" in [str(c).strip().lower() for c in chans] and cfg.get("wecom_corpid"):
             try:
-                out[name] = (True, fn()) if name == "bot" else (fn())
+                if wimg:
+                    self.send_photo("sys_notify", wimg, caption, reply_markup=reply_markup,
+                                    platform="wecom", wecom_photo_io=wimg)
+                else:
+                    self.send_message("sys_notify", caption, reply_markup=reply_markup,
+                                      platform="wecom")
             except Exception as e:
-                out[name] = (False, str(e)) if name == "bot" else (0, [f"{type(e).__name__}: {e}"])
-            logger.info(f"[入库通知] {name} 通道耗时 {time.time() - t0:.1f}s")
-
-        threads = []
-        for name, fn in legs:
-            th = threading.Thread(target=_run, args=(name, fn), daemon=True)
-            th.start()
-            threads.append(th)
-        for th in threads:
-            th.join()   # 等两条腿都落地，上层才知道有没有漏发
-
-        for e in (out.get("chan") or (0, []))[1]:
-            logger.warning(f"[入库通知] 频道发送失败: {e}")
-        if not (out.get("bot") or (True, ""))[0]:
-            logger.warning(f"[入库通知] 私聊/群发送异常: {(out.get('bot') or ('', ''))[1]}")
+                logger.warning(f"[入库通知] 企业微信异常: {e}")
 
         # 钉钉：勾了才发。钉钉失败不能影响 TG，单独吞掉
         if "dingtalk" in [str(c).strip().lower() for c in chans]:
@@ -656,7 +652,7 @@ class NotificationBot:
                         logger.warning(f"[入库通知] 钉钉发送失败: {r.get('message')}")
             except Exception as e:
                 logger.warning(f"[入库通知] 钉钉异常: {e}")
-        return out.get("bot", (True, ""))[0], (out.get("chan") or (0, []))
+        return (n > 0 and not errs), (n, errs)
 
     # ==========================================================
     # 频道发送（可换 bot）：主 bot 不在频道里时，用 channel_bot_token 代发
@@ -741,62 +737,30 @@ class NotificationBot:
         self._lib_mark(series_id, "Series", series_info.get("Name", ""),
                        series_info.get("DateCreated", ""), "webhook")
 
-        season_groups = defaultdict(list)
-        for ep in episodes: season_groups[ep.get('ParentIndexNumber', 1)].append(ep)
-            
-        season_strs = []; total_eps = 0
-        def zf(num): return str(num).zfill(2)
-
-        for s_idx in sorted(season_groups.keys()):
-            s_eps = season_groups[s_idx]
-            ep_indices = sorted(list(set([e.get('IndexNumber', 0) for e in s_eps if e.get('IndexNumber') is not None])))
-            total_eps += len(ep_indices)
-            if len(ep_indices) > 1:
-                ranges = []; start = ep_indices[0]; end = ep_indices[0]
-                for idx in ep_indices[1:]:
-                    if idx == end + 1: end = idx
-                    else:
-                        ranges.append(f"E{zf(start)}" if start == end else f"E{zf(start)}-E{zf(end)}")
-                        start = idx; end = idx
-                ranges.append(f"E{zf(start)}" if start == end else f"E{zf(start)}-E{zf(end)}")
-                season_strs.append(f"S{zf(s_idx)}{', '.join(ranges)}")
-            elif len(ep_indices) == 1:
-                season_strs.append(f"S{zf(s_idx)}E{zf(ep_indices[0])}")
-
-        final_ep_str = ", ".join(season_strs)
-        title_suffix = f"{final_ep_str} (共{total_eps}集)" if total_eps > 1 else final_ep_str
-        
-        if total_eps == 1 and len(episodes) == 1:
-            ep_name = episodes[0].get('Name', '')
-            if ep_name and "Episode" not in ep_name and "第" not in ep_name: title_suffix += f" {ep_name}"
-
-        series_name = series_info.get('Name', '未知剧集')
-        year = series_info.get("ProductionYear", "")
-        rating = series_info.get("CommunityRating", "N/A")
-        
-        overview = str(series_info.get("Overview") or "")
-        overview = re.sub(r'<[^>]+>', '', overview).strip()
-        if not overview: overview = "暂无简介..."
-        if len(overview) > 150: overview = overview[:140] + "..."
-        
-        caption = (f"📺 <b>新入库 剧集 {series_name}</b> {title_suffix}\n\n📌 年份：{year}  |  ⭐ 评分：{rating}\n"
-                   f"🕒 时间：{datetime.datetime.now().strftime('%Y-%m-%d %H:%M')}\n\n📝 <b>剧情简介：</b>\n{overview}")
-
-        # 不挂「立即播放」按钮：按钮里的 URL 带服务器公网地址，发到频道等于把入口公开
-        primary_io = self._download_emby_image(series_id, 'Primary')
-        backdrop_io = self._download_emby_image(series_id, 'Backdrop') 
-        bot_ok, chan = self.send_library(
-            caption,
-            primary_io or backdrop_io or REPORT_COVER_URL,
-            wecom_photo_io=backdrop_io or primary_io or REPORT_COVER_URL,
-            kind="episode",
-        )
-        # 逐集记账：扫描线程追踪的是 Episode，只记 Series 的话，10 分钟后扫描
-        # 会把刚推过的这几集当成新入库再推一遍。
-        if bot_ok or (isinstance(chan, tuple) and (chan[0] or 0) > 0):
-            for ep in episodes:
-                if ep.get("Id"):
-                    self._lib_book(ep, "webhook")
+        if not episodes:
+            return
+        # 文案统一走 _push_library_entry：webhook 和 10 分钟兜底扫描共用一套模板。
+        # 以前 webhook 自己拼一段「📺 新入库 剧集…」，扫描拼另一段「🎉 新番收容…」，
+        # 同一条入库在频道里会出现两种格式、两个时间点，看着就是「消息不同步」。
+        eps = []
+        for ep in episodes:
+            e = dict(ep or {})
+            if not e.get("SeriesId"):
+                e["SeriesId"] = series_id
+            if not e.get("SeriesName"):
+                e["SeriesName"] = series_info.get("Name") or ""
+            if not e.get("Type"):
+                e["Type"] = "Episode"
+            eps.append(e)
+        try:
+            self._push_library_entry(eps[0], "new", group=eps)
+        except Exception as e:
+            logger.warning(f"[入库通知] webhook 推送失败: {e}")
+            return
+        # 推成功才逐集记账，失败下一轮扫描还会补推
+        for ep in eps:
+            if ep.get("Id"):
+                self._lib_book(ep, "webhook")
 
     def on_library_new_item(self, item):
         if not cfg.get("enable_library_notify"): return
@@ -1448,12 +1412,12 @@ class NotificationBot:
                      if len(payload) > 1 else self._lib_title(head))
             try:
                 logger.info(f"[库扫描] 推送 {idx + 1}/{len(jobs)} {label}")
-                bot_ok, chan_ok = self._push_library_entry(head, mode, old_size, group=payload)
-                if not bot_ok or chan_ok == 0:
+                ok_all, (chan_ok, chan_errs) = self._push_library_entry(head, mode, old_size, group=payload)
+                if not ok_all:
                     # 记账但不静默：这条只到了一部分收件人，日志里能查得到
                     logger.warning(
-                        f"[库扫描] 部分通道未送达 {label}（私聊 {'ok' if bot_ok else '失败'}，"
-                        f"频道 {chan_ok} 个）")
+                        f"[库扫描] 部分通道未送达 {label}（送达 {chan_ok} 个，"
+                        f"错误 {len(chan_errs)} 条：{'; '.join(chan_errs)[:200]}）")
                 # 推成功再记账：失败留在表外，下一轮还会重试，不会静默丢通知
                 for it in payload:
                     self._lib_book(it, "update" if mode == "update" else "scan")
@@ -2744,17 +2708,16 @@ class NotificationBot:
             chans = self._cfg_json_list("stats_push_channels") or ["tg_channel"]
         img_bytes = self._img_bytes(img) if img is not None else None
 
-        plat = self._lib_platform([c for c in chans if c != "tg_channel"])
-        if plat != "none":
-            # 同 send_library：platform="tg" 会把占位符 sys_notify 当 chat_id 发（400），
-            # 只有 "all" 才展开成 tg_chat_id 里的管理员/群
-            plat = "all" if plat == "tg" else plat
+        # 「tg_bot」= 会员 bot 的私聊，运营类推送一概不走（同 send_library）。
+        # 剩下的只有企业微信，没配 corp 就当没勾。
+        chans = [c for c in chans if str(c).strip().lower() != "tg_bot"]
+        if "wecom" in [str(c).strip().lower() for c in chans] and cfg.get("wecom_corpid"):
             if img_bytes:
-                self.send_photo("sys_notify", img_bytes, caption, platform=plat)
+                self.send_photo("sys_notify", img_bytes, caption, platform="wecom")
             else:
-                self.send_message("sys_notify", caption, platform=plat)
+                self.send_message("sys_notify", caption, platform="wecom")
             if extra:
-                self.send_message("sys_notify", extra, platform=plat)
+                self.send_message("sys_notify", extra, platform="wecom")
 
         sent_ch = 0
         if "tg_channel" in chans:
