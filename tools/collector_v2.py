@@ -212,10 +212,13 @@ class Agg:
             self.ua_of[act] = (name, ver)
 
         key = (minute, act, r["cls"])
+        # uid 是账号的唯一键，un 只是显示名。没解析到 uid 时用 actor 的
+        # u: 前缀反推——actor_of() 只有拿到 uid 才会产出 u:。
+        uid = r.get("uid") or (act[2:] if act.startswith("u:") else "")
         d = self.rows.get(key)
         if not d:
             d = {"m": minute, "act": act, "ua": name or "未知", "ver": ver,
-                 "un": uname, "isrc": isrc,
+                 "un": uname, "isrc": isrc, "uid": uid,
                  "cls": r["cls"],
                  "c": 0, "ms": 0, "mx": 0, "slow": 0, "err": 0}
             self.rows[key] = d
@@ -224,6 +227,8 @@ class Agg:
                 d["ua"], d["ver"] = name, ver
             if not d["un"] and uname:
                 d["un"], d["isrc"] = uname, isrc
+            if not d["uid"] and uid:
+                d["uid"] = uid
         d["c"] += 1
         d["ms"] += r["ms"]
         if r["ms"] > d["mx"]:
@@ -239,7 +244,7 @@ class Agg:
         if (r["code"] >= 500 or r["ms"] >= EVT_MS) and len(self.evts) < EVT_MAX:
             self.evts.append({
                 "ts": r["ts"][:19], "act": act, "ua": name or "未知", "ver": ver,
-                "un": uname, "isrc": isrc,
+                "un": uname, "isrc": isrc, "uid": uid,
                 "cls": r["cls"], "path": sanitize(r["path"]),
                 "iid": (r["iid"] or "")[:40], "ms": int(r["ms"]),
                 "code": int(r["code"])})
@@ -326,6 +331,19 @@ def report_agg(p, st, n_req, how=None):
     A("剥离系统流量后：用户请求 %d 次 (%.1f%%)" % (user_req, user_req * 100.0 / total))
     if per_min:
         A("  折合 %.1f 次/分" % (user_req / len(per_min)))
+    # 归因质量：uid 覆盖率决定「能不能查到人」，孤儿响应的补全率决定
+    # 嫌疑榜里还有多少行只有 IP。这两个数下降就说明埋点回退了。
+    uid_req = by_sys.get("u", 0)
+    A("")
+    A("-- 归因质量 --")
+    A("  uid 命中      %6d  %5.1f%% (用户流量内 %.1f%%)"
+      % (uid_req, uid_req * 100.0 / total, uid_req * 100.0 / max(1, user_req)))
+    if st.get("orphan_resp"):
+        orf = st["orphan_resp"]
+        A("  孤儿响应      %6d  · 带 uid %d (%.1f%%) · 补播放器 %d (%.1f%%) · 仍缺 UA %d"
+          % (orf, st.get("orfix_uid", 0), st.get("orfix_uid", 0) * 100.0 / orf,
+             st.get("orfix_ua", 0), st.get("orfix_ua", 0) * 100.0 / orf,
+             st.get("orfix_none", 0)))
     if how and set(how) != {"given"}:
         A("")
         A("-- 会话/设备映射（把 IP 指纹提升为人）--")
@@ -739,11 +757,28 @@ def run_replay(path, json_out=None, snap=None):
 
 
 def main():
+    # --replay 是纯离线路径：不需要 SSH，也不该被密码检查挡住，
+    # 否则改完解析器想在本地验证覆盖率都跑不起来。
+    if "--replay" in sys.argv:
+        i = sys.argv.index("--replay")
+        path = sys.argv[i + 1] if i + 1 < len(sys.argv) else "_emby_sample.txt"
+        out = None
+        if "--json" in sys.argv:
+            j = sys.argv.index("--json")
+            out = sys.argv[j + 1] if j + 1 < len(sys.argv) else "out.json"
+        snap = None
+        if "--snap" in sys.argv:
+            k = sys.argv.index("--snap")
+            snap = sys.argv[k + 1] if k + 1 < len(sys.argv) else "snap.json"
+        run_replay(path, out, snap)
+        return
+
     if not SSH_PASS:
         print("[采集器] 缺少 EMBY_SSH_PASS，读不到 Emby 日志。请在 "
               "/opt/req-collector/collector.env 里配置（systemd EnvironmentFile 注入）",
               flush=True)
         sys.exit(2)
+
     if "--dry-run" in sys.argv:
         i = sys.argv.index("--dry-run")
         m = 10
@@ -761,19 +796,6 @@ def main():
                 except ValueError:
                     pass
         run_dry(m, bf)
-        return
-    if "--replay" in sys.argv:
-        i = sys.argv.index("--replay")
-        path = sys.argv[i + 1] if i + 1 < len(sys.argv) else "_emby_sample.txt"
-        out = None
-        if "--json" in sys.argv:
-            j = sys.argv.index("--json")
-            out = sys.argv[j + 1] if j + 1 < len(sys.argv) else "out.json"
-        snap = None
-        if "--snap" in sys.argv:
-            k = sys.argv.index("--snap")
-            snap = sys.argv[k + 1] if k + 1 < len(sys.argv) else "snap.json"
-        run_replay(path, out, snap)
         return
     run_live()
 

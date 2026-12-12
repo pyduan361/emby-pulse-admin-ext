@@ -1330,24 +1330,35 @@ async def api_reqfreq_ingest(request: Request):
         payload.append((m, ua, cls, c))
         # 旧格式没有 act，用 UA 兜底归因，保证历史与新旧采集器混跑时不断档
         act = str(r.get("act") or "") or ("i:" + ua)
+        # uid 是「账号」的唯一键，un 只是显示名：同名不同人、改名、已删账号
+        # 这三种情况只有 uid 能区分。采集器没给时，从 u: 前缀的 actor 反推，
+        # 保证历史聚合行与新增行口径一致。
+        uid = str(r.get("uid") or "")
+        if not uid and act.startswith("u:"):
+            uid = act[2:]
         payload2.append((
             m, act[:64], ua, str(r.get("ver") or "")[:20], cls, c,
             int(r.get("ms") or 0), int(r.get("mx") or 0),
             int(r.get("slow") or 0), int(r.get("err") or 0),
-            str(r.get("un") or "")[:32], str(r.get("isrc") or "")[:8]))
+            str(r.get("un") or "")[:32], str(r.get("isrc") or "")[:8],
+            uid[:40]))
 
     evt_payload = []
     for e in evts[:400]:
         m = str(e.get("ts") or "")[:16]
         if len(m) < 16:
             continue
+        e_act = str(e.get("act") or "x:none")
+        e_uid = str(e.get("uid") or "")
+        if not e_uid and e_act.startswith("u:"):
+            e_uid = e_act[2:]
         evt_payload.append((
-            str(e.get("ts") or "")[:19], m, str(e.get("act") or "x:none")[:64],
+            str(e.get("ts") or "")[:19], m, e_act[:64],
             str(e.get("ua") or "")[:64], str(e.get("ver") or "")[:20],
             str(e.get("un") or "")[:32], str(e.get("isrc") or "")[:8],
             str(e.get("cls") or "")[:24], _evt_clean(e.get("path")),
             str(e.get("iid") or "")[:40], int(e.get("ms") or 0),
-            int(e.get("code") or 0)))
+            int(e.get("code") or 0), e_uid[:40]))
 
     up_payload = []
     for u in ups[:200]:
@@ -1384,7 +1395,7 @@ async def api_reqfreq_ingest(request: Request):
         if payload2:
             cur.executemany(
                 "INSERT INTO req_min(minute,actor,ua,ver,cls,cnt,ms_sum,ms_max,"
-                "slow_cnt,err_cnt,un,isrc) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) "
+                "slow_cnt,err_cnt,un,isrc,uid) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) "
                 "ON CONFLICT(minute,actor,cls) DO UPDATE SET "
                 "cnt = cnt + excluded.cnt, ms_sum = ms_sum + excluded.ms_sum, "
                 "ms_max = MAX(ms_max, excluded.ms_max), "
@@ -1394,6 +1405,7 @@ async def api_reqfreq_ingest(request: Request):
                 # 账号名/播放器，就该保留下来，不能被后来的空值冲掉。
                 "un = CASE WHEN excluded.un != '' THEN excluded.un ELSE un END, "
                 "isrc = CASE WHEN excluded.isrc != '' THEN excluded.isrc ELSE isrc END, "
+                "uid = CASE WHEN excluded.uid != '' THEN excluded.uid ELSE uid END, "
                 "ua = CASE WHEN excluded.ua NOT IN ('','未知') THEN excluded.ua ELSE ua END, "
                 "ver = CASE WHEN excluded.ver != '' THEN excluded.ver ELSE ver END",
                 payload2)
@@ -1410,7 +1422,7 @@ async def api_reqfreq_ingest(request: Request):
             # 否则一次网络抖动就能让「5xx 次数」翻倍。
             cur.executemany(
                 "INSERT OR IGNORE INTO req_evt(ts,minute,actor,ua,ver,un,isrc,"
-                "cls,path,iid,ms,code) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", evt_payload)
+                "cls,path,iid,ms,code,uid) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", evt_payload)
         if up_payload:
             # 与 req_min 同口径：一分钟内会分几批上报，必须是累加而不是取最大，
             # 否则同一分钟的零散故障会被后一批覆盖掉。
@@ -1580,9 +1592,13 @@ _REQ2_DDL = (
     "err_cnt INTEGER NOT NULL DEFAULT 0, "
     # un = 账号显示名，isrc = 归属来源(uid/did/iph)，见下迁移注释
     "un TEXT NOT NULL DEFAULT '', isrc TEXT NOT NULL DEFAULT '', "
+    # uid = 账号 32 位 ID。un 会改名/重名/删除后重复使用，uid 不会；
+    # 没有这一列，「同名两个账号」和「已销号」在库里永远分不开。
+    "uid TEXT NOT NULL DEFAULT '', "
     "PRIMARY KEY (minute, actor, cls))",
     "CREATE INDEX IF NOT EXISTS idx_req_min_minute ON req_min(minute)",
     "CREATE INDEX IF NOT EXISTS idx_req_min_actor ON req_min(actor, minute)",
+    "CREATE INDEX IF NOT EXISTS idx_req_min_uid ON req_min(uid, minute)",
     "CREATE TABLE IF NOT EXISTS session_snap ("
     "minute TEXT NOT NULL, session_id TEXT NOT NULL, user_id TEXT, "
     "username TEXT, device_id TEXT, remote_ip TEXT, client TEXT, app_ver TEXT, "
@@ -1609,7 +1625,7 @@ _REQ2_DDL = (
     "un TEXT NOT NULL DEFAULT '', isrc TEXT NOT NULL DEFAULT '', "
     "cls TEXT NOT NULL DEFAULT '', path TEXT NOT NULL DEFAULT '', "
     "iid TEXT NOT NULL DEFAULT '', ms INTEGER NOT NULL DEFAULT 0, "
-    "code INTEGER NOT NULL DEFAULT 0)",
+    "code INTEGER NOT NULL DEFAULT 0, uid TEXT NOT NULL DEFAULT '')",
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_req_evt_uniq "
     "ON req_evt(ts, actor, cls, path, ms, code)",
     "CREATE INDEX IF NOT EXISTS idx_req_evt_minute ON req_evt(minute)",
@@ -1643,8 +1659,10 @@ def _req2_init():
             for tbl, col, ddl in (
                 ("req_min", "un", "ALTER TABLE req_min ADD COLUMN un TEXT NOT NULL DEFAULT ''"),
                 ("req_min", "isrc", "ALTER TABLE req_min ADD COLUMN isrc TEXT NOT NULL DEFAULT ''"),
+                ("req_min", "uid", "ALTER TABLE req_min ADD COLUMN uid TEXT NOT NULL DEFAULT ''"),
                 ("req_evt", "un", "ALTER TABLE req_evt ADD COLUMN un TEXT NOT NULL DEFAULT ''"),
                 ("req_evt", "isrc", "ALTER TABLE req_evt ADD COLUMN isrc TEXT NOT NULL DEFAULT ''"),
+                ("req_evt", "uid", "ALTER TABLE req_evt ADD COLUMN uid TEXT NOT NULL DEFAULT ''"),
             ):
                 cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(%s)" % tbl)}
                 if not cols:
@@ -1653,6 +1671,17 @@ def _req2_init():
                     conn.execute(ddl)
                     conn.commit()
                     logger.info("[负载排查] 迁移：%s 新增列 %s", tbl, col)
+            # 索引要在补列之后建：老库建表语句走的是 IF NOT EXISTS，
+            # 不带这一列时会让 idx 直接建失败。
+            for idx in (
+                "CREATE INDEX IF NOT EXISTS idx_req_min_uid ON req_min(uid, minute)",
+                "CREATE INDEX IF NOT EXISTS idx_req_evt_uid ON req_evt(uid, ts)",
+            ):
+                try:
+                    conn.execute(idx)
+                except Exception:
+                    pass
+            conn.commit()
         finally:
             conn.close()
         _REQ2_READY = True
