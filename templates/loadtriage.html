@@ -57,6 +57,8 @@
 /* ---- 网格 ---- */
 .lt-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: var(--p-gap); }
 .lt-grid-32 { display: grid; grid-template-columns: 1.15fr .85fr; gap: var(--p-gap); }
+/* 网格子项默认 min-width:auto，会被表内容的最小宽度顶破列宽 → 归零后由内部 .p-table-wrap 横滑 */
+.lt-grid2 > *, .lt-grid-32 > *, .lt-kpi > * { min-width: 0; }
 @media (max-width: 1100px) { .lt-grid2, .lt-grid-32 { grid-template-columns: 1fr; } }
 
 .lt-chart-box { position: relative; width: 100%; height: 240px; padding: 4px 6px 6px; }
@@ -70,7 +72,11 @@
 .lt-page .p-table tbody tr:hover td { background: var(--p-surface-3) !important; }
 .lt-num { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
 .lt-num-weak { text-align: right; color: var(--p-text-2); font-variant-numeric: tabular-nums; }
-.lt-name { white-space: normal; min-width: 150px; max-width: 250px; }
+/* .p-table td 统一 nowrap 撑列宽，但姓名/归因列必须允许换行，否则说明文字被截断。
+   选择器加上 .lt-page .p-table 前缀，避免被上面的 td 规则按特异性压掉。 */
+.lt-page .p-table td.lt-name { white-space: normal; min-width: 150px; max-width: 250px;
+                               overflow-wrap: anywhere; }
+.lt-page .p-table td.lt-name .lt-sub { line-height: 1.5; }
 .lt-ua { white-space: nowrap; min-width: 110px; }
 .lt-ua .lt-sub { display: inline; margin-left: 4px; }
 .lt-sub { display: block; color: var(--p-text-3); font-size: 11px; margin-top: 1px; line-height: 1.45; }
