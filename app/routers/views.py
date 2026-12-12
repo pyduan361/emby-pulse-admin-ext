@@ -1,6 +1,7 @@
 import os
 import requests
 import json
+import time
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, FileResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
@@ -19,6 +20,9 @@ def check_login(request: Request):
     user = request.session.get("user")
     if user and user.get("is_admin"): return True
     return False
+
+# ServerId 缓存：{值, 取到时间}。见 get_common_vars 里的说明。
+_SID = {"v": "", "at": 0.0}
 
 PAGE_TITLES = {
     "dashboard": "仪表盘",
@@ -81,13 +85,26 @@ def get_common_vars(request: Request, active_page: str, extra_vars: dict = None)
     emby_url = internal_url if is_internal else external_url
     
     server_id = ""
-    try:
-        sys_res = requests.get(f"{internal_url}/emby/System/Info?api_key={cfg.get('emby_api_key')}", timeout=2)
-        if sys_res.status_code == 200: 
-            raw_id = sys_res.json().get("Id", "")
-            if raw_id:
-                server_id = str(raw_id).replace('\r', '').replace('\n', '').strip()
-    except: pass
+    # ServerId 在渲染每个页面时都要用（前端拼 Emby 地址），但它不会变。
+    # 原来每次渲染都同步请求一次 /emby/System/Info：正常 ~420ms，Emby 忙时
+    # 吃满 timeout=2s，用户看到的就是「点一下就转圈」。缓存 30 分钟，
+    # 取不到就先用空串，后台下次渲染再试，绝不阻塞页面。
+    if _SID["v"] and time.time() - _SID["at"] < 1800:
+        server_id = _SID["v"]
+    else:
+        try:
+            sys_res = requests.get(
+                f"{internal_url}/emby/System/Info?api_key={cfg.get('emby_api_key')}",
+                timeout=1.5)
+            if sys_res.status_code == 200:
+                raw_id = sys_res.json().get("Id", "")
+                if raw_id:
+                    server_id = str(raw_id).replace('\r', '').replace('\n', '').strip()
+                    _SID["v"], _SID["at"] = server_id, time.time()
+        except Exception:
+            pass
+        if not server_id:
+            server_id = _SID["v"]
 
     # ================= 🔥 保留：查询 Pro 状态 =================
     is_pro = False
@@ -204,6 +221,27 @@ async def playreport_page(request: Request):
 async def reqfreq_page(request: Request):
     if not check_login(request): return RedirectResponse("/login")
     return templates.TemplateResponse("reqfreq.html", get_common_vars(request, "reqfreq"))
+
+@router.get("/myfreq", response_class=HTMLResponse)
+async def myfreq_page(request: Request):
+    """会员侧的「我的请求频率」。
+
+    页面本身也会检查会话：没登录直接打发去登录页，避免出现一个能打开
+    但所有接口都 401 的空壳页。管理员同样可以进来看自己的，不特殊处理。
+    """
+    if not request.session.get("req_user"):
+        return RedirectResponse("/login")
+    return templates.TemplateResponse("myfreq.html", {
+        "request": request,
+        "version": APP_VERSION,
+        "req_user": request.session.get("req_user"),
+        "is_admin": bool((request.session.get("user") or {}).get("is_admin")),
+    })
+
+@router.get("/loadtriage", response_class=HTMLResponse)
+async def loadtriage_page(request: Request):
+    if not check_login(request): return RedirectResponse("/login")
+    return templates.TemplateResponse("loadtriage.html", get_common_vars(request, "loadtriage"))
 
 @router.get("/content", response_class=HTMLResponse)
 async def content_page(request: Request):

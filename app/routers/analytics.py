@@ -12,7 +12,7 @@
 4. 全部 ``Optional[...]`` / ``List[...]``，镜像里是 Python 3.9，
    写 ``list[str] | None`` 会让 pydantic 直接崩。
 """
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Request
 from fastapi.responses import PlainTextResponse
 from typing import Optional, List, Dict, Any
 from app.core.config import cfg
@@ -46,6 +46,7 @@ _RF_LAST_HIT = [0.0]
 
 # 注意：接口参数名叫 range，会遮蔽内置 range()，所以 0..23 在模块级先算好
 _HOURS24 = tuple(range(24))
+_RANGE = range  # 接口参数名叫 range，函数体内用不了内置 range
 
 
 def _cache_get(key: str):
@@ -1063,11 +1064,12 @@ def api_reqfreq_overview(range: str = "24h",
 
     sqls = {
         "kpi": (f"SELECT COUNT(*) AS reqs, COUNT(DISTINCT ClientName) AS clients, "
-                f"COUNT(DISTINCT UserId) AS users, COUNT(DISTINCT RemoteAddress) AS ips "
+                f"COUNT(DISTINCT UserId) AS users, COUNT(DISTINCT RemoteAddress) AS ips, "
+                f"COUNT(DISTINCT substr(DateCreated,1,16)) AS amins "
                 f"FROM PlaybackActivity {w}"),
-        "peak": (f"SELECT substr(DateCreated,1,16) AS m, COUNT(*) AS c "
-                 f"FROM PlaybackActivity {w} GROUP BY substr(DateCreated,1,16) "
-                 f"ORDER BY c DESC LIMIT 1"),
+        "top_min": (f"SELECT substr(DateCreated,1,16) AS m, COUNT(*) AS c "
+                    f"FROM PlaybackActivity {w} GROUP BY substr(DateCreated,1,16) "
+                    f"ORDER BY c DESC, m DESC LIMIT 10"),
         "series": (f"SELECT {sql_series_key} AS k, COUNT(*) AS c "
                    f"FROM PlaybackActivity {w} GROUP BY {sql_series_key}"),
         "clients": (f"SELECT ClientName AS n, COUNT(*) AS c, "
@@ -1108,9 +1110,28 @@ def api_reqfreq_overview(range: str = "24h",
 
     kpi_row = (res.get("kpi") or [{}])[0] or {}
     reqs = _rf_int(kpi_row.get("reqs"))
-    peak_row = (res.get("peak") or [{}])[0] or {}
+    top_min_rows = res.get("top_min") or []
+    peak_row = (top_min_rows or [{}])[0] or {}
     peak_at = str(peak_row.get("m") or "")
     peak_val = _rf_int(peak_row.get("c"))
+
+    # ---- 频率口径：按「分钟」统计 ----
+    amins = _rf_int(kpi_row.get("amins")) or 0
+    avg_rpm = round(reqs / amins, 1) if amins else 0.0
+    top_minutes = [{"t": str(r.get("m") or "")[:16], "c": _rf_int(r.get("c"))}
+                   for r in top_min_rows if r.get("m")]
+    if avg_rpm < 5:
+        freq_level = "ok"
+    elif avg_rpm < 10:
+        freq_level = "warn"
+    else:
+        freq_level = "bad"
+    if peak_val < 10:
+        peak_level = "ok"
+    elif peak_val < 20:
+        peak_level = "warn"
+    else:
+        peak_level = "bad"
 
     # 平均间隔：窗口时长 / 请求数
     avg_gap = int(span_h * 3600 / reqs) if reqs else 0
@@ -1211,11 +1232,1352 @@ def api_reqfreq_overview(range: str = "24h",
             "avg_gap": avg_gap,
             "rph": round(reqs / span_h, 2),
         },
+        "permin": {
+            "total": reqs,
+            "active_min": amins,
+            "avg": avg_rpm,
+            "peak": peak_val,
+            "peak_at": peak_at[:16],
+            "level": freq_level,
+            "peak_level": peak_level,
+            "top": top_minutes,
+        },
         "series": {"labels": labels, "values": values, "step_min": step},
         "clients": clients,
         "users": users,
         "anomalies": {"hot": hot, "multi_ip": multi_ip, "repeat": repeat},
         "recent": recent,
+    }
+    _cache_set(ck, data)
+    return {"status": "success", "data": data}
+
+
+# ==========================================================================
+# HTTP 请求频率（数据来自 Emby 访问日志 embyserver.txt，由采集器上报）
+# 与上面的 PlaybackActivity 不同：这里数的是播放器真正打到服务器上的请求，
+# 一次播放会产生几百上千次（切片、封面、进度上报），才是服务器负载来源。
+# ==========================================================================
+_REQ_HTTP_READY = False
+_REQ_HTTP_PURGE_AT = [0.0]
+_REQ_HTTP_KEEP_DAYS = 7
+
+
+def _req_http_init():
+    global _REQ_HTTP_READY
+    if _REQ_HTTP_READY:
+        return
+    try:
+        query_db("CREATE TABLE IF NOT EXISTS req_http_min ("
+                 "minute TEXT NOT NULL, ua TEXT NOT NULL, cls TEXT NOT NULL, "
+                 "cnt INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (minute, ua, cls))")
+        query_db("CREATE INDEX IF NOT EXISTS idx_req_http_min "
+                 "ON req_http_min(minute)")
+        _REQ_HTTP_READY = True
+    except Exception as e:
+        logger.warning("[请求频率] 建表失败: %s | %s", type(e).__name__, str(e)[:120])
+
+
+_EVT_SECRET = re.compile(r"(api_key|api_?token|X-Emby-Token|access_token)=([^&,\s]+)",
+                         re.I)
+
+
+def _evt_clean(path) -> str:
+    """异常明细里的 URL 打码：Emby 日志的请求行带 api_key 明文，
+    采集器已打一遍，服务端再打一遍——任何一路漏了都会把管理员密钥写进库。"""
+    p = _EVT_SECRET.sub(lambda m: m.group(1) + "=***", str(path or ""))
+    return p[:300]
+
+
+@router.post("/api/reqfreq/ingest")
+async def api_reqfreq_ingest(request: Request):
+    """采集器上报入口：{rows:[{m:'YYYY-MM-DD HH:MM', ua:'...', cls:'...', c:12}]}"""
+    tok = request.headers.get("x-ingest-token") or ""
+    expect = cfg.get("req_ingest_token") or ""
+    if not expect or tok != expect:
+        return {"status": "error", "message": "token 无效"}
+
+    try:
+        body = await request.json()
+    except Exception:
+        return {"status": "error", "message": "body 不是合法 JSON"}
+
+    rows = body.get("rows") or []
+    evts = body.get("evt") or []
+    ups = body.get("up") or []
+    node = body.get("node") or {}
+    if not rows and not node and not evts and not ups:
+        return {"status": "success", "data": {"saved": 0}}
+
+    _req_http_init()
+    _req2_init()
+    import sqlite3
+    from app.core.config import DB_PATH as _DBP
+
+    payload = []
+    payload2 = []
+    for r in rows:
+        m = str(r.get("m") or "")[:16]
+        if len(m) < 16:
+            continue
+        try:
+            c = int(r.get("c") or 0)
+        except Exception:
+            continue
+        if c <= 0:
+            continue
+        ua = str(r.get("ua") or "未知")[:64]
+        cls = str(r.get("cls") or "其他")[:24]
+        payload.append((m, ua, cls, c))
+        # 旧格式没有 act，用 UA 兜底归因，保证历史与新旧采集器混跑时不断档
+        act = str(r.get("act") or "") or ("i:" + ua)
+        payload2.append((
+            m, act[:64], ua, str(r.get("ver") or "")[:20], cls, c,
+            int(r.get("ms") or 0), int(r.get("mx") or 0),
+            int(r.get("slow") or 0), int(r.get("err") or 0),
+            str(r.get("un") or "")[:32], str(r.get("isrc") or "")[:8]))
+
+    evt_payload = []
+    for e in evts[:400]:
+        m = str(e.get("ts") or "")[:16]
+        if len(m) < 16:
+            continue
+        evt_payload.append((
+            str(e.get("ts") or "")[:19], m, str(e.get("act") or "x:none")[:64],
+            str(e.get("ua") or "")[:64], str(e.get("ver") or "")[:20],
+            str(e.get("un") or "")[:32], str(e.get("isrc") or "")[:8],
+            str(e.get("cls") or "")[:24], _evt_clean(e.get("path")),
+            str(e.get("iid") or "")[:40], int(e.get("ms") or 0),
+            int(e.get("code") or 0)))
+
+    up_payload = []
+    for u in ups[:200]:
+        m = str(u.get("m") or "")[:16]
+        host = str(u.get("host") or "")[:80].strip().lower()
+        if len(m) < 16 or not host:
+            continue
+        try:
+            cnt = int(u.get("c") or 0)
+        except Exception:
+            continue
+        if cnt <= 0:
+            continue
+        up_payload.append((m, host, str(u.get("kind") or "")[:12], cnt,
+                           int(u.get("ms") or 0)))
+
+    node_row = None
+    nm = str(node.get("m") or "")[:16]
+    if len(nm) == 16:
+        node_row = (nm, float(node.get("load1") or 0),
+                    float(node.get("cpu") or 0), float(node.get("iowait") or 0),
+                    float(node.get("mem") or 0), float(node.get("rx") or 0),
+                    float(node.get("tx") or 0), int(node.get("ncpu") or 0))
+
+    saved = 0
+    try:
+        conn = sqlite3.connect(_DBP, timeout=20)
+        cur = conn.cursor()
+        if payload:
+            cur.executemany(
+                "INSERT INTO req_http_min(minute,ua,cls,cnt) VALUES(?,?,?,?) "
+                "ON CONFLICT(minute,ua,cls) DO UPDATE SET cnt = cnt + excluded.cnt",
+                payload)
+        if payload2:
+            cur.executemany(
+                "INSERT INTO req_min(minute,actor,ua,ver,cls,cnt,ms_sum,ms_max,"
+                "slow_cnt,err_cnt,un,isrc) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) "
+                "ON CONFLICT(minute,actor,cls) DO UPDATE SET "
+                "cnt = cnt + excluded.cnt, ms_sum = ms_sum + excluded.ms_sum, "
+                "ms_max = MAX(ms_max, excluded.ms_max), "
+                "slow_cnt = slow_cnt + excluded.slow_cnt, "
+                "err_cnt = err_cnt + excluded.err_cnt, "
+                # 空值不覆盖：同一分钟同一 actor 的多行里，只要有一行认出了
+                # 账号名/播放器，就该保留下来，不能被后来的空值冲掉。
+                "un = CASE WHEN excluded.un != '' THEN excluded.un ELSE un END, "
+                "isrc = CASE WHEN excluded.isrc != '' THEN excluded.isrc ELSE isrc END, "
+                "ua = CASE WHEN excluded.ua NOT IN ('','未知') THEN excluded.ua ELSE ua END, "
+                "ver = CASE WHEN excluded.ver != '' THEN excluded.ver ELSE ver END",
+                payload2)
+        if node_row:
+            cur.execute(
+                "INSERT INTO node_metric_min(minute,load1,cpu_pct,iowait,mem_pct,"
+                "net_rx,net_tx,cpu_cnt) VALUES(?,?,?,?,?,?,?,?) "
+                "ON CONFLICT(minute) DO UPDATE SET load1=excluded.load1, "
+                "cpu_pct=excluded.cpu_pct, iowait=excluded.iowait, "
+                "mem_pct=excluded.mem_pct, net_rx=excluded.net_rx, "
+                "net_tx=excluded.net_tx, cpu_cnt=excluded.cpu_cnt", node_row)
+        if evt_payload:
+            # 采集器重发时会产生完全相同的行，唯一索引把它们吞掉（OR IGNORE），
+            # 否则一次网络抖动就能让「5xx 次数」翻倍。
+            cur.executemany(
+                "INSERT OR IGNORE INTO req_evt(ts,minute,actor,ua,ver,un,isrc,"
+                "cls,path,iid,ms,code) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", evt_payload)
+        if up_payload:
+            # 与 req_min 同口径：一分钟内会分几批上报，必须是累加而不是取最大，
+            # 否则同一分钟的零散故障会被后一批覆盖掉。
+            cur.executemany(
+                "INSERT INTO upstream_min(minute,host,kind,cnt,ms) VALUES(?,?,?,?,?) "
+                "ON CONFLICT(minute,host,kind) DO UPDATE SET "
+                "cnt = cnt + excluded.cnt, ms = ms + excluded.ms",
+                up_payload)
+        conn.commit()
+        saved = len(payload)
+        conn.close()
+    except Exception as e:
+        logger.warning("[请求频率] 写入失败: %s | %s", type(e).__name__, str(e)[:120])
+        return {"status": "error", "message": "写入失败"}
+
+    # 每天清一次 7 天前的明细
+    if time.time() - _REQ_HTTP_PURGE_AT[0] > 86400:
+        _REQ_HTTP_PURGE_AT[0] = time.time()
+        cutoff = (datetime.datetime.now() - datetime.timedelta(
+            days=_REQ_HTTP_KEEP_DAYS)).strftime("%Y-%m-%d %H:%M")
+        try:
+            query_db("DELETE FROM req_http_min WHERE minute < ?", (cutoff,))
+        except Exception:
+            pass
+    _req2_purge()
+
+    return {"status": "success", "data": {"saved": saved, "evt": len(evt_payload)}}
+
+
+_REQ_HTTP_RANGE_MIN = {"1h": 60, "3h": 180, "6h": 360, "24h": 1440, "7d": 10080}
+
+
+@router.get("/api/reqfreq/http")
+def api_reqfreq_http(range: str = "24h"):
+    """真实 HTTP 请求频率：分钟级曲线 + 播放器(UA)排行 + 端点分布 + 峰值 TOP10。"""
+    ck = "reqhttp:%s" % range
+    cached = _cache_get(ck)
+    if cached:
+        return {"status": "success", "data": cached}
+
+    span_min = _REQ_HTTP_RANGE_MIN.get(range, 1440)
+    now = datetime.datetime.now().replace(second=0, microsecond=0)
+    start = now - datetime.timedelta(minutes=span_min - 1)
+    s_str = start.strftime("%Y-%m-%d %H:%M")
+    _req_http_init()
+
+    try:
+        rows = query_db("SELECT minute, ua, cls, cnt FROM req_http_min "
+                        "WHERE minute >= ?", (s_str,)) or []
+    except Exception as e:
+        logger.warning("[请求频率] 查询失败: %s | %s", type(e).__name__, str(e)[:120])
+        rows = []
+
+    per_min: Dict[str, int] = {}
+    per_ua: Dict[str, int] = {}
+    per_ua_min: Dict[str, Dict[str, int]] = {}
+    per_cls: Dict[str, int] = {}
+    last_min = ""
+
+    for r in rows:
+        m = str(r["minute"])[:16]
+        ua = str(r["ua"] or "未知")
+        cls = str(r["cls"] or "其他")
+        try:
+            c = int(r["cnt"] or 0)
+        except Exception:
+            continue
+        per_min[m] = per_min.get(m, 0) + c
+        per_ua[ua] = per_ua.get(ua, 0) + c
+        per_cls[cls] = per_cls.get(cls, 0) + c
+        slot = per_ua_min.setdefault(ua, {})
+        slot[m] = slot.get(m, 0) + c
+        if m > last_min:
+            last_min = m
+
+    total = sum(per_min.values())
+    active_min = len(per_min)
+    avg = round(total / active_min, 1) if active_min else 0.0
+    peak_min, peak_val = "", 0
+    for m, c in per_min.items():
+        if c > peak_val or (c == peak_val and m > peak_min):
+            peak_min, peak_val = m, c
+
+    # 分钟级曲线，按区间宽度自动降采样
+    step = 1 if span_min <= 360 else (5 if span_min <= 1440 else 60)
+    buckets = span_min // step
+    labels, values = [], [0] * buckets
+    for m, c in per_min.items():
+        try:
+            t = datetime.datetime.strptime(m, "%Y-%m-%d %H:%M")
+        except Exception:
+            continue
+        idx = int((t - start).total_seconds() // (step * 60))
+        if 0 <= idx < buckets:
+            values[idx] += c
+    for i in _RANGE(buckets):
+        t = start + datetime.timedelta(minutes=i * step)
+        labels.append(t.strftime("%H:%M") if span_min <= 1440 else t.strftime("%m-%d %H:00"))
+
+    uas = []
+    for ua, c in sorted(per_ua.items(), key=lambda x: -x[1])[:12]:
+        pk = max(per_ua_min.get(ua, {}).values() or [0])
+        uas.append({
+            "name": ua,
+            "reqs": c,
+            "share": round(c * 100.0 / total, 1) if total else 0.0,
+            "peak": pk,
+            "rpm": round(c / active_min, 1) if active_min else 0.0,
+            "level": "bad" if pk >= 60 else ("warn" if pk >= 30 else "ok"),
+        })
+
+    clss = [{"name": k, "reqs": v,
+             "share": round(v * 100.0 / total, 1) if total else 0.0}
+            for k, v in sorted(per_cls.items(), key=lambda x: -x[1])[:8]]
+
+    top = [{"t": m, "c": c} for m, c in
+           sorted(per_min.items(), key=lambda x: (-x[1], x[0]))[:10]]
+
+    data = {
+        "label": {"1h": "近 1 小时", "3h": "近 3 小时", "6h": "近 6 小时",
+                  "24h": "近 24 小时", "7d": "近 7 天"}.get(range, range),
+        "span_min": span_min,
+        "kpi": {
+            "total": total,
+            "active_min": active_min,
+            "avg": avg,
+            "peak": peak_val,
+            "peak_at": peak_min,
+            "uas": len(per_ua),
+            "cls": len(per_cls),
+            "last_at": last_min,
+        },
+        "series": {"labels": labels, "values": values, "step_min": step},
+        "uas": uas,
+        "classes": clss,
+        "top": top,
+    }
+    _cache_set(ck, data)
+    return {"status": "success", "data": data}
+
+
+# ==========================================================================
+# 负载异常排查：请求归因明细 / 会话快照 / 设备映射 / 主机负载
+#
+# 为什么单开一套表：req_http_min 只有 (分钟, UA, 请求类型)，回答不了
+# 「是谁在刷」。排查要的是 actor 维度的请求数、累计耗时、慢请求、5xx，
+# 以及「当时谁在线、几路并发、多少码率」的历史。四张表配套：
+#   req_min          分钟 × actor × 类型，请求量与耗时
+#   session_snap     每分钟会话快照，并发/码率/内容；也是 uid→用户名 的来源
+#   dev_map          DeviceId → 用户，来自 /Devices，经 9/9 交叉验证一致
+#   node_metric_min  主机 load/cpu/iowait/内存/网卡，负载本体
+#
+# 保留期：明细 7 天。分钟级实测约 1.5 万行/天，7 天十万行量级，
+# SQLite 无压力，不需要再压日聚合。
+# ==========================================================================
+_REQ2_READY = False
+_REQ2_PURGE_AT = [0.0]
+_REQ2_KEEP_MIN_DAYS = 7
+_REQ2_KEEP_SNAP_DAYS = 7
+
+_REQ2_DDL = (
+    "CREATE TABLE IF NOT EXISTS req_min ("
+    "minute TEXT NOT NULL, actor TEXT NOT NULL, ua TEXT NOT NULL DEFAULT '', "
+    "ver TEXT NOT NULL DEFAULT '', cls TEXT NOT NULL DEFAULT '', "
+    "cnt INTEGER NOT NULL DEFAULT 0, ms_sum INTEGER NOT NULL DEFAULT 0, "
+    "ms_max INTEGER NOT NULL DEFAULT 0, slow_cnt INTEGER NOT NULL DEFAULT 0, "
+    "err_cnt INTEGER NOT NULL DEFAULT 0, "
+    # un = 账号显示名，isrc = 归属来源(uid/did/iph)，见下迁移注释
+    "un TEXT NOT NULL DEFAULT '', isrc TEXT NOT NULL DEFAULT '', "
+    "PRIMARY KEY (minute, actor, cls))",
+    "CREATE INDEX IF NOT EXISTS idx_req_min_minute ON req_min(minute)",
+    "CREATE INDEX IF NOT EXISTS idx_req_min_actor ON req_min(actor, minute)",
+    "CREATE TABLE IF NOT EXISTS session_snap ("
+    "minute TEXT NOT NULL, session_id TEXT NOT NULL, user_id TEXT, "
+    "username TEXT, device_id TEXT, remote_ip TEXT, client TEXT, app_ver TEXT, "
+    "item_id TEXT, item_name TEXT, series_name TEXT, play_method TEXT, "
+    "bitrate INTEGER DEFAULT 0, width INTEGER DEFAULT 0, height INTEGER DEFAULT 0, "
+    "paused INTEGER DEFAULT 0, pos_sec INTEGER DEFAULT 0, "
+    "PRIMARY KEY (minute, session_id))",
+    "CREATE INDEX IF NOT EXISTS idx_snap_minute ON session_snap(minute)",
+    "CREATE INDEX IF NOT EXISTS idx_snap_user ON session_snap(user_id, minute)",
+    "CREATE TABLE IF NOT EXISTS dev_map ("
+    "device_id TEXT PRIMARY KEY, user_id TEXT, username TEXT, app_name TEXT, "
+    "last_activity TEXT, ip_hash TEXT, updated_at TEXT)",
+    "CREATE INDEX IF NOT EXISTS idx_dev_map_user ON dev_map(user_id)",
+    "CREATE TABLE IF NOT EXISTS node_metric_min ("
+    "minute TEXT PRIMARY KEY, load1 REAL DEFAULT 0, cpu_pct REAL DEFAULT 0, "
+    "iowait REAL DEFAULT 0, mem_pct REAL DEFAULT 0, "
+    "net_rx REAL DEFAULT 0, net_tx REAL DEFAULT 0, cpu_cnt INTEGER DEFAULT 0)",
+    # 异常明细：req_min 只回答「谁在什么时候打了多少次」，回答不了
+    # 「哪条内容、哪个接口、卡了多少秒」。5xx 与 >=3s 的请求单独存一行，
+    # 量级约为全部请求的 1%，保留 7 天完全撑得住。
+    "CREATE TABLE IF NOT EXISTS req_evt ("
+    "ts TEXT NOT NULL, minute TEXT NOT NULL, actor TEXT NOT NULL DEFAULT '', "
+    "ua TEXT NOT NULL DEFAULT '', ver TEXT NOT NULL DEFAULT '', "
+    "un TEXT NOT NULL DEFAULT '', isrc TEXT NOT NULL DEFAULT '', "
+    "cls TEXT NOT NULL DEFAULT '', path TEXT NOT NULL DEFAULT '', "
+    "iid TEXT NOT NULL DEFAULT '', ms INTEGER NOT NULL DEFAULT 0, "
+    "code INTEGER NOT NULL DEFAULT 0)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_req_evt_uniq "
+    "ON req_evt(ts, actor, cls, path, ms, code)",
+    "CREATE INDEX IF NOT EXISTS idx_req_evt_minute ON req_evt(minute)",
+    # 上游依赖：Emby 对外要不到数据（strm 内容源、鉴权校验）时产生的失败与慢外呼。
+    # 这类耗时最后都会算到「某个用户」头上，但责任不在用户。单独存一份，
+    # 排查时才能一眼把「源站问题」和「服务器/用户问题」分开。
+    "CREATE TABLE IF NOT EXISTS upstream_min ("
+    "minute TEXT NOT NULL, host TEXT NOT NULL, kind TEXT NOT NULL DEFAULT '', "
+    "cnt INTEGER NOT NULL DEFAULT 0, ms INTEGER NOT NULL DEFAULT 0, "
+    "PRIMARY KEY (minute, host, kind))",
+    "CREATE INDEX IF NOT EXISTS idx_upstream_minute ON upstream_min(minute)",
+)
+
+
+def _req2_init():
+    global _REQ2_READY
+    if _REQ2_READY:
+        return
+    try:
+        for ddl in _REQ2_DDL:
+            query_db(ddl)
+        # 老库补列：CREATE TABLE IF NOT EXISTS 不会给已存在的表加字段，
+        # 而 req_min 里已经有几十万行，重建代价太高。加两列即可，
+        # 历史行为空，后端会退回 dev_map 查账号名。
+        #
+        # 这里必须用原生连接执行 PRAGMA / ALTER：query_db 会把非 SELECT 语句
+        # 的返回值统一成 bool（PRAGMA 也是），迭代它就会炸
+        # 「TypeError: 'bool' object is not iterable」，结果列一直补不上。
+        conn = _req2_conn()
+        try:
+            for tbl, col, ddl in (
+                ("req_min", "un", "ALTER TABLE req_min ADD COLUMN un TEXT NOT NULL DEFAULT ''"),
+                ("req_min", "isrc", "ALTER TABLE req_min ADD COLUMN isrc TEXT NOT NULL DEFAULT ''"),
+                ("req_evt", "un", "ALTER TABLE req_evt ADD COLUMN un TEXT NOT NULL DEFAULT ''"),
+                ("req_evt", "isrc", "ALTER TABLE req_evt ADD COLUMN isrc TEXT NOT NULL DEFAULT ''"),
+            ):
+                cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(%s)" % tbl)}
+                if not cols:
+                    continue
+                if col not in cols:
+                    conn.execute(ddl)
+                    conn.commit()
+                    logger.info("[负载排查] 迁移：%s 新增列 %s", tbl, col)
+        finally:
+            conn.close()
+        _REQ2_READY = True
+    except Exception as e:
+        logger.warning("[负载排查] 建表失败: %s | %s", type(e).__name__, str(e)[:120])
+
+
+def _req2_conn():
+    import sqlite3
+    from app.core.config import DB_PATH as _DBP
+    return sqlite3.connect(_DBP, timeout=20)
+
+
+def _token_ok(request: Request) -> bool:
+    tok = request.headers.get("x-ingest-token") or ""
+    expect = cfg.get("req_ingest_token") or ""
+    return bool(expect) and tok == expect
+
+
+def _viewer(request: Request):
+    """谁在看：只认面板会话，绝不相信前端传的 uid。
+
+    返回 (is_admin, emby_id, emby_name)。管理员登录时 auth.py 会同时写
+    ``user`` 与 ``req_user``，普通会员只有 ``req_user``。
+    """
+    try:
+        u = request.session.get("user") or {}
+        if u.get("is_admin"):
+            r = request.session.get("req_user") or {}
+            return True, str(r.get("Id") or u.get("id") or ""), \
+                str(r.get("Name") or u.get("name") or "")
+        r = request.session.get("req_user") or {}
+        if r.get("Id"):
+            return False, str(r.get("Id") or ""), str(r.get("Name") or "")
+    except Exception:
+        pass
+    return False, "", ""
+
+
+def _req2_window(range: str, frm: str, to: str):
+    """统一解析时间窗：快捷范围或自定义 from/to。返回 (st, ed, 说明)。"""
+    # 函数被直接调用（脚本/自测/别的路由复用）时，FastAPI 的 Query 默认值
+    # 会原样传进来，它不是字符串、也是 truthy，会导致「格式错误」的假报错。
+    frm = frm if isinstance(frm, str) else ""
+    to = to if isinstance(to, str) else ""
+    now = datetime.datetime.now().replace(second=0, microsecond=0)
+    if frm and to:
+        st, ed = _parse_min(frm), _parse_min(to)
+        if not (st and ed):
+            return None, None, "from/to 格式应为 YYYY-MM-DD HH:MM"
+    else:
+        span = _LOAD_RANGE.get(range, 180)
+        st = now - datetime.timedelta(minutes=span - 1)
+        ed = now
+    if ed < st:
+        st, ed = ed, st
+    # 明细只留 7 天，窗口再大也取不到东西，直接夹住避免空跑大查询
+    if (ed - st).days > 7:
+        st = ed - datetime.timedelta(days=7)
+    return st, ed, ""
+
+
+def _actor_owns_user(act: str, uid: str, uname: str,
+                     dev_owner: Dict[str, str], row_un: str) -> bool:
+    """这条请求记录是否属于某个 Emby 账号。
+
+    三重口径，任一对上就算本人：
+      · ``u:<userId>``        —— 日志里带了 UserId，最硬；
+      · ``d:<deviceId>``      —— 设备归属表里这台设备属于该 uid；
+      · un 等于账号名         —— 反代改写 IP 后按播放器+版本归并出来的行，
+                                 只能靠采集器回填的账号名认。
+    """
+    if not uid and not uname:
+        return False
+    if act.startswith("u:"):
+        return act[2:] == uid
+    if act.startswith("d:"):
+        return dev_owner.get(act[2:], "") == uid
+    if row_un and uname:
+        return row_un.lower() == uname.lower()
+    return False
+
+
+def _req2_purge():
+    """每天清一次过期明细；顺带清掉 7 天没上报过的历史设备。"""
+    if time.time() - _REQ2_PURGE_AT[0] < 86400:
+        return
+    _REQ2_PURGE_AT[0] = time.time()
+    now = datetime.datetime.now()
+    c1 = (now - datetime.timedelta(days=_REQ2_KEEP_MIN_DAYS)).strftime("%Y-%m-%d %H:%M")
+    c2 = (now - datetime.timedelta(days=_REQ2_KEEP_SNAP_DAYS)).strftime("%Y-%m-%d %H:%M")
+    for sql, arg in (("DELETE FROM req_min WHERE minute < ?", c1),
+                     ("DELETE FROM session_snap WHERE minute < ?", c2),
+                     ("DELETE FROM req_evt WHERE minute < ?", c1),
+                     ("DELETE FROM upstream_min WHERE minute < ?", c1),
+                     ("DELETE FROM node_metric_min WHERE minute < ?", c1)):
+        try:
+            query_db(sql, (arg,))
+        except Exception:
+            pass
+
+
+@router.post("/api/reqfreq/session")
+async def api_reqfreq_session(request: Request):
+    """采集器上报会话快照 + 设备映射。
+
+    {rows:[{m,sid,uid,un,did,dn,cl,ver,iid,ity,inm,sn,meth,br,w,h,pz,pos,iph,loc}],
+     devs:[{did,uid,un,app,last,iph}]}
+    同一分钟同一会话重复上报按覆盖处理（取最后一次看到的播放状态）。
+    """
+    if not _token_ok(request):
+        return {"status": "error", "message": "token 无效"}
+    try:
+        body = await request.json()
+    except Exception:
+        return {"status": "error", "message": "body 不是合法 JSON"}
+
+    rows = body.get("rows") or []
+    devs = body.get("devs") or []
+    if not rows and not devs:
+        return {"status": "success", "data": {"snap": 0, "dev": 0}}
+
+    _req2_init()
+    now_s = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    snap_payload, dev_payload = [], []
+    for r in rows:
+        m = str(r.get("m") or "")[:16]
+        sid = str(r.get("sid") or "")[:64]
+        if len(m) < 16 or not sid:
+            continue
+        snap_payload.append((
+            m, sid, str(r.get("uid") or ""), str(r.get("un") or "")[:32],
+            str(r.get("did") or "")[:64], str(r.get("iph") or "")[:24],
+            str(r.get("cl") or "")[:40], str(r.get("ver") or "")[:20],
+            str(r.get("iid") or "")[:40], str(r.get("inm") or "")[:100],
+            str(r.get("sn") or "")[:80], str(r.get("meth") or "")[:20],
+            int(r.get("br") or 0), int(r.get("w") or 0), int(r.get("h") or 0),
+            int(r.get("pz") or 0), int(r.get("pos") or 0)))
+    for r in devs:
+        did = str(r.get("did") or "")[:64]
+        uid = str(r.get("uid") or "")
+        if not (did and uid):
+            continue
+        dev_payload.append((did, uid, str(r.get("un") or "")[:32],
+                            str(r.get("app") or "")[:40],
+                            str(r.get("last") or "")[:24],
+                            str(r.get("iph") or "")[:24], now_s))
+
+    saved_snap = saved_dev = 0
+    try:
+        conn = _req2_conn()
+        cur = conn.cursor()
+        if snap_payload:
+            cur.executemany(
+                "INSERT INTO session_snap(minute,session_id,user_id,username,"
+                "device_id,remote_ip,client,app_ver,item_id,item_name,series_name,"
+                "play_method,bitrate,width,height,paused,pos_sec) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
+                "ON CONFLICT(minute,session_id) DO UPDATE SET "
+                "user_id=excluded.user_id, username=excluded.username, "
+                "device_id=excluded.device_id, item_id=excluded.item_id, "
+                "item_name=excluded.item_name, play_method=excluded.play_method, "
+                "bitrate=excluded.bitrate, paused=excluded.paused, "
+                "pos_sec=excluded.pos_sec", snap_payload)
+            saved_snap = len(snap_payload)
+        if dev_payload:
+            # 只在归属或名称变化时写，2147 台每 5 分钟一次也不会把 WAL 撑起来
+            cur.executemany(
+                "INSERT INTO dev_map(device_id,user_id,username,app_name,"
+                "last_activity,ip_hash,updated_at) VALUES(?,?,?,?,?,?,?) "
+                "ON CONFLICT(device_id) DO UPDATE SET "
+                "user_id=excluded.user_id, username=excluded.username, "
+                "app_name=excluded.app_name, last_activity=excluded.last_activity, "
+                "ip_hash=excluded.ip_hash, updated_at=excluded.updated_at "
+                "WHERE dev_map.user_id IS NOT excluded.user_id "
+                "OR dev_map.username IS NOT excluded.username "
+                "OR dev_map.last_activity IS NOT excluded.last_activity", dev_payload)
+            saved_dev = len(dev_payload)
+        conn.commit()
+        conn.close()
+    except Exception as e:
+        logger.warning("[负载排查] 会话写入失败: %s | %s",
+                       type(e).__name__, str(e)[:140])
+        return {"status": "error", "message": "写入失败"}
+
+    return {"status": "success", "data": {"snap": saved_snap, "dev": saved_dev}}
+
+
+# ---- 排查查询 ------------------------------------------------------------
+
+_LOAD_RANGE = {"1h": 60, "3h": 180, "6h": 360, "24h": 1440, "7d": 10080}
+
+# 异常判定阈值。这些是「提示线索」不是结论：同一分钟 CPU 高也可能只是
+# 转码或扫库，所以只输出嫌疑度与证据，最终由人判断。
+_RULE_PROGRESS_BURST = 40      # 单人单分钟进度上报次数
+_RULE_SLOW_RATIO = 0.10        # 慢请求占比
+_RULE_SLOW_MS = 3000
+_RULE_SHARE = 0.20             # 单人在窗口内占用户请求比例
+
+
+def _short_actor(actor: str) -> str:
+    for p in ("u:", "d:", "i:"):
+        if actor.startswith(p):
+            return actor[len(p):]
+    return actor
+
+
+def _actor_kind(actor: str) -> str:
+    if actor.startswith("u:"):
+        return "user"
+    if actor.startswith("s:"):
+        return "system"
+    if actor.startswith("d:"):
+        return "device"
+    if actor.startswith("i:L"):
+        return "ip_local"
+    if actor.startswith("i:"):
+        return "ip"
+    return "unknown"
+
+
+def _parse_min(v: str):
+    try:
+        return datetime.datetime.strptime(v[:16], "%Y-%m-%d %H:%M")
+    except Exception:
+        return None
+
+
+@router.get("/api/load/triage")
+def api_load_triage(request: Request,
+                    range: str = "3h",
+                    frm: str = Query("", alias="from"),
+                    to: str = Query("", alias="to"),
+                    actor: str = "", limit: int = 30):
+    """负载排查：时间轴 + 归因嫌疑榜 + 异常线索。
+
+    这是管理员视图：全站谁在压、谁报错、上游卡在哪。
+    普通会员一律走 ``/api/load/myfreq``，只拿得到自己的数据。
+    """
+    is_admin = _viewer(request)[0]
+    if not is_admin:
+        return {"status": "error", "message": "需要管理员权限"}
+
+    ck = "triage:%s:%s:%s:%s:%d" % (range, frm, to, actor, limit)
+    cached = _cache_get(ck)
+    if cached:
+        return {"status": "success", "data": cached}
+
+    st, ed, err = _req2_window(range, frm, to)
+    if err:
+        return {"status": "error", "message": err}
+    s_str = st.strftime("%Y-%m-%d %H:%M")
+    e_str = ed.strftime("%Y-%m-%d %H:%M")
+    total_min = int((ed - st).total_seconds() // 60) + 1
+
+    _req2_init()
+
+    def _q(sql, args=()):
+        try:
+            return query_db(sql, args) or []
+        except Exception as e:
+            logger.warning("[负载排查] 查询失败: %s | %s", type(e).__name__, str(e)[:120])
+            return []
+
+    req_rows = _q("SELECT minute,actor,ua,ver,cls,cnt,ms_sum,ms_max,slow_cnt,err_cnt,"
+                  "un,isrc FROM req_min WHERE minute >= ? AND minute <= ?",
+                  (s_str, e_str))
+    node_rows = _q("SELECT minute,load1,cpu_pct,iowait,mem_pct,net_rx,net_tx "
+                   "FROM node_metric_min WHERE minute >= ? AND minute <= ?",
+                   (s_str, e_str))
+    snap_rows = _q("SELECT minute,session_id,user_id,username,device_id,client,"
+                   "app_ver,item_id,item_name,bitrate,play_method "
+                   "FROM session_snap WHERE minute >= ? AND minute <= ?",
+                   (s_str, e_str))
+    dev_rows = _q("SELECT device_id,user_id,username,app_name,last_activity FROM dev_map")
+
+    # uid -> 用户名：会话快照(近期在线) 优先，dev_map(历史) 兜底
+    uname: Dict[str, str] = {}
+    for r in dev_rows:
+        if r["user_id"]:
+            uname[str(r["user_id"])] = str(r["username"] or "")
+    for r in snap_rows:
+        if r["user_id"] and r["username"]:
+            uname[str(r["user_id"])] = str(r["username"])
+    dev_of: Dict[str, Dict[str, str]] = {}
+    for r in dev_rows:
+        if r["device_id"]:
+            dev_of[str(r["device_id"])] = {"user": str(r["username"] or ""),
+                                           "uid": str(r["user_id"] or ""),
+                                           "app": str(r["app_name"] or ""),
+                                           "last": str(r["last_activity"] or "")}
+
+    # 日志里约 6% 的请求（ImageService/ItemService 等）压根不记 UA，
+    # 但这些人在窗口内往往正有一条在线会话。用「账号 → 会话客户端」兜底，
+    # 并在备注里写明是推断来的，别让人以为是日志里真有的。
+    cli_of_uid: Dict[str, Dict[str, int]] = {}
+    for r in snap_rows:
+        uid0 = str(r["user_id"] or "")
+        cl = str(r["client"] or "")
+        if uid0 and cl:
+            k0 = cl + "\x00" + str(r["app_ver"] or "")
+            d0 = cli_of_uid.setdefault(uid0, {})
+            d0[k0] = d0.get(k0, 0) + 1
+    uid_of_name: Dict[str, str] = {}
+    _dup = set()
+    for uid0, nm0 in uname.items():
+        if not nm0:
+            continue
+        if nm0.lower() in uid_of_name:
+            _dup.add(nm0.lower())
+        uid_of_name[nm0.lower()] = uid0
+    for nm0 in _dup:
+        uid_of_name.pop(nm0, None)
+
+    # ---- 分钟时间轴 ----
+    labels = []
+    for i in _RANGE(total_min):
+        labels.append((st + datetime.timedelta(minutes=i)).strftime("%H:%M"))
+    idx_of = {(st + datetime.timedelta(minutes=i)).strftime("%Y-%m-%d %H:%M"): i
+              for i in _RANGE(total_min)}
+    ser_total = [0] * total_min
+    ser_user = [0] * total_min
+    ser_sys = [0] * total_min
+    ser_slow = [0] * total_min
+    ser_err = [0] * total_min
+
+    # ---- 按 actor 聚合 ----
+    A: Dict[str, Dict[str, Any]] = {}
+    per_min_prog: Dict[str, Dict[str, int]] = {}   # actor -> {minute: 进度上报数}
+    per_min_all: Dict[str, Dict[str, int]] = {}
+    cls_total: Dict[str, int] = {}
+    total_reqs = user_reqs = sys_reqs = 0
+    total_slow = total_err = real_err = 0
+
+    # 上游出故障的那几分钟：同一分钟内的拉流/条目详情失败，责任在源站。
+    # 先取出来，才能在下面的聚合里把这类 5xx 从「用户问题」里摘掉。
+    # 存成 minute -> host 而不是集合，明细里要能直接指出是哪个源。
+    up_bad = {str(x["minute"])[:16]: str(x["host"] or "") for x in _q(
+        "SELECT minute, host FROM upstream_min WHERE minute >= ? AND minute <= ? "
+        "AND kind IN ('源超时','源失败','探测失败')", (s_str, e_str))}
+    up_caused_err = 0
+
+    for r in req_rows:
+        m = str(r["minute"])[:16]
+        i = idx_of.get(m)
+        if i is None:
+            continue
+        act = str(r["actor"] or "x:none")
+        kind = _actor_kind(act)
+        cnt = int(r["cnt"] or 0)
+        ms = int(r["ms_sum"] or 0)
+        mx = int(r["ms_max"] or 0)
+        slow = int(r["slow_cnt"] or 0)
+        err = int(r["err_cnt"] or 0)
+        cls = str(r["cls"] or "其他")
+
+        total_reqs += cnt
+        total_slow += slow
+        total_err += err
+        ser_total[i] += cnt
+        ser_slow[i] += slow
+        ser_err[i] += err
+        if kind == "system":
+            sys_reqs += cnt
+            ser_sys[i] += cnt
+        else:
+            user_reqs += cnt
+            ser_user[i] += cnt
+        # 「上游导致」：同一分钟内上游正卡死，而这条又是拉流/条目详情。
+        # strm 条目要现场探测远端源，源一挂就是 20 秒后 500——记到用户头上
+        # 会让人去查「谁在刷」，方向完全错。
+        up_caused = (m in up_bad and err
+                     and cls in ("拉流", "条目详情") and mx >= 3000)
+        if up_caused:
+            up_caused_err += err
+        # 「真 5xx」：剔掉系统探活、上游导致的那部分，以及「毫秒级返回的
+        # 非播放类 5xx」——缺封面的 500、重启窗口的 503 都在 1~500ms 内回，
+        # 再快也不代表服务器算不过来。播放类（拉流/条目详情）的快速 5xx
+        # 必须留下：strm 直链失效就是几百毫秒一个 500，那是真故障。
+        light_err = mx < 1000 and cls not in ("拉流", "条目详情")
+        if kind != "system" and not light_err and not up_caused:
+            real_err += err
+        cls_total[cls] = cls_total.get(cls, 0) + cnt
+
+        d = A.get(act)
+        if not d:
+            d = {"actor": act, "kind": kind, "reqs": 0, "ms_sum": 0, "ms_max": 0,
+                 "slow": 0, "err": 0, "err_cover": 0, "err_up": 0,
+                 "ua": "", "ver": "", "cls": {}, "peak": 0, "peak_at": "",
+                 "un": "", "isrc": "", "un_w": 0}
+            A[act] = d
+        d["reqs"] += cnt
+        d["ms_sum"] += ms
+        if mx > d["ms_max"]:
+            d["ms_max"] = mx
+        d["slow"] += slow
+        if light_err:
+            d["err_cover"] += err
+        if up_caused:
+            d["err_up"] += err
+        d["err"] += err
+        d["cls"][cls] = d["cls"].get(cls, 0) + cnt
+        if r["ua"] and not d["ua"]:
+            d["ua"], d["ver"] = str(r["ua"]), str(r["ver"] or "")
+        # 账号名取「请求量最大的那个」：同一 actor 一分钟内可能有几行，
+        # 只要有一行认出了人就用，但以权重最大的为准，避免零星误配盖掉主流。
+        un0 = str(r["un"] or "") if "un" in r.keys() else ""
+        if un0 and cnt >= d["un_w"]:
+            d["un"], d["isrc"], d["un_w"] = un0, str(r["isrc"] or ""), cnt
+        sl = per_min_all.setdefault(act, {})
+        sl[m] = sl.get(m, 0) + cnt
+        if sl[m] > d["peak"]:
+            d["peak"], d["peak_at"] = sl[m], m
+        if cls == "进度上报":
+            pm = per_min_prog.setdefault(act, {})
+            pm[m] = pm.get(m, 0) + cnt
+
+    # ---- 嫌疑榜 ----
+    suspects = []
+    for act, d in A.items():
+        kind = d["kind"]
+        name, dev, note = "", "", ""
+        # Emby 对 ImageService/ItemService 等只记源 IP 不记 UA（实测约 6.6%
+        # 的请求如此）。显示「未知」帮不了排查，改标主要请求类型，让人一眼
+        # 看出这条是「在批量拉封面」还是「在轮询进度」。
+        top_cls = max(d["cls"].items(), key=lambda x: x[1])[0] if d["cls"] else ""
+        isrc = d["isrc"]
+        ua_shown = d["ua"]
+        if not d["ua"] or d["ua"] == "未知":
+            ua_shown = "—"
+            note_ua = ("主要请求类型：" + top_cls + " · 日志未记 UA"
+                       if top_cls else "日志未记录 UA")
+        else:
+            note_ua = ""
+        if kind == "user":
+            uid = _short_actor(act)
+            name = d["un"] or uname.get(uid, "")
+            note = "账号名取自请求里的 UserId" if name else "该 UserId 不在用户表里"
+        elif kind == "device":
+            did = _short_actor(act)
+            e = dev_of.get(did) or {}
+            name = d["un"] or e.get("user", "")
+            dev = e.get("app", "")
+            note = ("设备 ID 对应账号" if name else "设备 ID 在设备表里没记录")
+        elif kind == "system":
+            name = "系统自身"
+            note = "面板查询/脚本，不是用户"
+        elif kind == "ip_local":
+            name = d["un"] or "反代直连"
+            note = ("反代改写了真实 IP，按播放器+版本归并；账号由设备历史推断"
+                    if d["un"] else "反代改写了真实 IP，按播放器+版本归并")
+        elif kind == "ip":
+            # IP 指纹本身认不出人；如果设备历史的 IpAddress 唯一命中某个账号，
+            # 就把它当「推断归属」显示出来，并明确标注来源，避免当成事实。
+            name = d["un"] or ""
+            note = ("该 IP 在设备历史里只出现过这个账号" if (name and isrc == "iph")
+                    else "同一 IP+播放器指纹，可能是多人共用出口")
+            if not name:
+                name = _short_actor(act)[:8]
+        ver_shown = d["ver"]
+        if ua_shown == "—":
+            uid_try = _short_actor(act) if kind == "user" else \
+                (uid_of_name.get((name or "").lower(), "") if name else "")
+            cl = cli_of_uid.get(uid_try) or {}
+            if cl:
+                best = max(cl.items(), key=lambda x: x[1])[0].split("\x00")
+                ua_shown = best[0]
+                ver_shown = best[1] if len(best) > 1 else ""
+                note_ua = "播放器取自该账号的在线会话（日志本行没记 UA）"
+        if note_ua:
+            note = (note + "；" if note else "") + note_ua
+        # 请求频率：用「有请求的分钟数」当分母，不能拿整窗口分钟数。
+        # 一个人只在 6 分钟里各发 30 次，比连续 3 小时每分钟发 2 次更像是
+        # 在刷；而按整窗口平均会把他摊平成 1 次/分，正好把该看的人压下去。
+        amin = len(per_min_all.get(act) or {})
+        suspects.append({
+            "actor": act, "kind": kind, "name": name, "isrc": isrc,
+            "note": note, "un": d["un"],
+            "ua": ua_shown, "ver": ver_shown,
+            "device": dev, "reqs": d["reqs"],
+            "amin": amin,
+            "avg": round(d["reqs"] * 1.0 / amin, 1) if amin else 0.0,
+            "share": round(d["reqs"] * 100.0 / user_reqs, 2) if user_reqs else 0.0,
+            "ms_sum": d["ms_sum"],
+            "ms_avg": round(d["ms_sum"] / d["reqs"], 1) if d["reqs"] else 0.0,
+            "ms_max": d["ms_max"], "slow": d["slow"], "err": d["err"],
+            "err_real": max(0, d["err"] - d["err_cover"] - d["err_up"]),
+            "err_up": d["err_up"],
+            "peak": d["peak"], "peak_at": d["peak_at"],
+            "classes": sorted(d["cls"].items(), key=lambda x: -x[1])[:5],
+        })
+    # 系统流量不进嫌疑榜（它没有「谁」可追），但要单独列出。
+    # 注意分母：用户项的 share 是「占用户请求」，系统项的 share 必须换成
+    # 「占全部请求」，否则会和 KPI 里的 sys_share 打架（曾出现 68% vs 40%）。
+    sys_list = []
+    for s in suspects:
+        if s["kind"] == "system":
+            s["share"] = round(s["reqs"] * 100.0 / total_reqs, 2) if total_reqs else 0.0
+            sys_list.append(s)
+    suspects = [s for s in suspects if s["kind"] != "system"]
+    suspects.sort(key=lambda x: -x["reqs"])
+    by_slow = sorted(suspects, key=lambda x: -x["slow"])[:10]
+    by_ms = sorted(suspects, key=lambda x: -x["ms_sum"])[:10]
+
+    # ---- 请求频率排行 ----
+    # 「谁在频繁请求」和「谁请求最多」不是一回事：总量榜首常常只是在线最久
+    # 的那个人，一分钟 40 次的才可能是轮询/重试把服务器压住的那个。
+    freq_top = sorted([s for s in suspects if s["amin"] >= 2],
+                      key=lambda x: (-x["avg"], -x["reqs"]))[:12]
+    freq_top = [{
+        "name": s["name"] or s["ua"] or s["actor"], "kind": s["kind"],
+        "actor": s["actor"], "ua": s["ua"], "ver": s["ver"],
+        "reqs": s["reqs"], "amin": s["amin"], "avg": s["avg"],
+        "peak": s["peak"], "peak_at": s["peak_at"],
+        "top_cls": (s["classes"][0][0] if s["classes"] else ""),
+        "cls_share": (round(s["classes"][0][1] * 100.0 / s["reqs"], 0)
+                      if s["classes"] and s["reqs"] else 0),
+    } for s in freq_top]
+
+    # ---- 异常明细 ----
+    # req_min 只能证明「这一分钟这人有 3 次 5xx」，没法说明是哪条内容。
+    # 明细表给出 ts/接口/条目/耗时/状态码，页面才能直接下钻。
+    evt_rows = _q("SELECT ts,minute,actor,ua,ver,un,isrc,cls,path,iid,ms,code "
+                  "FROM req_evt WHERE minute >= ? AND minute <= ? "
+                  "ORDER BY ms DESC, ts DESC LIMIT 400", (s_str, e_str))
+
+    # 「真 5xx」按 actor 统计：缺封面的 500、重启期 503 不算，
+    # 否则异常线索里永远挂着「某 IP 5xx 100%」这种假阳性。
+    evt_of: Dict[str, int] = {}
+    for r in evt_rows:
+        a = str(r["actor"] or "x:none")
+        evt_of[a] = evt_of.get(a, 0) + 1
+
+    # ---- 异常线索 ----
+    anomalies = []
+    for s in suspects:
+        act = s["actor"]
+        for m, c in (per_min_prog.get(act) or {}).items():
+            if c >= _RULE_PROGRESS_BURST:
+                anomalies.append({
+                    "type": "进度上报风暴", "severity": "high" if c >= 60 else "mid",
+                    "actor": act, "name": s["name"] or s["ua"] or act,
+                    "minute": m, "detail": "该分钟进度上报 %d 次" % c})
+        if s["slow"] >= 3 and s["reqs"] and s["slow"] * 1.0 / s["reqs"] >= _RULE_SLOW_RATIO:
+            anomalies.append({
+                "type": "慢请求偏高", "severity": "mid", "actor": act,
+                "name": s["name"] or s["ua"] or act, "minute": s["peak_at"],
+                "detail": "慢请求 %d 次(占 %.0f%%)，最慢 %d ms"
+                          % (s["slow"], s["slow"] * 100.0 / s["reqs"], s["ms_max"])})
+        elif s["ms_max"] >= 10000:
+            anomalies.append({
+                "type": "超长单请求", "severity": "mid", "actor": act,
+                "name": s["name"] or s["ua"] or act, "minute": s["peak_at"],
+                "detail": "单次耗时达 %d ms" % s["ms_max"]})
+        if s["err"] >= 3 and s["err_real"] >= 3:
+            anomalies.append({
+                "type": "5xx 异常", "severity": "high" if s["err"] >= 10 else "mid",
+                "actor": act, "name": s["name"] or s["ua"] or act,
+                "minute": s["peak_at"], "detail": "%d 次 5xx" % s["err_real"]})
+        # 纯上游导致的慢，补一句说明：否则「朴坊 17 秒」会被读成这人网差/在刷。
+        if s.get("err_up"):
+            anomalies.append({
+                "type": "上游导致", "severity": "mid", "actor": act,
+                "name": s["name"] or s["ua"] or act, "minute": s["peak_at"],
+                "detail": "该用户 %d 次 5xx 由上游源站超时导致，已从真 5xx 中剔除"
+                          % s["err_up"]})
+        if user_reqs and s["reqs"] * 100.0 / user_reqs >= _RULE_SHARE * 100:
+            anomalies.append({
+                "type": "请求量占比过高", "severity": "mid", "actor": act,
+                "name": s["name"] or s["ua"] or act, "minute": s["peak_at"],
+                "detail": "占用户请求 %.1f%%（%d 次）"
+                          % (s["reqs"] * 100.0 / user_reqs, s["reqs"])})
+    anomalies.sort(key=lambda x: (x["severity"] != "high", x["minute"]), reverse=True)
+
+    # ---- 异常明细（按耗时倒排，噪声沉底） ----
+    events = []
+    for r in evt_rows:
+        act = str(r["actor"] or "x:none")
+        kind = _actor_kind(act)
+        uid = _short_actor(act)
+        if kind == "user":
+            who = str(r["un"] or "") or uname.get(uid, "")
+        elif kind == "device":
+            who = str(r["un"] or "") or (dev_of.get(uid) or {}).get("user", "")
+        elif kind == "system":
+            who = "系统自身"
+        else:
+            who = str(r["un"] or "")
+        # 明细里同样可能没有 UA：能认到人的话就用他的在线会话客户端兜底，
+        # 否则「用户已知、播放器是横线」会让人以为解析坏了。
+        e_ua = str(r["ua"] or "")
+        e_ver = str(r["ver"] or "")
+        if (not e_ua or e_ua == "未知") and who and who != "系统自身":
+            uid_try = _short_actor(act) if kind == "user" else \
+                uid_of_name.get(who.lower(), "")
+            cl = cli_of_uid.get(uid_try) or {}
+            if cl:
+                best = max(cl.items(), key=lambda x: x[1])[0].split("\x00")
+                e_ua = best[0]
+                e_ver = best[1] if len(best) > 1 else ""
+        code = int(r["code"] or 0)
+        ms = int(r["ms"] or 0)
+        cls = str(r["cls"] or "")
+        # 不是所有 5xx 都等于「服务器被压住了」：
+        #  · 封面图 500 是条目没有图片，1ms 就返回，跟负载无关；
+        #  · 502/503 出现在重启窗口，是 Emby 正在卸载服务。
+        # 不区分的话，「100% 5xx 的嫌疑用户」全是这两类噪声（实测两个 IP 都是）。
+        note = ""
+        up_host = ""
+        if code in (502, 503, 504) and ms < 1000:
+            note = "服务重启/网关抖动"
+        elif cls == "封面图" and ms < 1000:
+            note = "缺封面（非负载）"
+        elif cls == "封面图":
+            note = "封面图慢"
+        elif (str(r["minute"])[:16] in up_bad and cls in ("拉流", "条目详情")
+              and ms >= 3000):
+            # 这一条慢/失败的真正原因在上游：源站没给数据，Emby 等到底才回错。
+            # 标出来，免得有人照着「某用户 5xx」去封人。
+            up_host = up_bad[str(r["minute"])[:16]]
+            note = "上游超时 · 非服务器负载"
+        elif cls == "拉流" and ms >= 10000:
+            note = "拉流超时"
+        events.append({
+            "ts": str(r["ts"] or ""), "minute": str(r["minute"] or ""),
+            "actor": act, "kind": kind, "name": who or "",
+            "ua": e_ua or "—", "ver": e_ver,
+            "isrc": str(r["isrc"] or ""),
+            "cls": cls, "path": str(r["path"] or ""),
+            "iid": str(r["iid"] or ""), "ms": ms, "code": code,
+            "note": note, "up": up_host,
+            # 上游导致的记录不算噪声：它是真问题，只是不在本机。
+            "noise": bool(note and not up_host and ("非负载" in note or "重启" in note)),
+        })
+    events.sort(key=lambda x: (x["noise"], -x["ms"]))
+
+    # ---- 上游依赖 ----
+    # 慢请求的耗时可能压根不在本机：strm 条目要现场探测远端源，源一卡，
+    # 请求就整段挂住，最后记成「某个用户 20 秒后 500」。把这些外呼失败
+    # 单独列出来，才不会让排查方向跑偏到用户身上。
+    up_rows = _q("SELECT minute,host,kind,SUM(cnt) AS cnt,SUM(ms) AS ms "
+                 "FROM upstream_min WHERE minute >= ? AND minute <= ? "
+                 "GROUP BY host,kind ORDER BY 4 DESC LIMIT 200", (s_str, e_str))
+    upstream: Dict[str, Dict[str, Any]] = {}
+    for r in up_rows:
+        host = str(r["host"] or "")
+        if not host:
+            continue
+        d = upstream.get(host)
+        if not d:
+            d = {"host": host, "cnt": 0, "ms": 0, "kinds": {}, "minutes": set(),
+                 "last": ""}
+            upstream[host] = d
+        c0, m0 = int(r["cnt"] or 0), int(r["ms"] or 0)
+        d["cnt"] += c0
+        d["ms"] += m0
+        d["kinds"][str(r["kind"] or "")] = d["kinds"].get(str(r["kind"] or ""), 0) + c0
+        mn = str(r["minute"])[:16]
+        d["minutes"].add(mn)
+        if mn > d["last"]:
+            d["last"] = mn
+
+    up_list = []
+    for d in sorted(upstream.values(), key=lambda x: (-x["cnt"], -x["ms"])):
+        fails = sum(v for k, v in d["kinds"].items() if k != "外呼变慢")
+        # 定性只看「有没有失败」：慢但成功说明上游扛住了，失败才是真断。
+        if d["kinds"].get("源超时") or d["kinds"].get("探测失败"):
+            verdict = "源站卡死/超时，相关条目不定期打不开"
+        elif fails:
+            verdict = "源站连接失败"
+        else:
+            verdict = "上游响应慢，同步阻塞请求"
+        up_list.append({
+            "host": d["host"], "cnt": d["cnt"], "ms": d["ms"], "fails": fails,
+            "kinds": d["kinds"], "minutes": len(d["minutes"]),
+            "last": d["last"], "verdict": verdict,
+        })
+
+    # 上游故障要进「异常线索」：它最容易被人误读成「用户在刷」。
+    # 失败次数从 3 起算，低于这个量级多半是偶发抖动，列出来反而淹掉真线索。
+    for u in up_list[:4]:
+        if u["fails"] >= 3:
+            anomalies.append({
+                "type": "上游依赖故障",
+                "severity": "high" if u["fails"] >= 10 else "mid",
+                "actor": "up:" + u["host"], "name": u["host"],
+                "minute": u["last"],
+                "detail": "%d 次外呼失败 · 涉及 %d 分钟 · %s"
+                          % (u["fails"], u["minutes"], u["verdict"])})
+
+    # ---- 主机负载与并发 ----
+    node = {"labels": labels, "load1": [None] * total_min,
+            "cpu": [None] * total_min, "iowait": [None] * total_min,
+            "mem": [None] * total_min, "net_rx": [None] * total_min}
+    for r in node_rows:
+        i = idx_of.get(str(r["minute"])[:16])
+        if i is None:
+            continue
+        node["load1"][i] = round(float(r["load1"] or 0), 2)
+        node["cpu"][i] = round(float(r["cpu_pct"] or 0), 1)
+        node["iowait"][i] = round(float(r["iowait"] or 0), 1)
+        node["mem"][i] = round(float(r["mem_pct"] or 0), 1)
+        node["net_rx"][i] = round(float(r["net_rx"] or 0), 3)
+
+    conc = [0] * total_min
+    brsum = [0] * total_min
+    playing: Dict[str, Dict[str, Any]] = {}
+    for r in snap_rows:
+        i = idx_of.get(str(r["minute"])[:16])
+        if i is None:
+            continue
+        conc[i] += 1
+        brsum[i] += int(r["bitrate"] or 0)
+        sid = str(r["session_id"])
+        playing[sid] = {
+            "user": str(r["username"] or ""), "uid": str(r["user_id"] or ""),
+            "client": str(r["client"] or ""), "ver": str(r["app_ver"] or ""),
+            "item": str(r["item_name"] or ""), "method": str(r["play_method"] or ""),
+            "bitrate": int(r["bitrate"] or 0), "minute": str(r["minute"])[:16]}
+
+    peak_i = max(_RANGE(total_min), key=lambda i: ser_user[i]) if total_min else 0
+    # 均值必须按「有数据的分钟」算：窗口给 3 小时、而采集器只跑了 40 分钟时，
+    # 用 180 当分母会把均值低估到四分之一，看的人会以为负载突然降了。
+    active_min = sum(1 for v in ser_total if v > 0)
+    data = {
+        "window": {"from": s_str, "to": e_str, "minutes": total_min,
+                   "active_min": active_min,
+                   "label": "%s ~ %s" % (s_str[5:], e_str[5:])},
+        "kpi": {
+            "reqs": total_reqs, "user_reqs": user_reqs, "sys_reqs": sys_reqs,
+            "avg": round(user_reqs / active_min, 1) if active_min else 0.0,
+            "active_min": active_min,
+            "peak": ser_user[peak_i] if total_min else 0,
+            "peak_at": labels[peak_i] if total_min else "",
+            "slow": total_slow, "err": total_err, "err_real": real_err,
+            "err_up": up_caused_err,
+            "actors": len(suspects), "sys_share": round(sys_reqs * 100.0 / total_reqs, 1)
+            if total_reqs else 0.0,
+            "max_conc": max(conc) if conc else 0,
+        },
+        "series": {"labels": labels, "total": ser_total, "user": ser_user,
+                   "sys": ser_sys, "slow": ser_slow, "err": ser_err},
+        "node": node,
+        "concurrency": {"labels": labels, "sessions": conc, "bitrate": brsum,
+                        "playing": list(playing.values())[:20]},
+        "suspects": suspects[:max(1, min(limit, 100))],
+        "freq_top": freq_top,
+        "system": sys_list,
+        "by_slow": by_slow,
+        "by_ms": by_ms,
+        "classes": sorted([{"name": k, "reqs": v,
+                            "share": round(v * 100.0 / total_reqs, 1) if total_reqs else 0.0}
+                           for k, v in cls_total.items()],
+                          key=lambda x: -x["reqs"])[:12],
+        "anomalies": anomalies[:20],
+        "events": events[:120],
+        "upstream": up_list[:12],
+        "uname": {k: v for k, v in uname.items() if v},
+    }
+    _cache_set(ck, data)
+    return {"status": "success", "data": data}
+
+
+# ---- 我的请求频率（会员侧，接口与页面双隔离） --------------------------------
+#
+# 这一块和 /api/load/triage 是同一份数据，但口径完全不同：
+#   · 管理员看「全站谁在压」，所以能看全部 actor、主机负载、上游依赖；
+#   · 会员只看「我自己发了多少请求」，uid 从会话里取，URL 不接受任何用户参数。
+# 页面 /myfreq 也一样：会员打开只有自己的曲线，看不到别人一个字节。
+
+@router.get("/api/load/myfreq")
+def api_my_freq(request: Request, range: str = "24h",
+                frm: str = Query("", alias="from"),
+                to: str = Query("", alias="to")):
+    is_admin, uid, uname = _viewer(request)
+    if not uid and not uname:
+        return {"status": "error", "message": "请先登录"}
+
+    ck = "myfreq:%s:%s:%s:%s" % (uid or uname, range, frm, to)
+    cached = _cache_get(ck)
+    if cached:
+        return {"status": "success", "data": cached}
+
+    st, ed, err = _req2_window(range, frm, to)
+    if err:
+        return {"status": "error", "message": err}
+    s_str = st.strftime("%Y-%m-%d %H:%M")
+    e_str = ed.strftime("%Y-%m-%d %H:%M")
+    total_min = int((ed - st).total_seconds() // 60) + 1
+
+    _req2_init()
+
+    def _q(sql, args=()):
+        try:
+            return query_db(sql, args) or []
+        except Exception as e:
+            logger.warning("[我的频率] 查询失败: %s | %s", type(e).__name__, str(e)[:120])
+            return []
+
+    # 设备归属：反代改写 IP 后请求会记成 d:<deviceId> 或 i:<指纹>，
+    # 只有设备表能证明「这台设备是我的」。
+    dev_owner = {}
+    for r in _q("SELECT device_id,user_id FROM dev_map"):
+        if r["device_id"] and r["user_id"]:
+            dev_owner[str(r["device_id"])] = str(r["user_id"])
+
+    rows = _q("SELECT minute,actor,ua,ver,cls,cnt,ms_sum,ms_max,slow_cnt,err_cnt,un "
+              "FROM req_min WHERE minute >= ? AND minute <= ?", (s_str, e_str))
+
+    labels, idx_of = [], {}
+    for i in _RANGE(total_min):
+        m = (st + datetime.timedelta(minutes=i))
+        labels.append(m.strftime("%H:%M"))
+        idx_of[m.strftime("%Y-%m-%d %H:%M")] = i
+    ser = [0] * total_min
+    slow_ser = [0] * total_min
+
+    total = slow = err = real_err = max_ms = 0
+    cls_cnt: Dict[str, int] = {}
+    cli: Dict[str, Dict[str, Any]] = {}
+    per_min: Dict[str, int] = {}
+
+    for r in rows:
+        m = str(r["minute"])[:16]
+        i = idx_of.get(m)
+        if i is None:
+            continue
+        act = str(r["actor"] or "x:none")
+        row_un = str(r["un"] or "") if "un" in r.keys() else ""
+        if not _actor_owns_user(act, uid, uname, dev_owner, row_un):
+            continue
+        cnt = int(r["cnt"] or 0)
+        mx = int(r["ms_max"] or 0)
+        sl = int(r["slow_cnt"] or 0)
+        er = int(r["err_cnt"] or 0)
+        cls = str(r["cls"] or "其他")
+        total += cnt
+        slow += sl
+        err += er
+        if mx > max_ms:
+            max_ms = mx
+        # 会员侧不做上游归因（那是管理员视图的事），但毫秒级返回的
+        # 封面图/重启类 5xx 也不该让本人以为「我的号出问题了」。
+        if not (mx < 1000 and cls not in ("拉流", "条目详情")):
+            real_err += er
+        ser[i] += cnt
+        slow_ser[i] += sl
+        cls_cnt[cls] = cls_cnt.get(cls, 0) + cnt
+        per_min[m] = per_min.get(m, 0) + cnt
+        ua = str(r["ua"] or "")
+        k = ua + "\x00" + str(r["ver"] or "")
+        d = cli.get(k)
+        if not d:
+            d = {"ua": ua or "未记录 UA", "ver": str(r["ver"] or ""),
+                 "reqs": 0, "peak": 0}
+            cli[k] = d
+        d["reqs"] += cnt
+        if cnt > d["peak"]:
+            d["peak"] = cnt
+
+    active_min = sum(1 for v in ser if v > 0)
+    peak_i = max(_RANGE(total_min), key=lambda i: ser[i]) if total_min else 0
+    top_minutes = sorted([{"minute": k, "cnt": v} for k, v in per_min.items()],
+                         key=lambda x: -x["cnt"])[:10]
+
+    clients = []
+    for d in sorted(cli.values(), key=lambda x: -x["reqs"]):
+        clients.append({
+            "ua": d["ua"], "ver": d["ver"], "reqs": d["reqs"],
+            "peak": d["peak"],
+            "share": round(d["reqs"] * 100.0 / total, 1) if total else 0.0,
+            "avg": round(d["reqs"] * 1.0 / active_min, 1) if active_min else 0.0,
+        })
+
+    # 本人明细：5xx 与 >3s。别人的记录一条都不返回。
+    my_evt = []
+    for r in _q("SELECT ts,minute,actor,ua,ver,un,isrc,cls,path,iid,ms,code "
+                "FROM req_evt WHERE minute >= ? AND minute <= ? "
+                "ORDER BY ms DESC, ts DESC LIMIT 300", (s_str, e_str)):
+        act = str(r["actor"] or "x:none")
+        row_un = str(r["un"] or "") if "un" in r.keys() else ""
+        if not _actor_owns_user(act, uid, uname, dev_owner, row_un):
+            continue
+        code = int(r["code"] or 0)
+        ms = int(r["ms"] or 0)
+        cls = str(r["cls"] or "")
+        note = ""
+        if code in (502, 503, 504) and ms < 1000:
+            note = "服务重启，与你无关"
+        elif cls == "封面图" and ms < 1000:
+            note = "条目缺封面，非播放问题"
+        elif cls == "拉流" and ms >= 10000:
+            note = "拉流超时，多半是源站慢"
+        my_evt.append({
+            "ts": str(r["ts"] or ""), "cls": cls, "ms": ms, "code": code,
+            "path": str(r["path"] or ""), "iid": str(r["iid"] or ""),
+            "ua": str(r["ua"] or ""), "ver": str(r["ver"] or ""),
+            "note": note,
+            "noise": bool(note.startswith(("服务重启", "条目缺封面"))),
+        })
+        if len(my_evt) >= 30:
+            break
+
+    data = {
+        "window": {"from": s_str, "to": e_str, "minutes": total_min,
+                   "active_min": active_min,
+                   "label": "%s ~ %s" % (s_str[5:], e_str[5:])},
+        "me": {"name": uname or "我", "id": uid, "admin": is_admin,
+               "resolved": bool(total)},
+        "kpi": {
+            "reqs": total, "amin": active_min,
+            "avg": round(total * 1.0 / active_min, 1) if active_min else 0.0,
+            "peak": ser[peak_i] if total_min else 0,
+            "peak_at": labels[peak_i] if total_min else "",
+            "slow": slow, "err": err, "err_real": real_err, "ms_max": max_ms,
+        },
+        "series": {"labels": labels, "me": ser, "slow": slow_ser},
+        "clients": clients,
+        "classes": sorted([{"name": k, "reqs": v,
+                            "share": round(v * 100.0 / total, 1) if total else 0.0}
+                           for k, v in cls_cnt.items()], key=lambda x: -x["reqs"])[:10],
+        "top_minutes": top_minutes,
+        "events": my_evt,
+        "note": ("统计的是播放器对 Emby 发起的 HTTP 请求，不是播放次数；"
+                 "每分钟一次进度上报也会计入，所以看播放时出现几十次/分是正常的。"),
     }
     _cache_set(ck, data)
     return {"status": "success", "data": data}

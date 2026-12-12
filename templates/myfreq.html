@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>我的请求频率 - EmbyPulse</title>
+<meta name="theme-color" content="#2563eb">
+<link rel="icon" href="/static/img/favicon.png" type="image/png">
+<script src="/static/vendor/chart.umd.min.js"></script>
+<script>
+// 跟随用户中心一样的主题规则，避免从深色页跳过来突然一片白
+(function () {
+    var t = localStorage.getItem('theme');
+    if (t === 'dark' || (!t && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+        document.documentElement.classList.add('dark');
+    }
+})();
+</script>
+<style>
+:root {
+    --bg: #f5f6f8; --card: #ffffff; --text: #111827; --text-2: #4b5563; --text-3: #9ca3af;
+    --border: #e5e7eb; --soft: #f3f4f6; --brand: #2563eb; --brand-soft: rgba(37,99,235,.08);
+    --warn: #d97706; --bad: #dc2626; --ok: #059669;
+    --shadow: 0 1px 2px rgba(16,24,40,.04), 0 8px 24px -12px rgba(16,24,40,.12);
+}
+html.dark {
+    --bg: #0b0b0d; --card: #16171a; --text: #f3f4f6; --text-2: #b3b8c2; --text-3: #7d838f;
+    --border: #2a2c31; --soft: #1f2126; --brand: #60a5fa; --brand-soft: rgba(96,165,250,.12);
+    --warn: #fbbf24; --bad: #f87171; --ok: #34d399;
+    --shadow: 0 1px 2px rgba(0,0,0,.4), 0 12px 32px -16px rgba(0,0,0,.8);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+       font: 14px/1.55 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei",
+             "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+       -webkit-font-smoothing: antialiased; }
+a { color: inherit; text-decoration: none; }
+.wrap { max-width: 1120px; margin: 0 auto; padding: 0 16px 56px; }
+
+/* 顶部：左边回用户中心，右边范围切换 */
+.top { position: sticky; top: 0; z-index: 20; backdrop-filter: saturate(180%) blur(14px);
+       background: color-mix(in srgb, var(--bg) 82%, transparent);
+       border-bottom: 1px solid var(--border); }
+.top-in { max-width: 1120px; margin: 0 auto; padding: 12px 16px; display: flex;
+          align-items: center; gap: 12px; flex-wrap: wrap; }
+.back { display: inline-flex; align-items: center; gap: 6px; font-size: 13px;
+        color: var(--text-2); padding: 5px 10px 5px 6px; border-radius: 8px; }
+.back:hover { background: var(--soft); color: var(--text); }
+.back svg { width: 15px; height: 15px; }
+.hd { min-width: 0; flex: 1 1 auto; }
+.hd h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: .2px; }
+.hd p { margin: 1px 0 0; font-size: 12px; color: var(--text-3); }
+
+.seg { display: inline-flex; padding: 3px; gap: 2px; background: var(--soft);
+       border-radius: 10px; border: 1px solid var(--border); }
+.seg button { border: 0; background: transparent; color: var(--text-2); font-size: 12.5px;
+              padding: 5px 11px; border-radius: 8px; cursor: pointer; font-weight: 500; }
+.seg button.on { background: var(--card); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+
+.card { background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+        box-shadow: var(--shadow); }
+.sec { margin-top: 16px; }
+.sec-hd { display: flex; align-items: baseline; gap: 10px; padding: 14px 16px 0; flex-wrap: wrap; }
+.sec-t { font-size: 13.5px; font-weight: 700; }
+.sec-s { font-size: 11.5px; color: var(--text-3); }
+
+.kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
+@media (max-width: 760px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.kpi { padding: 14px 15px 13px; }
+.kpi-l { font-size: 12px; color: var(--text-2); }
+.kpi-v { display: flex; align-items: baseline; gap: 5px; margin-top: 4px; }
+.kpi-n { font-size: 26px; font-weight: 750; letter-spacing: -.5px;
+         font-variant-numeric: tabular-nums; line-height: 1.1; }
+.kpi-u { font-size: 11.5px; color: var(--text-3); }
+.kpi-s { margin-top: 5px; font-size: 11.5px; color: var(--text-3); }
+.bad { color: var(--bad); } .warn { color: var(--warn); } .ok { color: var(--ok); }
+
+.chart-box { height: 250px; padding: 8px 10px 6px; }
+@media (max-width: 640px) { .chart-box { height: 210px; } }
+
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+@media (max-width: 900px) { .grid2 { grid-template-columns: 1fr; } }
+
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; font-size: 11.5px; font-weight: 600; color: var(--text-3);
+     padding: 8px 12px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+td { padding: 9px 12px; border-bottom: 1px solid var(--border); font-size: 12.5px;
+     vertical-align: middle; }
+tr:last-child td { border-bottom: 0; }
+.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+th.num { text-align: right; }
+.tb-wrap { overflow-x: auto; }
+.sub { display: block; font-size: 11px; color: var(--text-3); margin-top: 1px; }
+.ua { font-weight: 600; }
+.ver { color: var(--text-3); font-size: 11px; margin-left: 4px; font-weight: 400; }
+
+.bars { padding: 6px 16px 14px; }
+.bar-row { display: flex; align-items: center; gap: 10px; padding: 5px 0; }
+.bar-n { width: 84px; flex: 0 0 auto; font-size: 12px; color: var(--text-2);
+         overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar-t { flex: 1 1 auto; height: 6px; border-radius: 999px; background: var(--soft); overflow: hidden; }
+.bar-f { height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--brand), #06b6d4); }
+.bar-v { width: 92px; flex: 0 0 auto; text-align: right; font-size: 11.5px;
+         color: var(--text-3); font-variant-numeric: tabular-nums; }
+
+.empty { padding: 22px 12px; text-align: center; color: var(--text-3); font-size: 12.5px; }
+.note { margin-top: 18px; font-size: 11.5px; color: var(--text-3); line-height: 1.7; }
+.pill { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 10.5px;
+        background: var(--brand-soft); color: var(--brand); font-weight: 600; }
+.skel { height: 12px; border-radius: 6px; background: var(--soft); animation: pulse 1.4s ease-in-out infinite; }
+@keyframes pulse { 0%,100% { opacity: 1 } 50% { opacity: .45 } }
+.err { padding: 12px 16px; color: var(--bad); font-size: 12.5px; }
+</style>
+</head>
+<body>
+<div class="top">
+    <div class="top-in">
+        <a class="back" href="/request">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                 stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+            用户中心
+        </a>
+        <div class="hd">
+            <h1>我的请求频率</h1>
+            <p><span id="who">{{ req_user.Name if req_user else '' }}</span> ·
+               <span id="win">近 24 小时</span> · 仅统计我自己的请求</p>
+        </div>
+        <div class="seg" id="seg">
+            <button data-r="1h">1 小时</button>
+            <button data-r="6h">6 小时</button>
+            <button data-r="24h" class="on">24 小时</button>
+            <button data-r="7d">7 天</button>
+        </div>
+    </div>
+</div>
+
+<div class="wrap">
+    <div class="kpis">
+        <div class="card kpi">
+            <div class="kpi-l">我的请求总数</div>
+            <div class="kpi-v"><span class="kpi-n" id="k-total">—</span><span class="kpi-u">次</span></div>
+            <div class="kpi-s" id="k-total-s">—</div>
+        </div>
+        <div class="card kpi">
+            <div class="kpi-l">平均频率</div>
+            <div class="kpi-v"><span class="kpi-n" id="k-avg">—</span><span class="kpi-u">次/分</span></div>
+            <div class="kpi-s" id="k-avg-s">只按有请求的分钟算</div>
+        </div>
+        <div class="card kpi">
+            <div class="kpi-l">峰值频率</div>
+            <div class="kpi-v"><span class="kpi-n" id="k-peak">—</span><span class="kpi-u">次/分</span></div>
+            <div class="kpi-s" id="k-peak-s">—</div>
+        </div>
+        <div class="card kpi">
+            <div class="kpi-l">慢请求 &gt;3s</div>
+            <div class="kpi-v"><span class="kpi-n" id="k-slow">—</span><span class="kpi-u">次</span></div>
+            <div class="kpi-s" id="k-slow-s">—</div>
+        </div>
+    </div>
+
+    <div class="card sec">
+        <div class="sec-hd">
+            <div class="sec-t">每分钟请求量</div>
+            <div class="sec-s">播放器每隔一段时间会向服务器上报播放进度，播放中曲线抬高是正常的</div>
+        </div>
+        <div class="chart-box"><canvas id="c-main"></canvas></div>
+    </div>
+
+    <div class="grid2 sec">
+        <div class="card">
+            <div class="sec-hd">
+                <div class="sec-t">我的播放器</div>
+                <div class="sec-s">名称与版本来自请求头</div>
+            </div>
+            <div class="tb-wrap">
+                <table>
+                    <thead><tr><th>播放器 / 客户端</th>
+                        <th class="num">请求</th><th class="num">占比</th>
+                        <th class="num">分钟峰值</th></tr></thead>
+                    <tbody id="t-cli"><tr><td colspan="4" class="empty">加载中…</td></tr></tbody>
+                </table>
+            </div>
+        </div>
+        <div class="card">
+            <div class="sec-hd">
+                <div class="sec-t">我的请求类型</div>
+                <div class="sec-s">进度上报占比高不代表异常，是播放器的常态轮询</div>
+            </div>
+            <div class="bars" id="bars"><div class="empty">加载中…</div></div>
+        </div>
+    </div>
+
+    <div class="grid2 sec">
+        <div class="card">
+            <div class="sec-hd">
+                <div class="sec-t">我的峰值分钟 TOP10</div>
+                <div class="sec-s">哪几分钟最密集</div>
+            </div>
+            <div class="tb-wrap">
+                <table>
+                    <thead><tr><th>分钟</th><th class="num">请求</th><th class="num">占我总量</th></tr></thead>
+                    <tbody id="t-top"><tr><td colspan="3" class="empty">加载中…</td></tr></tbody>
+                </table>
+            </div>
+        </div>
+        <div class="card">
+            <div class="sec-hd">
+                <div class="sec-t">我的异常记录</div>
+                <div class="sec-s">5xx 与 &gt;3s 的逐条记录（最多 30 条）</div>
+            </div>
+            <div class="tb-wrap">
+                <table>
+                    <thead><tr><th>时间</th><th>接口 / 内容</th>
+                        <th class="num">耗时</th><th class="num">状态</th></tr></thead>
+                    <tbody id="t-evt"><tr><td colspan="4" class="empty">加载中…</td></tr></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <div class="note" id="foot">
+        这里统计的是播放器对服务器发起的 HTTP 请求数，不是「看了几部片」。
+        一个播放器在播放时会周期性上报进度、拉取图片，所以看到每分钟几十次并不奇怪；
+        真正需要留意的是「峰值突然翻几倍」或「大量 5xx」。
+    </div>
+</div>
+
+<script>
+(function () {
+    'use strict';
+    var $ = function (id) { return document.getElementById(id); };
+    var ST = { range: '24h', chart: null, timer: null };
+    var esc = function (s) {
+        return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+        });
+    };
+    var fmt = function (n) { return n == null ? '—' : Number(n).toLocaleString('zh-CN'); };
+    var dark = function () { return document.documentElement.classList.contains('dark'); };
+
+    function paintKpi(k, w, me) {
+        $('k-total').textContent = fmt(k.reqs);
+        $('k-total-s').textContent = me.resolved
+            ? ('从 ' + (w.from || '').slice(5) + ' 起累计')
+            : '这段时间没有我的请求记录';
+        $('k-avg').textContent = k.avg == null ? '—' : k.avg;
+        $('k-avg-s').textContent = '有请求 ' + (k.amin || 0) + ' 分钟 / 共 ' +
+            (w.minutes || 0) + ' 分钟';
+        $('k-peak').textContent = fmt(k.peak);
+        $('k-peak-s').textContent = k.peak_at ? ('出现在 ' + k.peak_at) : '—';
+        var el = $('k-slow');
+        el.textContent = fmt(k.slow);
+        el.className = 'kpi-n' + (k.slow > 20 ? ' bad' : (k.slow > 0 ? ' warn' : ''));
+        var real = (k.err_real == null ? k.err : k.err_real) || 0;
+        // 两个不同口径别混在一起说：慢请求是「>3s 的请求」，5xx 是「服务器
+        // 报错」。全为 0 时只写一句「都正常」，避免看起来像漏了数据。
+        var bits = [];
+        if (k.slow) bits.push('最慢 ' + ((k.ms_max || 0) / 1000).toFixed(1) + 's');
+        if (real) bits.push(real + ' 次真 5xx');
+        $('k-slow-s').textContent = bits.length ? bits.join(' · ') : '没有慢请求，也没有服务端错误';
+        $('k-slow-s').className = 'kpi-s' + (real ? ' bad' : (k.slow ? ' warn' : ''));
+        $('win').textContent = '近 ' + ({ '1h': '1 小时', '6h': '6 小时',
+            '24h': '24 小时', '7d': '7 天' }[ST.range] || ST.range);
+        if (me.name) $('who').textContent = me.name;
+    }
+
+    function paintClients(list) {
+        if (!list || !list.length) {
+            $('t-cli').innerHTML = '<tr><td colspan="4" class="empty">这段时间没有我的请求</td></tr>';
+            return;
+        }
+        $('t-cli').innerHTML = list.map(function (c) {
+            return '<tr><td><span class="ua">' + esc(c.ua) + '</span>' +
+                (c.ver ? '<span class="ver">' + esc(c.ver) + '</span>' : '') + '</td>' +
+                '<td class="num">' + fmt(c.reqs) + '</td>' +
+                '<td class="num">' + c.share + '%</td>' +
+                '<td class="num">' + fmt(c.peak) + '</td></tr>';
+        }).join('');
+    }
+
+    function paintClasses(list) {
+        if (!list || !list.length) {
+            $('bars').innerHTML = '<div class="empty">暂无数据</div>';
+            return;
+        }
+        var max = Math.max.apply(null, list.map(function (r) { return r.reqs; })) || 1;
+        $('bars').innerHTML = list.map(function (r) {
+            return '<div class="bar-row"><div class="bar-n" title="' + esc(r.name) + '">' +
+                esc(r.name) + '</div><div class="bar-t"><div class="bar-f" style="width:' +
+                Math.max(2, r.reqs * 100 / max) + '%"></div></div>' +
+                '<div class="bar-v">' + fmt(r.reqs) + ' · ' + r.share + '%</div></div>';
+        }).join('');
+    }
+
+    function paintTop(list) {
+        if (!list || !list.length) {
+            $('t-top').innerHTML = '<tr><td colspan="3" class="empty">暂无数据</td></tr>';
+            return;
+        }
+        var total = 0;
+        list.forEach(function (x) { total += x.cnt; });
+        $('t-top').innerHTML = list.map(function (x) {
+            return '<tr><td style="font-variant-numeric:tabular-nums;color:var(--text-2)">' +
+                esc((x.minute || '').slice(5)) + '</td>' +
+                '<td class="num">' + fmt(x.cnt) + '</td>' +
+                '<td class="num" style="color:var(--text-3)">' +
+                (total ? (x.cnt * 100 / total).toFixed(1) : 0) + '%</td></tr>';
+        }).join('');
+    }
+
+    function shortPath(p) {
+        var s = String(p || '').replace(/^[A-Z]+ https?:\/\/[^\/\s]+/, '');
+        s = s.replace(/^https?:\/\/[^\/\s]+/, '');
+        if (s.length > 64) s = s.slice(0, 64) + '…';
+        return s;
+    }
+
+    function paintEvents(list) {
+        if (!list || !list.length) {
+            $('t-evt').innerHTML = '<tr><td colspan="4" class="empty">没有异常记录，一切正常</td></tr>';
+            return;
+        }
+        $('t-evt').innerHTML = list.map(function (e) {
+            var mc = e.ms >= 10000 ? 'var(--bad)' : (e.ms >= 3000 ? 'var(--warn)' : 'inherit');
+            var sc = e.code >= 500 ? 'var(--bad)' : (e.code >= 400 ? 'var(--warn)' : 'var(--text-3)');
+            return '<tr' + (e.noise ? ' style="opacity:.6"' : '') + '>' +
+                '<td style="color:var(--text-3);font-variant-numeric:tabular-nums">' +
+                esc((e.ts || '').slice(11, 19)) + '</td>' +
+                '<td><span style="color:var(--text-2)">' + esc(e.cls) + '</span>' +
+                (e.note ? '<span class="sub">' + esc(e.note) + '</span>' : '') +
+                '<span class="sub" style="word-break:break-all" title="' + esc(e.path) + '">' +
+                esc(shortPath(e.path)) + '</span></td>' +
+                '<td class="num" style="color:' + mc + '">' + fmt(e.ms) + ' ms</td>' +
+                '<td class="num" style="color:' + sc + '">' + e.code + '</td></tr>';
+        }).join('');
+    }
+
+    function draw(se) {
+        if (!window.Chart) return;
+        if (ST.chart) { ST.chart.destroy(); ST.chart = null; }
+        var isDark = dark();
+        var grid = isDark ? 'rgba(255,255,255,.06)' : 'rgba(0,0,0,.05)';
+        var tick = isDark ? '#8b909a' : '#6b7280';
+        ST.chart = new Chart($('c-main'), {
+            type: 'line',
+            data: {
+                labels: se.labels || [],
+                datasets: [{
+                    label: '我的请求', data: se.me || [], borderColor: '#2563eb',
+                    backgroundColor: 'rgba(37,99,235,.12)', borderWidth: 2, fill: true,
+                    tension: .3, pointRadius: 0, pointHoverRadius: 4
+                }, {
+                    label: '慢请求', data: se.slow || [], borderColor: '#dc2626',
+                    borderWidth: 1.3, borderDash: [4, 3], fill: false,
+                    tension: .2, pointRadius: 0, pointHoverRadius: 4, spanGaps: true
+                }]
+            },
+            options: {
+                responsive: true, maintainAspectRatio: false,
+                interaction: { mode: 'index', intersect: false },
+                plugins: {
+                    legend: { position: 'bottom', labels: {
+                        boxWidth: 9, boxHeight: 9, color: tick, font: { size: 10.5 } } },
+                    tooltip: { backgroundColor: isDark ? '#1f2937' : '#111827',
+                               cornerRadius: 8, padding: 10,
+                               callbacks: { label: function (x) {
+                                   return x.dataset.label + ' ' + x.parsed.y + ' 次/分'; } } }
+                },
+                scales: {
+                    x: { grid: { display: false },
+                         ticks: { color: tick, font: { size: 10 }, maxTicksLimit: 10, autoSkip: true } },
+                    y: { beginAtZero: true, grid: { color: grid },
+                         ticks: { color: tick, font: { size: 10 }, maxTicksLimit: 6 } }
+                }
+            }
+        });
+    }
+
+    function fail(msg) {
+        ['t-cli', 't-top', 't-evt'].forEach(function (id) {
+            $(id).innerHTML = '<tr><td colspan="4" class="empty">' + esc(msg) + '</td></tr>';
+        });
+        $('bars').innerHTML = '<div class="empty">' + esc(msg) + '</div>';
+    }
+
+    function load() {
+        fetch('/api/load/myfreq?range=' + encodeURIComponent(ST.range), {
+            headers: { 'Accept': 'application/json' }
+        }).then(function (r) { return r.json(); }).then(function (js) {
+            if (!js || js.status !== 'success') throw new Error((js && js.message) || '接口异常');
+            var d = js.data || {};
+            paintKpi(d.kpi || {}, d.window || {}, d.me || {});
+            paintClients(d.clients);
+            paintClasses(d.classes);
+            paintTop(d.top_minutes);
+            paintEvents(d.events);
+            draw(d.series || {});
+            if (d.note) $('foot').textContent = d.note;
+        }).catch(function (e) {
+            fail('加载失败：' + e.message);
+        });
+    }
+
+    var seg = $('seg');
+    seg.addEventListener('click', function (ev) {
+        var b = ev.target.closest('button[data-r]');
+        if (!b) return;
+        Array.prototype.forEach.call(seg.querySelectorAll('button'), function (x) {
+            x.classList.toggle('on', x === b);
+        });
+        ST.range = b.dataset.r;
+        load();
+    });
+
+    load();
+    // 一分钟刷新一次：频率这种东西看的就是「现在有多密」，
+    // 但没有必要秒级轮询，反而会给面板自己加负载。
+    ST.timer = setInterval(function () {
+        if (!document.hidden) load();
+    }, 60000);
+    document.addEventListener('visibilitychange', function () {
+        if (!document.hidden) load();
+    });
+})();
+</script>
+</body>
+</html>

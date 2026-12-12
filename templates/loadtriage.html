@@ -1,0 +1,850 @@
+{% extends "layout.html" %}
+{% block title %}负载排查 - EmbyPulse{% endblock %}
+
+{% block content %}
+<style>
+/* 负载排查 · 信息层级：先判断「这一分钟是不是被压住了」，再回答「是谁、多频繁、
+   证据是什么、是不是外部原因」。所以顺序是 结论 → 趋势 → 人 → 明细 → 外部。 */
+.lt-page { --lt-strong: #dc2626; --lt-mid: #d97706; }
+
+/* ---- 顶栏 ---- */
+.lt-head { display: flex; align-items: flex-start; justify-content: space-between;
+           gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
+.lt-head-l { min-width: 0; }
+.lt-ctrl { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.lt-fresh { font-size: 11.5px; color: var(--p-text-3); font-variant-numeric: tabular-nums; }
+
+.lt-timebar { display: none; align-items: center; gap: 8px; flex-wrap: wrap;
+              margin-bottom: 14px; padding: 10px 14px; }
+.lt-timebar.open { display: flex; }
+.lt-timebar input { background: var(--p-surface-2); border: 1px solid var(--p-border);
+                    color: var(--p-text); border-radius: 8px; padding: 5px 9px; font-size: 12.5px; }
+.lt-timebar .hint { font-size: 11.5px; color: var(--p-text-3); }
+
+/* ---- 区块 ---- */
+.lt-sec { margin-bottom: 14px; }
+.lt-sec-hd { display: flex; align-items: center; justify-content: space-between;
+             gap: 12px; flex-wrap: wrap; margin: 0 0 8px 2px; }
+.lt-sec-t { display: flex; align-items: center; gap: 8px; font-size: 13px;
+            font-weight: 700; letter-spacing: .2px; }
+.lt-sec-t .idx { font-size: 10.5px; font-weight: 800; color: var(--p-brand);
+                 background: var(--p-brand-soft); border-radius: 6px; padding: 1px 6px; }
+.lt-sec-s { font-size: 11.5px; color: var(--p-text-3); }
+
+/* ---- KPI ---- */
+.lt-kpi { display: grid; gap: var(--p-gap); grid-template-columns: repeat(6, minmax(0, 1fr)); }
+@media (max-width: 1400px) { .lt-kpi { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 720px)  { .lt-kpi { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.lt-kpi .p-card { padding: 13px 15px 12px; }
+.lt-kpi .p-kpi-val { display: flex; align-items: baseline; gap: 5px; }
+.lt-kpi .p-kpi-num { font-size: 25px; letter-spacing: -.4px; }
+.lt-warn { color: var(--lt-mid); }
+.lt-bad { color: var(--lt-strong); }
+
+/* ---- 网格 ---- */
+.lt-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: var(--p-gap); }
+.lt-grid-32 { display: grid; grid-template-columns: 1.15fr .85fr; gap: var(--p-gap); }
+@media (max-width: 1100px) { .lt-grid2, .lt-grid-32 { grid-template-columns: 1fr; } }
+
+.lt-chart-box { position: relative; width: 100%; height: 240px; padding: 4px 6px 6px; }
+@media (max-width: 640px) { .lt-chart-box { height: 196px; } }
+
+/* ---- 表格 ---- */
+.lt-page .p-table th { position: sticky; top: 0; z-index: 2; background: var(--p-surface);
+                       backdrop-filter: blur(6px); }
+.lt-page .p-table td { white-space: nowrap; }
+.lt-page .p-table tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--p-surface-3) 38%, transparent); }
+.lt-page .p-table tbody tr:hover td { background: var(--p-surface-3) !important; }
+.lt-num { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+.lt-num-weak { text-align: right; color: var(--p-text-2); font-variant-numeric: tabular-nums; }
+.lt-name { white-space: normal; min-width: 150px; max-width: 250px; }
+.lt-ua { white-space: nowrap; min-width: 110px; }
+.lt-ua .lt-sub { display: inline; margin-left: 4px; }
+.lt-sub { display: block; color: var(--p-text-3); font-size: 11px; margin-top: 1px; line-height: 1.45; }
+.lt-who { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.lt-row.sel td { background: var(--p-brand-soft) !important; }
+.lt-empty { padding: 18px 12px; text-align: center; color: var(--p-text-3); font-size: 12.5px; }
+
+/* ---- 徽标 ---- */
+.lt-badge { display: inline-block; padding: 0 6px; border-radius: 999px; font-size: 10px;
+            line-height: 1.75; border: 1px solid transparent; font-weight: 600; }
+.lt-b-user   { background: rgba(37,99,235,.12);  color: #2563eb; }
+.lt-b-device { background: rgba(8,145,178,.14);  color: #0e7490; }
+.lt-b-ip     { background: var(--p-surface-3);   color: var(--p-text-2); }
+.lt-b-iploc  { background: rgba(217,119,6,.14);  color: #b45309; }
+.lt-b-sys    { background: rgba(139,92,246,.14); color: #7c3aed; }
+.lt-b-high   { background: rgba(220,38,38,.12);  color: var(--lt-strong); }
+.lt-b-mid    { background: rgba(217,119,6,.14);  color: var(--lt-mid); }
+
+/* ---- 异常线索 ---- */
+.lt-ans { display: grid; grid-template-columns: 1fr 1fr; gap: 0 20px; padding: 2px 16px 8px; }
+@media (max-width: 1100px) { .lt-ans { grid-template-columns: 1fr; } }
+.lt-an { display: flex; gap: 9px; padding: 9px 0; border-bottom: 1px solid var(--p-border); align-items: flex-start; }
+.lt-an:last-child { border-bottom: 0; }
+.lt-an-main { flex: 1 1 auto; min-width: 0; }
+.lt-an-t { font-size: 12.6px; font-weight: 600; }
+.lt-an-d { font-size: 11.8px; color: var(--p-text-2); margin-top: 1px; }
+.lt-an-m { font-size: 10.5px; color: var(--p-text-3); font-variant-numeric: tabular-nums; flex: 0 0 auto; }
+
+/* ---- 条形 ---- */
+.lt-bar-row { display: flex; align-items: center; gap: 10px; padding: 5px 0; }
+.lt-bar-name { width: 86px; flex: 0 0 auto; font-size: 12px; color: var(--p-text-2);
+               overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lt-bar-track { flex: 1 1 auto; height: 6px; border-radius: 999px; background: var(--p-surface-3); overflow: hidden; }
+.lt-bar-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #2563eb, #06b6d4); }
+.lt-bar-val { width: 96px; flex: 0 0 auto; text-align: right; font-size: 11.5px;
+              color: var(--p-text-3); font-variant-numeric: tabular-nums; }
+.lt-bars { padding: 4px 16px 12px; }
+
+/* ---- 频率排行 ---- */
+.lt-freq-avg { font-weight: 700; font-size: 13px; font-variant-numeric: tabular-nums; }
+.lt-freq-hot { color: var(--lt-strong); }
+.lt-freq-warm { color: var(--lt-mid); }
+.lt-caption { padding: 0 16px 12px; font-size: 11.5px; color: var(--p-text-3); line-height: 1.7; }
+</style>
+
+<div class="p-page lt-page">
+    <div class="lt-head">
+        <div class="lt-head-l">
+            <h1 class="p-page-title">负载排查</h1>
+            <p class="p-page-desc">
+                先判断服务器是不是被请求压住，再定位到人和设备 ·
+                <span id="range-label">—</span>
+            </p>
+        </div>
+        <div class="lt-ctrl">
+            <div class="p-seg" id="range-seg">
+                <button class="p-seg-item" data-range="1h">1 小时</button>
+                <button class="p-seg-item active" data-range="3h">3 小时</button>
+                <button class="p-seg-item" data-range="6h">6 小时</button>
+                <button class="p-seg-item" data-range="24h">24 小时</button>
+                <button class="p-seg-item" data-range="7d">7 天</button>
+            </div>
+            <button class="p-btn p-btn-ghost" id="btn-time" title="按任意时间段回溯">
+                <i class="fa-regular fa-clock"></i> 自定义
+            </button>
+            <button class="p-btn p-btn-ghost" id="btn-refresh">
+                <i class="fa-solid fa-rotate"></i> 刷新
+            </button>
+            <span class="lt-fresh" id="fresh">—</span>
+        </div>
+    </div>
+
+    <div class="p-card lt-timebar" id="timebar">
+        <span style="font-size:12.5px;color:var(--p-text-2)">时间段</span>
+        <input type="datetime-local" id="in-from">
+        <span style="color:var(--p-text-3)">→</span>
+        <input type="datetime-local" id="in-to">
+        <button class="p-btn p-btn-ghost" id="btn-apply">应用</button>
+        <button class="p-btn p-btn-ghost" id="btn-clear">清空</button>
+        <span class="hint">留空则按右侧快捷范围；明细保留 7 天</span>
+    </div>
+
+    <!-- 01 概览 -->
+    <div class="lt-kpi lt-sec">
+        <div class="p-card">
+            <div class="p-kpi-label">用户请求</div>
+            <div class="p-kpi-val"><span class="p-kpi-num" id="k-user">—</span><span class="p-kpi-unit">次</span></div>
+            <div class="p-kpi-sub" id="k-user-sub">—</div>
+        </div>
+        <div class="p-card">
+            <div class="p-kpi-label">平均频率</div>
+            <div class="p-kpi-val"><span class="p-kpi-num" id="k-avg">—</span><span class="p-kpi-unit">次/分</span></div>
+            <div class="p-kpi-sub" id="k-avg-sub">按有请求的分钟算</div>
+        </div>
+        <div class="p-card">
+            <div class="p-kpi-label">用户峰值</div>
+            <div class="p-kpi-val"><span class="p-kpi-num" id="k-peak">—</span><span class="p-kpi-unit">次/分</span></div>
+            <div class="p-kpi-sub" id="k-peak-sub">—</div>
+        </div>
+        <div class="p-card">
+            <div class="p-kpi-label">最大并发</div>
+            <div class="p-kpi-val"><span class="p-kpi-num" id="k-conc">—</span><span class="p-kpi-unit">路</span></div>
+            <div class="p-kpi-sub">来自会话快照</div>
+        </div>
+        <div class="p-card">
+            <div class="p-kpi-label">系统自身</div>
+            <div class="p-kpi-val"><span class="p-kpi-num" id="k-sys">—</span><span class="p-kpi-unit">%</span></div>
+            <div class="p-kpi-sub" id="k-sys-sub">面板/脚本，不是用户</div>
+        </div>
+        <div class="p-card">
+            <div class="p-kpi-label">5xx</div>
+            <div class="p-kpi-val"><span class="p-kpi-num" id="k-err">—</span><span class="p-kpi-unit">次</span></div>
+            <div class="p-kpi-sub" id="k-err-sub">服务端错误</div>
+        </div>
+    </div>
+
+    <!-- 02 结论 -->
+    <div class="lt-sec">
+        <div class="lt-sec-hd">
+            <div class="lt-sec-t"><span class="idx">01</span> 异常线索</div>
+            <div class="lt-sec-s">规则提示，不是定论；先看这里，再往下找证据</div>
+        </div>
+        <div class="p-card">
+            <div class="lt-ans" id="lt-anomalies">
+                <div class="lt-empty">区间内没有命中规则</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 03 趋势 -->
+    <div class="lt-sec">
+        <div class="lt-sec-hd">
+            <div class="lt-sec-t"><span class="idx">02</span> 变化趋势</div>
+            <div class="lt-sec-s">请求量已剥离系统流量；主机负载与在线会话叠加看</div>
+        </div>
+        <div class="lt-grid2">
+            <div class="p-card">
+                <div class="p-card-head">
+                    <div class="p-card-title"><i class="fa-solid fa-chart-column"></i> 每分钟请求</div>
+                    <div class="p-card-sub">用户 / 系统 / 慢请求</div>
+                </div>
+                <div class="lt-chart-box"><canvas id="lt-req"></canvas></div>
+            </div>
+            <div class="p-card">
+                <div class="p-card-head">
+                    <div class="p-card-title"><i class="fa-solid fa-server"></i> 主机负载与并发</div>
+                    <div class="p-card-sub">load1 / CPU / iowait · 叠加在线会话数</div>
+                </div>
+                <div class="lt-chart-box"><canvas id="lt-node"></canvas></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 04 谁 -->
+    <div class="lt-sec">
+        <div class="lt-sec-hd">
+            <div class="lt-sec-t"><span class="idx">03</span> 嫌疑榜</div>
+            <div class="lt-ctrl">
+                <span class="lt-sec-s">「次/分」按有请求的分钟算，比总量更能看出谁在密集轮询</span>
+                <div class="p-seg" id="sort-seg">
+                    <button class="p-seg-item active" data-sort="reqs">按请求数</button>
+                    <button class="p-seg-item" data-sort="avg">按频率</button>
+                    <button class="p-seg-item" data-sort="ms_sum">按累计耗时</button>
+                    <button class="p-seg-item" data-sort="slow">按慢请求</button>
+                </div>
+            </div>
+        </div>
+        <div class="p-card">
+            <div class="p-table-wrap">
+                <table class="p-table">
+                    <thead>
+                        <tr>
+                            <th style="width:42px;">#</th>
+                            <th>用户 / 账号</th>
+                            <th>播放器 · 版本</th>
+                            <th style="text-align:right;width:70px;">请求</th>
+                            <th style="text-align:right;width:78px;">次/分</th>
+                            <th style="text-align:right;width:64px;">占比</th>
+                            <th style="text-align:right;width:96px;">分钟峰值</th>
+                            <th style="text-align:right;width:82px;">平均耗时</th>
+                            <th style="text-align:right;width:76px;">最慢</th>
+                            <th style="text-align:right;width:68px;">慢请求</th>
+                            <th style="text-align:right;width:76px;">5xx</th>
+                        </tr>
+                    </thead>
+                    <tbody id="lt-body">
+                        <tr><td colspan="11" class="lt-empty">加载中…</td></tr>
+                    </tbody>
+                </table>
+            </div>
+            <div id="lt-more" style="display:none;text-align:center;padding:12px 0;">
+                <button class="p-btn p-btn-ghost" id="btn-more">显示全部</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 05 频率 + 类型 -->
+    <div class="lt-sec">
+        <div class="lt-grid-32">
+            <div class="p-card">
+                <div class="p-card-head">
+                    <div class="p-card-title"><i class="fa-solid fa-gauge-high"></i> 请求频率排行</div>
+                    <div class="p-card-sub">谁在上号后一直高频请求</div>
+                </div>
+                <div class="p-table-wrap">
+                    <table class="p-table">
+                        <thead>
+                            <tr>
+                                <th style="width:38px;">#</th>
+                                <th>用户 / 播放器</th>
+                                <th style="text-align:right;width:80px;">次/分</th>
+                                <th style="text-align:right;width:88px;">峰值</th>
+                                <th style="width:120px;">主要请求</th>
+                            </tr>
+                        </thead>
+                        <tbody id="lt-freq">
+                            <tr><td colspan="5" class="lt-empty">加载中…</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+                <div class="lt-caption">
+                    次/分 = 请求数 ÷ 有请求的分钟数。只出现 1~2 分钟的人不参与排名，
+                    避免一次打开首页就冲上榜首。
+                </div>
+            </div>
+            <div class="p-card">
+                <div class="p-card-head">
+                    <div class="p-card-title"><i class="fa-solid fa-layer-group"></i> 请求类型</div>
+                    <div class="p-card-sub">进度上报占比越高，越像轮询在压</div>
+                </div>
+                <div class="lt-bars" id="lt-cls"><div class="lt-empty">加载中…</div></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 06 证据 -->
+    <div class="lt-sec">
+        <div class="lt-sec-hd">
+            <div class="lt-sec-t"><span class="idx">04</span> 异常明细</div>
+            <div class="lt-ctrl">
+                <span class="lt-sec-s" id="evt-sub">5xx 与 &gt;3s 的逐条记录</span>
+                <div class="p-seg" id="evt-seg">
+                    <button class="p-seg-item active" data-f="real">只看真异常</button>
+                    <button class="p-seg-item" data-f="all">含噪声</button>
+                </div>
+            </div>
+        </div>
+        <div class="p-card">
+            <div class="p-table-wrap">
+                <table class="p-table">
+                    <thead>
+                        <tr>
+                            <th style="width:78px;">时间</th>
+                            <th style="width:170px;">用户 / 账号</th>
+                            <th style="width:150px;">播放器 · 版本</th>
+                            <th>接口 / 内容</th>
+                            <th style="text-align:right;width:86px;">耗时</th>
+                            <th style="text-align:right;width:64px;">状态</th>
+                        </tr>
+                    </thead>
+                    <tbody id="lt-evt">
+                        <tr><td colspan="6" class="lt-empty">加载中…</td></tr>
+                    </tbody>
+                </table>
+            </div>
+            <div id="lt-evt-more" style="display:none;text-align:center;padding:12px 0;">
+                <button class="p-btn p-btn-ghost" id="btn-evt-more">显示全部</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 07 外部与系统 -->
+    <div class="lt-sec">
+        <div class="lt-sec-hd">
+            <div class="lt-sec-t"><span class="idx">05</span> 外部原因与系统自身</div>
+            <div class="lt-sec-s">慢请求不一定在你这台机器上，也不一定是用户造成的</div>
+        </div>
+        <div class="lt-grid2">
+            <div class="p-card">
+                <div class="p-card-head">
+                    <div class="p-card-title"><i class="fa-solid fa-cloud-arrow-down"></i> 上游依赖</div>
+                    <div class="p-card-sub" id="up-sub">Emby 对外要数据时失败或变慢的目标</div>
+                </div>
+                <div class="p-table-wrap">
+                    <table class="p-table">
+                        <thead>
+                            <tr>
+                                <th>目标</th>
+                                <th style="width:140px;">失败类型</th>
+                                <th style="text-align:right;width:60px;">次数</th>
+                                <th style="text-align:right;width:86px;">慢外呼</th>
+                            </tr>
+                        </thead>
+                        <tbody id="lt-up"></tbody>
+                    </table>
+                </div>
+                <div class="lt-caption" id="up-caption">定性判断写在下方异常线索里</div>
+            </div>
+            <div class="p-card">
+                <div class="p-card-head">
+                    <div class="p-card-title"><i class="fa-solid fa-robot"></i> 系统自身流量</div>
+                    <div class="p-card-sub">这些请求没有「谁」可追，但同样是负载</div>
+                </div>
+                <div class="p-table-wrap">
+                    <table class="p-table">
+                        <thead>
+                            <tr>
+                                <th>来源</th>
+                                <th>播放器 / 脚本</th>
+                                <th style="text-align:right;width:64px;">请求</th>
+                                <th style="text-align:right;width:72px;">占全部</th>
+                                <th style="text-align:right;width:76px;">峰值</th>
+                            </tr>
+                        </thead>
+                        <tbody id="lt-sys"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+(function () {
+    'use strict';
+    const $ = id => document.getElementById(id);
+    const ST = { range: '3h', sort: 'reqs', data: null, sel: null, expand: false,
+                 evtFilter: 'real', evtExpand: false, charts: {}, busy: false };
+
+    const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g,
+        c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const fmt = n => (n == null ? '—' : Number(n).toLocaleString('zh-CN'));
+
+    function kindBadge(k) {
+        const m = { user: ['lt-b-user', '账号'], device: ['lt-b-device', '设备'],
+                    ip: ['lt-b-ip', 'IP'], ip_local: ['lt-b-iploc', '反代'],
+                    system: ['lt-b-sys', '系统'] };
+        const v = m[k] || ['lt-b-ip', k || '未知'];
+        return '<span class="lt-badge ' + v[0] + '">' + v[1] + '</span>';
+    }
+
+    function renderKpi(k, w) {
+        $('k-user').textContent = fmt(k.user_reqs);
+        $('k-user-sub').textContent = '活跃 ' + (k.active_min || 0) + ' 分钟 · ' +
+            (k.actors || 0) + ' 个来源';
+        $('k-avg').textContent = k.avg == null ? '—' : k.avg;
+        $('k-avg-sub').textContent = '按有请求的分钟算，非整窗口';
+        $('k-peak').textContent = fmt(k.peak);
+        $('k-peak-sub').textContent = k.peak_at ? (k.peak_at + ' · 用户口径') : '—';
+        $('k-conc').textContent = fmt(k.max_conc);
+        $('k-sys').textContent = k.sys_share + '';
+        $('k-sys-sub').textContent = '共 ' + fmt(k.sys_reqs) + ' 次 · 面板/脚本';
+        // KPI 数字给「真 5xx」：封面图缺失、重启期 503、上游源站超时都不算
+        // 服务端压力，否则 KPI 会长期挂着一个红数字，把所有真异常淹掉。
+        const errEl = $('k-err');
+        const realErr = (k.err_real == null ? k.err : k.err_real) || 0;
+        errEl.textContent = fmt(realErr);
+        errEl.className = 'p-kpi-num' + (realErr > 10 ? ' lt-bad' : (realErr > 0 ? ' lt-warn' : ''));
+        const parts = [];
+        if (k.err_up) parts.push('上游 ' + fmt(k.err_up) + ' 次');
+        if (k.err > realErr + (k.err_up || 0)) {
+            parts.push('其他非负载 ' + fmt(k.err - realErr - (k.err_up || 0)) + ' 次');
+        }
+        $('k-err-sub').textContent = parts.length
+            ? ('已剔除：' + parts.join('、')) : '服务端错误';
+        $('range-label').textContent = (w && w.label) || '';
+    }
+
+    // 5xx 列只算「真 5xx」：缺封面的 500、重启期 503、上游源站超时，
+    // 单独用灰色 +n 表示，免得看起来像这人在把服务器打挂。
+    function errCell(s) {
+        const real = (s.err_real == null ? s.err : s.err_real) || 0;
+        const noise = Math.max(0, (s.err || 0) - real);
+        const up = s.err_up || 0;
+        let h = real ? '<span style="color:#dc2626">' + real + '</span>' : '0';
+        if (noise) {
+            const tip = up ? '其中 ' + up + ' 次由上游源站超时导致' : '缺封面/重启等非负载错误';
+            h += '<span title="' + tip + '" style="color:var(--p-text-3);font-size:11px;"> +'
+                + noise + (up ? '（上游 ' + up + '）' : '') + '</span>';
+        }
+        return h;
+    }
+
+    function freqCell(s) {
+        const avg = s.avg == null ? 0 : s.avg;
+        const cls = avg >= 30 ? ' lt-freq-hot' : (avg >= 12 ? ' lt-freq-warm' : '');
+        return '<span class="lt-freq-avg' + cls + '" title="' + (s.amin || 0) +
+            ' 个有请求的分钟">' + avg + '</span>';
+    }
+
+    function renderBody() {
+        const d = ST.data || {};
+        let list = (d.suspects || []).slice();
+        if (ST.sort === 'ms_sum') list.sort((a, b) => b.ms_sum - a.ms_sum);
+        else if (ST.sort === 'slow') list.sort((a, b) => b.slow - a.slow || b.reqs - a.reqs);
+        else if (ST.sort === 'avg') list.sort((a, b) => (b.avg || 0) - (a.avg || 0) || b.reqs - a.reqs);
+        else list.sort((a, b) => b.reqs - a.reqs);
+
+        if (!list.length) {
+            $('lt-body').innerHTML = '<tr><td colspan="11" class="lt-empty">区间内没有用户请求</td></tr>';
+            $('lt-more').style.display = 'none';
+            return;
+        }
+        // 默认只铺 15 行：窗口取 6 小时时 actor 能到几十个，全铺出来页面拉得
+        // 太长，反而看不见「频率」「系统流量」这些同样重要的块。
+        const LIMIT = 15;
+        const view = ST.expand ? list : list.slice(0, LIMIT);
+        $('lt-body').innerHTML = view.map((s, i) =>
+            '<tr class="lt-row' + (ST.sel === s.actor ? ' sel' : '') + '" data-actor="' + esc(s.actor) + '">' +
+                '<td style="color:var(--p-text-3)">' + (i + 1) + '</td>' +
+                '<td class="lt-name"><span class="lt-who">' + kindBadge(s.kind) +
+                    '<strong>' + esc(s.name || s.ua || s.actor) + '</strong></span>' +
+                    '<span class="lt-sub">' + esc(s.note || '') + '</span></td>' +
+                '<td class="lt-ua"><span>' + esc(s.ua || '—') + '</span>' +
+                    (s.ver ? '<span class="lt-sub">v' + esc(s.ver) + '</span>' : '') + '</td>' +
+                '<td class="lt-num">' + fmt(s.reqs) + '</td>' +
+                '<td class="lt-num-weak">' + freqCell(s) + '</td>' +
+                '<td class="lt-num-weak">' + s.share + '%</td>' +
+                '<td class="lt-num-weak">' + fmt(s.peak) +
+                    (s.peak_at ? '<span class="lt-sub">' + esc((s.peak_at || '').slice(5)) + '</span>' : '') + '</td>' +
+                '<td class="lt-num-weak">' + s.ms_avg + ' ms</td>' +
+                '<td class="lt-num-weak">' + fmt(s.ms_max) + ' ms</td>' +
+                '<td class="lt-num">' + (s.slow ? '<span style="color:#dc2626">' + s.slow + '</span>' : '0') + '</td>' +
+                '<td class="lt-num">' + errCell(s) + '</td>' +
+            '</tr>').join('');
+
+        document.querySelectorAll('#lt-body .lt-row').forEach(tr => {
+            tr.onclick = () => { ST.sel = tr.dataset.actor; renderBody(); };
+        });
+
+        if (list.length > LIMIT) {
+            $('lt-more').style.display = '';
+            $('btn-more').textContent = ST.expand ? '收起' : ('显示全部 ' + list.length + ' 条');
+        } else {
+            $('lt-more').style.display = 'none';
+        }
+    }
+
+    function renderFreq(list) {
+        const rows = list || [];
+        if (!rows.length) {
+            $('lt-freq').innerHTML = '<tr><td colspan="5" class="lt-empty">' +
+                '区间内没有持续在请求的人</td></tr>';
+            return;
+        }
+        $('lt-freq').innerHTML = rows.map((f, i) => {
+            const cls = f.avg >= 30 ? ' lt-freq-hot' : (f.avg >= 12 ? ' lt-freq-warm' : '');
+            return '<tr>' +
+                '<td style="color:var(--p-text-3)">' + (i + 1) + '</td>' +
+                '<td class="lt-name"><span class="lt-who">' + kindBadge(f.kind) +
+                    '<strong>' + esc(f.name) + '</strong></span>' +
+                    '<span class="lt-sub">' + esc(f.ua || '—') +
+                    (f.ver ? ' · v' + esc(f.ver) : '') + '</span></td>' +
+                '<td class="lt-num"><span class="lt-freq-avg' + cls + '">' + f.avg + '</span>' +
+                    '<span class="lt-sub" style="text-align:right">' + fmt(f.reqs) + ' 次 / ' +
+                    f.amin + ' 分</span></td>' +
+                '<td class="lt-num-weak">' + fmt(f.peak) +
+                    (f.peak_at ? '<span class="lt-sub">' + esc((f.peak_at || '').slice(5)) + '</span>' : '') + '</td>' +
+                '<td style="font-size:12px;">' + esc(f.top_cls || '—') +
+                    (f.cls_share ? '<span class="lt-sub">' + f.cls_share + '%</span>' : '') + '</td>' +
+            '</tr>';
+        }).join('');
+    }
+
+    function renderSys(list) {
+        const rows = list || [];
+        if (!rows.length) {
+            $('lt-sys').innerHTML = '<tr><td colspan="5" class="lt-empty">没有系统流量</td></tr>';
+            return;
+        }
+        $('lt-sys').innerHTML = rows.map(s =>
+            '<tr><td>' + esc(s.name || '系统') +
+                '<span class="lt-sub">' + esc(s.note || '') + '</span></td>' +
+            '<td class="lt-ua">' + esc(s.ua || '—') +
+                (s.ver ? '<span class="lt-sub">v' + esc(s.ver) + '</span>' : '') + '</td>' +
+            '<td class="lt-num">' + fmt(s.reqs) + '</td>' +
+            '<td class="lt-num-weak">' + s.share + '%</td>' +
+            '<td class="lt-num-weak">' + fmt(s.peak) + '</td></tr>').join('');
+    }
+
+    function renderCls(list) {
+        const rows = list || [];
+        if (!rows.length) { $('lt-cls').innerHTML = '<div class="lt-empty">暂无数据</div>'; return; }
+        const max = Math.max.apply(null, rows.map(r => r.reqs)) || 1;
+        $('lt-cls').innerHTML = rows.map(r =>
+            '<div class="lt-bar-row">' +
+                '<div class="lt-bar-name" title="' + esc(r.name) + '">' + esc(r.name) + '</div>' +
+                '<div class="lt-bar-track"><div class="lt-bar-fill" style="width:' +
+                    Math.max(2, r.reqs * 100 / max) + '%"></div></div>' +
+                '<div class="lt-bar-val">' + fmt(r.reqs) + ' · ' + r.share + '%</div>' +
+            '</div>').join('');
+    }
+
+    // URL 去掉 http://host 前缀并截断：一行能放下「接口+条目」，
+    // 完整地址放 title，需要时悬停看，不再把表格撑成三行高。
+    function shortPath(p) {
+        let s = String(p || '');
+        s = s.replace(/^[A-Z]+ https?:\/\/[^\/\s]+/, '');
+        s = s.replace(/^https?:\/\/[^\/\s]+/, '');
+        if (s.length > 72) s = s.slice(0, 72) + '…';
+        return s;
+    }
+
+    function renderEvents(list) {
+        const all = list || [];
+        const rows = ST.evtFilter === 'real' ? all.filter(e => !e.noise) : all;
+        const noiseN = all.filter(e => e.noise).length;
+        $('evt-sub').textContent = all.length
+            ? ('共 ' + all.length + ' 条 · 已剔除噪声 ' + noiseN + ' 条')
+            : '5xx 与 >3s 的逐条记录';
+        if (!rows.length) {
+            $('lt-evt').innerHTML = '<tr><td colspan="6" class="lt-empty">' +
+                (all.length ? '这些记录都是封面图 500 / 重启期 503，与负载无关，可切到「含噪声」查看'
+                            : '区间内没有异常记录') + '</td></tr>';
+            $('lt-evt-more').style.display = 'none';
+            return;
+        }
+        const LIMIT = 20;
+        const view = ST.evtExpand ? rows : rows.slice(0, LIMIT);
+        $('lt-evt').innerHTML = view.map(e => {
+            const msColor = e.ms >= 10000 ? '#dc2626' : (e.ms >= 3000 ? '#d97706' : 'inherit');
+            const stColor = e.code >= 500 ? '#dc2626' : (e.code >= 400 ? '#d97706' : 'var(--p-text-3)');
+            return '<tr' + (e.noise ? ' style="opacity:.55"' : '') + '>' +
+                '<td style="color:var(--p-text-3);font-variant-numeric:tabular-nums;">' +
+                    esc((e.ts || '').slice(11, 19)) + '</td>' +
+                '<td class="lt-name"><span class="lt-who">' + kindBadge(e.kind) +
+                    '<strong>' + esc(e.name || e.actor) + '</strong></span>' +
+                    (e.note ? '<span class="lt-sub">' + esc(e.note) + '</span>' : '') + '</td>' +
+                '<td class="lt-ua"><span>' + esc(e.ua || '—') + '</span>' +
+                    (e.ver ? '<span class="lt-sub">v' + esc(e.ver) + '</span>' : '') + '</td>' +
+                '<td><span style="color:var(--p-text-2)">' + esc(e.cls) + '</span>' +
+                    (e.iid ? ' <span class="lt-sub" style="display:inline">#' + esc(e.iid) + '</span>' : '') +
+                    '<div style="font-size:11px;color:var(--p-text-3);white-space:normal;word-break:break-all;" ' +
+                    'title="' + esc(e.path) + '">' + esc(shortPath(e.path)) + '</div></td>' +
+                '<td class="lt-num" style="color:' + msColor + ';">' + fmt(e.ms) + ' ms</td>' +
+                '<td class="lt-num" style="color:' + stColor + ';">' + e.code + '</td>' +
+            '</tr>';
+        }).join('');
+        if (rows.length > LIMIT) {
+            $('lt-evt-more').style.display = '';
+            $('btn-evt-more').textContent = ST.evtExpand ? '收起' : ('显示全部 ' + rows.length + ' 条');
+        } else {
+            $('lt-evt-more').style.display = 'none';
+        }
+    }
+
+    // 上游依赖：慢请求的耗时常常不在本机——strm 条目要现场探测远端源，
+    // 源一卡整段请求就挂住，最后记成「某个用户 20 秒后 500」。
+    // 这一块的作用就是把人从「查用户」拉回「查源站」。
+    function renderUpstream(list) {
+        const rows = list || [];
+        const tb = $('lt-up');
+        if (!tb) return;
+        if (!rows.length) {
+            tb.innerHTML = '<tr><td colspan="4" class="lt-empty">窗口内没有上游异常</td></tr>';
+            $('up-caption').textContent = '没有记录说明 Emby 对外请求都正常';
+            return;
+        }
+        tb.innerHTML = rows.map(u => {
+            const ks = Object.keys(u.kinds || {}).sort((a, b) => u.kinds[b] - u.kinds[a]);
+            const kinds = ks.map(k => k + '×' + u.kinds[k]).join(' · ');
+            const bad = (u.fails || 0) > 0;
+            return '<tr>' +
+                '<td><span style="font-weight:600">' + esc(u.host) + '</span>' +
+                    '<span class="lt-sub">涉及 ' + (u.minutes || 0) + ' 分钟 · ' +
+                    esc(u.verdict || '') + '</span></td>' +
+                '<td><span style="font-size:12px;color:' +
+                    (bad ? '#dc2626' : 'var(--p-text-2)') + '">' + esc(kinds) + '</span></td>' +
+                '<td class="lt-num">' + (bad
+                    ? '<span style="color:#dc2626">' + u.cnt + '</span>' : u.cnt) + '</td>' +
+                '<td class="lt-num">' + (u.ms
+                    ? (u.ms / 1000).toFixed(1) + 's'
+                    : '<span title="失败类事件不记单次耗时，实际阻塞见异常明细" ' +
+                      'style="color:var(--p-text-3)">—</span>') + '</td>' +
+                '</tr>';
+        }).join('');
+        $('up-caption').textContent = '红色次数为失败；慢外呼是成功但超过 1.5 秒的外呼累计耗时';
+    }
+
+    function renderAnomalies(list) {
+        const rows = list || [];
+        if (!rows.length) {
+            $('lt-anomalies').innerHTML = '<div class="lt-empty" style="grid-column:1/-1">' +
+                '区间内没有命中规则</div>';
+            return;
+        }
+        $('lt-anomalies').innerHTML = rows.map(a =>
+            '<div class="lt-an">' +
+                '<span class="lt-badge ' + (a.severity === 'high' ? 'lt-b-high' : 'lt-b-mid') + '">' +
+                    esc(a.type) + '</span>' +
+                '<div class="lt-an-main">' +
+                    '<div class="lt-an-t">' + esc(a.name || a.actor) + '</div>' +
+                    '<div class="lt-an-d">' + esc(a.detail) + '</div>' +
+                '</div>' +
+                '<div class="lt-an-m">' + esc((a.minute || '').slice(5)) + '</div>' +
+            '</div>').join('');
+    }
+
+    const axis = isDark => ({
+        x: { grid: { display: false },
+             ticks: { color: isDark ? '#9ca3af' : '#6b7280', font: { size: 10 },
+                      maxTicksLimit: 9, autoSkip: true } },
+        y: { beginAtZero: true,
+             grid: { color: isDark ? 'rgba(255,255,255,.06)' : 'rgba(0,0,0,.05)' },
+             ticks: { color: isDark ? '#9ca3af' : '#6b7280', font: { size: 10 }, maxTicksLimit: 6 } }
+    });
+
+    function drawCharts(d) {
+        if (!window.Chart) return;
+        const isDark = document.documentElement.classList.contains('dark');
+        const s = d.series || {}, n = d.node || {}, c = d.concurrency || {};
+
+        if (ST.charts.req) { ST.charts.req.destroy(); ST.charts.req = null; }
+        ST.charts.req = new Chart($('lt-req'), {
+            type: 'line',
+            data: {
+                labels: s.labels || [],
+                datasets: [
+                    { label: '用户', data: s.user || [], borderColor: '#2563eb',
+                      backgroundColor: 'rgba(37,99,235,.14)', borderWidth: 2, fill: true,
+                      tension: .3, pointRadius: 0, pointHoverRadius: 4 },
+                    { label: '系统', data: s.sys || [], borderColor: '#8b5cf6',
+                      backgroundColor: 'rgba(139,92,246,.10)', borderWidth: 1.6, fill: true,
+                      tension: .3, pointRadius: 0, pointHoverRadius: 4, spanGaps: true },
+                    { label: '慢请求', data: s.slow || [], borderColor: '#dc2626',
+                      borderWidth: 1.4, borderDash: [4, 3], fill: false,
+                      tension: .2, pointRadius: 0, pointHoverRadius: 4, spanGaps: true }
+                ]
+            },
+            options: {
+                responsive: true, maintainAspectRatio: false,
+                interaction: { mode: 'index', intersect: false },
+                plugins: {
+                    legend: { position: 'bottom', labels: { boxWidth: 10, boxHeight: 10,
+                              color: isDark ? '#9ca3af' : '#6b7280', font: { size: 10.5 } } },
+                    tooltip: { backgroundColor: isDark ? '#1f2937' : '#111827',
+                               cornerRadius: 8, padding: 10,
+                               callbacks: { label: x => x.dataset.label + ' ' + x.parsed.y + ' 次/分' } }
+                },
+                scales: axis(isDark)
+            }
+        });
+
+        if (ST.charts.node) { ST.charts.node.destroy(); ST.charts.node = null; }
+        ST.charts.node = new Chart($('lt-node'), {
+            type: 'line',
+            data: {
+                labels: n.labels || [],
+                datasets: [
+                    { label: 'load1', data: n.load1 || [], borderColor: '#0ea5e9',
+                      borderWidth: 2, tension: .3, pointRadius: 0, yAxisID: 'y', spanGaps: true },
+                    { label: 'CPU %', data: n.cpu || [], borderColor: '#f59e0b',
+                      borderWidth: 1.6, tension: .3, pointRadius: 0, yAxisID: 'y1', spanGaps: true },
+                    { label: 'iowait %', data: n.iowait || [], borderColor: '#ef4444',
+                      borderWidth: 1.4, borderDash: [4, 3], tension: .3, pointRadius: 0,
+                      yAxisID: 'y1', spanGaps: true },
+                    { label: '在线会话', data: c.sessions || [], borderColor: '#22c55e',
+                      borderWidth: 1.6, tension: .3, pointRadius: 0, yAxisID: 'y2', spanGaps: true }
+                ]
+            },
+            options: {
+                responsive: true, maintainAspectRatio: false,
+                interaction: { mode: 'index', intersect: false },
+                plugins: {
+                    legend: { position: 'bottom', labels: { boxWidth: 10, boxHeight: 10,
+                              color: isDark ? '#9ca3af' : '#6b7280', font: { size: 10.5 } } },
+                    tooltip: { backgroundColor: isDark ? '#1f2937' : '#111827',
+                               cornerRadius: 8, padding: 10 }
+                },
+                scales: {
+                    x: axis(isDark).x,
+                    y: { beginAtZero: true, position: 'left',
+                         grid: { color: isDark ? 'rgba(255,255,255,.06)' : 'rgba(0,0,0,.05)' },
+                         ticks: { color: '#0ea5e9', font: { size: 10 }, maxTicksLimit: 5 } },
+                    y1: { beginAtZero: true, position: 'right', suggestedMax: 100,
+                          grid: { display: false },
+                          ticks: { color: '#f59e0b', font: { size: 10 }, maxTicksLimit: 5 } },
+                    y2: { beginAtZero: true, position: 'right', display: false }
+                }
+            }
+        });
+    }
+
+    function stamp() {
+        const d = new Date();
+        const p = n => String(n).padStart(2, '0');
+        $('fresh').textContent = '更新于 ' + p(d.getHours()) + ':' + p(d.getMinutes()) +
+            ':' + p(d.getSeconds());
+    }
+
+    async function load() {
+        if (ST.busy) return;
+        ST.busy = true;
+        const btn = $('btn-refresh');
+        btn.disabled = true;
+        try {
+            const f = $('in-from').value.trim();
+            const t = $('in-to').value.trim();
+            let url = '/api/load/triage?range=' + encodeURIComponent(ST.range);
+            if (f && t) {
+                url += '&from=' + encodeURIComponent(f.replace('T', ' ')) +
+                       '&to=' + encodeURIComponent(t.replace('T', ' '));
+            }
+            const res = await fetch(url, { headers: { 'Accept': 'application/json' } });
+            const js = await res.json();
+            if (js.status !== 'success') throw new Error(js.message || '接口异常');
+            const d = js.data || {};
+            ST.data = d;
+            renderKpi(d.kpi || {}, d.window || {});
+            renderBody();
+            renderFreq(d.freq_top);
+            renderSys(d.system);
+            renderCls(d.classes);
+            renderAnomalies(d.anomalies);
+            renderUpstream(d.upstream);
+            renderEvents(d.events);
+            drawCharts(d);
+            stamp();
+        } catch (e) {
+            console.error(e);
+            $('lt-body').innerHTML = '<tr><td colspan="11" class="lt-empty">加载失败：' + esc(e.message) + '</td></tr>';
+            $('lt-freq').innerHTML = '<tr><td colspan="5" class="lt-empty">加载失败</td></tr>';
+            $('lt-anomalies').innerHTML = '<div class="lt-empty" style="grid-column:1/-1">加载失败</div>';
+            $('lt-up').innerHTML = '<tr><td colspan="4" class="lt-empty">加载失败</td></tr>';
+            $('lt-evt').innerHTML = '<tr><td colspan="6" class="lt-empty">加载失败</td></tr>';
+        } finally {
+            btn.disabled = false;
+            ST.busy = false;
+        }
+    }
+
+    document.querySelectorAll('#range-seg .p-seg-item').forEach(b => {
+        b.onclick = () => {
+            document.querySelectorAll('#range-seg .p-seg-item').forEach(x => x.classList.remove('active'));
+            b.classList.add('active');
+            ST.range = b.dataset.range;
+            $('in-from').value = ''; $('in-to').value = '';
+            load();
+        };
+    });
+    document.querySelectorAll('#sort-seg .p-seg-item').forEach(b => {
+        b.onclick = () => {
+            document.querySelectorAll('#sort-seg .p-seg-item').forEach(x => x.classList.remove('active'));
+            b.classList.add('active');
+            ST.sort = b.dataset.sort;
+            renderBody();
+        };
+    });
+    document.querySelectorAll('#evt-seg .p-seg-item').forEach(b => {
+        b.onclick = () => {
+            document.querySelectorAll('#evt-seg .p-seg-item').forEach(x => x.classList.remove('active'));
+            b.classList.add('active');
+            ST.evtFilter = b.dataset.f;
+            ST.evtExpand = false;
+            renderEvents((ST.data || {}).events);
+        };
+    });
+
+    $('btn-refresh').onclick = load;
+    $('btn-more').onclick = () => { ST.expand = !ST.expand; renderBody(); };
+    $('btn-evt-more').onclick = () => { ST.evtExpand = !ST.evtExpand; renderEvents((ST.data || {}).events); };
+    $('btn-time').onclick = () => {
+        const bar = $('timebar');
+        bar.classList.toggle('open');
+        if (bar.classList.contains('open') && !$('in-from').value) {
+            const d = new Date(Date.now() - 3 * 3600e3);
+            const p = n => String(n).padStart(2, '0');
+            $('in-from').value = d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) +
+                'T' + p(d.getHours()) + ':' + p(d.getMinutes());
+            const n2 = new Date();
+            $('in-to').value = n2.getFullYear() + '-' + p(n2.getMonth() + 1) + '-' + p(n2.getDate()) +
+                'T' + p(n2.getHours()) + ':' + p(n2.getMinutes());
+        }
+    };
+    $('btn-apply').onclick = () => {
+        if (!$('in-from').value || !$('in-to').value) { alert('请填写完整的起止时间'); return; }
+        load();
+    };
+    $('btn-clear').onclick = () => {
+        $('in-from').value = ''; $('in-to').value = '';
+        load();
+    };
+
+    load();
+    // 页面可见时才自动刷新：切到别的标签页还转圈只是白烧 CPU
+    ST.timer = setInterval(() => { if (!document.hidden) load(); }, 60000);
+    window.addEventListener('beforeunload', () => clearInterval(ST.timer));
+})();
+</script>
+{% endblock %}

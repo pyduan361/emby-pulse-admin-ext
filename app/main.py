@@ -153,6 +153,10 @@ def _path_in(path: str, prefixes) -> bool:
 _MEMBER_PATHS = (
     "/request",
     "/request_login",
+    # 会员自己的请求频率页及其接口：接口内只按会话里的 uid 取数，
+    # 拿不到任何别人的数据，所以可以放进会员白名单。
+    "/myfreq",
+    "/api/load/myfreq",
     "/api/requests",
     "/api/proxy/user_image",
     "/api/register",
@@ -178,6 +182,9 @@ _PUBLIC_PATHS = (
     "/api/requests",
     "/api/proxy/user_image",
     "/api/announce",
+    # 日志采集器上报（自带 X-Ingest-Token 校验，不走登录态）
+    "/api/reqfreq/ingest",
+    "/api/reqfreq/session",
     "/invite",
     "/static",
     "/favicon.ico",

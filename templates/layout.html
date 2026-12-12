@@ -12,11 +12,11 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="EmbyPulse">
-    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="/static/vendor/tailwind.min.js"></script>
     <link rel="stylesheet" href="/static/css/pulse.css?v=3">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <script src="https://html2canvas.hertzen.com/dist/html2canvas.min.js"></script>
+    <link rel="stylesheet" href="/static/vendor/fa/all.min.css">
+    <script src="/static/vendor/chart.umd.min.js"></script>
+    <script src="/static/vendor/html2canvas.min.js"></script>
     
     <script>
         tailwind.config = {
@@ -37,7 +37,8 @@
         }
     </script>
     <style>
-        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;600;700;800;900&display=swap');
+        /* 字体走系统栈：原来这里 @import 谷歌字体，是渲染阻塞的境外请求，
+           在网络受限时会让每一页都白屏几秒。中文字体用系统自带的更好看也更快。 */
         body { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "Noto Sans SC", sans-serif; }
         
         .hide-scrollbar::-webkit-scrollbar { display: none; }
@@ -112,6 +113,7 @@
                     <a href="/" class="p-side-link{% if active_page == 'dashboard' %} active{% endif %}"><i class="fa-solid fa-chart-line"></i><span>仪表盘</span></a>
                     <a href="/playreport" class="p-side-link{% if active_page == 'playreport' %} active{% endif %}"><i class="fa-solid fa-chart-column"></i><span>播放报表</span></a>
                     <a href="/reqfreq" class="p-side-link{% if active_page == 'reqfreq' %} active{% endif %}"><i class="fa-solid fa-wave-square"></i><span>请求频率</span></a>
+                    <a href="/loadtriage" class="p-side-link{% if active_page == 'loadtriage' %} active{% endif %}"><i class="fa-solid fa-user-magnifying-glass"></i><span>负载排查</span></a>
                     <a href="/content" class="p-side-link{% if active_page == 'content' %} active{% endif %}"><i class="fa-solid fa-film"></i><span>内容排行</span></a>
                     <a href="/details" class="p-side-link{% if active_page == 'details' %} active{% endif %}"><i class="fa-solid fa-magnifying-glass-chart"></i><span>数据洞察</span></a>
                     <a href="/history" class="p-side-link{% if active_page == 'history' %} active{% endif %}"><i class="fa-solid fa-clock-rotate-left"></i><span>播放历史</span></a>
@@ -306,6 +308,7 @@
                 <a href="/dedupe" class="flex items-center justify-between p-3.5 active:bg-gray-50/50 dark:active:bg-apple-hoverDark/50 border-b border-gray-200/50 dark:border-white/5"><div class="flex items-center gap-3"><div class="w-7 h-7 rounded-[8px] bg-violet-500 text-white flex justify-center items-center"><i class="fa-solid fa-clone"></i></div><span class="text-[15px] font-medium">去重管理</span></div><i class="fa-solid fa-chevron-right text-[12px] text-gray-400 dark:text-gray-500"></i></a>
                 <a href="/history" class="flex items-center justify-between p-3.5 active:bg-gray-50/50 dark:active:bg-apple-hoverDark/50 border-b border-gray-200/50 dark:border-white/5"><div class="flex items-center gap-3"><div class="w-7 h-7 rounded-[8px] bg-gray-500 text-white flex justify-center items-center"><i class="fa-solid fa-clock-rotate-left"></i></div><span class="text-[15px] font-medium">播放历史</span></div><i class="fa-solid fa-chevron-right text-[12px] text-gray-400 dark:text-gray-500"></i></a>
                 <a href="/reqfreq" class="flex items-center justify-between p-3.5 active:bg-gray-50/50 dark:active:bg-apple-hoverDark/50"><div class="flex items-center gap-3"><div class="w-7 h-7 rounded-[8px] bg-indigo-500 text-white flex justify-center items-center"><i class="fa-solid fa-wave-square"></i></div><span class="text-[15px] font-medium">请求频率</span></div><i class="fa-solid fa-chevron-right text-[12px] text-gray-400 dark:text-gray-500"></i></a>
+                <a href="/loadtriage" class="flex items-center justify-between p-3.5 active:bg-gray-50/50 dark:active:bg-apple-hoverDark/50"><div class="flex items-center gap-3"><div class="w-7 h-7 rounded-[8px] bg-rose-500 text-white flex justify-center items-center"><i class="fa-solid fa-user-magnifying-glass"></i></div><span class="text-[15px] font-medium">负载排查</span></div><i class="fa-solid fa-chevron-right text-[12px] text-gray-400 dark:text-gray-500"></i></a>
             </div>
             
             <div class="bg-white/60 dark:bg-apple-cardDark/60 backdrop-blur-md rounded-2xl overflow-hidden shadow-sm border border-white/50 dark:border-white/5">

@@ -18,6 +18,9 @@
                     <div class="mt-2 space-y-1">
                         <div class="text-[10px] font-bold text-slate-500 bg-slate-100 dark:bg-white/5 px-2 py-0.5 rounded inline-block">入驻天数：<span x-text="userStats?.overview?.account_age_days || 1"></span> 天</div>
                         <div class="text-[10px] font-bold text-slate-500 bg-slate-100 dark:bg-white/5 px-2 py-0.5 rounded inline-block">账号有效期：<span x-text="expireDate" :class="(expireDate === '永久有效' || expireDate.includes('2099') || expireDate.includes('3000')) ? 'text-brand-500' : 'text-rose-500'"></span></div>
+                        <a href="/myfreq" class="mt-1.5 flex items-center justify-center gap-1.5 text-[11px] font-bold text-brand-600 dark:text-brand-400 bg-brand-500/10 hover:bg-brand-500/20 px-2.5 py-1 rounded-lg transition-colors no-underline">
+                            <i class="fa-solid fa-chart-line"></i> 我的请求频率
+                        </a>
                     </div>
                 </div>
 
