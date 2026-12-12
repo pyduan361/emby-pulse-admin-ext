@@ -531,7 +531,8 @@
             '<tr class="lt-row' + (ST.sel === s.actor ? ' sel' : '') + '" data-actor="' + esc(s.actor) + '">' +
                 '<td style="color:var(--p-text-3)">' + (i + 1) + '</td>' +
                 '<td class="lt-name"><span class="lt-who">' + kindBadge(s.kind) +
-                    '<strong>' + esc(s.name || s.ua || s.actor) + '</strong></span>' +
+                    '<strong>' + esc(s.name || s.ua || s.actor) + '</strong>' +
+                    confBadge(s.conf) + '</span>' +
                     '<span class="lt-sub">' + esc(s.note || '') + '</span></td>' +
                 '<td class="lt-ua"><span>' + esc(s.ua || '—') + '</span>' +
                     (s.ver ? '<span class="lt-sub">v' + esc(s.ver) + '</span>' : '') + '</td>' +
