@@ -1996,6 +1996,46 @@ def api_load_triage(request: Request,
     for nm0 in _dup:
         uid_of_name.pop(nm0, None)
 
+    # 「播放器 + 版本」→ 每分钟在线的账号集合。
+    # 反代把真实 IP 改写成回环后，一条请求只剩播放器和版本可用；而同一款
+    # 播放器全站多人共用（Forward 1.3.18 三小时内就有 3 个账号在用），
+    # 按「名字唯一」归因必然失败——这就是榜单里那条 500 多次的请求至今
+    # 还挂着「反代直连」的原因。改成按分钟比对在线会话求交集：只有整个
+    # 活跃期内始终只有同一个人在用这款播放器，才认人。
+    sess_at: Dict[Any, Dict[str, set]] = {}
+    sess_at_any: Dict[str, Dict[str, set]] = {}
+    for r in snap_rows:
+        nm0 = str(r["username"] or "")
+        cl0 = str(r["client"] or "").strip().lower().split("-")[0]
+        mv = str(r["minute"])[:16]
+        if not nm0 or not cl0:
+            continue
+        sess_at.setdefault((cl0, str(r["app_ver"] or "").strip()), {}) \
+               .setdefault(mv, set()).add(nm0)
+        sess_at_any.setdefault(cl0, {}).setdefault(mv, set()).add(nm0)
+
+    def _infer_by_session(minutes, ua, ver):
+        """用「同款播放器、同一分钟在线」把反代桶还原成人。
+
+        返回 (账号名, 命中分钟数, 活跃分钟数)；不唯一或覆盖不足时账号名为空。
+        """
+        cl = (ua or "").strip().lower().split("-")[0]
+        if not cl or cl in ("未知", "—", "?"):
+            return "", 0, 0
+        pool = sess_at.get((cl, (ver or "").strip())) or sess_at_any.get(cl) or {}
+        inter, hit = None, 0
+        for m in minutes:
+            s = pool.get(m)
+            if not s:
+                continue
+            hit += 1
+            inter = set(s) if inter is None else (inter & s)
+            if not inter:
+                break
+        if inter and len(inter) == 1:
+            return next(iter(inter)), hit, len(minutes)
+        return "", hit, len(minutes)
+
     # ---- 分钟时间轴 ----
     labels = []
     for i in _RANGE(total_min):
@@ -2104,6 +2144,8 @@ def api_load_triage(request: Request,
     for act, d in A.items():
         kind = d["kind"]
         name, dev, note = "", "", ""
+        # conf：A = 日志/设备表直接证明；B = 由会话或设备历史推断；空 = 没认出来
+        conf = ""
         # Emby 对 ImageService/ItemService 等只记源 IP 不记 UA（实测约 6.6%
         # 的请求如此）。显示「未知」帮不了排查，改标主要请求类型，让人一眼
         # 看出这条是「在批量拉封面」还是「在轮询进度」。
@@ -2119,28 +2161,54 @@ def api_load_triage(request: Request,
         if kind == "user":
             uid = _short_actor(act)
             name = d["un"] or uname.get(uid, "")
+            conf = "A" if name else ""
             note = "账号名取自请求里的 UserId" if name else "该 UserId 不在用户表里"
         elif kind == "device":
             did = _short_actor(act)
             e = dev_of.get(did) or {}
             name = d["un"] or e.get("user", "")
             dev = e.get("app", "")
+            conf = "A" if name else ""
             note = ("设备 ID 对应账号" if name else "设备 ID 在设备表里没记录")
         elif kind == "system":
             name = "系统自身"
             note = "面板查询/脚本，不是用户"
         elif kind == "ip_local":
-            name = d["un"] or "反代直连"
-            note = ("反代改写了真实 IP，按播放器+版本归并；账号由设备历史推断"
-                    if d["un"] else "反代改写了真实 IP，按播放器+版本归并")
+            name = d["un"] or ""
+            conf = "A" if name else ""
+            if name:
+                note = "反代改写了真实 IP，按播放器+版本归并；账号名由采集器就地回填"
+            else:
+                who, hit, tot = _infer_by_session(per_min_all.get(act) or {},
+                                                  d["ua"], d["ver"])
+                # 覆盖率兜底：只在「一半以上活跃分钟都能对上会话」时认人。
+                # 否则可能拿别的时段、换过播放器的人来顶替这条。
+                if who and tot and hit * 2 >= tot:
+                    name, conf = who, "B"
+                    note = ("反代改写了真实 IP，按播放器+版本归并；"
+                            "该播放器在 %d/%d 个活跃分钟里只有此账号在线，据此推断"
+                            % (hit, tot))
+                else:
+                    name = "反代直连"
+                    if hit:
+                        note = ("反代改写了真实 IP，按播放器+版本归并；"
+                                "同款播放器在这些分钟里有多人同时在线，无法唯一定位"
+                                "（会话命中 %d/%d 分钟）" % (hit, tot))
+                    else:
+                        note = ("反代改写了真实 IP，按播放器+版本归并；"
+                                "窗口内没有该播放器的在线会话，无法归因")
         elif kind == "ip":
             # IP 指纹本身认不出人；如果设备历史的 IpAddress 唯一命中某个账号，
             # 就把它当「推断归属」显示出来，并明确标注来源，避免当成事实。
             name = d["un"] or ""
-            note = ("该 IP 在设备历史里只出现过这个账号" if (name and isrc == "iph")
-                    else "同一 IP+播放器指纹，可能是多人共用出口")
-            if not name:
+            if name:
+                conf = "A" if isrc == "uid" else "B"
+                note = ("该 IP 在设备历史里只出现过这个账号，据此推断"
+                        if isrc == "iph" else "账号名由采集器就地回填")
+            else:
                 name = _short_actor(act)[:8]
+                note = ("日志未记 UA 与 UserId，该 IP 在设备历史/在线会话里也"
+                        "对应不到唯一账号，无法归因")
         ver_shown = d["ver"]
         if ua_shown == "—":
             uid_try = _short_actor(act) if kind == "user" else \
@@ -2158,7 +2226,7 @@ def api_load_triage(request: Request,
         # 在刷；而按整窗口平均会把他摊平成 1 次/分，正好把该看的人压下去。
         amin = len(per_min_all.get(act) or {})
         suspects.append({
-            "actor": act, "kind": kind, "name": name, "isrc": isrc,
+            "actor": act, "kind": kind, "name": name, "isrc": isrc, "conf": conf,
             "note": note, "un": d["un"],
             "ua": ua_shown, "ver": ver_shown,
             "device": dev, "reqs": d["reqs"],
@@ -2194,6 +2262,7 @@ def api_load_triage(request: Request,
     freq_top = [{
         "name": s["name"] or s["ua"] or s["actor"], "kind": s["kind"],
         "actor": s["actor"], "ua": s["ua"], "ver": s["ver"],
+        "conf": s["conf"], "note": s["note"],
         "reqs": s["reqs"], "amin": s["amin"], "avg": s["avg"],
         "peak": s["peak"], "peak_at": s["peak_at"],
         "top_cls": (s["classes"][0][0] if s["classes"] else ""),

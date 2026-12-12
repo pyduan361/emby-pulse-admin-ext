@@ -75,6 +75,20 @@
 .lt-b-sys    { background: rgba(139,92,246,.14); color: #7c3aed; }
 .lt-b-high   { background: rgba(220,38,38,.12);  color: var(--lt-strong); }
 .lt-b-mid    { background: rgba(217,119,6,.14);  color: var(--lt-mid); }
+/* 推断出来的身份：虚线边框，和日志里直接读到的名字区分开 */
+.lt-b-infer  { background: transparent; color: var(--p-text-3);
+               border-color: var(--p-border); border-style: dashed; }
+
+/* ---- 可排序表头 ----
+   只给「分钟峰值」这一列开排序：它是发现有节奏轮询的关键指标，
+   但默认顺序仍是服务端的「次/分」，不点就不改变原有观感。 */
+.lt-th-sort { cursor: pointer; user-select: none; white-space: nowrap; }
+.lt-th-sort:hover { color: var(--p-text-1); }
+.lt-th-sort:focus-visible { outline: 2px solid var(--p-brand, #2563eb); outline-offset: -2px; }
+.lt-sort-ind { display: inline-block; width: 11px; margin-left: 2px; font-size: 10px;
+               color: var(--p-text-3); opacity: .55; }
+.lt-th-sort.on { color: var(--p-text-1); }
+.lt-th-sort.on .lt-sort-ind { opacity: 1; color: var(--p-brand, #2563eb); }
 
 /* ---- 异常线索 ---- */
 .lt-ans { display: grid; grid-template-columns: 1fr 1fr; gap: 0 20px; padding: 2px 16px 8px; }
@@ -269,7 +283,10 @@
                                 <th style="width:38px;">#</th>
                                 <th>用户 / 播放器</th>
                                 <th style="text-align:right;width:80px;">次/分</th>
-                                <th style="text-align:right;width:88px;">峰值</th>
+                                <th class="lt-th-sort" id="th-fpeak" role="button" tabindex="0"
+                                    aria-sort="none" title="点击按分钟峰值排序：降序 → 升序 → 默认"
+                                    style="text-align:right;width:100px;">峰值<i class="lt-sort-ind"
+                                    id="ind-fpeak">⇅</i></th>
                                 <th style="width:120px;">主要请求</th>
                             </tr>
                         </thead>
@@ -280,7 +297,8 @@
                 </div>
                 <div class="lt-caption">
                     次/分 = 请求数 ÷ 有请求的分钟数。只出现 1~2 分钟的人不参与排名，
-                    避免一次打开首页就冲上榜首。
+                    避免一次打开首页就冲上榜首。点「峰值」可按分钟峰值降序／升序排列，
+                    再点一次回到默认顺序；自动刷新后排序保持不变。
                 </div>
             </div>
             <div class="p-card">
@@ -385,7 +403,11 @@
     'use strict';
     const $ = id => document.getElementById(id);
     const ST = { range: '3h', sort: 'reqs', data: null, sel: null, expand: false,
-                 evtFilter: 'real', evtExpand: false, charts: {}, busy: false };
+                 evtFilter: 'real', evtExpand: false, charts: {}, busy: false,
+                 // 请求频率排行的「分钟峰值」排序：0 = 服务端默认（按次/分），
+                 // -1 = 峰值降序，1 = 峰值升序。放在 ST 里而不是 DOM 上，
+                 // 这样 60 秒自动刷新重渲染后顺序不会被打回默认。
+                 fsort: 0 };
 
     const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g,
         c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -397,6 +419,46 @@
                     system: ['lt-b-sys', '系统'] };
         const v = m[k] || ['lt-b-ip', k || '未知'];
         return '<span class="lt-badge ' + v[0] + '">' + v[1] + '</span>';
+    }
+
+    // 身份来源标记：B = 由在线会话/设备历史推断，A = 日志里直接读到。
+    // 不标出来的话，推断出来的名字会被当成日志事实去追责。
+    function confBadge(c) {
+        return c === 'B' ? '<span class="lt-badge lt-b-infer" title="由会话/设备历史推断">推断</span>' : '';
+    }
+
+    // 分钟峰值排序。峰值相同按请求总量兜底，再按名字，保证同一份数据
+    // 每次渲染的顺序完全一致（否则同名次会在自动刷新后来回跳）。
+    function sortFreq(rows) {
+        const list = (rows || []).slice();
+        const dir = ST.fsort;
+        if (!dir) return list;
+        list.sort(function (a, b) {
+            const pa = Number(a.peak) || 0, pb = Number(b.peak) || 0;
+            if (pa !== pb) return (pa - pb) * (dir > 0 ? 1 : -1);
+            const ra = Number(a.reqs) || 0, rb = Number(b.reqs) || 0;
+            if (ra !== rb) return rb - ra;
+            return String(a.name || '').localeCompare(String(b.name || ''), 'zh-Hans-CN');
+        });
+        return list;
+    }
+
+    function syncSortUi() {
+        const th = $('th-fpeak');
+        if (!th) return;
+        const ind = $('ind-fpeak');
+        th.classList.toggle('on', ST.fsort !== 0);
+        th.setAttribute('aria-sort', ST.fsort === -1 ? 'descending'
+                        : (ST.fsort === 1 ? 'ascending' : 'none'));
+        if (ind) ind.textContent = ST.fsort === -1 ? '▼' : (ST.fsort === 1 ? '▲' : '⇅');
+    }
+
+    function togglePeakSort() {
+        // 三态循环：默认 → 降序 → 升序 → 默认。留一个回到默认的口子，
+        // 否则想按「次/分」看原榜就只能刷页面。
+        ST.fsort = ST.fsort === 0 ? -1 : (ST.fsort === -1 ? 1 : 0);
+        syncSortUi();
+        renderFreq((ST.data || {}).freq_top);
     }
 
     function renderKpi(k, w) {
@@ -497,7 +559,7 @@
     }
 
     function renderFreq(list) {
-        const rows = list || [];
+        const rows = sortFreq(list);
         if (!rows.length) {
             $('lt-freq').innerHTML = '<tr><td colspan="5" class="lt-empty">' +
                 '区间内没有持续在请求的人</td></tr>';
@@ -507,10 +569,12 @@
             const cls = f.avg >= 30 ? ' lt-freq-hot' : (f.avg >= 12 ? ' lt-freq-warm' : '');
             return '<tr>' +
                 '<td style="color:var(--p-text-3)">' + (i + 1) + '</td>' +
-                '<td class="lt-name"><span class="lt-who">' + kindBadge(f.kind) +
-                    '<strong>' + esc(f.name) + '</strong></span>' +
+                '<td class="lt-name" title="' + esc(f.note || '') + '">' +
+                    '<span class="lt-who">' + kindBadge(f.kind) +
+                    '<strong>' + esc(f.name) + '</strong>' + confBadge(f.conf) + '</span>' +
                     '<span class="lt-sub">' + esc(f.ua || '—') +
-                    (f.ver ? ' · v' + esc(f.ver) : '') + '</span></td>' +
+                    (f.ver ? ' · v' + esc(f.ver) : '') +
+                    (f.conf === 'B' ? ' · 会话推断' : '') + '</span></td>' +
                 '<td class="lt-num"><span class="lt-freq-avg' + cls + '">' + f.avg + '</span>' +
                     '<span class="lt-sub" style="text-align:right">' + fmt(f.reqs) + ' 次 / ' +
                     f.amin + ' 分</span></td>' +
@@ -817,6 +881,14 @@
     });
 
     $('btn-refresh').onclick = load;
+    $('th-fpeak').onclick = togglePeakSort;
+    $('th-fpeak').onkeydown = e => {
+        if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
+            e.preventDefault();
+            togglePeakSort();
+        }
+    };
+    syncSortUi();
     $('btn-more').onclick = () => { ST.expand = !ST.expand; renderBody(); };
     $('btn-evt-more').onclick = () => { ST.evtExpand = !ST.evtExpand; renderEvents((ST.data || {}).events); };
     $('btn-time').onclick = () => {

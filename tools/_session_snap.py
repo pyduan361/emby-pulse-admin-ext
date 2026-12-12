@@ -284,7 +284,12 @@ class SessionMap:
                 uid = self._one(self.by_did, str(did)) or ""
                 src = "did" if uid else ""
         if not uid and ip:
-            uid, src = (self._one(self.by_iph, ip_hash(ip)) or ""), "iph"
+            # 只在对上唯一账号时才标 iph。以前无论命中与否都写 "iph"，
+            # 结果「没认出来」的行也带着「设备历史推断」的来源标记，
+            # 前端和审计都会被这个假来源误导。
+            hit = self._one(self.by_iph, ip_hash(ip)) or ""
+            if hit:
+                uid, src = hit, "iph"
 
         uname = self.uid_name.get(uid, "") if uid else ""
         if not uname and uid:
