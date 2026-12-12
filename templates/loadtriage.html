@@ -6,6 +6,19 @@
 /* 负载排查 · 信息层级：先判断「这一分钟是不是被压住了」，再回答「是谁、多频繁、
    证据是什么、是不是外部原因」。所以顺序是 结论 → 趋势 → 人 → 明细 → 外部。 */
 .lt-page { --lt-strong: #dc2626; --lt-mid: #d97706; }
+@media (max-width: 720px) {
+    .lt-head { gap: 10px; }
+    .lt-ctrl { width: 100%; }
+    .lt-ctrl .p-seg { flex: 1 1 100%; overflow-x: auto; flex-wrap: nowrap; }
+    .lt-ctrl .p-seg-item { flex: 0 0 auto; }
+    .lt-ctrl .p-btn { flex: 1 1 auto; }
+    .lt-fresh { width: 100%; }
+    .lt-page .p-card { border-radius: 12px; }
+    .lt-page .p-table th, .lt-page .p-table td { padding-left: 10px; padding-right: 10px; }
+}
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}
 
 /* ---- 顶栏 ---- */
 .lt-head { display: flex; align-items: flex-start; justify-content: space-between;

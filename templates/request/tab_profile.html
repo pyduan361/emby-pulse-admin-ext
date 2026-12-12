@@ -451,7 +451,10 @@
                     + '<button onclick="subDel(\'' + _esc2(s.series_id) + '\')" class="w-6 h-6 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-500/10"><i class="fa-solid fa-xmark text-[11px]"></i></button>'
                     + '</div>';
             }).join('');
-        } catch (e) {}
+        } catch (e) {
+            console.warn('订阅列表加载失败', e);
+            if (box) box.innerHTML = '<div class="text-[11px] text-rose-500 py-2 text-center">订阅列表暂时无法加载</div>';
+        }
     }
 
     // ================= 卡密兑换 =================
@@ -499,7 +502,10 @@
                     + '<span class="text-[9px] text-slate-400">' + _esc2((x.used_at || '').substring(5, 16)) + '</span>'
                     + '</div>';
             }).join('');
-        } catch (e) {}
+        } catch (e) {
+            console.warn('卡密记录加载失败', e);
+            if (box) box.innerHTML = '<div class="text-[11px] text-rose-500 py-2 text-center">资产记录暂时无法加载</div>';
+        }
     }
 
     loadSubs();

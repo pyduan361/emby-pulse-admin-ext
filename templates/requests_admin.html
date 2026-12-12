@@ -30,6 +30,15 @@
     }
 
     [x-cloak] { display: none !important; }
+    button:disabled { cursor: not-allowed; opacity: .6; }
+    .pulse-list-row:focus-within { border-color: rgba(59, 130, 246, .45); box-shadow: 0 0 0 3px rgba(59, 130, 246, .12); }
+    @media (max-width: 640px) {
+        .apple-card { border-radius: 18px; padding: 16px; }
+        .pulse-list-row { border-radius: 18px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+    }
     
     .pulse-list-row { transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1); }
     .pulse-list-row:hover { transform: translateY(-2px); box-shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.08); }
@@ -370,7 +379,8 @@
 
             async loadData() {
                 try {
-                    const res = await fetch('/api/manage/requests');
+                    const res = await fetch('/api/manage/requests', { headers: { 'Accept': 'application/json' } });
+                    if (!res.ok) throw new Error('HTTP ' + res.status);
                     const data = await res.json();
                     if (data.status === 'success') {
                         this.requests = data.data;
@@ -382,14 +392,15 @@
 
             async loadFeedback() {
                 try {
-                    const res = await fetch('/api/manage/feedback');
+                    const res = await fetch('/api/manage/feedback', { headers: { 'Accept': 'application/json' } });
+                    if (!res.ok) throw new Error('HTTP ' + res.status);
                     const data = await res.json();
                     if (data.status === 'success') {
                         this.feedbacks = data.data;
                         const currentFeeds = this.feedbacks.map(f => f.id);
                         this.selectedFeedbacks = this.selectedFeedbacks.filter(id => currentFeeds.includes(id));
                     }
-                } catch (e) {}
+                } catch (e) { this.showToast('报错列表加载失败：' + e.message, 'error'); }
             },
 
             async feedAction(id, action) {

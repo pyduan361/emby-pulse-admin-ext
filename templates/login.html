@@ -28,6 +28,12 @@
     </script>
     <style>
         body { background-color: #000; transition: background-color 0.5s ease; }
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+        }
+        @media (max-width: 420px) {
+            .apple-glass { padding: 24px !important; border-radius: 22px !important; }
+        }
         
         .bg-poster {
             position: fixed; inset: 0; z-index: -2;

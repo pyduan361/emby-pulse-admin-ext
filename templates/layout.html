@@ -13,7 +13,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="EmbyPulse">
     <script src="/static/vendor/tailwind.min.js"></script>
-    <link rel="stylesheet" href="/static/css/pulse.css?v=3">
+    <link rel="stylesheet" href="/static/css/pulse.css?v=4">
     <link rel="stylesheet" href="/static/vendor/fa/all.min.css">
     <script src="/static/vendor/chart.umd.min.js"></script>
     <script src="/static/vendor/html2canvas.min.js"></script>
@@ -78,6 +78,11 @@
         .ep-checkbox:checked { background-color: #007AFF; border-color: #007AFF; }
         .ep-checkbox:checked::before { transform: scale(1); }
         .ep-checkbox:disabled { opacity: 0.5; cursor: not-allowed; }
+        button, a, input, select, textarea { -webkit-tap-highlight-color: transparent; }
+        button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--p-brand, #2563eb); outline-offset: 2px; }
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+        }
     </style>
     {% block head %}{% endblock %}
 </head>
