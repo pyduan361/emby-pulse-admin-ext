@@ -50,7 +50,7 @@
 {% endblock %}
 
 {% block content %}
-<div x-data="adminApp()" x-init="init()" class="w-full max-w-[1600px] mx-auto py-4 pb-32 px-4 sm:px-6 md:px-8 space-y-4 md:space-y-6" x-cloak>
+<div x-data="adminApp()" x-init="init()" class="w-full max-w-[1600px] mx-auto px-4 sm:px-6 md:px-8 pt-5 pb-32 space-y-4 md:space-y-6" x-cloak>
     
     <div class="apple-card flex flex-col xl:flex-row xl:items-center justify-between gap-5 w-full mb-2 p-5 md:p-6">
         <div class="flex items-center gap-4 pl-1 shrink-0">
@@ -96,7 +96,7 @@
         
         <div class="flex flex-col md:flex-row justify-between gap-3 items-center apple-card !p-3 !rounded-[20px] mb-5">
             <div class="flex gap-2 overflow-x-auto no-scrollbar w-full md:w-auto pl-1 pr-4">
-                <button @click="filterStatus = 'all'" :class="filterStatus === 'all' ? 'bg-gray-800 text-white dark:bg-gray-200 dark:text-gray-900 shadow-md' : 'bg-transparent text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-[#2C2C2E]'" class="px-4 py-2 rounded-[12px] text-[12px] font-bold transition-all whitespace-nowrap">全部</button>
+                <button @click="filterStatus = 'all'" :class="filterStatus === 'all' ? 'bg-brand-500 text-white shadow-md' : 'bg-transparent text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-[#2C2C2E]'" class="px-4 py-2 rounded-[12px] text-[12px] font-bold transition-all whitespace-nowrap">全部</button>
                 <button @click="filterStatus = 0" :class="filterStatus === 0 ? 'bg-brand-500 text-white shadow-md' : 'bg-transparent text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-[#2C2C2E]'" class="px-4 py-2 rounded-[12px] text-[12px] font-bold transition-all whitespace-nowrap">待审批 <span x-text="requests.filter(r => r.status===0).length" class="ml-1 opacity-70 font-mono"></span></button>
                 <button @click="filterStatus = 1" :class="filterStatus === 1 ? 'bg-yellow-500 text-white shadow-md' : 'bg-transparent text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-[#2C2C2E]'" class="px-4 py-2 rounded-[12px] text-[12px] font-bold transition-all whitespace-nowrap">自动下载中</button>
                 <button @click="filterStatus = 4" :class="filterStatus === 4 ? 'bg-purple-500 text-white shadow-md' : 'bg-transparent text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-[#2C2C2E]'" class="px-4 py-2 rounded-[12px] text-[12px] font-bold transition-all whitespace-nowrap">手动接单中</button>
@@ -208,7 +208,7 @@
         
         <div class="flex flex-col md:flex-row justify-between gap-3 items-center apple-card !p-3 !rounded-[20px] mb-5">
             <div class="flex gap-2 overflow-x-auto no-scrollbar w-full md:w-auto pl-1 pr-4">
-                <button @click="feedFilter = 'all'" :class="feedFilter === 'all' ? 'bg-gray-800 text-white dark:bg-gray-200 dark:text-gray-900 shadow-md' : 'bg-transparent text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-[#2C2C2E]'" class="px-4 py-2 rounded-[12px] text-[12px] font-bold transition-all whitespace-nowrap">全部</button>
+                <button @click="feedFilter = 'all'" :class="feedFilter === 'all' ? 'bg-brand-500 text-white shadow-md' : 'bg-transparent text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-[#2C2C2E]'" class="px-4 py-2 rounded-[12px] text-[12px] font-bold transition-all whitespace-nowrap">全部</button>
                 <button @click="feedFilter = 0" :class="feedFilter === 0 ? 'bg-red-500 text-white shadow-md' : 'bg-transparent text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-[#2C2C2E]'" class="px-4 py-2 rounded-[12px] text-[12px] font-bold transition-all whitespace-nowrap">待核实 <span x-text="feedbacks.filter(f => f.status===0).length" class="ml-1 opacity-70 font-mono"></span></button>
                 <button @click="feedFilter = 1" :class="feedFilter === 1 ? 'bg-blue-500 text-white shadow-md' : 'bg-transparent text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-[#2C2C2E]'" class="px-4 py-2 rounded-[12px] text-[12px] font-bold transition-all whitespace-nowrap">修复中</button>
                 <button @click="feedFilter = 2" :class="feedFilter === 2 ? 'bg-emerald-500 text-white shadow-md' : 'bg-transparent text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-[#2C2C2E]'" class="px-4 py-2 rounded-[12px] text-[12px] font-bold transition-all whitespace-nowrap">已解决</button>

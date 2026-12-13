@@ -31,7 +31,7 @@
 {% endblock %}
 
 {% block content %}
-<div class="w-full max-w-[1600px] mx-auto py-4 pb-40 px-4 sm:px-6 md:px-8 space-y-6 md:space-y-8">
+<div class="w-full max-w-[1600px] mx-auto px-4 sm:px-6 md:px-8 pt-5 pb-40 space-y-6 md:space-y-8">
     
     <div class="apple-card flex flex-col md:flex-row md:items-center justify-between gap-6 w-full mb-2">
         <div class="flex items-center gap-4 pl-1">
@@ -46,28 +46,28 @@
             </div>
         </div>
         
-        <div class="flex gap-2.5 flex-wrap md:flex-nowrap">
-            <button onclick="syncFromEmby(this)" class="flex-1 md:flex-none flex items-center justify-center gap-2 bg-sky-50 hover:bg-sky-100 dark:bg-sky-500/10 dark:hover:bg-sky-500/20 text-sky-600 dark:text-sky-400 px-4 py-2.5 rounded-xl transition-colors shadow-sm font-semibold text-[13px] border border-sky-200/50 dark:border-sky-500/20">
+        <div class="flex gap-2 flex-wrap items-center">
+            <button onclick="syncFromEmby(this)" class="md:flex-none flex items-center justify-center gap-2 whitespace-nowrap bg-sky-50 hover:bg-sky-100 dark:bg-sky-500/10 dark:hover:bg-sky-500/20 text-sky-600 dark:text-sky-400 px-3 py-2 rounded-xl transition-colors shadow-sm font-semibold text-[13px] border border-sky-200/50 dark:border-sky-500/20">
                 <i class="fa-solid fa-cloud-arrow-down"></i>
                 <span>从 Emby 导入</span>
             </button>
-            <button onclick="syncTgProfiles(this)" class="flex-1 md:flex-none flex items-center justify-center gap-2 bg-sky-50 hover:bg-sky-100 dark:bg-sky-500/10 dark:hover:bg-sky-500/20 text-sky-600 dark:text-sky-400 px-4 py-2.5 rounded-xl transition-colors shadow-sm font-semibold text-[13px] border border-sky-200/50 dark:border-sky-500/20" title="给已绑定但很久没和 bot 说话的用户补拉 @用户名">
+            <button onclick="syncTgProfiles(this)" class="md:flex-none flex items-center justify-center gap-2 whitespace-nowrap bg-sky-50 hover:bg-sky-100 dark:bg-sky-500/10 dark:hover:bg-sky-500/20 text-sky-600 dark:text-sky-400 px-3 py-2 rounded-xl transition-colors shadow-sm font-semibold text-[13px] border border-sky-200/50 dark:border-sky-500/20" title="给已绑定但很久没和 bot 说话的用户补拉 @用户名">
                 <i class="fa-brands fa-telegram"></i>
                 <span>同步 TG 资料</span>
             </button>
-            <button onclick="exportUsersCsv()" class="flex-1 md:flex-none flex items-center justify-center gap-2 bg-violet-50 hover:bg-violet-100 dark:bg-violet-500/10 dark:hover:bg-violet-500/20 text-violet-600 dark:text-violet-400 px-4 py-2.5 rounded-xl transition-colors shadow-sm font-semibold text-[13px] border border-violet-200/50 dark:border-violet-500/20">
+            <button onclick="exportUsersCsv()" class="md:flex-none flex items-center justify-center gap-2 whitespace-nowrap bg-violet-50 hover:bg-violet-100 dark:bg-violet-500/10 dark:hover:bg-violet-500/20 text-violet-600 dark:text-violet-400 px-3 py-2 rounded-xl transition-colors shadow-sm font-semibold text-[13px] border border-violet-200/50 dark:border-violet-500/20">
                 <i class="fa-solid fa-file-arrow-down"></i>
                 <span>导出 CSV</span>
             </button>
-            <button onclick="openInviteManageModal()" class="flex-1 md:flex-none flex items-center justify-center gap-2 bg-gray-100 hover:bg-gray-200 dark:bg-[#2C2C2E] dark:hover:bg-[#3A3A3C] text-gray-700 dark:text-gray-200 px-4 py-2.5 rounded-xl transition-colors shadow-sm font-semibold text-[13px]">
+            <button onclick="openInviteManageModal()" class="md:flex-none flex items-center justify-center gap-2 whitespace-nowrap bg-gray-100 hover:bg-gray-200 dark:bg-[#2C2C2E] dark:hover:bg-[#3A3A3C] text-gray-700 dark:text-gray-200 px-3 py-2 rounded-xl transition-colors shadow-sm font-semibold text-[13px]">
                 <i class="fa-solid fa-list-check"></i>
                 <span>邀请管理</span>
             </button>
-            <button onclick="openInviteModal()" class="flex-1 md:flex-none flex items-center justify-center gap-2 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-500/10 dark:hover:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 px-4 py-2.5 rounded-xl transition-colors shadow-sm font-semibold text-[13px] border border-emerald-200/50 dark:border-emerald-500/20">
+            <button onclick="openInviteModal()" class="md:flex-none flex items-center justify-center gap-2 whitespace-nowrap bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-500/10 dark:hover:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 px-3 py-2 rounded-xl transition-colors shadow-sm font-semibold text-[13px] border border-emerald-200/50 dark:border-emerald-500/20">
                 <i class="fa-solid fa-link"></i>
                 <span>生成邀请</span>
             </button>
-            <button onclick="openNewUserModal()" class="w-full md:w-auto flex items-center justify-center gap-2 bg-brand-500 hover:bg-brand-600 text-white px-5 py-2.5 rounded-xl transition-colors shadow-md shadow-brand-500/20 font-bold text-[13px] active:scale-95">
+            <button onclick="openNewUserModal()" class="w-full md:w-auto flex items-center justify-center gap-2 bg-brand-500 hover:bg-brand-600 text-white px-4 py-2 rounded-xl transition-colors shadow-md shadow-brand-500/20 font-bold text-[13px] active:scale-95">
                 <i class="fa-solid fa-user-plus"></i>
                 <span>创建用户</span>
             </button>

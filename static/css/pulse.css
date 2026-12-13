@@ -1043,3 +1043,11 @@ html.dark .p-card :where(input:not([type=checkbox]):not([type=radio]):not([type=
 
 /* 5) 页面容器宽度与旧页面的 max-w-[1600px] 对齐，新旧页面左右边界一致 */
 .p-page { max-width: 1600px; }
+
+
+/* 6) 两栏卡片不拉伸：内容多少就多高，避免另一侧出现大片空白
+      （请求频率「总览 vs 峰值 TOP 10」、播放报表「排行表 vs 时段热力」） */
+main[data-page="reqfreq"] .rf-grid2,
+main[data-page="playreport"] .p-grid-12 {
+    align-items: start;
+}
