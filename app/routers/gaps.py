@@ -102,6 +102,9 @@ def run_scan_task():
         # 🚀 替换为 media_api
         all_series = media_api.get(f"/Users/{admin_id}/Items", params={"IncludeItemTypes":"Series","Recursive":"true","Fields":"ProviderIds"}, timeout=15).json().get("Items", [])
         pending_series = [s for s in all_series if s.get("Id") not in perfect_set]
+        skipped_no_tmdb = sum(1 for s in pending_series
+                              if not (s.get("ProviderIds") or {}).get("Tmdb")
+                              or lock_map.get(f"{s.get('Id')}_-1_-1", 0) == 1)
 
         with state_lock:
             scan_state["total"] = len(pending_series)
@@ -112,7 +115,25 @@ def run_scan_task():
             return
 
         # 🚀 替换为 media_api
-        all_eps_data = media_api.get(f"/Users/{admin_id}/Items", params={"IncludeItemTypes":"Episode","Recursive":"true","Fields":"IndexNumberEnd"}, timeout=45).json().get("Items", [])
+        # 全库单集缓存：分页拉取。一次性要 15 万条会把 Emby 拖死（单请求 10 分钟无响应）
+        all_eps_data = []
+        page_size = 5000
+        start_index = 0
+        while True:
+            try:
+                page = media_api.get(f"/Users/{admin_id}/Items", params={
+                    "IncludeItemTypes": "Episode", "Recursive": "true",
+                    "Fields": "IndexNumberEnd", "Limit": page_size, "StartIndex": start_index,
+                    "SortBy": "Id",
+                    "EnableImages": "false", "EnableUserData": "false",
+                }, timeout=60).json().get("Items", []) or []
+            except Exception as e:
+                raise RuntimeError(f"拉取单集缓存失败（第 {start_index // page_size + 1} 页）：{e}")
+            all_eps_data.extend(page)
+            with state_lock:
+                scan_state["current_item"] = f"拉取单集缓存 {len(all_eps_data)}"
+            if len(page) < page_size: break
+            start_index += page_size
         global_inventory = {}
         for ep in all_eps_data:
             ser_id = ep.get("SeriesId"); s_num = ep.get("ParentIndexNumber"); e_num = ep.get("IndexNumber"); e_end = ep.get("IndexNumberEnd")
@@ -132,6 +153,12 @@ def run_scan_task():
         with state_lock: scan_state["results"] = results
         try: query_db("INSERT OR REPLACE INTO gap_scan_cache (id, result_json, updated_at) VALUES (1, ?, datetime('now', 'localtime'))", (json.dumps(results),))
         except: pass
+        try:
+            query_db("CREATE TABLE IF NOT EXISTS gap_scan_meta (id INTEGER PRIMARY KEY, total INTEGER, skipped INTEGER, gap_series INTEGER, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP)")
+            query_db("INSERT OR REPLACE INTO gap_scan_meta (id, total, skipped, gap_series, updated_at) VALUES (1, ?, ?, ?, datetime('now', 'localtime'))",
+                     (len(pending_series), skipped_no_tmdb, len(results)))
+        except Exception:
+            pass
     except Exception as e:
         with state_lock: scan_state["error"] = str(e)
     finally:
@@ -294,14 +321,17 @@ def diagnose_gaps():
     没有 TMDB key 时，process_single_series 里每条剧集的 TMDB 请求都会抛异常被吞掉，
     扫描结果必然是 0 条 —— 页面于是显示「没有缺集」，其实是「根本没比对过」。
     """
-    reasons = []
+    # 阻断项：没有它，扫描等于没跑
+    blockers = []
+    # 降级项：能扫能看，只是不能一键下载
+    warnings = []
     tmdb = bool(str(cfg.get("tmdb_api_key") or "").strip())
     mp_url = bool(str(cfg.get("moviepilot_url") or "").strip())
     mp_token = bool(str(cfg.get("moviepilot_token") or "").strip())
     if not tmdb:
-        reasons.append("未配置 TMDB API Key，无法比对每季应有的集数，缺集识别不会产生任何结果")
+        blockers.append("未配置 TMDB API Key，无法比对每季应有的集数，缺集识别不会产生任何结果")
     if not (mp_url and mp_token):
-        reasons.append("未配置 MoviePilot 地址 / Token，命中缺集后无法自动搜索与下载")
+        warnings.append("未配置 MoviePilot 地址 / Token：缺集能照常扫出来，但不能一键搜索下载，只能手动复制剧名")
 
     def _count(sql):
         try:
@@ -310,13 +340,26 @@ def diagnose_gaps():
         except Exception:
             return 0
 
+    meta = {}
+    try:
+        rows = query_db("SELECT total, skipped, gap_series, updated_at FROM gap_scan_meta WHERE id = 1")
+        if rows: meta = dict(rows[0])
+    except Exception:
+        meta = {}
+
     return {"status": "success", "data": {
         "tmdb": tmdb,
         "moviepilot": bool(mp_url and mp_token),
         "perfect": _count("SELECT series_id FROM gap_perfect_series"),
         "ignored": _count("SELECT id FROM gap_records WHERE status = 1"),
         "cached": _count("SELECT id FROM gap_scan_cache"),
-        "reasons": reasons,
+        "reasons": blockers,
+        "blockers": blockers,
+        "warnings": warnings,
+        "last_scan": meta.get("updated_at"),
+        "scanned": meta.get("total"),
+        "skipped": meta.get("skipped"),
+        "gap_series": meta.get("gap_series"),
     }}
 
 
