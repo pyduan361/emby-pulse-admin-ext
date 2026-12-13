@@ -28,6 +28,22 @@
     
     @keyframes pulse-once { 0% { transform: scale(0.95); opacity: 0.5; } 50% { transform: scale(1.05); opacity: 1; } 100% { transform: scale(1); opacity: 1; } }
     .animate-pulse-once { animation: pulse-once 0.3s ease-out forwards; }
+    /* === 准入模式开关（黑/白名单直接拨） === */
+    .mode-switch{position:relative;display:grid;grid-template-columns:1fr 1fr;padding:3px;border-radius:14px;background:#f3f4f6;border:1px solid #e5e7eb;box-shadow:inset 0 1px 2px rgba(0,0,0,.03);}
+    html.dark .mode-switch{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.08);box-shadow:none;}
+    .mode-switch::before{content:'';position:absolute;top:3px;bottom:3px;left:3px;width:calc(50% - 3px);border-radius:11px;background:#f59e0b;box-shadow:0 2px 8px -2px rgba(245,158,11,.55);transition:transform .24s cubic-bezier(.4,0,.2,1),background-color .24s,box-shadow .24s;}
+    .mode-switch[data-mode="whitelist"]::before{transform:translateX(100%);background:#10b981;box-shadow:0 2px 8px -2px rgba(16,185,129,.55);}
+    .mode-switch .mode-opt{position:relative;z-index:1;display:flex;align-items:center;justify-content:center;gap:6px;padding:9px 16px;border-radius:11px;font-size:13px;font-weight:800;line-height:1;color:#6b7280;background:transparent;border:0;transition:color .2s;white-space:nowrap;cursor:pointer;}
+    html.dark .mode-switch .mode-opt{color:#9ca3af;}
+    .mode-switch[data-mode="blacklist"] .mode-opt[data-mode="blacklist"],
+    .mode-switch[data-mode="whitelist"] .mode-opt[data-mode="whitelist"]{color:#fff;}
+    .mode-switch .mode-opt:active{transform:scale(.97);}
+    .mode-switch .mode-opt i{font-size:11px;opacity:.95;}
+
+    /* 模式切换轻提示 */
+    #switch-toast{position:fixed;left:50%;top:20px;transform:translate(-50%,-14px);opacity:0;z-index:200;padding:10px 18px;border-radius:14px;background:rgba(17,24,39,.94);color:#fff;font-size:13px;font-weight:700;box-shadow:0 12px 28px -10px rgba(0,0,0,.5);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);transition:opacity .25s cubic-bezier(.4,0,.2,1),transform .25s cubic-bezier(.4,0,.2,1);pointer-events:none;max-width:88vw;text-align:center;}
+    #switch-toast.show{opacity:1;transform:translate(-50%,0);}
+
 </style>
 {% endblock %}
 
@@ -48,8 +64,17 @@
         </div>
         
         <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto shrink-0">
-            <button id="mode-pill" onclick="togglePolicyModal()" class="w-full sm:w-auto flex items-center justify-center gap-2 px-5 py-2.5 bg-amber-50 text-amber-700 hover:bg-amber-100 dark:bg-amber-500/10 dark:text-amber-400 rounded-[14px] font-bold text-[13px] transition-all shadow-sm border border-amber-100 dark:border-amber-800/30 active:scale-95 shrink-0">
-                <i class="fa-solid fa-user-shield"></i> <span id="mode-text">准入策略</span>
+            <div id="mode-switch" class="mode-switch w-full sm:w-auto shrink-0" data-mode="blacklist">
+                <button type="button" class="mode-opt" data-mode="blacklist" onclick="switchMode('blacklist')" title="黑名单：命中才拦，其余放行">
+                    <i class="fa-solid fa-ban"></i> 黑名单
+                </button>
+                <button type="button" class="mode-opt" data-mode="whitelist" onclick="switchMode('whitelist')" title="白名单：只有名单内放行">
+                    <i class="fa-solid fa-shield-halved"></i> 白名单
+                </button>
+            </div>
+            <button onclick="togglePolicyModal()" title="准入策略 · 白名单管理 · 待确认"
+                class="w-full sm:w-auto flex items-center justify-center gap-2 px-4 py-2.5 bg-white dark:bg-white/5 text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-white/10 rounded-[14px] font-bold text-[13px] transition-all shadow-sm border border-gray-200/80 dark:border-white/10 active:scale-95 shrink-0">
+                <i class="fa-solid fa-sliders"></i> 策略
             </button>
             <button onclick="toggleBlacklistModal()" class="w-full sm:w-auto flex items-center justify-center gap-2 px-5 py-2.5 bg-red-50 text-red-600 hover:bg-red-100 dark:bg-red-500/10 dark:text-red-400 dark:hover:bg-red-500/20 rounded-[14px] font-bold text-[13px] transition-all shadow-sm border border-red-100 dark:border-red-800/30 active:scale-95 shrink-0">
                 <i class="fa-solid fa-ban"></i> 软件黑名单配置
@@ -709,14 +734,8 @@ async function fetchPolicy() {
 
 function renderModeUI() {
     const wl = policyState.mode === 'whitelist';
-    const pill = document.getElementById('mode-pill');
-    const txt = document.getElementById('mode-text');
-    if (pill && txt) {
-        txt.textContent = wl ? '白名单模式' : '黑名单模式';
-        pill.className = wl
-            ? 'w-full sm:w-auto flex items-center justify-center gap-2 px-5 py-2.5 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-500/10 dark:text-emerald-400 rounded-[14px] font-bold text-[13px] transition-all shadow-sm border border-emerald-100 dark:border-emerald-800/30 active:scale-95 shrink-0'
-            : 'w-full sm:w-auto flex items-center justify-center gap-2 px-5 py-2.5 bg-amber-50 text-amber-700 hover:bg-amber-100 dark:bg-amber-500/10 dark:text-amber-400 rounded-[14px] font-bold text-[13px] transition-all shadow-sm border border-amber-100 dark:border-amber-800/30 active:scale-95 shrink-0';
-    }
+    const sw = document.getElementById('mode-switch');
+    if (sw) sw.setAttribute('data-mode', wl ? 'whitelist' : 'blacklist');
     const bBtn = document.getElementById('mode-blacklist-btn');
     const wBtn = document.getElementById('mode-whitelist-btn');
     if (bBtn) bBtn.className = 'px-3 py-2.5 rounded-xl text-[12px] font-black border transition-all active:scale-95 ' +
@@ -736,11 +755,29 @@ function renderModeUI() {
     switchPolicyTab(policyTab);
 }
 
+function showSwitchToast(msg) {
+    let el = document.getElementById('switch-toast');
+    if (!el) {
+        el = document.createElement('div');
+        el.id = 'switch-toast';
+        document.body.appendChild(el);
+    }
+    el.textContent = msg;
+    requestAnimationFrame(() => el.classList.add('show'));
+    clearTimeout(el._t);
+    el._t = setTimeout(() => el.classList.remove('show'), 2600);
+}
+
 async function switchMode(mode) {
     if (mode === policyState.mode) return;
     if (mode === 'whitelist') {
-        const ok = confirm('切到白名单模式后：\n\n· 不在白名单的客户端会被立刻踢出\n· 新出现的播放器默认无法使用\n\n建议先点「导入现有客户端」。确认切换？');
-        if (!ok) return;
+        if (!policyState.whitelist) {
+            const go = confirm('白名单现在是空的。\n\n此时切换 = 所有客户端都不放行，在播的人会被立刻踢下线。\n\n建议先点「策略 → 导入现有客户端」。\n\n仍然要切换吗？');
+            if (!go) { togglePolicyModal(); return; }
+        } else {
+            const ok = confirm('切到白名单模式？\n\n· 只有名单内 ' + policyState.whitelist + ' 款客户端能用\n· 名单外的会被立刻踢出，新播放器默认进「待确认」\n\n随时可以拨回黑名单。');
+            if (!ok) return;
+        }
     }
     try {
         const r = await fetch('/api/clients/policy/mode', {
@@ -751,10 +788,17 @@ async function switchMode(mode) {
             await fetchPolicy();
             fetchClientsData();
             fetchWhitelist();
+            showSwitchToast(mode === 'whitelist'
+                ? '已切到白名单 · 名单外一律拦，新的进待确认'
+                : '已切回黑名单 · 只有命中才拦');
         } else {
             alert(d.message || '切换失败');
+            renderModeUI();
         }
-    } catch (e) { alert('网络异常'); }
+    } catch (e) {
+        alert('网络异常，模式未变');
+        renderModeUI();
+    }
 }
 
 function switchPolicyTab(tab) {
