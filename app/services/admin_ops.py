@@ -566,19 +566,50 @@ def _blocked_set() -> set:
 
 
 def enforce_client_bans() -> int:
-    """扫描当前会话，命中被封客户端名的立即中断播放。返回踢出的数量。"""
-    blocked = _blocked_set()
-    if not blocked:
+    """按当前管控模式扫描会话，该拦的立即中断播放。返回踢出的数量。
+
+    判定统一走 app.core.client_rules —— 页面、手动扫荡、这个 15 秒守护线程
+    必须看到同一套规则，否则会出现「页面说已封、人还在播」。
+      · blacklist 模式：命中黑名单才踢；老的 blocked_clients 表继续生效
+      · whitelist 模式：不在白名单的一律踢，新客户端记进待确认队列
+
+    只按 Client 判定，不看 DeviceName：白名单模式下按设备名匹配，会把
+    「同一台设备换了款客户端」漏掉，也会误伤同名设备。
+    """
+    from app.core import client_rules as CR
+
+    legacy = _blocked_set()
+    mode = CR.get_mode()
+    if mode == CR.MODE_BLACKLIST and not legacy and not CR.blacklist_keys():
+        return 0
+    # 白名单空的时候绝对不能跑「不在名单就踢」——那等于全服清场。
+    # 空名单只可能来自：还没导入、表被清、DB 异常。一律拒绝执行。
+    if mode == CR.MODE_WHITELIST and not CR.whitelist_keys():
+        logger.warning("[管理] 白名单为空，守护线程跳过拒绝执行")
         return 0
 
     n = 0
     try:
         for s in playing_sessions():
-            client = _norm(s.get("Client"))
-            device = _norm(s.get("DeviceName"))
-            if any(b and (b == client or b in client or b in device) for b in blocked):
-                if kick_session(s.get("Id", ""), f"客户端 {s.get('Client')} 已被封禁"):
-                    n += 1
+            client = s.get("Client") or ""
+            if not client:
+                continue
+            verdict = CR.decide(client)
+            blocked = verdict["verdict"] == "blocked"
+            if not blocked and legacy:
+                # /adminhelp 的 ban_client 走的是 blocked_clients 表，保留兼容
+                c = _norm(client)
+                d = _norm(s.get("DeviceName"))
+                blocked = any(b and (b == c or b in c or b in d) for b in legacy)
+            if not blocked:
+                continue
+            if kick_session(s.get("Id", ""), f"客户端 {client} 已被管控拦截"):
+                n += 1
+                if verdict["reason"] == "not_in_whitelist":
+                    try:
+                        CR.record_seen(client, verdict="pending")
+                    except Exception:
+                        pass
     except Exception as e:
         logger.warning(f"[管理] 客户端封禁扫描异常: {e}")
     return n

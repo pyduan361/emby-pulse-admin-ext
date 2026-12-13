@@ -14,6 +14,8 @@ from app.core.config import cfg
 from app.core.database import DB_PATH, query_db
 # 🔥 引入核心适配器
 from app.core.media_adapter import media_api
+from app.core import client_rules as CR
+from app.core.client_rules import canon_app, display_app, key_hit
 
 router = APIRouter()
 
@@ -48,41 +50,6 @@ class BlacklistModel(BaseModel):
 # 原来用 app_name.lower() 严格相等，封了 Hills 拦不住 Hills Windows。
 # canon_app() 抹掉平台词 / 版本号 / 括号 / 分隔符，得到跨平台归一 key。
 # ---------------------------------------------------------------------------
-_PLATFORM_TOKENS = {
-    "ios", "ipados", "iphone", "ipad", "ipod",
-    "android", "androidtv", "atv", "tvbox",
-    "harmony", "harmonyos", "harmonyosnext", "ohos", "hmos",
-    "tvos", "appletv", "tv",
-    "windows", "win", "win10", "win11", "uwp",
-    "macos", "mac", "osx", "darwin", "linux", "xbox", "ps4", "ps5",
-    "web", "browser", "chrome", "safari", "edge", "firefox",
-    "mobile", "tablet", "phone", "pad", "client", "for", "on", "the", "app",
-}
-_VERSION_RE = re.compile(r"v?\d+(?:[._]\d+)*")
-_ENTITY_RE = re.compile(r"&[a-z]+;|&#\d+;", re.I)
-
-
-def canon_app(name) -> str:
-    """把「软件名 + 平台 + 版本」压成跨平台归一 key。"""
-    if not name:
-        return ""
-    raw = str(name)
-    if "%" in raw:                                   # AfuseKt%2F%28Linux%3BAndroid%29 这类编码脏值
-        try:
-            raw = urllib.parse.unquote_plus(raw)
-        except Exception:
-            pass
-    s = _ENTITY_RE.sub(" ", raw)                     # &quot; 之类的脏值
-    s = s.strip().lower()
-    s = re.sub(r"[\([【（].*?[\)]】）]", " ", s)   # 括号说明
-    s = re.sub(r"[-_/|\u00b7+]+", " ", s)             # 分隔符 -> 空格
-    s = re.sub(r"[^0-9a-z\u4e00-\u9fff]+", " ", s)    # 其余符号 / emoji
-    toks = [x for x in s.split() if x and x not in _PLATFORM_TOKENS]
-    toks = [x for x in toks if not _VERSION_RE.fullmatch(x)]
-    key = "".join(toks)
-    return key or re.sub(r"\s+", "", s) or raw.strip().lower()
-
-
 def _kv_rows(sql, params=()):
     """本地库直读（client_blacklist / session_snap / dev_map 都在本地）。"""
     try:
@@ -159,35 +126,8 @@ def _variants_for(key: str):
 
 
 def _blacklist_keys() -> set:
-    keys = set()
-    for r in _kv_rows("SELECT app_name, app_key FROM client_blacklist"):
-        keys.add(r.get("app_key") or canon_app(r.get("app_name")))
-    keys.discard("")
-    return keys
-
-
-def display_app(name, strip_platform: bool = False) -> str:
-    """展示名洗干净：URL 编码、HTML 实体、括号里的平台说明。
-
-    strip_platform=True 时再去掉尾部的平台词（Hills Windows -> Hills、Fileball TV -> Fileball），
-    只用于「软件名」本身；变体列表保留平台词，方便看清是哪个端的写法。
-    """
-    s = str(name or "").strip()
-    if "%" in s:
-        try:
-            s = urllib.parse.unquote_plus(s)
-        except Exception:
-            pass
-    s = _ENTITY_RE.sub("", s)
-    s = re.sub(r"[\(\uff08]\s*(?:linux|android|ios|ipados|tvos|windows|harmony)[^\)\uff09]*[\)\uff09]",
-               "", s, flags=re.I)
-    s = re.sub(r"[-_/|\u00b7]+", " ", s).strip()
-    if strip_platform:
-        parts = s.split()
-        while len(parts) > 1 and parts[-1].lower() in _PLATFORM_TOKENS:
-            parts.pop()
-        s = " ".join(parts)
-    return s.strip(" \t\\/|-_\u00b7") or str(name or "").strip()
+    """名单统一走 client_rules，保证页面与 15 秒守护线程看到同一份。"""
+    return CR.blacklist_keys()
 
 
 def _clean_list(names):
@@ -200,16 +140,7 @@ def _clean_list(names):
     return out
 
 
-def _key_hit(key: str, keys) -> bool:
-    """归一 key 命中判定：全等，或前缀包含（处理被截断、带版本尾巴的写法）。"""
-    if not key:
-        return False
-    if key in keys:
-        return True
-    for k in keys:
-        if len(k) >= 4 and len(key) >= 4 and (key.startswith(k) or k.startswith(key)):
-            return True
-    return False
+_key_hit = key_hit  # 兼容既有调用点（判定规则统一在 core/client_rules）
 
 
 @router.get("/api/clients/blacklist")
@@ -256,6 +187,7 @@ async def list_app_names(q: str = "", limit: int = 12):
             "variant_count": len(_clean_list(variants)),
             "count": g["count"],
             "blocked": _key_hit(key, blocked),
+            "verdict": CR.decide(g["name"])["verdict"],
         })
     rows.sort(key=lambda x: (0 if (q and x["key"].startswith(q)) else 1, -x["count"]))
     limit = max(1, min(int(limit or 12), 30))
@@ -319,6 +251,200 @@ async def delete_blacklist(app_name: str):
         if r.get("app_name") == name or (r.get("app_key") or canon_app(r.get("app_name"))) == key:
             query_db("DELETE FROM client_blacklist WHERE app_name = ?", (r.get("app_name"),))
     return {"status": "success"}
+
+# ---------------------------------------------------------------------------
+# 管控模式 / 白名单 / 待确认队列 / 共享号检测
+#
+# 模式说明：
+#   blacklist（默认） 命中名单才拦 —— 原有行为
+#   whitelist         只有名单内放行，其余一律拦 —— 默认拒绝
+# 判定统一在 app/core/client_rules.py，守护线程每 15 秒按同一套规则踢人。
+# ---------------------------------------------------------------------------
+
+class ModeModel(BaseModel):
+    mode: str
+
+
+class WhitelistModel(BaseModel):
+    app_name: str
+
+
+@router.get("/api/clients/policy")
+async def get_policy():
+    return {"status": "success", "data": CR.stats(), "mode": CR.get_mode()}
+
+
+@router.post("/api/clients/policy/mode")
+async def set_policy_mode(data: ModeModel):
+    """切换管控模式。
+
+    切到白名单前必须已经有白名单。空名单切过去 = 全服 540 个账号一起被拦，
+    所以这里直接拒绝，要求先执行「导入现有客户端」。
+    """
+    mode = (data.mode or "").strip().lower()
+    if mode not in CR.MODES:
+        return {"status": "error", "message": "模式只能是 blacklist 或 whitelist"}
+    st = CR.stats()
+    if mode == CR.MODE_WHITELIST and st["whitelist"] == 0:
+        return {"status": "error",
+                "message": "白名单为空。切过去会把所有客户端一起拦掉，请先点「导入现有客户端」"}
+    CR.set_mode(mode)
+    return {"status": "success", "data": CR.stats(),
+            "message": ("已切换为白名单模式：名单外一律拒绝" if mode == CR.MODE_WHITELIST
+                        else "已切换为黑名单模式")}
+
+
+@router.get("/api/clients/whitelist")
+async def get_whitelist():
+    return {"status": "success", "data": CR.list_whitelist()}
+
+
+@router.post("/api/clients/whitelist")
+async def add_whitelist_app(data: WhitelistModel):
+    name = (data.app_name or "").strip()
+    if not name:
+        return {"status": "error", "message": "软件名不能为空"}
+    try:
+        r = CR.add_whitelist(name)
+    except ValueError as e:
+        return {"status": "error", "message": str(e)}
+    return {"status": "success", **r,
+            "message": f"已放行 {r['app_name']}（覆盖 {len(r['variants'])} 种写法）"}
+
+
+@router.delete("/api/clients/whitelist/{app_name}")
+async def del_whitelist_app(app_name: str):
+    name = urllib.parse.unquote(app_name).strip()
+    ok = CR.remove_whitelist(name)
+    return {"status": "success" if ok else "error",
+            "message": "已移出白名单" if ok else "白名单里没有这一项"}
+
+
+@router.post("/api/clients/whitelist/seed")
+async def seed_whitelist(dry_run: bool = False):
+    """把当前出现过的客户端一次性导入白名单（切模式前的安全阀）。"""
+    r = CR.seed_whitelist(dry_run=dry_run)
+    if dry_run:
+        msg = f"预览：将导入 {r['added']} 款客户端（跳过 {r['skipped_blacklist']} 条黑名单 key）"
+    else:
+        msg = f"已导入 {r['added']} 款客户端到白名单（跳过 {r['skipped_blacklist']} 条黑名单 key）"
+    return {"status": "success", "data": r, "message": msg}
+
+
+@router.get("/api/clients/pending")
+async def list_pending():
+    rows = CR.list_seen("pending", 200)
+    return {"status": "success", "data": rows,
+            "mode": CR.get_mode(), "count": len(rows)}
+
+
+@router.post("/api/clients/pending/{key}/{action}")
+async def resolve_pending(key: str, action: str):
+    try:
+        r = CR.resolve_pending(key, action)
+    except ValueError as e:
+        return {"status": "error", "message": str(e)}
+    msg = f"已放行 {r['name']}" if r["action"] == "allow" else f"已封禁 {r['name']}"
+    return {"status": "success", **r, "message": msg}
+
+
+def _mask_ip(ip: str) -> str:
+    """IP 脱敏：IPv4 留前三段，IPv6 留前四段。"""
+    s = str(ip or "")
+    if not s:
+        return ""
+    if ":" in s:
+        parts = s.split(":")
+        return ":".join(parts[:4]) + ":***"
+    parts = s.split(".")
+    if len(parts) == 4:
+        return ".".join(parts[:3]) + ".*"
+    return s[:10] + "***"
+
+
+@router.get("/api/clients/shared")
+async def shared_accounts(days: int = 1, min_ips: int = 2, limit: int = 50):
+    """账号共享画像：同一分钟出现多个不同 IP 的账号。
+
+    只认「同一分钟 ≥2 个不同 IP」，不认累计 IP 数——一个人 7 天换 20 次家
+    宽带很正常，但同时在线 4 个 IP 不正常。计数单位是分钟，不是请求数，
+    避免挂着不动被算成几百。
+
+    明细一次查回来再按账号分组。原来每个账号额外跑 3 条 SQL，
+    30 个账号 × 扫 7 天表 = 4.9s 里九成耗在这。
+    """
+    days = max(1, min(int(days or 1), 7))
+    min_ips = max(2, min(int(min_ips or 2), 20))
+    limit = max(1, min(int(limit or 50), 200))
+    since = (datetime.datetime.now() - datetime.timedelta(days=days)).strftime("%Y-%m-%d %H:%M")
+
+    rows = _kv_rows(
+        "SELECT username, COUNT(*) AS hot_minutes, MAX(ips) AS max_ips, "
+        "MAX(devs) AS max_devs, MIN(minute) AS first_hot, MAX(minute) AS last_hot "
+        "FROM (SELECT username, minute, COUNT(DISTINCT remote_ip) AS ips, "
+        "COUNT(DISTINCT device_id) AS devs FROM session_snap "
+        "WHERE minute >= ? AND username IS NOT NULL AND username != '' "
+        "AND remote_ip IS NOT NULL AND remote_ip != '' "
+        "GROUP BY username, minute) WHERE ips >= 2 "
+        "GROUP BY username HAVING MAX(ips) >= ? "
+        "ORDER BY max_ips DESC, hot_minutes DESC LIMIT ?",
+        (since, min_ips, limit))
+    if not rows:
+        return {"status": "success", "data": [], "days": days,
+                "min_ips": min_ips, "count": 0}
+
+    names = [r["username"] for r in rows]
+    ph = ",".join("?" * len(names))
+    ip_rows = _kv_rows(
+        "SELECT username, remote_ip AS ip, COUNT(*) AS n FROM session_snap "
+        "WHERE minute >= ? AND username IN (" + ph + ") "
+        "AND remote_ip IS NOT NULL AND remote_ip != '' "
+        "GROUP BY username, remote_ip ORDER BY username, n DESC", (since, *names))
+    cl_rows = _kv_rows(
+        "SELECT username, client AS c, COUNT(DISTINCT device_id) AS d FROM session_snap "
+        "WHERE minute >= ? AND username IN (" + ph + ") "
+        "AND client IS NOT NULL AND client != '' "
+        "GROUP BY username, client", (since, *names))
+    agg_rows = _kv_rows(
+        "SELECT username, COUNT(DISTINCT remote_ip) AS ip_total, "
+        "COUNT(DISTINCT device_id) AS dev_total FROM session_snap "
+        "WHERE minute >= ? AND username IN (" + ph + ") GROUP BY username",
+        (since, *names))
+
+    ip_map: Dict[str, list] = {}
+    for r in ip_rows:
+        ip_map.setdefault(r["username"], []).append(
+            {"ip": _mask_ip(r["ip"]), "n": int(r["n"] or 0)})
+    cl_map: Dict[str, list] = {}
+    for r in cl_rows:
+        cl_map.setdefault(r["username"], []).append(
+            {"name": display_app(r["c"], True), "devices": int(r["d"] or 0)})
+    agg_map = {r["username"]: (int(r["ip_total"] or 0), int(r["dev_total"] or 0))
+               for r in agg_rows}
+
+    out = []
+    for r in rows:
+        u = r["username"]
+        mx = int(r.get("max_ips") or 0)
+        ip_total, dev_total = agg_map.get(u, (0, 0))
+        head = ip_map.get(u, [])[:8]
+        cls = sorted(cl_map.get(u, []), key=lambda x: -x["devices"])[:6]
+        out.append({
+            "username": u,
+            "max_ips": mx,
+            "max_devs": int(r.get("max_devs") or 0),
+            "hot_minutes": int(r.get("hot_minutes") or 0),
+            "first_hot": r.get("first_hot"),
+            "last_hot": r.get("last_hot"),
+            "ip_total": ip_total,
+            "dev_total": dev_total,
+            "ips": head,
+            "clients": cls,
+            "risk": "high" if mx >= 5 else ("medium" if mx >= 3 else "low"),
+        })
+    return {"status": "success", "data": out, "days": days,
+            "min_ips": min_ips, "count": len(out)}
+
 
 def parse_emby_utc(date_str):
     if not date_str: return ""
@@ -487,8 +613,6 @@ async def get_clients_data(request: Request):
     by_pair = {(s["client"].lower(), s["user_name"].lower())
                for s in active_sigs if s["client"] and s["user_name"]}
 
-    blacklist = _blacklist_keys()
-
     table_data = []
     now_utc = datetime.datetime.utcnow()
 
@@ -520,6 +644,7 @@ async def get_clients_data(request: Request):
         elif (app_name.lower(), last_user.lower()) in by_pair and time_diff_sec <= 900:
             is_active = True
 
+        verdict = CR.decide(app_name)
         table_data.append({
             "id": d_id,
             "name": d.get("Name") or "未知设备",
@@ -527,7 +652,9 @@ async def get_clients_data(request: Request):
             "last_active": last_active,
             "last_user": last_user,
             "is_active": is_active,
-            "is_blocked": _key_hit(canon_app(app_name), blacklist),
+            "is_blocked": verdict["verdict"] == "blocked",
+            "verdict": verdict["verdict"],
+            "blocked_reason": verdict["reason"],
         })
 
     table_data.sort(key=lambda x: x["last_active"], reverse=True)
@@ -553,6 +680,7 @@ async def get_clients_data(request: Request):
         "charts": charts,
         "devices": table_data,
         "sessions_ok": sess_ok,
+        "policy": CR.stats(),
     }
 
 
@@ -563,9 +691,12 @@ async def execute_block():
     原来 /Devices 用 timeout=5（甚至 2），而该接口 617KB 实测 3.3~4.1s，
     慢一点就整批静默失败；现在复用 _fetch_devices 的缓存与 (3.5,12) 超时。
     """
-    keys = _blacklist_keys()
-    if not keys:
+    mode = CR.get_mode()
+    if mode == CR.MODE_BLACKLIST and not CR.blacklist_keys():
         return {"status": "success", "message": "当前黑名单为空，无设备被阻断"}
+    if mode == CR.MODE_WHITELIST and not CR.whitelist_keys():
+        return {"status": "error",
+                "message": "白名单为空，拒绝执行——会把所有设备一起注销"}
 
     devices, err = _fetch_devices()
     if err is not None:
@@ -574,16 +705,29 @@ async def execute_block():
     blocked_count = 0
     failed = 0
     hit_variants = set()
+    new_pending = set()
     for d in (devices or []):
         app_name = d.get("AppName") or ""
-        if not app_name or not _key_hit(canon_app(app_name), keys):
+        if not app_name:
+            continue
+        verdict = CR.decide(app_name)
+        if verdict["verdict"] != "blocked":
             continue
         try:
             media_api.delete("/Devices", params={"Id": d.get("Id")}, timeout=(3.5, 15.0))
             blocked_count += 1
             hit_variants.add(app_name)
+            if verdict["reason"] == "not_in_whitelist":
+                new_pending.add(app_name)
         except Exception:
             failed += 1
+
+    # 白名单模式下被拒的新客户端进待确认队列，等人放行或直接封
+    for name in sorted(new_pending):
+        try:
+            CR.record_seen(name, verdict="pending")
+        except Exception:
+            pass
 
     with _CC_LOCK:                 # 设备状态已变，让页面立刻刷新
         _CC_CACHE.pop("devices", None)
@@ -592,5 +736,8 @@ async def execute_block():
     msg = f"扫荡完成：命中 {blocked_count} 台设备并强制注销（{detail}）"
     if failed:
         msg += f"；{failed} 台注销失败"
+    if new_pending:
+        msg += f"；{len(new_pending)} 个新客户端已进待确认队列"
     return {"status": "success", "message": msg,
-            "blocked": blocked_count, "variants": sorted(hit_variants)}
+            "blocked": blocked_count, "variants": sorted(hit_variants),
+            "pending": len(new_pending), "mode": mode}

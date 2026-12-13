@@ -47,9 +47,14 @@
             </div>
         </div>
         
-        <button onclick="toggleBlacklistModal()" class="w-full sm:w-auto flex items-center justify-center gap-2 px-5 py-2.5 bg-red-50 text-red-600 hover:bg-red-100 dark:bg-red-500/10 dark:text-red-400 dark:hover:bg-red-500/20 rounded-[14px] font-bold text-[13px] transition-all shadow-sm border border-red-100 dark:border-red-800/30 active:scale-95 shrink-0">
-            <i class="fa-solid fa-ban"></i> 软件黑名单配置
-        </button>
+        <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto shrink-0">
+            <button id="mode-pill" onclick="togglePolicyModal()" class="w-full sm:w-auto flex items-center justify-center gap-2 px-5 py-2.5 bg-amber-50 text-amber-700 hover:bg-amber-100 dark:bg-amber-500/10 dark:text-amber-400 rounded-[14px] font-bold text-[13px] transition-all shadow-sm border border-amber-100 dark:border-amber-800/30 active:scale-95 shrink-0">
+                <i class="fa-solid fa-user-shield"></i> <span id="mode-text">准入策略</span>
+            </button>
+            <button onclick="toggleBlacklistModal()" class="w-full sm:w-auto flex items-center justify-center gap-2 px-5 py-2.5 bg-red-50 text-red-600 hover:bg-red-100 dark:bg-red-500/10 dark:text-red-400 dark:hover:bg-red-500/20 rounded-[14px] font-bold text-[13px] transition-all shadow-sm border border-red-100 dark:border-red-800/30 active:scale-95 shrink-0">
+                <i class="fa-solid fa-ban"></i> 软件黑名单配置
+            </button>
+        </div>
     </div>
 
     <div class="grid grid-cols-1 sm:grid-cols-3 gap-4" id="stats-cards-container">
@@ -115,6 +120,104 @@
                     </tr>
                 </tbody>
             </table>
+        </div>
+    </div>
+
+    <!-- 共享号检测：同一分钟多 IP，账号共享画像 -->
+    <div id="shared-card" class="apple-card p-0 overflow-hidden mt-2 hidden">
+        <div class="px-6 py-5 border-b border-gray-100 dark:border-white/5 bg-gray-50/50 dark:bg-black/10 flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3">
+            <div>
+                <h3 class="font-bold text-gray-800 dark:text-gray-200 text-[15px] flex items-center">
+                    <i class="fa-solid fa-user-group text-gray-400 mr-2 text-lg"></i> 共享号检测
+                </h3>
+                <p class="text-[11px] text-gray-500 dark:text-gray-400 mt-1 font-medium">
+                    同一分钟内出现多个不同 IP 的账号；计数单位是分钟，不是请求数
+                </p>
+            </div>
+            <div class="flex items-center gap-2">
+                <select id="shared-days" onchange="fetchShared()" class="text-[12px] bg-white dark:bg-apple-hoverDark border border-gray-200/80 dark:border-white/5 px-2.5 py-1.5 rounded-lg text-gray-600 dark:text-gray-300 font-bold outline-none">
+                    <option value="1">近 24 小时</option>
+                    <option value="3">近 3 天</option>
+                    <option value="7">近 7 天</option>
+                </select>
+                <button onclick="fetchShared()" class="text-[12px] bg-white dark:bg-apple-hoverDark border border-gray-200/80 dark:border-white/5 px-3 py-1.5 rounded-lg text-gray-600 dark:text-gray-300 hover:text-indigo-500 font-bold flex items-center gap-1.5 transition-colors shadow-sm active:scale-95">
+                    <i class="fa-solid fa-rotate"></i> 刷新
+                </button>
+            </div>
+        </div>
+        <div id="shared-body" class="p-4">
+            <div class="py-8 text-center text-[12px] text-gray-400"><i class="fa-solid fa-circle-notch fa-spin mr-2"></i>正在分析账号共享情况…</div>
+        </div>
+    </div>
+</div>
+
+
+<div id="policy-modal" class="fixed inset-0 z-[100] hidden flex items-center justify-center p-4">
+    <div class="absolute inset-0 bg-black/60 backdrop-blur-sm" onclick="togglePolicyModal()"></div>
+    <div class="relative w-full max-w-2xl bg-white dark:bg-apple-cardDark shadow-2xl rounded-[24px] overflow-hidden transition-all duration-300 scale-95 opacity-0 border border-transparent dark:border-white/5" id="policy-container">
+
+        <div class="px-6 pt-5 pb-4 border-b border-gray-100 dark:border-white/5 flex items-center justify-between">
+            <div class="flex items-center gap-2.5">
+                <i class="fa-solid fa-user-shield text-indigo-500 text-lg"></i>
+                <h3 class="text-[15px] font-black text-gray-900 dark:text-white tracking-tight">客户端准入策略</h3>
+            </div>
+            <button onclick="togglePolicyModal()" class="w-8 h-8 flex items-center justify-center rounded-full hover:bg-gray-100 dark:hover:bg-white/10 text-gray-400 transition-colors">
+                <i class="fa-solid fa-xmark"></i>
+            </button>
+        </div>
+
+        <div class="px-6 py-4 border-b border-gray-100 dark:border-white/5">
+            <div class="flex items-center justify-between mb-2">
+                <p class="text-[11px] font-black text-gray-500 dark:text-gray-400 uppercase tracking-widest">管控模式</p>
+                <span id="policy-stat" class="text-[10px] font-mono text-gray-400"></span>
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+                <button id="mode-blacklist-btn" onclick="switchMode('blacklist')" class="px-3 py-2.5 rounded-xl text-[12px] font-black border transition-all active:scale-95">
+                    黑名单模式
+                </button>
+                <button id="mode-whitelist-btn" onclick="switchMode('whitelist')" class="px-3 py-2.5 rounded-xl text-[12px] font-black border transition-all active:scale-95">
+                    白名单模式
+                </button>
+            </div>
+            <p id="mode-desc" class="text-[11px] text-gray-500 dark:text-gray-400 mt-2.5 leading-relaxed"></p>
+        </div>
+
+        <div class="flex gap-1 px-6 pt-3 border-b border-gray-100 dark:border-white/5">
+            <button id="tab-wl" onclick="switchPolicyTab('wl')" class="px-3 pb-2.5 text-[12px] font-black border-b-2 transition-colors">
+                白名单 <span id="wl-count" class="font-mono text-[10px] opacity-70">0</span>
+            </button>
+            <button id="tab-pending" onclick="switchPolicyTab('pending')" class="px-3 pb-2.5 text-[12px] font-black border-b-2 transition-colors">
+                待确认 <span id="pending-count" class="font-mono text-[10px] opacity-70">0</span>
+            </button>
+        </div>
+
+        <div id="panel-wl" class="px-6 pb-6">
+            <div class="relative mt-3">
+                <div class="flex gap-2">
+                    <input id="new-wl-app" type="text" autocomplete="off" spellcheck="false" placeholder="输入软件名，如 VidHub"
+                        class="flex-1 px-3 py-2.5 rounded-xl bg-gray-50 dark:bg-black/20 border border-gray-200/80 dark:border-white/10 text-[13px] font-medium text-gray-900 dark:text-white placeholder:text-gray-400 outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-400/20 transition-all">
+                    <button onclick="addWhitelist()" class="px-4 py-2.5 bg-emerald-500 hover:bg-emerald-600 text-white rounded-xl text-[12px] font-black active:scale-95 transition-all shadow-sm shrink-0">
+                        放行
+                    </button>
+                </div>
+                <div id="wl-suggest" class="hidden absolute left-0 right-0 top-full mt-1.5 z-40 bg-white dark:bg-apple-cardDark border border-gray-200 dark:border-white/10 rounded-xl shadow-2xl overflow-hidden max-h-64 overflow-y-auto mac-scrollbar"></div>
+            </div>
+            <div class="flex items-center justify-between mt-3">
+                <p class="text-[11px] text-gray-400 dark:text-gray-500 leading-relaxed">
+                    白名单模式下，<b class="text-gray-600 dark:text-gray-300">只有名单内放行</b>；新客户端会被踢进「待确认」。
+                </p>
+                <button onclick="seedWhitelist()" class="shrink-0 ml-3 text-[11px] font-black px-3 py-1.5 rounded-lg bg-indigo-50 text-indigo-600 hover:bg-indigo-100 dark:bg-indigo-500/10 dark:text-indigo-400 border border-indigo-100 dark:border-indigo-800/30 transition-colors">
+                    导入现有客户端
+                </button>
+            </div>
+            <ul id="whitelist-ul" class="mt-3 space-y-2 max-h-64 overflow-y-auto mac-scrollbar pr-1"></ul>
+        </div>
+
+        <div id="panel-pending" class="px-6 pb-6 hidden">
+            <p class="text-[11px] text-gray-500 dark:text-gray-400 mt-3 leading-relaxed">
+                白名单模式下被拒、且不在黑名单里的客户端。放行后立即恢复；封禁会写入黑名单。
+            </p>
+            <ul id="pending-ul" class="mt-3 space-y-2 max-h-72 overflow-y-auto mac-scrollbar pr-1"></ul>
         </div>
     </div>
 </div>
@@ -184,6 +287,25 @@ let allDevicesData = [];
 document.addEventListener('DOMContentLoaded', () => {
     fetchClientsData();
     fetchBlacklist();
+    fetchPolicy();
+    setTimeout(fetchShared, 900);   // 共享号要扫 24h 会话，让首屏先出
+    // 深链：#policy 直接打开准入策略弹窗
+    if (location.hash === "#policy") setTimeout(togglePolicyModal, 600);
+    if (location.hash === "#shared") {
+        // 设备表要 5~8 秒才把页面撑高，太早滚动会被顶回顶部；
+        // 等结果真正落进 #shared-body 再滚一次。
+        let tries = 0;
+        const iv = setInterval(() => {
+            const card = document.getElementById('shared-card');
+            const body = document.getElementById('shared-body');
+            if (card) card.classList.remove('hidden');
+            const done = body && (body.querySelector('.space-y-0') || body.textContent.indexOf('没有发现') >= 0);
+            if (done || ++tries > 40) {
+                clearInterval(iv);
+                if (card) card.scrollIntoView({ block: 'start' });
+            }
+        }, 500);
+    }
 });
 
 async function fetchClientsData() {
@@ -224,7 +346,7 @@ function renderStatsCards(devices) {
         </div>
         <div class="apple-card p-5 !rounded-2xl flex items-center justify-between">
             <div>
-                <p class="text-[11px] font-bold text-gray-500 dark:text-gray-400 uppercase tracking-widest mb-1.5">已违规拦截</p>
+                <p class="text-[11px] font-bold text-gray-500 dark:text-gray-400 uppercase tracking-widest mb-1.5">已拦截设备</p>
                 <h3 class="text-2xl md:text-3xl font-black text-red-600 dark:text-red-400 font-mono tracking-tight">${blocked}</h3>
             </div>
             <div class="w-11 h-11 rounded-[12px] bg-red-50 dark:bg-red-900/20 flex items-center justify-center text-red-500 text-lg shadow-inner border border-red-100 dark:border-red-800/30"><i class="fa-solid fa-ban"></i></div>
@@ -354,12 +476,20 @@ function renderTable(devices) {
             </td>
             <td class="px-4 py-3 text-[11px] font-mono text-gray-500 dark:text-gray-400 whitespace-nowrap tracking-tight">${d.last_active}</td>
             <td class="px-4 py-3 text-right whitespace-nowrap">
-                ${d.is_blocked 
-                    ? '<span class="inline-flex items-center gap-1 text-red-500 font-bold text-[11px] bg-red-50 dark:bg-red-900/20 px-2 py-0.5 rounded border border-red-100 dark:border-red-800/30 shadow-sm"><i class="fa-solid fa-ban text-[10px]"></i> 违规拦截</span>' 
-                    : '<span class="inline-flex items-center gap-1 text-green-500 dark:text-green-400 font-bold text-[11px]"><i class="fa-solid fa-check text-[10px]"></i> 正常授权</span>'}
+                ${verdictBadge(d)}
             </td>
         </tr>
     `).join('');
+}
+
+function verdictBadge(d) {
+    if (!d.is_blocked) {
+        return '<span class="inline-flex items-center gap-1 text-green-500 dark:text-green-400 font-bold text-[11px]"><i class="fa-solid fa-check text-[10px]"></i> 正常授权</span>';
+    }
+    if (d.blocked_reason === 'not_in_whitelist') {
+        return '<span class="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400 font-bold text-[11px] bg-amber-50 dark:bg-amber-900/20 px-2 py-0.5 rounded border border-amber-100 dark:border-amber-800/30 shadow-sm"><i class="fa-solid fa-shield-halved text-[10px]"></i> 未放行</span>';
+    }
+    return '<span class="inline-flex items-center gap-1 text-red-500 font-bold text-[11px] bg-red-50 dark:bg-red-900/20 px-2 py-0.5 rounded border border-red-100 dark:border-red-800/30 shadow-sm"><i class="fa-solid fa-ban text-[10px]"></i> 违规拦截</span>';
 }
 
 function escapeHtml(s) {
@@ -537,6 +667,311 @@ function toggleBlacklistModal() {
         setTimeout(() => modal.classList.add('hidden'), 300);
     }
 }
+
+/* ================= 准入策略：模式 / 白名单 / 待确认 ================= */
+let policyState = { mode: 'blacklist', whitelist: 0, blacklist: 0, pending: 0 };
+let policyTab = 'wl';
+let wlSuggestTimer = null;
+
+const MODE_DESC = {
+    blacklist: '命中黑名单才拦，其余放行。新客户端默认可用。',
+    whitelist: '只有白名单内放行，名单外一律拦。新客户端会被踢出并进「待确认」。'
+};
+
+// encodeURIComponent 不编码单引号，直接塞进 onmousedown="fn('...')" 会被截断
+function encJs(s) { return encodeURIComponent(String(s == null ? '' : s)).replace(/'/g, '%27'); }
+
+function togglePolicyModal() {
+    const modal = document.getElementById('policy-modal');
+    const container = document.getElementById('policy-container');
+    if (!modal) return;
+    if (modal.classList.contains('hidden')) {
+        modal.classList.remove('hidden');
+        setTimeout(() => { container.classList.remove('scale-95', 'opacity-0'); container.classList.add('scale-100', 'opacity-100'); }, 10);
+        fetchPolicy();
+        fetchWhitelist();
+        fetchPending();
+    } else {
+        container.classList.remove('scale-100', 'opacity-100'); container.classList.add('scale-95', 'opacity-0');
+        setTimeout(() => modal.classList.add('hidden'), 300);
+    }
+}
+
+async function fetchPolicy() {
+    try {
+        const r = await fetch('/api/clients/policy');
+        const d = await r.json();
+        if (d.status !== 'success') return;
+        policyState = d.data;
+        renderModeUI();
+    } catch (e) {}
+}
+
+function renderModeUI() {
+    const wl = policyState.mode === 'whitelist';
+    const pill = document.getElementById('mode-pill');
+    const txt = document.getElementById('mode-text');
+    if (pill && txt) {
+        txt.textContent = wl ? '白名单模式' : '黑名单模式';
+        pill.className = wl
+            ? 'w-full sm:w-auto flex items-center justify-center gap-2 px-5 py-2.5 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-500/10 dark:text-emerald-400 rounded-[14px] font-bold text-[13px] transition-all shadow-sm border border-emerald-100 dark:border-emerald-800/30 active:scale-95 shrink-0'
+            : 'w-full sm:w-auto flex items-center justify-center gap-2 px-5 py-2.5 bg-amber-50 text-amber-700 hover:bg-amber-100 dark:bg-amber-500/10 dark:text-amber-400 rounded-[14px] font-bold text-[13px] transition-all shadow-sm border border-amber-100 dark:border-amber-800/30 active:scale-95 shrink-0';
+    }
+    const bBtn = document.getElementById('mode-blacklist-btn');
+    const wBtn = document.getElementById('mode-whitelist-btn');
+    if (bBtn) bBtn.className = 'px-3 py-2.5 rounded-xl text-[12px] font-black border transition-all active:scale-95 ' +
+        (wl ? 'bg-gray-50 dark:bg-white/5 text-gray-500 dark:text-gray-400 border-gray-200 dark:border-white/10'
+            : 'bg-amber-500 text-white border-amber-600 shadow-lg shadow-amber-500/25');
+    if (wBtn) wBtn.className = 'px-3 py-2.5 rounded-xl text-[12px] font-black border transition-all active:scale-95 ' +
+        (wl ? 'bg-emerald-500 text-white border-emerald-600 shadow-lg shadow-emerald-500/25'
+            : 'bg-gray-50 dark:bg-white/5 text-gray-500 dark:text-gray-400 border-gray-200 dark:border-white/10');
+    const desc = document.getElementById('mode-desc');
+    if (desc) desc.textContent = MODE_DESC[policyState.mode] || '';
+    const stat = document.getElementById('policy-stat');
+    if (stat) stat.textContent = `白 ${policyState.whitelist} · 黑 ${policyState.blacklist} · 待 ${policyState.pending}`;
+    ['wl-count', 'pending-count'].forEach((id, i) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = i === 0 ? policyState.whitelist : policyState.pending;
+    });
+    switchPolicyTab(policyTab);
+}
+
+async function switchMode(mode) {
+    if (mode === policyState.mode) return;
+    if (mode === 'whitelist') {
+        const ok = confirm('切到白名单模式后：\n\n· 不在白名单的客户端会被立刻踢出\n· 新出现的播放器默认无法使用\n\n建议先点「导入现有客户端」。确认切换？');
+        if (!ok) return;
+    }
+    try {
+        const r = await fetch('/api/clients/policy/mode', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode })
+        });
+        const d = await r.json();
+        if (d.status === 'success') {
+            await fetchPolicy();
+            fetchClientsData();
+            fetchWhitelist();
+        } else {
+            alert(d.message || '切换失败');
+        }
+    } catch (e) { alert('网络异常'); }
+}
+
+function switchPolicyTab(tab) {
+    policyTab = tab;
+    const on = 'px-3 pb-2.5 text-[12px] font-black border-b-2 transition-colors border-indigo-500 text-indigo-600 dark:text-indigo-400';
+    const off = 'px-3 pb-2.5 text-[12px] font-black border-b-2 transition-colors border-transparent text-gray-400 hover:text-gray-600 dark:hover:text-gray-200';
+    const t1 = document.getElementById('tab-wl');
+    const t2 = document.getElementById('tab-pending');
+    if (t1) t1.className = tab === 'wl' ? on : off;
+    if (t2) t2.className = tab === 'pending' ? on : off;
+    const p1 = document.getElementById('panel-wl');
+    const p2 = document.getElementById('panel-pending');
+    if (p1) p1.classList.toggle('hidden', tab !== 'wl');
+    if (p2) p2.classList.toggle('hidden', tab !== 'pending');
+    if (tab === 'pending') fetchPending();
+}
+
+async function fetchWhitelist() {
+    const ul = document.getElementById('whitelist-ul');
+    if (!ul) return;
+    try {
+        const r = await fetch('/api/clients/whitelist');
+        const d = await r.json();
+        const items = (d.status === 'success' ? d.data : []) || [];
+        if (!items.length) {
+            ul.innerHTML = '<li class="py-6 text-center text-[12px] text-gray-400">白名单为空。点右上「导入现有客户端」把当前在用的都放行。</li>';
+            return;
+        }
+        ul.innerHTML = items.map(it => {
+            const vs = (it.variants || []).filter(v => v && v !== it.display);
+            const more = vs.length ? `<span class="block text-[10px] text-gray-400 dark:text-gray-500 mt-1 truncate">${escapeHtml(vs.join(' · '))}</span>` : '';
+            return `<li class="flex justify-between items-start px-3 py-2 bg-emerald-50/60 dark:bg-emerald-900/10 border border-emerald-100 dark:border-emerald-800/30 rounded-xl group">
+                <span class="min-w-0 mr-2">
+                    <span class="font-bold text-emerald-700 dark:text-emerald-400 text-[12px] inline-flex items-center break-all"><i class="fa-solid fa-circle-check mr-1.5 opacity-70"></i>${escapeHtml(it.display || it.app_name)}</span>
+                    ${more}
+                </span>
+                <button onclick="removeWhitelist('${encJs(it.app_name)}')" class="shrink-0 text-gray-300 dark:text-gray-600 hover:text-red-500 dark:hover:text-red-400 transition-colors w-7 h-7 flex items-center justify-center rounded-lg hover:bg-white/70 dark:hover:bg-white/10"><i class="fa-solid fa-trash text-xs"></i></button>
+            </li>`;
+        }).join('');
+    } catch (e) {
+        ul.innerHTML = '<li class="py-6 text-center text-[12px] text-red-400">读取失败</li>';
+    }
+}
+
+async function addWhitelist() {
+    const input = document.getElementById('new-wl-app');
+    const val = (input.value || '').trim();
+    if (!val) return;
+    try {
+        const r = await fetch('/api/clients/whitelist', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ app_name: val })
+        });
+        const d = await r.json();
+        if (d.status === 'success') {
+            input.value = '';
+            document.getElementById('wl-suggest').classList.add('hidden');
+            await fetchPolicy();
+            fetchWhitelist();
+            fetchClientsData();
+        } else {
+            alert(d.message || '添加失败');
+        }
+    } catch (e) { alert('网络异常'); }
+}
+
+async function removeWhitelist(enc) {
+    const name = decodeURIComponent(enc);
+    await fetch('/api/clients/whitelist/' + encodeURIComponent(name), { method: 'DELETE' });
+    await fetchPolicy();
+    fetchWhitelist();
+    fetchClientsData();
+}
+
+async function seedWhitelist() {
+    if (!confirm('把当前出现过的所有客户端导入白名单？\n（已在黑名单里的会自动跳过）')) return;
+    try {
+        const r = await fetch('/api/clients/whitelist/seed', { method: 'POST' });
+        const d = await r.json();
+        if (d.status === 'success') {
+            alert(d.message);
+            await fetchPolicy();
+            fetchWhitelist();
+        } else alert(d.message || '导入失败');
+    } catch (e) { alert('网络异常'); }
+}
+
+async function fetchPending() {
+    const ul = document.getElementById('pending-ul');
+    if (!ul) return;
+    try {
+        const r = await fetch('/api/clients/pending');
+        const d = await r.json();
+        const items = (d.status === 'success' ? d.data : []) || [];
+        const cnt = document.getElementById('pending-count');
+        if (cnt) cnt.textContent = items.length;
+        if (!items.length) {
+            ul.innerHTML = '<li class="py-6 text-center text-[12px] text-gray-400">没有待确认的新客户端。</li>';
+            return;
+        }
+        ul.innerHTML = items.map(it => `
+            <li class="flex justify-between items-center px-3 py-2.5 bg-amber-50/70 dark:bg-amber-900/10 border border-amber-100 dark:border-amber-800/30 rounded-xl gap-2">
+                <span class="min-w-0">
+                    <span class="font-bold text-amber-800 dark:text-amber-300 text-[12px] break-all">${escapeHtml(it.app_name || it.app_key)}</span>
+                    <span class="block text-[10px] text-gray-400 mt-0.5 font-mono">${escapeHtml(it.app_key)} · 最近 ${escapeHtml((it.last_seen || '').replace('T', ' '))}</span>
+                </span>
+                <span class="shrink-0 flex gap-1.5">
+                    <button onclick="resolvePending('${encJs(it.app_key)}','allow')" class="px-2.5 py-1.5 rounded-lg bg-emerald-500 text-white text-[11px] font-black active:scale-95">放行</button>
+                    <button onclick="resolvePending('${encJs(it.app_key)}','block')" class="px-2.5 py-1.5 rounded-lg bg-red-500 text-white text-[11px] font-black active:scale-95">封禁</button>
+                </span>
+            </li>`).join('');
+    } catch (e) {
+        ul.innerHTML = '<li class="py-6 text-center text-[12px] text-red-400">读取失败</li>';
+    }
+}
+
+async function resolvePending(encKey, action) {
+    const key = decodeURIComponent(encKey);
+    try {
+        const r = await fetch(`/api/clients/pending/${encodeURIComponent(key)}/${action}`, { method: 'POST' });
+        const d = await r.json();
+        if (d.status !== 'success') { alert(d.message || '操作失败'); return; }
+        await fetchPolicy();
+        fetchPending();
+        fetchWhitelist();
+        fetchClientsData();
+    } catch (e) { alert('网络异常'); }
+}
+
+/* 白名单输入联想（用 mousedown 选中，避免 blur 抢先关闭） */
+const wlInput = document.getElementById('new-wl-app');
+const wlBox = document.getElementById('wl-suggest');
+if (wlInput && wlBox) {
+    wlInput.addEventListener('input', () => {
+        const q = wlInput.value.trim();
+        clearTimeout(wlSuggestTimer);
+        if (!q) { wlBox.classList.add('hidden'); return; }
+        wlSuggestTimer = setTimeout(async () => {
+            try {
+                const r = await fetch('/api/clients/app_names?limit=10&q=' + encodeURIComponent(q));
+                const d = await r.json();
+                const items = (d.data || []);
+                if (!items.length) { wlBox.classList.add('hidden'); return; }
+                wlBox.innerHTML = items.map(it => `
+                    <div class="px-4 py-2 cursor-pointer border-b border-gray-100/70 dark:border-white/5 last:border-0 hover:bg-emerald-50/70 dark:hover:bg-emerald-900/20"
+                         onmousedown="pickWlSuggest('${encJs(it.name)}')">
+                        <span class="font-bold text-[12px] text-gray-900 dark:text-white">${escapeHtml(it.name)}</span>
+                        <span class="ml-2 text-[10px] text-gray-400 font-mono">${it.count}</span>
+                    </div>`).join('');
+                wlBox.classList.remove('hidden');
+            } catch (e) { wlBox.classList.add('hidden'); }
+        }, 180);
+    });
+    wlInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); wlBox.classList.add('hidden'); addWhitelist(); }
+        if (e.key === 'Escape') wlBox.classList.add('hidden');
+    });
+    document.addEventListener('mousedown', (e) => {
+        if (!wlBox.contains(e.target) && e.target !== wlInput) wlBox.classList.add('hidden');
+    });
+}
+
+function pickWlSuggest(enc) {
+    wlInput.value = decodeURIComponent(enc);
+    wlBox.classList.add('hidden');
+    addWhitelist();
+}
+
+/* ================= 共享号检测 ================= */
+const RISK_STYLE = {
+    high:   ['高风险', 'bg-red-50 text-red-600 border-red-200 dark:bg-red-900/20 dark:text-red-400 dark:border-red-800/40'],
+    medium: ['中风险', 'bg-amber-50 text-amber-600 border-amber-200 dark:bg-amber-900/20 dark:text-amber-400 dark:border-amber-800/40'],
+    low:    ['低', 'bg-gray-50 text-gray-500 border-gray-200 dark:bg-white/5 dark:text-gray-400 dark:border-white/10']
+};
+
+async function fetchShared() {
+    const card = document.getElementById('shared-card');
+    const body = document.getElementById('shared-body');
+    if (!card || !body) return;
+    const days = document.getElementById('shared-days') ? document.getElementById('shared-days').value : 1;
+    try {
+        const r = await fetch(`/api/clients/shared?days=${days}&min_ips=2&limit=30`);
+        const d = await r.json();
+        if (d.status !== 'success') { body.innerHTML = '<div class="py-8 text-center text-[12px] text-red-400">读取失败</div>'; return; }
+        card.classList.remove('hidden');
+        const items = d.data || [];
+        if (!items.length) {
+            body.innerHTML = `<div class="py-10 text-center text-[12px] text-gray-400"><i class="fa-solid fa-circle-check text-emerald-400 text-2xl block mb-2"></i>近 ${days} 天没有发现同分钟多 IP 的账号</div>`;
+            return;
+        }
+        const html = items.map(it => {
+            const [label, cls] = RISK_STYLE[it.risk] || RISK_STYLE.low;
+            const ips = (it.ips || []).map(x => `<span class="px-1.5 py-0.5 rounded bg-gray-100 dark:bg-white/10 text-gray-500 dark:text-gray-400 text-[10px] font-mono">${escapeHtml(x.ip)}</span>`).join('');
+            const cls2 = (it.clients || []).map(x => `<span class="px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 text-[10px] font-bold">${escapeHtml(x.name)} ×${x.devices}</span>`).join('');
+            return `<div class="px-4 py-3 rounded-xl border ${cls} mb-2">
+                <div class="flex items-center justify-between gap-3">
+                    <div class="flex items-center gap-2.5 min-w-0">
+                        <span class="shrink-0 text-[10px] font-black px-2 py-1 rounded-lg whitespace-nowrap ${cls}">${label}</span>
+                        <span class="font-black text-[13px] text-gray-900 dark:text-white truncate">${escapeHtml(it.username)}</span>
+                    </div>
+                    <div class="shrink-0 flex items-center gap-3 text-[11px] text-gray-500 dark:text-gray-400 whitespace-nowrap">
+                        <span>同时 <b class="text-gray-800 dark:text-gray-200 font-mono">${it.max_ips}</b> IP</span>
+                        <span class="hidden sm:inline">设备 <b class="text-gray-800 dark:text-gray-200 font-mono">${it.dev_total}</b></span>
+                        <span>多IP <b class="text-gray-800 dark:text-gray-200 font-mono">${it.hot_minutes}</b> 分钟</span>
+                    </div>
+                </div>
+                <div class="flex items-start justify-between gap-3 mt-2">
+                    <div class="shrink-0 text-[10px] text-gray-400 font-mono whitespace-nowrap">${escapeHtml(it.first_hot || '')} ~ ${escapeHtml(it.last_hot || '')}</div>
+                    <div class="flex flex-wrap gap-1 justify-end min-w-0">${ips}${cls2}</div>
+                </div>
+            </div>`;
+        }).join('');
+        body.innerHTML = `<div class="space-y-0">${html}</div>`;
+    } catch (e) {
+        body.innerHTML = '<div class="py-8 text-center text-[12px] text-red-400">读取失败</div>';
+    }
+}
+
 /* Enter 已由 keydown 统一处理（选中候选优先） */
 </script>
 {% endblock %}

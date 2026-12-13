@@ -895,3 +895,157 @@ class GapProgressPreGzipTest(unittest.TestCase):
             self.g.scan_state.clear()
             self.g.scan_state.update(old)
             self.g._progress_cache.update({"key": None, "plain": b"", "gzip": b""})
+
+class ClientRulesTest(unittest.TestCase):
+    """白名单默认拒绝 / 黑名单优先 / 模式缓存 / 导入幂等。
+
+    全部数据用 zztest 前缀，setUp/tearDown 双向清理，绝不碰真实名单。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        from app.core import client_rules as CR
+        cls.CR = CR
+        CR.ensure_schema()
+
+    def setUp(self):
+        self.CR = type(self).CR
+        self._mode = self.CR.get_mode()
+        self._clean()
+        self.CR.set_mode(self.CR.MODE_BLACKLIST)
+
+    def tearDown(self):
+        self._clean()
+        self.CR.set_mode(self._mode)
+
+    def _clean(self):
+        CR = self.CR
+        for tb in ("client_whitelist", "client_blacklist", "client_seen"):
+            col = "app_key" if tb != "client_seen" else "app_key"
+            CR._exec("DELETE FROM %s WHERE %s LIKE 'zztest%%'" % (tb, col))
+        CR._bust()
+
+    # --- 归一 ---
+    def test_canon_merges_platform_and_version(self):
+        for raw in ("Hills", "Hills Windows", "Hills-1.11.0", "Hills (iOS)"):
+            self.assertEqual(self.CR.canon_app(raw), "hills", raw)
+
+    def test_canon_cleans_url_encoded_dirty_value(self):
+        # 库里真实存在的脏值：AfuseKt%2F%28Linux%3BAndroid%29Player
+        self.assertEqual(self.CR.canon_app("AfuseKt%2F%28Linux%3BAndroid+Release%29Player"),
+                         "afusekt")
+
+    # --- 黑名单模式（原有行为） ---
+    def test_blacklist_mode_allows_unknown(self):
+        d = self.CR.decide("zztestunknown")
+        self.assertEqual(d["verdict"], "allowed")
+        self.assertEqual(d["reason"], "blacklist_mode")
+
+    # --- 白名单模式（默认拒绝） ---
+    def test_whitelist_mode_blocks_unknown(self):
+        self.CR.set_mode(self.CR.MODE_WHITELIST)
+        self.CR.add_whitelist("zztestkeep")
+        d = self.CR.decide("zztestunknown")
+        self.assertEqual(d["verdict"], "blocked")
+        self.assertEqual(d["reason"], "not_in_whitelist")
+
+    def test_whitelist_mode_allows_listed(self):
+        self.CR.set_mode(self.CR.MODE_WHITELIST)
+        self.CR.add_whitelist("zztestkeep")
+        d = self.CR.decide("zztestkeep")
+        self.assertEqual(d["verdict"], "allowed")
+        self.assertEqual(d["reason"], "whitelist")
+
+    def test_whitelist_covers_all_platform_spellings(self):
+        self.CR.set_mode(self.CR.MODE_WHITELIST)
+        self.CR.add_whitelist("zztestplayer")
+        # 加了手机端，Windows 端写法必须一起放行
+        self.assertEqual(self.CR.decide("zztestplayer Windows")["verdict"], "allowed")
+
+    def test_blacklist_wins_over_whitelist(self):
+        self.CR.set_mode(self.CR.MODE_WHITELIST)
+        self.CR.add_whitelist("zztestapp")
+        self.CR._exec("INSERT OR REPLACE INTO client_blacklist (app_name, app_key) "
+                      "VALUES (?, ?)", ("zztest app", "zztestapp"))
+        self.CR._bust()
+        d = self.CR.decide("zztest app")
+        self.assertEqual(d["verdict"], "blocked")
+        self.assertEqual(d["reason"], "blacklist")
+
+    def test_empty_name_never_blocked(self):
+        # /Sessions 缺 Client 字段时不能把会话当成违规
+        self.CR.set_mode(self.CR.MODE_WHITELIST)
+        self.CR.add_whitelist("zztestkeep")
+        self.assertEqual(self.CR.decide("")["verdict"], "allowed")
+        self.assertEqual(self.CR.decide(None)["verdict"], "allowed")
+
+    # --- 模式缓存 ---
+    def test_set_mode_busts_cache(self):
+        self.CR.get_mode()                       # 先把缓存热起来
+        self.CR.set_mode(self.CR.MODE_WHITELIST)
+        self.assertEqual(self.CR.get_mode(), self.CR.MODE_WHITELIST)
+        self.CR.set_mode(self.CR.MODE_BLACKLIST)
+        self.assertEqual(self.CR.get_mode(), self.CR.MODE_BLACKLIST)
+
+    # --- 待确认 -> 裁决 ---
+    def test_pending_then_allow(self):
+        self.CR.set_mode(self.CR.MODE_WHITELIST)
+        self.CR.add_whitelist("zztestkeep")
+        seen = self.CR.record_seen("zztestnewapp")
+        self.assertEqual(seen["verdict"], "pending")
+        pending = [r["app_key"] for r in self.CR.list_seen("pending")]
+        self.assertIn("zztestnewapp", pending)
+        self.CR.resolve_pending("zztestnewapp", "allow")
+        self.assertEqual(self.CR.decide("zztestnewapp")["verdict"], "allowed")
+        self.assertNotIn("zztestnewapp", [r["app_key"] for r in self.CR.list_seen("pending")])
+
+    def test_pending_then_block(self):
+        self.CR.set_mode(self.CR.MODE_WHITELIST)
+        self.CR.add_whitelist("zztestkeep")
+        self.CR.record_seen("zztestbadapp")
+        self.CR.resolve_pending("zztestbadapp", "block")
+        d = self.CR.decide("zztestbadapp")
+        self.assertEqual(d["verdict"], "blocked")
+        self.assertEqual(d["reason"], "blacklist")
+
+    # --- 导入幂等 ---
+    def test_seed_whitelist_idempotent(self):
+        CR = self.CR
+        backup = CR._rows("SELECT app_name, app_key, variants, created_at FROM client_whitelist")
+        try:
+            CR._exec("DELETE FROM client_whitelist")
+            CR._bust()
+            first = CR.seed_whitelist()
+            second = CR.seed_whitelist()
+            self.assertGreater(first["added"], 0)
+            self.assertEqual(second["added"], 0, "第二次导入必须一条都不加")
+        finally:
+            CR._exec("DELETE FROM client_whitelist")
+            for r in backup:
+                CR._exec("INSERT OR REPLACE INTO client_whitelist "
+                         "(app_name, app_key, variants, created_at) VALUES (?,?,?,?)",
+                         (r["app_name"], r["app_key"], r["variants"], r["created_at"]))
+            CR._bust()
+
+    # --- 扫荡接口按白名单判定 ---
+    def test_execute_block_refuses_empty_whitelist(self):
+        """白名单为空时扫荡必须拒绝执行，否则会把全服设备一起注销。"""
+        import asyncio
+        from app.routers import clients as C
+        CR = self.CR
+        backup = CR._rows("SELECT app_name, app_key, variants, created_at FROM client_whitelist")
+        try:
+            CR.set_mode(CR.MODE_WHITELIST)
+            CR._exec("DELETE FROM client_whitelist")
+            CR._bust()
+            r = asyncio.run(C.execute_block())
+            self.assertEqual(r["status"], "error")
+            self.assertIn("白名单为空", r["message"])
+        finally:
+            CR._exec("DELETE FROM client_whitelist")
+            for x in backup:
+                CR._exec("INSERT OR REPLACE INTO client_whitelist "
+                         "(app_name, app_key, variants, created_at) VALUES (?,?,?,?)",
+                         (x["app_name"], x["app_key"], x["variants"], x["created_at"]))
+            CR._bust()
+
