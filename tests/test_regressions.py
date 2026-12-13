@@ -814,3 +814,84 @@ class BlacklistCrossPlatformTest(unittest.TestCase):
         self.assertIn("vidhub", g)
         self.assertIn("vidora", g)
 
+class _PlainReq:
+    """不带 Accept-Encoding：走明文分支，方便断言 JSON 文本。"""
+    headers = {}
+
+
+class GapProgressCacheTest(unittest.TestCase):
+    """14. /api/gaps/scan/progress —— 结果没变就复用上次的 JSON 字节。
+
+    1373 部剧的响应约 2.5MB，json.dumps 一次 0.3s；前端每次进页面都拉这个接口，
+    不能每次重新序列化。同时进度/忽略列表一变就必须重算，不能发旧的。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        from app.routers import gaps
+        cls.g = gaps
+
+    def setUp(self):
+        self._state = dict(self.g.scan_state)
+        self._cache = dict(self.g._progress_cache)
+        self.g.scan_state.update({
+            "is_scanning": False, "progress": 1, "total": 1,
+            "current_item": "扫描完成", "error": None,
+            "results": [{"series_id": "s1", "series_name": "剧一", "gaps": []}],
+        })
+        self.g._progress_cache.update({"key": None, "body": b""})
+
+    def tearDown(self):
+        self.g.scan_state.clear()
+        self.g.scan_state.update(self._state)
+        self.g._progress_cache.update(self._cache)
+
+    def test_reuse_when_nothing_changed(self):
+        b1 = self.g.get_progress(_PlainReq()).body
+        b2 = self.g.get_progress(_PlainReq()).body
+        self.assertEqual(b1, b2)
+        self.assertIs(b1, b2)          # 同一个 bytes 对象 = 压根没重新序列化
+
+    def test_rebuild_when_progress_moves(self):
+        b1 = self.g.get_progress(_PlainReq()).body
+        self.g.scan_state["progress"] = 2
+        b2 = self.g.get_progress(_PlainReq()).body
+        self.assertNotEqual(b1, b2)
+        self.assertIn(b'"progress": 2', b2)
+
+    def test_rebuild_when_results_replaced(self):
+        b1 = self.g.get_progress(_PlainReq()).body
+        self.g.scan_state["results"] = [{"series_id": "s2", "series_name": "剧二", "gaps": []}]
+        b2 = self.g.get_progress(_PlainReq()).body
+        self.assertNotEqual(b1, b2)
+        self.assertIn("剧二".encode("utf-8"), b2)
+
+
+class GapProgressPreGzipTest(unittest.TestCase):
+    """15. 浏览器要 gzip 时发预压缩字节，解码后必须与明文一致。"""
+
+    @classmethod
+    def setUpClass(cls):
+        from app.routers import gaps
+        cls.g = gaps
+
+    def test_gzip_body_decodes_to_plain(self):
+        import gzip as _g
+
+        class GzReq:
+            headers = {"accept-encoding": "gzip, deflate"}
+
+        old = dict(self.g.scan_state)
+        self.g._progress_cache.update({"key": None, "plain": b"", "gzip": b""})
+        try:
+            self.g.scan_state.update({"is_scanning": False, "results": [{"series_id": "s9"}],
+                                      "progress": 1, "total": 1, "current_item": "x", "error": None})
+            plain = self.g.get_progress(_PlainReq())
+            gz = self.g.get_progress(GzReq())
+            self.assertEqual(gz.headers.get("content-encoding"), "gzip")
+            self.assertEqual(_g.decompress(gz.body), plain.body)
+            self.assertLess(len(gz.body), len(plain.body))
+        finally:
+            self.g.scan_state.clear()
+            self.g.scan_state.update(old)
+            self.g._progress_cache.update({"key": None, "plain": b"", "gzip": b""})

@@ -1,10 +1,11 @@
-from fastapi import APIRouter, BackgroundTasks
+from fastapi import APIRouter, BackgroundTasks, Request
 from fastapi.responses import Response
 import requests
 import threading
 import concurrent.futures
 from datetime import datetime
 from typing import List, Dict, Any, Optional
+import gzip
 import json
 import urllib.parse
 import re
@@ -178,26 +179,71 @@ def start_scan(bg_tasks: BackgroundTasks):
     bg_tasks.add_task(run_scan_task)
     return {"status": "success"}
 
+# 结果 JSON 约 2.5MB，json.dumps 一次 0.3s；状态没变就直接发上次的字节。
+_progress_cache = {"key": None, "plain": b"", "gzip": b""}
+
+
+def _progress_key():
+    """能不能复用上次的 JSON。
+
+    必须把忽略列表算进去：点一次「忽略该剧」不会重扫，但结果要立刻少一部。
+    """
+    res = scan_state.get("results") or []
+    try:
+        rows = query_db("SELECT COUNT(*) AS c, IFNULL(MAX(id), 0) AS m "
+                        "FROM gap_records WHERE status = 1 AND season_number = -1")
+        ign = (rows[0]["c"], rows[0]["m"]) if rows else (0, 0)
+    except Exception:
+        ign = (-1, -1)
+    return (
+        id(res), len(res),
+        scan_state.get("progress"), scan_state.get("total"),
+        bool(scan_state.get("is_scanning")), scan_state.get("current_item"),
+        scan_state.get("error"), ign,
+    )
+
+
+def _progress_response(request, plain, gz):
+    """要 gzip 就发预压缩好的（省掉每次 0.1s 压缩），否则发明文。"""
+    ae = (request.headers.get("accept-encoding") or "").lower() if request is not None else ""
+    if gz and "gzip" in ae:
+        return Response(content=gz, media_type="application/json",
+                        headers={"content-encoding": "gzip", "vary": "Accept-Encoding"})
+    return Response(content=plain, media_type="application/json")
+
+
 @router.get("/scan/progress")
-def get_progress():
+def get_progress(request: Request):
     with state_lock:
+        if not scan_state["is_scanning"] and not scan_state["results"]:
+            try:
+                row = query_db("SELECT result_json FROM gap_scan_cache WHERE id = 1")
+                if row: scan_state["results"] = json.loads(row[0]["result_json"])
+            except Exception:
+                pass
+
+        key = _progress_key()
+        cached = _progress_cache["plain"]
+        if cached and _progress_cache["key"] == key:
+            return _progress_response(request, cached, _progress_cache["gzip"])
+
         if not scan_state["is_scanning"]:
-            if not scan_state["results"]:
-                try:
-                    row = query_db("SELECT result_json FROM gap_scan_cache WHERE id = 1")
-                    if row: scan_state["results"] = json.loads(row[0]['result_json'])
-                except: pass
             try:
                 ignores = query_db("SELECT series_id FROM gap_records WHERE status=1 AND season_number=-1")
-                ignore_ids = set([r['series_id'] for r in ignores]) if ignores else set()
-                scan_state["results"] = [s for s in scan_state["results"] if s.get('series_id') not in ignore_ids]
-            except: pass
-        # 直接发字符串：FastAPI 默认的 jsonable_encoder 走这 2.5MB 嵌套结构要 1.9s，
-        # 而 json.dumps 只要 0.3s。这个接口前端每次进页面都要拉，省下的是真时间。
-        return Response(
-            content=json.dumps({"status": "success", "data": scan_state}, ensure_ascii=False),
-            media_type="application/json",
-        )
+                ignore_ids = set([r["series_id"] for r in ignores]) if ignores else set()
+                scan_state["results"] = [s for s in scan_state["results"] if s.get("series_id") not in ignore_ids]
+            except Exception:
+                pass
+        snapshot = dict(scan_state)
+
+    # 序列化 + 压缩都放到锁外：2.5MB×2 要 0.4s，锁里做会把扫描进度一起堵住
+    body = json.dumps({"status": "success", "data": snapshot}, ensure_ascii=False).encode("utf-8")
+    gz = gzip.compress(body, 6)
+    with state_lock:
+        _progress_cache["key"] = _progress_key()
+        _progress_cache["plain"] = body
+        _progress_cache["gzip"] = gz
+    return _progress_response(request, body, gz)
 
 def run_verify_task():
     try:
