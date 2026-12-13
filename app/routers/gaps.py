@@ -287,6 +287,39 @@ def save_gap_config(payload: dict):
         query_db("INSERT OR REPLACE INTO gap_config (key, value) VALUES (?, ?)", (k, str(v).strip()))
     return {"status": "success"}
 
+@router.get("/diagnose")
+def diagnose_gaps():
+    """缺集识别依赖诊断。
+
+    没有 TMDB key 时，process_single_series 里每条剧集的 TMDB 请求都会抛异常被吞掉，
+    扫描结果必然是 0 条 —— 页面于是显示「没有缺集」，其实是「根本没比对过」。
+    """
+    reasons = []
+    tmdb = bool(str(cfg.get("tmdb_api_key") or "").strip())
+    mp_url = bool(str(cfg.get("moviepilot_url") or "").strip())
+    mp_token = bool(str(cfg.get("moviepilot_token") or "").strip())
+    if not tmdb:
+        reasons.append("未配置 TMDB API Key，无法比对每季应有的集数，缺集识别不会产生任何结果")
+    if not (mp_url and mp_token):
+        reasons.append("未配置 MoviePilot 地址 / Token，命中缺集后无法自动搜索与下载")
+
+    def _count(sql):
+        try:
+            rows = query_db(sql)
+            return len(rows) if rows else 0
+        except Exception:
+            return 0
+
+    return {"status": "success", "data": {
+        "tmdb": tmdb,
+        "moviepilot": bool(mp_url and mp_token),
+        "perfect": _count("SELECT series_id FROM gap_perfect_series"),
+        "ignored": _count("SELECT id FROM gap_records WHERE status = 1"),
+        "cached": _count("SELECT id FROM gap_scan_cache"),
+        "reasons": reasons,
+    }}
+
+
 @router.post("/search_mp")
 def search_mp_for_gap(payload: dict):
     series_id = payload.get("series_id"); series_name = payload.get("series_name")

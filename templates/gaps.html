@@ -116,6 +116,24 @@
         </div>
     </div>
 
+    <div x-show="diag && diag.reasons && diag.reasons.length" x-cloak
+         class="rounded-[16px] border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 px-4 py-3.5">
+        <div class="flex items-start gap-3">
+            <i class="fa-solid fa-triangle-exclamation text-amber-500 mt-0.5"></i>
+            <div class="min-w-0">
+                <div class="text-[13px] font-black text-amber-800 dark:text-amber-300">缺集识别当前不可用</div>
+                <ul class="mt-1 space-y-0.5">
+                    <template x-for="r in (diag ? diag.reasons : [])" :key="r">
+                        <li class="text-[12px] text-amber-700 dark:text-amber-400/90" x-text="'· ' + r"></li>
+                    </template>
+                </ul>
+                <a href="/settings" class="inline-flex items-center gap-1.5 mt-2 text-[12px] font-bold text-amber-800 dark:text-amber-300 hover:underline">
+                    去系统设置填写 <i class="fa-solid fa-arrow-right text-[10px]"></i>
+                </a>
+            </div>
+        </div>
+    </div>
+
         <div x-show="!isScanning && !hasScanned" class="text-center py-32 apple-card" x-cloak>
         <div class="w-24 h-24 bg-indigo-50 dark:bg-indigo-500/10 rounded-full flex items-center justify-center mx-auto mb-5 border border-indigo-100 dark:border-indigo-500/20 shadow-sm">
             <i class="fa-solid fa-satellite-dish text-4xl text-indigo-500 dark:text-indigo-400"></i>
@@ -214,8 +232,10 @@
         <div class="w-24 h-24 bg-emerald-50 dark:bg-emerald-900/20 rounded-full flex items-center justify-center mx-auto mb-5 border border-emerald-100 dark:border-emerald-800/50 shadow-sm">
             <i class="fa-solid fa-check-double text-4xl text-emerald-500"></i>
         </div>
-        <h3 class="text-xl font-bold text-gray-900 dark:text-white tracking-tight">媒体库完美无暇</h3>
-        <p class="text-[13px] font-medium text-gray-500 dark:text-gray-400 mt-2">雷达未发现任何可修补的断层，强迫症极大满足。</p>
+        <h3 class="text-xl font-bold text-gray-900 dark:text-white tracking-tight"
+            x-text="(diag && !diag.tmdb) ? '扫描跑完了，但没有可比对的依据' : '媒体库完美无暇'"></h3>
+        <p class="text-[13px] font-medium text-gray-500 dark:text-gray-400 mt-2 max-w-lg mx-auto"
+           x-text="(diag && !diag.tmdb) ? 'TMDB 未配置：每季应有集数未知，实际比对从未发生，所以这个「没有缺集」不可信。' : '雷达未发现任何可修补的断层，强迫症极大满足。'"></p>
     </div>
 
     <div x-show="selectedSeries.length > 0" 
@@ -440,6 +460,7 @@ window.applyThemeColor = function(imgElement, cardId) {
 document.addEventListener('alpine:init', () => {
     Alpine.data('gapManager', () => ({
         isScanning: false, hasScanned: false, autoScan: false,
+        diag: null,
         scanProgress: 0, scanTotal: 0, scanItem: '等待启航...',
         pollInterval: null, 
         silentPollInterval: null, 
@@ -458,6 +479,7 @@ document.addEventListener('alpine:init', () => {
         resolver: { open: false, isLoading: false, isSubmitting: false, tmdbId: null, seriesId: '', seriesName: '', season: 0, episodes: [], targetDesc: '', targetType: 'single', genes: [], results: [], selectedIndex: null, sourceEpObj: null, sourceEpsArray: [] },
 
         init() { 
+            this.loadDiag();
             this.checkStatus(); 
             this.fetchAutoScan(); 
             this.startSilentPolling();
@@ -564,13 +586,24 @@ document.addEventListener('alpine:init', () => {
                 const res = await fetch(`/api/gaps/scan/progress?_t=${new Date().getTime()}`, { cache: 'no-store' });
                 const data = await res.json();
                 if (data.status === 'success' && !data.data.is_scanning) {
-                    const newJson = JSON.stringify(data.data.results);
-                    if (this._lastResultsJson !== newJson) {
+                    const res = data.data.results || [];
+                    const newJson = JSON.stringify(res);
+                    // 只有真的扫过（hasScanned）才允许用空结果覆盖；否则从未扫描也会被
+                    // 误判成「扫描完成 0 条」，页面就显示「没有缺集」。
+                    if (this._lastResultsJson !== newJson && (res.length > 0 || this.hasScanned)) {
                         this._lastResultsJson = newJson;
-                        this.mountData(data.data.results);
+                        this.mountData(res);
                     }
                 }
             } catch(e) {}
+        },
+
+        async loadDiag() {
+            try {
+                const r = await fetch('/api/gaps/diagnose?_t=' + Date.now(), { cache: 'no-store' });
+                const d = await r.json();
+                if (d.status === 'success') this.diag = d.data;
+            } catch (e) {}
         },
 
         async openConfigModal() {
