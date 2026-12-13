@@ -48,7 +48,7 @@
             </div>
             <div>
                 <h2 class="text-xl md:text-[22px] font-bold tracking-tight text-gray-900 dark:text-white">媒体库缺集扫描</h2>
-                <div class="text-[12px] text-gray-500 mt-1 font-medium flex items-center gap-1.5">
+                <div class="text-[12px] text-gray-500 dark:text-gray-400 mt-1 font-medium flex items-center gap-1.5">
                     <i class="fa-solid fa-satellite-dish opacity-70"></i> <span>智能截胡与缺失补全网络</span>
                 </div>
             </div>
@@ -114,6 +114,18 @@
         <div class="text-[11px] font-bold text-gray-400 dark:text-gray-500 mt-4 tracking-widest font-mono uppercase">
             PROGRESS: <span x-text="scanProgress"></span> / <span x-text="scanTotal"></span>
         </div>
+    </div>
+
+        <div x-show="!isScanning && !hasScanned" class="text-center py-32 apple-card" x-cloak>
+        <div class="w-24 h-24 bg-indigo-50 dark:bg-indigo-500/10 rounded-full flex items-center justify-center mx-auto mb-5 border border-indigo-100 dark:border-indigo-500/20 shadow-sm">
+            <i class="fa-solid fa-satellite-dish text-4xl text-indigo-500 dark:text-indigo-400"></i>
+        </div>
+        <h3 class="text-xl font-bold text-gray-900 dark:text-white tracking-tight">尚未开始扫描</h3>
+        <p class="text-[13px] font-medium text-gray-500 dark:text-gray-400 mt-2">点击下方按钮启动雷达，扫描媒体库中可修补的缺集。</p>
+        <button @click="startScan()" class="mt-6 inline-flex items-center gap-2 px-6 py-3 rounded-[12px] text-[13px] font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-md shadow-indigo-500/30 transition-all active:scale-95">
+            <i class="fa-solid fa-satellite-dish"></i>
+            <span>开始扫描</span>
+        </button>
     </div>
 
     <div x-show="!isScanning && hasScanned && filteredGaps.length === 0 && searchQuery" class="text-center py-32 apple-card" x-cloak>
