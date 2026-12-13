@@ -19,10 +19,10 @@
             </div>
             
             <div class="flex flex-wrap items-center gap-3">
-                <button onclick="openWhitelistModal()" class="h-11 px-4 rounded-xl bg-gray-100 hover:bg-gray-200 dark:bg-[#2C2C2E] dark:hover:bg-[#3A3A3C] text-gray-700 dark:text-gray-300 font-bold text-[13px] transition-colors flex items-center gap-2">
+                <button onclick="openWhitelistModal()" class="h-11 px-4 rounded-xl bg-gray-100 hover:bg-gray-200 dark:bg-apple-hoverDark dark:hover:bg-apple-activeDark text-gray-700 dark:text-gray-300 font-bold text-[13px] transition-colors flex items-center gap-2">
                     <i class="fa-solid fa-shield-halved"></i> 白名单
                 </button>
-                <button onclick="openConfigModal()" class="h-11 px-4 rounded-xl bg-gray-100 hover:bg-gray-200 dark:bg-[#2C2C2E] dark:hover:bg-[#3A3A3C] text-gray-700 dark:text-gray-300 font-bold text-[13px] transition-colors flex items-center gap-2">
+                <button onclick="openConfigModal()" class="h-11 px-4 rounded-xl bg-gray-100 hover:bg-gray-200 dark:bg-apple-hoverDark dark:hover:bg-apple-activeDark text-gray-700 dark:text-gray-300 font-bold text-[13px] transition-colors flex items-center gap-2">
                     <i class="fa-solid fa-sliders"></i> 扫描配置
                 </button>
                 <button onclick="startScan()" id="btn-scan" class="h-11 bg-brand-500 hover:bg-brand-600 text-white px-6 rounded-xl text-[14px] font-bold shadow-lg shadow-brand-500/30 transition-all active:scale-95 flex items-center gap-2">
@@ -80,7 +80,7 @@
         <div id="tv-cards-container" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-5 items-start pb-28"></div>
     </div>
 
-    <div id="action-pill" class="fixed bottom-[90px] md:bottom-8 left-1/2 -translate-x-1/2 z-[90] w-[92%] md:w-auto min-w-[320px] max-w-3xl bg-white/95 dark:bg-[#2C2C2E]/95 apple-blur border border-gray-200 dark:border-white/10 rounded-[20px] shadow-[0_20px_40px_rgba(0,0,0,0.3)] p-2.5 md:px-4 md:py-3 flex items-center justify-between transition-all duration-400 transform translate-y-32 opacity-0 pointer-events-none">
+    <div id="action-pill" class="fixed bottom-[90px] md:bottom-8 left-1/2 -translate-x-1/2 z-[90] w-[92%] md:w-auto min-w-[320px] max-w-3xl bg-white/95 dark:bg-apple-hoverDark/95 apple-blur border border-gray-200 dark:border-white/10 rounded-[20px] shadow-[0_20px_40px_rgba(0,0,0,0.3)] p-2.5 md:px-4 md:py-3 flex items-center justify-between transition-all duration-400 transform translate-y-32 opacity-0 pointer-events-none">
         <div class="flex items-center gap-3 flex-1 min-w-0">
             <button onclick="clearSelection()" class="w-10 h-10 rounded-xl bg-gray-100 hover:bg-gray-200 dark:bg-black/30 dark:hover:bg-black/50 text-gray-500 flex items-center justify-center transition-colors shrink-0 tooltip" title="取消所有选择">
                 <i class="fa-solid fa-xmark"></i>
@@ -154,7 +154,7 @@
             </div>
         </div>
         <div class="mt-8 flex gap-3">
-            <button onclick="closeConfigModal()" class="flex-1 py-3 bg-gray-200 dark:bg-[#3A3A3C] text-gray-700 dark:text-gray-300 rounded-xl font-bold text-[14px] transition-colors">确认保存</button>
+            <button onclick="closeConfigModal()" class="flex-1 py-3 bg-gray-200 dark:bg-apple-activeDark text-gray-700 dark:text-gray-300 rounded-xl font-bold text-[14px] transition-colors">确认保存</button>
         </div>
     </div>
 </div>
@@ -186,11 +186,11 @@
             <p class="text-[12px] text-gray-500 mt-1.5 px-2 leading-relaxed">为了防止误删珍贵媒体，由于您是首次操作，必须输入 <b class="text-brand-500">Emby管理员密码</b> 进行确权。</p>
         </div>
         <div class="space-y-3">
-            <input type="text" id="auth-user" class="w-full bg-gray-50 dark:bg-[#2C2C2E] border border-gray-200 dark:border-white/5 rounded-xl px-4 py-3 text-[14px] focus:ring-2 focus:ring-brand-500 outline-none dark:text-white placeholder-gray-400" placeholder="Emby 管理员账号">
-            <input type="password" id="auth-pwd" class="w-full bg-gray-50 dark:bg-[#2C2C2E] border border-gray-200 dark:border-white/5 rounded-xl px-4 py-3 text-[14px] focus:ring-2 focus:ring-brand-500 outline-none dark:text-white placeholder-gray-400" placeholder="Emby 管理员密码">
+            <input type="text" id="auth-user" class="w-full bg-gray-50 dark:bg-apple-hoverDark border border-gray-200 dark:border-white/5 rounded-xl px-4 py-3 text-[14px] focus:ring-2 focus:ring-brand-500 outline-none dark:text-white placeholder-gray-400" placeholder="Emby 管理员账号">
+            <input type="password" id="auth-pwd" class="w-full bg-gray-50 dark:bg-apple-hoverDark border border-gray-200 dark:border-white/5 rounded-xl px-4 py-3 text-[14px] focus:ring-2 focus:ring-brand-500 outline-none dark:text-white placeholder-gray-400" placeholder="Emby 管理员密码">
         </div>
         <div class="mt-6 flex gap-3">
-            <button onclick="closeAuthModal()" class="flex-1 py-3 bg-gray-100 dark:bg-[#2C2C2E] text-gray-600 dark:text-gray-300 rounded-xl font-bold text-[13px] transition-colors">取消</button>
+            <button onclick="closeAuthModal()" class="flex-1 py-3 bg-gray-100 dark:bg-apple-hoverDark text-gray-600 dark:text-gray-300 rounded-xl font-bold text-[13px] transition-colors">取消</button>
             <button onclick="executeFinalDelete()" class="flex-1 py-3 bg-red-500 hover:bg-red-600 text-white rounded-xl font-bold text-[13px] shadow-md shadow-red-500/20 transition-colors active:scale-95">确权并物理删除</button>
         </div>
     </div>

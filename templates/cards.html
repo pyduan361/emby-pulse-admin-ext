@@ -59,14 +59,14 @@
     <div class="bg-white dark:bg-apple-cardDark border border-gray-100 dark:border-white/5 rounded-[24px] overflow-hidden">
         <div class="px-6 py-4 border-b border-gray-100 dark:border-white/5 flex flex-wrap items-center gap-3">
             <h2 class="text-[15px] font-black text-gray-900 dark:text-white mr-auto"><i class="fa-solid fa-ticket-simple text-brand-500 mr-2"></i>卡密列表</h2>
-            <select id="f-status" onchange="loadCards()" class="px-3 py-2 rounded-xl border border-gray-200 dark:border-white/10 bg-white dark:bg-[#2C2C2E] text-[12px] font-bold text-gray-700 dark:text-gray-200">
+            <select id="f-status" onchange="loadCards()" class="px-3 py-2 rounded-xl border border-gray-200 dark:border-white/10 bg-white dark:bg-apple-hoverDark text-[12px] font-bold text-gray-700 dark:text-gray-200">
                 <option value="all">全部状态</option>
                 <option value="0">未使用</option>
                 <option value="1">已使用</option>
                 <option value="2">已作废</option>
             </select>
             <input id="f-kw" onkeydown="if(event.key==='Enter')loadCards()" placeholder="搜卡密 / 备注 / 使用者"
-                   class="px-3 py-2 rounded-xl border border-gray-200 dark:border-white/10 bg-white dark:bg-[#2C2C2E] text-[12px] text-gray-700 dark:text-gray-200 w-52">
+                   class="px-3 py-2 rounded-xl border border-gray-200 dark:border-white/10 bg-white dark:bg-apple-hoverDark text-[12px] text-gray-700 dark:text-gray-200 w-52">
             <button onclick="loadCards()" class="px-3 py-2 rounded-xl bg-gray-100 dark:bg-white/10 text-[12px] font-bold text-gray-700 dark:text-gray-200">筛选</button>
         </div>
         <div id="card-list" class="divide-y divide-gray-50 dark:divide-white/5"></div>
@@ -75,7 +75,7 @@
 
 <!-- 生成弹窗 -->
 <div id="gen-modal" class="card-modal fixed inset-0 z-[60] items-center justify-center bg-black/40 backdrop-blur-sm p-4">
-    <div class="bg-white dark:bg-[#1C1C1E] rounded-3xl w-full max-w-xl max-h-[88vh] overflow-y-auto mac-scrollbar shadow-2xl">
+    <div class="bg-white dark:bg-apple-cardDark rounded-3xl w-full max-w-xl max-h-[88vh] overflow-y-auto mac-scrollbar shadow-2xl">
         <div class="px-6 py-5 border-b border-gray-100 dark:border-white/5 flex items-center justify-between">
             <h3 class="text-[16px] font-black text-gray-900 dark:text-white">生成卡密</h3>
             <button onclick="closeGen()" class="w-8 h-8 rounded-full hover:bg-gray-100 dark:hover:bg-white/10 text-gray-400"><i class="fa-solid fa-xmark"></i></button>

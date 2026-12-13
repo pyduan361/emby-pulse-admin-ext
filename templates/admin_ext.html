@@ -70,12 +70,12 @@
             <table class="w-full text-[13px]">
                 <thead class="text-gray-400 text-[12px]">
                     <tr class="border-b border-gray-100 dark:border-white/5">
-                        <th class="text-left px-6 py-3 font-bold">用户</th>
-                        <th class="text-left px-3 py-3 font-bold">到期</th>
-                        <th class="text-left px-3 py-3 font-bold">状态</th>
-                        <th class="text-left px-3 py-3 font-bold">播放</th>
-                        <th class="text-left px-3 py-3 font-bold">设备</th>
-                        <th class="text-right px-6 py-3 font-bold">操作</th>
+                        <th class="text-left px-4 py-2.5 font-bold">用户</th>
+                        <th class="text-left px-3 py-2.5 font-bold">到期</th>
+                        <th class="text-left px-3 py-2.5 font-bold">状态</th>
+                        <th class="text-left px-3 py-2.5 font-bold">播放</th>
+                        <th class="text-left px-3 py-2.5 font-bold">设备</th>
+                        <th class="text-right px-4 py-2.5 font-bold">操作</th>
                     </tr>
                 </thead>
                 <tbody id="users-body" class="divide-y divide-gray-50 dark:divide-white/5"></tbody>
@@ -213,7 +213,7 @@ function renderUsers() {
 
     body.innerHTML = rows.map(u => `
         <tr class="hover:bg-gray-50/60 dark:hover:bg-white/5">
-            <td class="px-6 py-3">
+            <td class="px-4 py-3">
                 <div class="font-bold text-gray-800 dark:text-gray-100">${esc(u.name)}</div>
                 ${u.admin ? '<span class="badge badge-warn mt-1">管理员</span>' : ''}
                 ${u.is_vip ? '<span class="badge badge-warn mt-1">VIP</span>' : ''}
@@ -222,7 +222,7 @@ function renderUsers() {
             <td class="px-3 py-3">${u.disabled ? '<span class="badge badge-off">停用</span>' : '<span class="badge badge-ok">启用</span>'}</td>
             <td class="px-3 py-3">${u.playback ? '<span class="badge badge-ok">允许</span>' : '<span class="badge badge-off">关闭</span>'}</td>
             <td class="px-3 py-3 text-gray-500">${u.allow_all_devices ? '不限' : '白名单 ' + u.enabled_devices}</td>
-            <td class="px-6 py-3 text-right whitespace-nowrap">
+            <td class="px-4 py-3 text-right whitespace-nowrap">
                 <button onclick="showDevices('${u.id}','${esc(u.name)}')" class="px-2.5 py-1.5 rounded-lg bg-gray-100 dark:bg-white/10 text-[12px] font-bold hover:bg-gray-200 dark:hover:bg-white/15">设备</button>
                 <button onclick="togglePlay('${esc(u.name)}', ${u.playback})" class="px-2.5 py-1.5 rounded-lg bg-gray-100 dark:bg-white/10 text-[12px] font-bold hover:bg-gray-200 dark:hover:bg-white/15">${u.playback ? '禁播' : '恢复'}</button>
                 <button onclick="toggleBan('${esc(u.name)}', ${u.disabled})" class="px-2.5 py-1.5 rounded-lg bg-gray-100 dark:bg-white/10 text-[12px] font-bold hover:bg-gray-200 dark:hover:bg-white/15">${u.disabled ? '启用' : '停用'}</button>

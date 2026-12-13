@@ -17,7 +17,7 @@
     
     <div class="bg-white/80 dark:bg-apple-cardDark/80 backdrop-blur-xl border border-gray-200/60 dark:border-white/5 rounded-[24px] p-2 flex flex-col md:flex-row items-center justify-between gap-4 mb-8 shadow-sm">
         <div class="flex items-center gap-1 bg-gray-100/50 dark:bg-black/20 p-1 rounded-[20px] w-full md:w-auto">
-            <button onclick="switchTab('live')" id="tab-btn-live" class="flex-1 md:flex-none px-6 py-2.5 rounded-[16px] text-[14px] font-bold transition-all bg-white dark:bg-[#2C2C2E] text-gray-900 dark:text-white shadow-sm">
+            <button onclick="switchTab('live')" id="tab-btn-live" class="flex-1 md:flex-none px-6 py-2.5 rounded-[16px] text-[14px] font-bold transition-all bg-white dark:bg-apple-hoverDark text-gray-900 dark:text-white shadow-sm">
                 <i class="fa-solid fa-satellite-dish text-brand-500 mr-2"></i>实时雷达
             </button>
             <button onclick="switchTab('history')" id="tab-btn-history" class="flex-1 md:flex-none px-6 py-2.5 rounded-[16px] text-[14px] font-bold transition-all text-gray-500 hover:text-gray-900 dark:hover:text-white">
@@ -84,17 +84,17 @@
                 <h3 class="font-bold text-[16px] flex items-center gap-2"><i class="fa-solid fa-clipboard-list text-gray-400"></i> 执法记录日志</h3>
                 <div class="relative w-64">
                     <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm"></i>
-                    <input type="text" id="log-search" onkeyup="filterLogs()" placeholder="输入用户名搜索..." class="w-full bg-white dark:bg-[#2C2C2E] border border-gray-200 dark:border-white/5 rounded-xl pl-9 pr-3 py-2 text-[13px] outline-none focus:ring-2 focus:ring-brand-500 transition-shadow">
+                    <input type="text" id="log-search" onkeyup="filterLogs()" placeholder="输入用户名搜索..." class="w-full bg-white dark:bg-apple-hoverDark border border-gray-200 dark:border-white/5 rounded-xl pl-9 pr-3 py-2 text-[13px] outline-none focus:ring-2 focus:ring-brand-500 transition-shadow">
                 </div>
             </div>
             <div class="flex-1 overflow-y-auto mac-scrollbar">
                 <table class="w-full text-left border-collapse">
                     <thead class="bg-gray-50/80 dark:bg-black/20 sticky top-0 backdrop-blur-md">
                         <tr>
-                            <th class="py-3 px-5 text-[12px] font-bold text-gray-500 uppercase">时间</th>
-                            <th class="py-3 px-5 text-[12px] font-bold text-gray-500 uppercase">涉事用户</th>
-                            <th class="py-3 px-5 text-[12px] font-bold text-gray-500 uppercase">执行动作</th>
-                            <th class="py-3 px-5 text-[12px] font-bold text-gray-500 uppercase">风控详情</th>
+                            <th class="py-2.5 px-4 text-[12px] font-bold text-gray-500 uppercase">时间</th>
+                            <th class="py-2.5 px-4 text-[12px] font-bold text-gray-500 uppercase">涉事用户</th>
+                            <th class="py-2.5 px-4 text-[12px] font-bold text-gray-500 uppercase">执行动作</th>
+                            <th class="py-2.5 px-4 text-[12px] font-bold text-gray-500 uppercase">风控详情</th>
                         </tr>
                     </thead>
                     <tbody id="logs-tbody" class="divide-y divide-gray-100 dark:divide-white/5 text-[13px]"></tbody>
@@ -111,7 +111,7 @@
             <button onclick="closeConfigModal()" class="text-gray-400 hover:text-gray-600 dark:hover:text-white"><i class="fa-solid fa-xmark text-xl"></i></button>
         </div>
         <div class="space-y-5">
-            <div class="flex items-center justify-between p-4 bg-white dark:bg-[#2C2C2E] rounded-2xl border border-gray-100 dark:border-white/5 shadow-sm">
+            <div class="flex items-center justify-between p-4 bg-white dark:bg-apple-hoverDark rounded-2xl border border-gray-100 dark:border-white/5 shadow-sm">
                 <div>
                     <h4 class="font-bold text-[14px]">天眼系统总开关</h4>
                     <p class="text-[11px] text-gray-500 mt-1">关闭后将停止后台的自动扫描与机器人报警</p>
@@ -121,7 +121,7 @@
                     <div class="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-600 peer-checked:bg-brand-500"></div>
                 </label>
             </div>
-            <div class="p-4 bg-white dark:bg-[#2C2C2E] rounded-2xl border border-gray-100 dark:border-white/5 shadow-sm">
+            <div class="p-4 bg-white dark:bg-apple-hoverDark rounded-2xl border border-gray-100 dark:border-white/5 shadow-sm">
                 <h4 class="font-bold text-[14px] mb-3">全局默认最大并发数</h4>
                 <div class="flex items-center gap-3">
                     <input type="number" id="cfg-limit" min="1" max="10" class="w-20 bg-gray-50 dark:bg-black/20 text-center font-bold text-lg p-2 rounded-xl border border-gray-200 dark:border-white/10 outline-none focus:border-brand-500">
@@ -159,11 +159,11 @@
         document.getElementById('tab-' + tabId).classList.add('active');
         const btnLive = document.getElementById('tab-btn-live'), btnHistory = document.getElementById('tab-btn-history');
         if (tabId === 'live') {
-            btnLive.className = "flex-1 md:flex-none px-6 py-2.5 rounded-[16px] text-[14px] font-bold transition-all bg-white dark:bg-[#2C2C2E] text-gray-900 dark:text-white shadow-sm";
+            btnLive.className = "flex-1 md:flex-none px-6 py-2.5 rounded-[16px] text-[14px] font-bold transition-all bg-white dark:bg-apple-hoverDark text-gray-900 dark:text-white shadow-sm";
             btnHistory.className = "flex-1 md:flex-none px-6 py-2.5 rounded-[16px] text-[14px] font-bold transition-all text-gray-500 hover:text-gray-900 dark:hover:text-white";
             fetchRiskData();
         } else {
-            btnHistory.className = "flex-1 md:flex-none px-6 py-2.5 rounded-[16px] text-[14px] font-bold transition-all bg-white dark:bg-[#2C2C2E] text-gray-900 dark:text-white shadow-sm";
+            btnHistory.className = "flex-1 md:flex-none px-6 py-2.5 rounded-[16px] text-[14px] font-bold transition-all bg-white dark:bg-apple-hoverDark text-gray-900 dark:text-white shadow-sm";
             btnLive.className = "flex-1 md:flex-none px-6 py-2.5 rounded-[16px] text-[14px] font-bold transition-all text-gray-500 hover:text-gray-900 dark:hover:text-white";
             fetchHistoryLogs();
         }
@@ -191,7 +191,7 @@
         const container = document.getElementById('users-container');
         let totalUsers = usersData.length, totalWarning = 0, totalDevices = 0;
         if(totalUsers === 0) {
-            container.innerHTML = `<div class="col-span-full flex flex-col items-center justify-center py-16 text-gray-400 bg-white/40 dark:bg-[#1C1C1E]/40 rounded-[24px] border border-dashed border-gray-200 dark:border-white/10"><i class="fa-solid fa-mug-hot text-5xl mb-4 opacity-30"></i><p class="text-[14px] font-bold">天眼正静默巡逻中...</p></div>`;
+            container.innerHTML = `<div class="col-span-full flex flex-col items-center justify-center py-16 text-gray-400 bg-white/40 dark:bg-apple-cardDark/40 rounded-[24px] border border-dashed border-gray-200 dark:border-white/10"><i class="fa-solid fa-mug-hot text-5xl mb-4 opacity-30"></i><p class="text-[14px] font-bold">天眼正静默巡逻中...</p></div>`;
         } else {
             container.innerHTML = ''; 
             usersData.forEach(user => {
@@ -258,7 +258,7 @@
         logs.forEach(log => {
             const isBan = log.action === 'ban', isKick = log.action === 'kick';
             const actionBadge = isBan ? `<span class="bg-red-500 text-white px-2 py-1 rounded text-[11px] font-bold">封禁</span>` : isKick ? `<span class="bg-orange-500 text-white px-2 py-1 rounded text-[11px] font-bold">拔线</span>` : `<span class="bg-yellow-100 text-yellow-700 dark:bg-yellow-500/20 px-2 py-1 rounded text-[11px] font-bold">警告</span>`;
-            html += `<tr class="hover:bg-gray-50/50 dark:hover:bg-white/5 transition-colors"><td class="py-3 px-5 text-gray-500 font-mono">${log.created_at}</td><td class="py-3 px-5 font-bold text-gray-800 dark:text-white">${log.username}</td><td class="py-3 px-5">${actionBadge}</td><td class="py-3 px-5 text-gray-600 truncate max-w-xs">${log.reason}</td></tr>`;
+            html += `<tr class="hover:bg-gray-50/50 dark:hover:bg-white/5 transition-colors"><td class="py-3 px-4 text-gray-500 font-mono">${log.created_at}</td><td class="py-3 px-4 font-bold text-gray-800 dark:text-white">${log.username}</td><td class="py-3 px-4">${actionBadge}</td><td class="py-3 px-4 text-gray-600 truncate max-w-xs">${log.reason}</td></tr>`;
         });
         tbody.innerHTML = html;
     }

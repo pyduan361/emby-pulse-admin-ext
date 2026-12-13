@@ -43,7 +43,7 @@
             <div class="absolute -left-32 -bottom-32 w-96 h-96 bg-purple-500/10 dark:bg-purple-500/20 rounded-full blur-[80px] pointer-events-none"></div>
 
             <div class="flex flex-col md:flex-row items-center md:items-start xl:items-center gap-6 z-10 w-full xl:w-auto text-center md:text-left">
-                <div class="w-20 h-20 md:w-24 md:h-24 bg-gray-50 dark:bg-[#2C2C2E] rounded-[24px] flex items-center justify-center text-4xl font-black shadow-inner overflow-hidden shrink-0 border border-gray-200/80 dark:border-white/10 relative" id="hero-avatar-container">
+                <div class="w-20 h-20 md:w-24 md:h-24 bg-gray-50 dark:bg-apple-hoverDark rounded-[24px] flex items-center justify-center text-4xl font-black shadow-inner overflow-hidden shrink-0 border border-gray-200/80 dark:border-white/10 relative" id="hero-avatar-container">
                     <span id="hero-avatar-text" class="text-indigo-500">U</span>
                 </div>
                 
@@ -96,7 +96,7 @@
         </div>
         
         <div class="col-span-1 md:col-span-2 lg:col-span-4 apple-card p-0 relative overflow-hidden group min-h-[160px] md:min-h-[180px]">
-            <div class="absolute inset-0 bg-gradient-to-t from-white/95 via-white/85 to-transparent dark:from-[#1C1C1E]/95 dark:via-[#1C1C1E]/85 dark:to-transparent z-0"></div>
+            <div class="absolute inset-0 bg-gradient-to-t from-white/95 via-white/85 to-transparent dark:from-apple-cardDark/95 dark:via-apple-cardDark/85 dark:to-transparent z-0"></div>
             <div class="relative z-10 p-6 md:p-8 h-full flex flex-col">
                 <h3 class="font-bold text-gray-800 dark:text-gray-200 mb-4 text-[15px] flex items-center">
                     <div class="w-8 h-8 rounded-lg bg-rose-50 dark:bg-rose-500/10 text-rose-500 flex items-center justify-center mr-3 shadow-sm group-hover:scale-110 transition-transform"><i class="fa-solid fa-heart text-sm"></i></div> 执念与最爱
@@ -124,7 +124,7 @@
                 <span class="text-blue-500 flex items-center gap-1.5"><i class="fa-solid fa-film opacity-70"></i>电影 <span id="pref-movie-pct">0%</span></span>
                 <span class="text-purple-500 flex items-center gap-1.5"><span id="pref-ep-pct">0%</span> 剧集<i class="fa-solid fa-tv opacity-70"></i></span>
             </div>
-            <div class="h-6 rounded-full flex overflow-hidden bg-gray-100 dark:bg-[#2C2C2E] w-full shadow-inner border border-gray-200/50 dark:border-white/5">
+            <div class="h-6 rounded-full flex overflow-hidden bg-gray-100 dark:bg-apple-hoverDark w-full shadow-inner border border-gray-200/50 dark:border-white/5">
                 <div id="pref-movie-bar" class="bg-gradient-to-r from-blue-400 to-blue-500 h-full transition-all duration-1000 ease-out" style="width: 50%;"></div>
                 <div id="pref-ep-bar" class="bg-gradient-to-r from-purple-400 to-purple-500 h-full transition-all duration-1000 ease-out" style="width: 50%;"></div>
             </div>
@@ -136,7 +136,7 @@
                 <h3 class="font-bold text-gray-800 dark:text-gray-200 text-[15px] flex items-center">
                     <div class="w-8 h-8 rounded-lg bg-blue-50 dark:bg-blue-500/10 text-blue-500 flex items-center justify-center mr-3 shadow-sm"><i class="fa-solid fa-chart-line text-sm"></i></div> 观影频率统计
                 </h3>
-                <div class="flex bg-gray-100 dark:bg-[#2C2C2E] rounded-[10px] p-1 text-[12px] shadow-inner border border-gray-200/50 dark:border-white/5 self-start sm:self-auto">
+                <div class="flex bg-gray-100 dark:bg-apple-hoverDark rounded-[10px] p-1 text-[12px] shadow-inner border border-gray-200/50 dark:border-white/5 self-start sm:self-auto">
                     <button onclick="switchChart('day')" class="chart-btn px-4 py-1.5 rounded-lg transition text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white font-semibold" id="btn-day">最近30天</button>
                     <button onclick="switchChart('month')" class="chart-btn px-4 py-1.5 rounded-lg bg-white dark:bg-gray-600 shadow-sm text-blue-600 dark:text-blue-400 font-bold transition border border-transparent dark:border-white/10" id="btn-month">过去1年</button>
                 </div>
@@ -174,13 +174,13 @@
             </div>
             <div class="overflow-x-auto mac-scrollbar">
                 <table class="w-full text-sm text-left">
-                    <thead class="text-[11px] text-gray-500 uppercase bg-white dark:bg-[#1C1C1E] tracking-wider border-b border-gray-100 dark:border-white/5">
+                    <thead class="text-[11px] text-gray-500 uppercase bg-white dark:bg-apple-cardDark tracking-wider border-b border-gray-100 dark:border-white/5">
                         <tr>
-                            <th class="px-6 py-4 font-bold">时间</th>
-                            <th class="px-6 py-4 font-bold">用户</th>
-                            <th class="px-6 py-4 font-bold">媒体名称</th>
-                            <th class="px-6 py-4 font-bold">使用方式 (软件/终端)</th>
-                            <th class="px-6 py-4 text-right font-bold">时长</th>
+                            <th class="px-4 py-2.5 font-bold">时间</th>
+                            <th class="px-4 py-2.5 font-bold">用户</th>
+                            <th class="px-4 py-2.5 font-bold">媒体名称</th>
+                            <th class="px-4 py-2.5 font-bold">使用方式 (软件/终端)</th>
+                            <th class="px-4 py-2.5 text-right font-bold">时长</th>
                         </tr>
                     </thead>
                     <tbody id="logs-table-body" class="divide-y divide-gray-50 dark:divide-white/5 text-gray-600 dark:text-gray-300"></tbody>
@@ -471,18 +471,18 @@
             else if(d.includes('tv')) deviceIcon = 'fa-tv';
             else if(d.includes('apple') || d.includes('mac') || d.includes('ios') || d.includes('infuse')) deviceIcon = 'fa-apple';
 
-            const bgClass = index % 2 === 0 ? 'bg-transparent' : 'bg-gray-50/50 dark:bg-[#2C2C2E]/30';
+            const bgClass = index % 2 === 0 ? 'bg-transparent' : 'bg-gray-50/50 dark:bg-apple-hoverDark/30';
 
             html += `<tr class="${bgClass} hover:bg-indigo-50/50 dark:hover:bg-indigo-900/20 transition-colors group border-b border-gray-100/50 dark:border-white/5">
-                <td class="px-6 py-4 font-mono text-[12px] text-gray-500 whitespace-nowrap group-hover:text-indigo-500 transition-colors">${date}</td>
-                <td class="px-6 py-4 font-bold text-gray-700 dark:text-gray-300 text-[13px]">${log.UserName}</td>
-                <td class="px-6 py-4 font-bold text-gray-900 dark:text-gray-100 max-w-[200px] truncate text-[13px]" title="${log.ItemName}">${log.ItemName}</td>
-                <td class="px-6 py-4 text-[11px]">
-                    <span class="bg-white dark:bg-[#2C2C2E] text-gray-600 dark:text-gray-400 px-2 py-1 rounded-md font-mono border border-gray-200/80 dark:border-white/5 flex items-center w-fit gap-1.5 font-bold shadow-sm">
+                <td class="px-4 py-3 font-mono text-[12px] text-gray-500 whitespace-nowrap group-hover:text-indigo-500 transition-colors">${date}</td>
+                <td class="px-4 py-3 font-bold text-gray-700 dark:text-gray-300 text-[13px]">${log.UserName}</td>
+                <td class="px-4 py-3 font-bold text-gray-900 dark:text-gray-100 max-w-[200px] truncate text-[13px]" title="${log.ItemName}">${log.ItemName}</td>
+                <td class="px-4 py-3 text-[11px]">
+                    <span class="bg-white dark:bg-apple-hoverDark text-gray-600 dark:text-gray-400 px-2 py-1 rounded-md font-mono border border-gray-200/80 dark:border-white/5 flex items-center w-fit gap-1.5 font-bold shadow-sm">
                         <i class="fa-solid ${deviceIcon}"></i> <span class="truncate max-w-[120px]">${log.Device}</span>
                     </span>
                 </td>
-                <td class="px-6 py-4 text-right font-mono font-black text-indigo-600 dark:text-indigo-400 text-[13px]">${Math.round(log.PlayDuration/60)}m</td>
+                <td class="px-4 py-3 text-right font-mono font-black text-indigo-600 dark:text-indigo-400 text-[13px]">${Math.round(log.PlayDuration/60)}m</td>
             </tr>`;
         });
         tbody.innerHTML = html;

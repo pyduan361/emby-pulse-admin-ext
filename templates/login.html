@@ -19,6 +19,7 @@
             theme: {
                 extend: {
                     colors: {
+                        apple: { cardDark: '#1C1C1E', hoverDark: '#2C2C2E', activeDark: '#3A3A3C' },
                         brand: { 50: '#eef2ff', 100: '#e0e7ff', 200: '#c7d2fe', 300: '#a5b4fc', 400: '#818cf8', 500: '#6366f1', 600: '#4f46e5', 700: '#4338ca', 800: '#3730a3', 900: '#312e81' },
                     },
                     fontFamily: { sans: ['Noto Sans SC', 'sans-serif'] }
@@ -92,7 +93,7 @@
     <div class="apple-glass w-[85%] md:w-full max-w-[400px] mx-auto p-7 md:p-10 rounded-[28px] md:rounded-[32px] z-10" id="login-card">
         
         <div class="text-center mb-8 md:mb-9">
-            <img src="/static/img/logo-app.png" alt="EmbyPulse Logo" class="w-16 h-16 md:w-[76px] md:h-[76px] object-cover mx-auto mb-3 md:mb-4 rounded-[18px] md:rounded-[22px] shadow-lg border border-white/60 dark:border-white/10 bg-white dark:bg-[#1C1C1E]">
+            <img src="/static/img/logo-app.png" alt="EmbyPulse Logo" class="w-16 h-16 md:w-[76px] md:h-[76px] object-cover mx-auto mb-3 md:mb-4 rounded-[18px] md:rounded-[22px] shadow-lg border border-white/60 dark:border-white/10 bg-white dark:bg-apple-cardDark">
             <h1 class="text-[24px] md:text-[28px] font-black tracking-tight text-gray-900 dark:text-white mb-1 md:mb-1.5">EmbyPulse</h1>
             <p class="text-[12px] md:text-[13px] text-gray-600 dark:text-gray-300 font-bold tracking-widest">您的专属私域流媒体管家</p>
             <p class="text-[11px] text-gray-500 dark:text-gray-400 font-medium mt-2">管理员登录进管理后台 · 会员登录进用户中心</p>
@@ -233,7 +234,7 @@
                 setTimeout(() => card.classList.remove('shake'), 500);
                 
                 const toast = document.createElement('div');
-                toast.className = 'fixed top-10 left-1/2 transform -translate-x-1/2 bg-white/90 dark:bg-[#2C2C2E]/90 backdrop-blur-xl text-red-500 border border-red-200 dark:border-red-500/20 px-6 py-3.5 rounded-full shadow-2xl z-50 text-[13px] font-bold flex items-center animate-bounce whitespace-nowrap';
+                toast.className = 'fixed top-10 left-1/2 transform -translate-x-1/2 bg-white/90 dark:bg-apple-hoverDark/90 backdrop-blur-xl text-red-500 border border-red-200 dark:border-red-500/20 px-6 py-3.5 rounded-full shadow-2xl z-50 text-[13px] font-bold flex items-center animate-bounce whitespace-nowrap';
                 toast.innerHTML = `<i class="fa-solid fa-triangle-exclamation mr-2.5 text-lg"></i> ${err.message}`;
                 document.body.appendChild(toast);
                 setTimeout(() => toast.remove(), 3000);

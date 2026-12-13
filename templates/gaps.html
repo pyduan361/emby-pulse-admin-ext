@@ -40,8 +40,8 @@
 {% block content %}
 <div x-data="gapManager()" x-init="init()" class="w-full max-w-[1600px] mx-auto px-4 sm:px-6 md:px-8 pt-5 pb-40 space-y-4 md:space-y-6" x-cloak>
 
-    <div class="apple-card flex flex-col xl:flex-row items-start xl:items-center justify-between gap-5 w-full mb-2 p-5 md:p-6">
-        <div class="flex items-center gap-4 pl-1 shrink-0 w-full xl:w-auto">
+    <div class="flex flex-col xl:flex-row items-start xl:items-center justify-between gap-4 w-full">
+        <div class="flex items-center gap-4 shrink-0 w-full xl:w-auto">
             <div class="w-12 h-12 rounded-[14px] bg-gradient-to-br from-indigo-500 to-purple-600 text-white flex items-center justify-center text-xl shadow-lg shadow-indigo-500/30 shrink-0 relative overflow-hidden">
                 <div x-show="isScanning" class="absolute inset-0 radar-sweep"></div>
                 <i class="fa-solid fa-tower-broadcast relative z-10" :class="isScanning ? 'animate-pulse' : ''"></i>
@@ -66,23 +66,23 @@
                        data-lpignore="true" 
                        data-form-type="other"
                        placeholder="搜索缺失的剧集名称..." 
-                       class="w-full pl-10 pr-10 py-2.5 bg-gray-100 hover:bg-gray-200 dark:bg-[#2C2C2E] dark:hover:bg-[#3A3A3C] border border-transparent dark:border-white/5 rounded-[12px] text-[13px] font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:bg-white dark:focus:bg-black/30 transition-all text-gray-800 dark:text-gray-200 shadow-sm placeholder-gray-400">
+                       class="w-full pl-10 pr-10 py-2.5 bg-gray-100 hover:bg-gray-200 dark:bg-apple-hoverDark dark:hover:bg-apple-activeDark border border-transparent dark:border-white/5 rounded-[12px] text-[13px] font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:bg-white dark:focus:bg-black/30 transition-all text-gray-800 dark:text-gray-200 shadow-sm placeholder-gray-400">
                 <button x-show="searchQuery" @click="searchQuery = ''" class="absolute inset-y-0 right-0 pr-3.5 flex items-center text-gray-400 hover:text-indigo-500 transition-colors">
                     <i class="fa-solid fa-circle-xmark"></i>
                 </button>
             </div>
 
             <div class="flex flex-wrap items-center gap-2 w-full lg:w-auto shrink-0">
-                <div class="flex items-center justify-between gap-2 bg-gray-100 dark:bg-[#2C2C2E] border border-transparent dark:border-white/5 px-3 py-2.5 rounded-[12px] shadow-sm flex-1 sm:flex-none">
+                <div class="flex items-center justify-between gap-2 bg-gray-100 dark:bg-apple-hoverDark border border-transparent dark:border-white/5 px-3 py-2.5 rounded-[12px] shadow-sm flex-1 sm:flex-none">
                     <span class="text-[11px] font-bold text-gray-600 dark:text-gray-400 uppercase tracking-wider"><i class="fa-solid fa-robot mr-1"></i>自动模式</span>
                     <label class="relative inline-flex items-center cursor-pointer shrink-0">
                         <input type="checkbox" x-model="autoScan" @change="toggleAutoScan()" class="sr-only peer">
-                        <div class="w-9 h-5 bg-gray-200 peer-focus:outline-none rounded-full peer dark:bg-[#3A3A3C] peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-indigo-500 shadow-inner"></div>
+                        <div class="w-9 h-5 bg-gray-200 peer-focus:outline-none rounded-full peer dark:bg-apple-activeDark peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-indigo-500 shadow-inner"></div>
                     </label>
                 </div>
                 
                 <div class="flex gap-2 shrink-0">
-                    <button @click="openIgnoreModal()" class="w-10 h-10 flex items-center justify-center rounded-[12px] text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-[#2C2C2E] hover:bg-gray-200 dark:hover:bg-[#3A3A3C] transition-all shadow-sm border border-transparent dark:border-white/5 active:scale-95" title="忽略清单">
+                    <button @click="openIgnoreModal()" class="w-10 h-10 flex items-center justify-center rounded-[12px] text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-apple-hoverDark hover:bg-gray-200 dark:hover:bg-apple-activeDark transition-all shadow-sm border border-transparent dark:border-white/5 active:scale-95" title="忽略清单">
                         <i class="fa-solid fa-trash-can-arrow-up"></i>
                     </button>
                     
@@ -92,7 +92,7 @@
                 </div>
 
                 <button @click="startScan()" :disabled="isScanning" class="flex-1 sm:flex-none flex items-center justify-center gap-2 px-5 py-2.5 rounded-[12px] text-[13px] font-bold transition-all shadow-sm active:scale-95 border border-transparent min-w-[120px]"
-                        :class="isScanning ? 'bg-gray-100 text-gray-400 dark:bg-[#2C2C2E] dark:text-gray-500 cursor-not-allowed dark:border-white/5' : 'bg-indigo-600 text-white hover:bg-indigo-700 shadow-indigo-500/30 shadow-md'">
+                        :class="isScanning ? 'bg-gray-100 text-gray-400 dark:bg-apple-hoverDark dark:text-gray-500 cursor-not-allowed dark:border-white/5' : 'bg-indigo-600 text-white hover:bg-indigo-700 shadow-indigo-500/30 shadow-md'">
                     <i x-show="!isScanning" class="fa-solid fa-satellite-dish"></i>
                     <i x-show="isScanning" class="fa-solid fa-circle-notch fa-spin text-gray-400 dark:text-gray-500"></i>
                     <span x-text="isScanning ? '雷达扫描中...' : '重新扫描'"></span>
@@ -129,7 +129,7 @@
     </div>
 
     <div x-show="!isScanning && hasScanned && filteredGaps.length === 0 && searchQuery" class="text-center py-32 apple-card" x-cloak>
-        <div class="w-24 h-24 bg-gray-50 dark:bg-[#2C2C2E] rounded-full flex items-center justify-center mx-auto mb-5 border border-gray-100 dark:border-white/5 shadow-sm">
+        <div class="w-24 h-24 bg-gray-50 dark:bg-apple-hoverDark rounded-full flex items-center justify-center mx-auto mb-5 border border-gray-100 dark:border-white/5 shadow-sm">
             <i class="fa-solid fa-magnifying-glass text-4xl text-gray-300 dark:text-gray-600"></i>
         </div>
         <h3 class="text-xl font-bold text-gray-900 dark:text-white">未找到匹配剧集</h3>
@@ -155,7 +155,7 @@
                     </label>
 
                     <a :href="series.emby_url" target="_blank" class="w-full h-full block">
-                        <img :src="series.poster" crossorigin="anonymous" loading="lazy" :data-color-done="false" :onload="`applyThemeColor(this, 'card-${series.series_id}')`" class="w-full h-full object-cover group-hover/poster:scale-105 transition-transform duration-700 bg-gray-100 dark:bg-[#2C2C2E]">
+                        <img :src="series.poster" crossorigin="anonymous" loading="lazy" :data-color-done="false" :onload="`applyThemeColor(this, 'card-${series.series_id}')`" class="w-full h-full object-cover group-hover/poster:scale-105 transition-transform duration-700 bg-gray-100 dark:bg-apple-hoverDark">
                         <div class="absolute inset-0 bg-black/40 opacity-0 group-hover/poster:opacity-100 transition-opacity flex items-center justify-center pointer-events-none">
                             <i class="fa-solid fa-play text-white/90 text-3xl drop-shadow-lg"></i>
                         </div>
@@ -190,7 +190,7 @@
                                     <template x-for="ep in seasonGroup.episodes" :key="ep.episode">
                                         <button @click="openResolver(series, ep)" 
                                                 class="px-2.5 py-1.5 rounded-md border text-[11px] font-bold transition-all relative overflow-hidden shadow-sm active:scale-95"
-                                                :class="ep.status === 2 ? 'bg-blue-50 border-blue-200 text-blue-600 hover:bg-blue-100 dark:bg-blue-500/20 dark:text-blue-400 dark:border-blue-500/30' : 'bg-white dark:bg-[#2C2C2E] text-rose-600 border-rose-200 hover:bg-rose-500 hover:text-white hover:border-rose-500 dark:text-rose-400 dark:border-rose-500/30 dark:hover:bg-rose-600 dark:hover:text-white'">
+                                                :class="ep.status === 2 ? 'bg-blue-50 border-blue-200 text-blue-600 hover:bg-blue-100 dark:bg-blue-500/20 dark:text-blue-400 dark:border-blue-500/30' : 'bg-white dark:bg-apple-hoverDark text-rose-600 border-rose-200 hover:bg-rose-500 hover:text-white hover:border-rose-500 dark:text-rose-400 dark:border-rose-500/30 dark:hover:bg-rose-600 dark:hover:text-white'">
                                             <div x-show="ep.status === 2" class="absolute inset-x-0 bottom-0 bg-blue-300 dark:bg-blue-500/50 animate-pulse h-1/2"></div>
                                             <span class="relative z-10">E<span x-text="ep.episode"></span></span>
                                         </button>
@@ -205,7 +205,7 @@
     </div>
 
     <div x-show="!isScanning && displayLimit < filteredGaps.length" class="text-center mt-10 pb-10" x-cloak>
-        <button @click="loadMore()" class="px-8 py-3.5 rounded-full bg-white dark:bg-[#2C2C2E] border border-gray-200 dark:border-white/5 text-gray-700 dark:text-gray-200 font-bold transition-all shadow-sm hover:shadow-md hover:-translate-y-0.5 active:scale-95 flex items-center justify-center gap-2 mx-auto text-[13px]">
+        <button @click="loadMore()" class="px-8 py-3.5 rounded-full bg-white dark:bg-apple-hoverDark border border-gray-200 dark:border-white/5 text-gray-700 dark:text-gray-200 font-bold transition-all shadow-sm hover:shadow-md hover:-translate-y-0.5 active:scale-95 flex items-center justify-center gap-2 mx-auto text-[13px]">
             <span>继续加载剩余 <span x-text="filteredGaps.length - displayLimit" class="text-indigo-500 font-black"></span> 部剧集</span> <i class="fa-solid fa-angle-down"></i>
         </button>
     </div>
@@ -228,7 +228,7 @@
          class="fixed z-[90] left-1/2 -translate-x-1/2 bottom-[88px] md:bottom-10 w-[92%] sm:w-auto max-w-2xl pointer-events-none" 
          x-cloak>
         
-        <div class="bg-white/90 dark:bg-[#1C1C1E]/90 backdrop-blur-2xl border border-gray-200/50 dark:border-white/10 shadow-[0_20px_40px_rgba(0,0,0,0.15)] dark:shadow-[0_20px_40px_rgba(0,0,0,0.6)] rounded-full px-2 py-2 flex items-center justify-between gap-4 md:gap-8 pointer-events-auto">
+        <div class="bg-white/90 dark:bg-apple-cardDark/90 backdrop-blur-2xl border border-gray-200/50 dark:border-white/10 shadow-[0_20px_40px_rgba(0,0,0,0.15)] dark:shadow-[0_20px_40px_rgba(0,0,0,0.6)] rounded-full px-2 py-2 flex items-center justify-between gap-4 md:gap-8 pointer-events-auto">
             
             <div class="flex items-center pl-2 md:pl-4 shrink-0">
                 <div class="w-8 h-8 rounded-full bg-indigo-100 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 flex items-center justify-center font-black text-[13px] shadow-inner border border-indigo-200/50 dark:border-indigo-500/30">
@@ -238,11 +238,11 @@
             </div>
 
             <div class="flex items-center gap-1.5 pr-1">
-                <button @click="toggleSelectAll()" class="px-3 md:px-4 py-2 rounded-full text-[12px] font-bold text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-[#3A3A3C] transition-colors whitespace-nowrap active:scale-95">
+                <button @click="toggleSelectAll()" class="px-3 md:px-4 py-2 rounded-full text-[12px] font-bold text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-apple-activeDark transition-colors whitespace-nowrap active:scale-95">
                     <span x-text="selectedSeries.length === displayedGaps.length ? '取消全选' : '全选本页'"></span>
                 </button>
                 <div class="w-[1px] h-5 bg-gray-200 dark:bg-gray-600 mx-1"></div>
-                <button @click="selectedSeries = []" class="w-9 h-9 flex items-center justify-center rounded-full text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-[#3A3A3C] transition-colors shrink-0 active:scale-90" title="清空选择">
+                <button @click="selectedSeries = []" class="w-9 h-9 flex items-center justify-center rounded-full text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-apple-activeDark transition-colors shrink-0 active:scale-90" title="清空选择">
                     <i class="fa-solid fa-xmark text-[14px]"></i>
                 </button>
                 <button @click="batchIgnoreSeries()" class="flex items-center gap-1.5 px-4 md:px-6 py-2.5 bg-rose-500 hover:bg-rose-600 text-white rounded-full text-[12px] md:text-[13px] font-bold shadow-md shadow-rose-500/30 transition-all active:scale-95 whitespace-nowrap ml-1 md:ml-2">
@@ -253,7 +253,7 @@
     </div>
 
     <div x-show="configModal.open" class="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm" x-cloak>
-        <div @click.away="closeConfigModal()" class="bg-white dark:bg-[#1C1C1E] rounded-[24px] shadow-2xl w-full max-w-md flex flex-col overflow-hidden border border-transparent dark:border-white/5" x-transition:enter="transition ease-out duration-300" x-transition:enter-start="opacity-0 translate-y-10 scale-95" x-transition:enter-end="opacity-100 translate-y-0 scale-100">
+        <div @click.away="closeConfigModal()" class="bg-white dark:bg-apple-cardDark rounded-[24px] shadow-2xl w-full max-w-md flex flex-col overflow-hidden border border-transparent dark:border-white/5" x-transition:enter="transition ease-out duration-300" x-transition:enter-start="opacity-0 translate-y-10 scale-95" x-transition:enter-end="opacity-100 translate-y-0 scale-100">
             <input type="text" style="display:none;" aria-hidden="true" autocomplete="username">
             <input type="password" style="display:none;" aria-hidden="true" autocomplete="current-password">
 
@@ -261,13 +261,13 @@
                 <h3 class="font-black text-[17px] text-gray-900 dark:text-white flex items-center gap-2">
                     <i class="fa-solid fa-wand-magic-sparkles text-indigo-500"></i> 底层接管配置
                 </h3>
-                <button @click="closeConfigModal()" class="text-gray-400 hover:text-rose-500 transition w-8 h-8 flex items-center justify-center bg-gray-100 dark:bg-[#2C2C2E] rounded-full shadow-sm"><i class="fa-solid fa-xmark text-sm"></i></button>
+                <button @click="closeConfigModal()" class="text-gray-400 hover:text-rose-500 transition w-8 h-8 flex items-center justify-center bg-gray-100 dark:bg-apple-hoverDark rounded-full shadow-sm"><i class="fa-solid fa-xmark text-sm"></i></button>
             </div>
             <div class="p-6 space-y-5">
                 <p class="text-[11px] text-gray-500 dark:text-gray-400 mb-2 leading-relaxed bg-indigo-50 dark:bg-indigo-500/10 p-3 rounded-xl border border-indigo-100 dark:border-indigo-500/20">配置后，系统将在向 MP 发送整季包种子后，秘密潜入下载器中精确切除非必要集数。</p>
                 <div>
                     <label class="block text-[11px] font-bold text-gray-500 dark:text-gray-400 mb-1.5 uppercase tracking-wider pl-1">下载器类型</label>
-                    <select x-model="configModal.client_type" class="w-full px-4 py-3 rounded-xl border border-transparent dark:border-white/5 bg-gray-100 dark:bg-[#2C2C2E] text-gray-800 dark:text-gray-100 text-[13px] font-medium outline-none focus:ring-2 focus:ring-indigo-500/50 transition-all cursor-pointer shadow-sm">
+                    <select x-model="configModal.client_type" class="w-full px-4 py-3 rounded-xl border border-transparent dark:border-white/5 bg-gray-100 dark:bg-apple-hoverDark text-gray-800 dark:text-gray-100 text-[13px] font-medium outline-none focus:ring-2 focus:ring-indigo-500/50 transition-all cursor-pointer shadow-sm">
                         <option value="">（不启用截胡，让 MP 处理）</option>
                         <option value="qbittorrent">qBittorrent</option>
                         <option value="transmission">Transmission</option>
@@ -275,42 +275,42 @@
                 </div>
                 <div x-show="configModal.client_type !== ''">
                     <label class="block text-[11px] font-bold text-gray-500 dark:text-gray-400 mb-1.5 uppercase tracking-wider pl-1">API 地址 (带端口)</label>
-                    <input type="text" x-model="configModal.client_url" placeholder="http://192.168.31.2:8080" class="w-full px-4 py-3 rounded-xl border border-transparent dark:border-white/5 bg-gray-100 dark:bg-[#2C2C2E] text-gray-800 dark:text-gray-100 text-[13px] font-mono outline-none focus:ring-2 focus:ring-indigo-500/50 transition-all shadow-sm">
+                    <input type="text" x-model="configModal.client_url" placeholder="http://192.168.31.2:8080" class="w-full px-4 py-3 rounded-xl border border-transparent dark:border-white/5 bg-gray-100 dark:bg-apple-hoverDark text-gray-800 dark:text-gray-100 text-[13px] font-mono outline-none focus:ring-2 focus:ring-indigo-500/50 transition-all shadow-sm">
                 </div>
                 <div x-show="configModal.client_type !== ''">
                     <label class="block text-[11px] font-bold text-gray-500 dark:text-gray-400 mb-1.5 uppercase tracking-wider pl-1">验证账号</label>
-                    <input type="text" x-model="configModal.client_user" placeholder="admin" class="w-full px-4 py-3 rounded-xl border border-transparent dark:border-white/5 bg-gray-100 dark:bg-[#2C2C2E] text-gray-800 dark:text-gray-100 text-[13px] font-mono outline-none focus:ring-2 focus:ring-indigo-500/50 transition-all shadow-sm">
+                    <input type="text" x-model="configModal.client_user" placeholder="admin" class="w-full px-4 py-3 rounded-xl border border-transparent dark:border-white/5 bg-gray-100 dark:bg-apple-hoverDark text-gray-800 dark:text-gray-100 text-[13px] font-mono outline-none focus:ring-2 focus:ring-indigo-500/50 transition-all shadow-sm">
                 </div>
                 <div x-show="configModal.client_type !== ''">
                     <label class="block text-[11px] font-bold text-gray-500 dark:text-gray-400 mb-1.5 uppercase tracking-wider pl-1">验证密码</label>
-                    <input type="password" autocomplete="new-password" x-model="configModal.client_pass" placeholder="••••••••" class="w-full px-4 py-3 rounded-xl border border-transparent dark:border-white/5 bg-gray-100 dark:bg-[#2C2C2E] text-gray-800 dark:text-gray-100 text-[13px] font-mono outline-none focus:ring-2 focus:ring-indigo-500/50 transition-all shadow-sm">
+                    <input type="password" autocomplete="new-password" x-model="configModal.client_pass" placeholder="••••••••" class="w-full px-4 py-3 rounded-xl border border-transparent dark:border-white/5 bg-gray-100 dark:bg-apple-hoverDark text-gray-800 dark:text-gray-100 text-[13px] font-mono outline-none focus:ring-2 focus:ring-indigo-500/50 transition-all shadow-sm">
                 </div>
             </div>
-            <div class="px-6 py-5 border-t border-gray-100 dark:border-white/5 flex justify-end gap-3 shrink-0 bg-white dark:bg-[#1C1C1E]">
-                <button @click="closeConfigModal()" class="px-5 py-2.5 rounded-xl text-[13px] font-bold text-gray-600 bg-gray-100 border border-transparent hover:bg-gray-200 dark:bg-[#2C2C2E] dark:text-gray-300 dark:hover:bg-[#3A3A3C] transition-colors shadow-sm">取消</button>
+            <div class="px-6 py-5 border-t border-gray-100 dark:border-white/5 flex justify-end gap-3 shrink-0 bg-white dark:bg-apple-cardDark">
+                <button @click="closeConfigModal()" class="px-5 py-2.5 rounded-xl text-[13px] font-bold text-gray-600 bg-gray-100 border border-transparent hover:bg-gray-200 dark:bg-apple-hoverDark dark:text-gray-300 dark:hover:bg-apple-activeDark transition-colors shadow-sm">取消</button>
                 <button @click="saveConfig()" class="px-6 py-2.5 rounded-xl text-[13px] font-bold text-white bg-indigo-600 hover:bg-indigo-700 transition shadow-md active:scale-95">保存引擎配置</button>
             </div>
         </div>
     </div>
 
     <div x-show="ignoreModal.open" class="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm" x-cloak>
-        <div @click.away="closeIgnoreModal()" class="bg-white dark:bg-[#1C1C1E] rounded-[24px] shadow-2xl w-full max-w-2xl flex flex-col max-h-[85vh] overflow-hidden relative border border-transparent dark:border-white/5" x-transition:enter="transition ease-out duration-300" x-transition:enter-start="opacity-0 translate-y-10 scale-95" x-transition:enter-end="opacity-100 translate-y-0 scale-100">
+        <div @click.away="closeIgnoreModal()" class="bg-white dark:bg-apple-cardDark rounded-[24px] shadow-2xl w-full max-w-2xl flex flex-col max-h-[85vh] overflow-hidden relative border border-transparent dark:border-white/5" x-transition:enter="transition ease-out duration-300" x-transition:enter-start="opacity-0 translate-y-10 scale-95" x-transition:enter-end="opacity-100 translate-y-0 scale-100">
             <div class="p-5 border-b border-gray-100 dark:border-white/5 flex justify-between items-center bg-gray-50/50 dark:bg-black/10 z-20 sticky top-0 shrink-0">
                 <h3 class="font-black text-gray-900 dark:text-white flex items-center gap-2 text-[17px]">
                     <i class="fa-solid fa-trash-can-arrow-up text-indigo-500"></i> 忽略与免检清单
                 </h3>
-                <button @click="closeIgnoreModal()" class="text-gray-400 hover:text-rose-500 transition w-8 h-8 flex items-center justify-center bg-gray-100 dark:bg-[#2C2C2E] rounded-full shadow-sm"><i class="fa-solid fa-xmark text-sm"></i></button>
+                <button @click="closeIgnoreModal()" class="text-gray-400 hover:text-rose-500 transition w-8 h-8 flex items-center justify-center bg-gray-100 dark:bg-apple-hoverDark rounded-full shadow-sm"><i class="fa-solid fa-xmark text-sm"></i></button>
             </div>
             
-            <div class="flex items-center gap-2 p-3 bg-white/80 dark:bg-[#1C1C1E]/80 border-b border-gray-100 dark:border-white/5 sticky z-10 backdrop-blur-xl shrink-0 shadow-sm">
-                <button @click="setIgnoreFilter('all')" class="px-4 py-2 rounded-xl text-[12px] font-bold transition-colors" :class="ignoreFilter === 'all' ? 'bg-gray-100 dark:bg-[#2C2C2E] shadow-sm text-indigo-600 dark:text-indigo-400 border border-gray-200/50 dark:border-white/5' : 'text-gray-500 hover:bg-gray-50 dark:hover:bg-white/5'">全部分类</button>
-                <button @click="setIgnoreFilter('perfect')" class="px-4 py-2 rounded-xl text-[12px] font-bold transition-colors" :class="ignoreFilter === 'perfect' ? 'bg-gray-100 dark:bg-[#2C2C2E] shadow-sm text-amber-600 dark:text-amber-400 border border-gray-200/50 dark:border-white/5' : 'text-gray-500 hover:bg-gray-50 dark:hover:bg-white/5'">🥇 完结免检</button>
-                <button @click="setIgnoreFilter('ignored')" class="px-4 py-2 rounded-xl text-[12px] font-bold transition-colors" :class="ignoreFilter === 'ignored' ? 'bg-gray-100 dark:bg-[#2C2C2E] shadow-sm text-rose-600 dark:text-rose-400 border border-gray-200/50 dark:border-white/5' : 'text-gray-500 hover:bg-gray-50 dark:hover:bg-white/5'">🙈 手动屏蔽</button>
+            <div class="flex items-center gap-2 p-3 bg-white/80 dark:bg-apple-cardDark/80 border-b border-gray-100 dark:border-white/5 sticky z-10 backdrop-blur-xl shrink-0 shadow-sm">
+                <button @click="setIgnoreFilter('all')" class="px-4 py-2 rounded-xl text-[12px] font-bold transition-colors" :class="ignoreFilter === 'all' ? 'bg-gray-100 dark:bg-apple-hoverDark shadow-sm text-indigo-600 dark:text-indigo-400 border border-gray-200/50 dark:border-white/5' : 'text-gray-500 hover:bg-gray-50 dark:hover:bg-white/5'">全部分类</button>
+                <button @click="setIgnoreFilter('perfect')" class="px-4 py-2 rounded-xl text-[12px] font-bold transition-colors" :class="ignoreFilter === 'perfect' ? 'bg-gray-100 dark:bg-apple-hoverDark shadow-sm text-amber-600 dark:text-amber-400 border border-gray-200/50 dark:border-white/5' : 'text-gray-500 hover:bg-gray-50 dark:hover:bg-white/5'">🥇 完结免检</button>
+                <button @click="setIgnoreFilter('ignored')" class="px-4 py-2 rounded-xl text-[12px] font-bold transition-colors" :class="ignoreFilter === 'ignored' ? 'bg-gray-100 dark:bg-apple-hoverDark shadow-sm text-rose-600 dark:text-rose-400 border border-gray-200/50 dark:border-white/5' : 'text-gray-500 hover:bg-gray-50 dark:hover:bg-white/5'">🙈 手动屏蔽</button>
             </div>
 
             <div class="flex-1 overflow-y-auto p-4 mac-scrollbar space-y-3 bg-gray-50/30 dark:bg-black/10">
                 <template x-for="item in paginatedIgnoreItems" :key="item.id + item.target">
-                    <div class="flex items-center justify-between p-4 bg-white dark:bg-[#1C1C1E] hover:bg-gray-50 dark:hover:bg-[#2C2C2E] rounded-2xl border border-gray-100 dark:border-white/5 transition-all shadow-sm group">
+                    <div class="flex items-center justify-between p-4 bg-white dark:bg-apple-cardDark hover:bg-gray-50 dark:hover:bg-apple-hoverDark rounded-2xl border border-gray-100 dark:border-white/5 transition-all shadow-sm group">
                         <div>
                             <div class="text-[13px] sm:text-[14px] font-bold text-gray-800 dark:text-gray-200 mb-1.5" x-text="item.series_name"></div>
                             <div class="text-[10px] flex flex-wrap gap-2 items-center">
@@ -318,7 +318,7 @@
                                     <span class="px-2 py-0.5 rounded-md font-black bg-amber-50 text-amber-600 dark:bg-amber-500/10 dark:text-amber-400 border border-amber-200/50 dark:border-amber-500/20 flex items-center gap-1 shadow-sm"><i class="fa-solid fa-medal"></i> 免检金牌</span>
                                 </template>
                                 <template x-if="item.type === 'record' && item.target === '全剧集'">
-                                    <span class="px-2 py-0.5 rounded-md font-black bg-gray-100 text-gray-600 dark:bg-[#3A3A3C] dark:text-gray-300 border border-gray-200/50 dark:border-white/5 flex items-center gap-1 shadow-sm"><i class="fa-solid fa-ban"></i> 屏蔽全剧</span>
+                                    <span class="px-2 py-0.5 rounded-md font-black bg-gray-100 text-gray-600 dark:bg-apple-activeDark dark:text-gray-300 border border-gray-200/50 dark:border-white/5 flex items-center gap-1 shadow-sm"><i class="fa-solid fa-ban"></i> 屏蔽全剧</span>
                                 </template>
                                 <template x-if="item.type === 'record' && item.target !== '全剧集'">
                                     <span class="px-2 py-0.5 rounded-md font-black bg-rose-50 text-rose-600 dark:bg-rose-500/10 dark:text-rose-400 border border-rose-200/50 dark:border-rose-500/20 flex items-center gap-1 shadow-sm"><i class="fa-solid fa-eye-slash"></i> <span x-text="item.target"></span></span>
@@ -332,7 +332,7 @@
                 </template>
                 
                 <div x-show="paginatedIgnoreItems.length < filteredIgnoreItems.length" class="text-center py-4">
-                    <button @click="loadMoreIgnoreItems()" class="px-6 py-2.5 bg-white dark:bg-[#2C2C2E] border border-gray-200 dark:border-white/10 text-gray-600 dark:text-gray-300 text-[12px] font-bold rounded-xl shadow-sm hover:bg-gray-50 dark:hover:bg-[#3A3A3C] transition-colors active:scale-95">加载更多记录</button>
+                    <button @click="loadMoreIgnoreItems()" class="px-6 py-2.5 bg-white dark:bg-apple-hoverDark border border-gray-200 dark:border-white/10 text-gray-600 dark:text-gray-300 text-[12px] font-bold rounded-xl shadow-sm hover:bg-gray-50 dark:hover:bg-apple-activeDark transition-colors active:scale-95">加载更多记录</button>
                 </div>
 
                 <div x-show="filteredIgnoreItems.length === 0" class="text-center py-20 text-gray-400 text-[13px] font-bold tracking-widest"><i class="fa-solid fa-box-open text-5xl opacity-20 mb-4 block"></i>当前过滤条件下为空</div>
@@ -343,13 +343,13 @@
     <div x-show="resolver.open" class="fixed inset-0 z-[100] flex items-end md:items-center justify-center p-0 md:p-4" x-cloak>
         <div x-show="resolver.open" x-transition.opacity @click="closeResolver()" class="absolute inset-0 bg-black/60 backdrop-blur-sm"></div>
         <div x-show="resolver.open" x-transition:enter="transition ease-out duration-300" x-transition:enter-start="opacity-0 translate-y-full md:translate-y-10 scale-95" x-transition:enter-end="opacity-100 translate-y-0 scale-100" 
-             class="relative w-full md:w-[700px] max-h-[90vh] bg-white dark:bg-[#1C1C1E] md:rounded-[24px] rounded-t-[32px] overflow-hidden shadow-2xl flex flex-col border border-transparent dark:border-white/5">
+             class="relative w-full md:w-[700px] max-h-[90vh] bg-white dark:bg-apple-cardDark md:rounded-[24px] rounded-t-[32px] overflow-hidden shadow-2xl flex flex-col border border-transparent dark:border-white/5">
             <div class="px-5 py-5 sm:px-6 sm:py-5 border-b border-gray-100 dark:border-white/5 flex justify-between items-center bg-gray-50/50 dark:bg-black/10 shrink-0">
                 <div>
                     <h3 class="text-[17px] font-black text-gray-900 dark:text-white flex items-center gap-2 tracking-tight"><i class="fa-solid fa-dna text-indigo-500"></i> 基因配型中心</h3>
-                    <p class="text-[11px] font-medium text-gray-500 dark:text-gray-400 mt-1">为 <span class="font-bold text-gray-700 dark:text-gray-200 bg-gray-100 dark:bg-[#2C2C2E] px-1.5 py-0.5 rounded shadow-inner" x-text="resolver.targetDesc"></span> 寻找最佳片源</p>
+                    <p class="text-[11px] font-medium text-gray-500 dark:text-gray-400 mt-1">为 <span class="font-bold text-gray-700 dark:text-gray-200 bg-gray-100 dark:bg-apple-hoverDark px-1.5 py-0.5 rounded shadow-inner" x-text="resolver.targetDesc"></span> 寻找最佳片源</p>
                 </div>
-                <button @click="closeResolver()" class="w-8 h-8 rounded-full bg-gray-100 dark:bg-[#2C2C2E] hover:text-rose-500 text-gray-500 transition-colors flex items-center justify-center shadow-sm">
+                <button @click="closeResolver()" class="w-8 h-8 rounded-full bg-gray-100 dark:bg-apple-hoverDark hover:text-rose-500 text-gray-500 transition-colors flex items-center justify-center shadow-sm">
                     <i class="fa-solid fa-xmark text-sm"></i>
                 </button>
             </div>
@@ -358,19 +358,19 @@
                     <div class="text-[10px] font-bold text-gray-400 dark:text-gray-500 tracking-widest uppercase mb-3 flex items-center gap-2"><i class="fa-solid fa-microscope"></i>提取的家族基因</div>
                     <div class="flex gap-2 flex-wrap" x-show="!resolver.isLoading">
                         <template x-for="gene in resolver.genes" :key="gene">
-                            <span class="px-2.5 py-1 bg-gray-50 dark:bg-[#2C2C2E] border border-gray-200/80 dark:border-white/5 text-gray-700 dark:text-gray-300 text-[11px] font-bold rounded-lg shadow-sm" x-text="gene"></span>
+                            <span class="px-2.5 py-1 bg-gray-50 dark:bg-apple-hoverDark border border-gray-200/80 dark:border-white/5 text-gray-700 dark:text-gray-300 text-[11px] font-bold rounded-lg shadow-sm" x-text="gene"></span>
                         </template>
                     </div>
-                    <div x-show="resolver.isLoading" class="h-8 w-40 bg-gray-100 dark:bg-[#2C2C2E] rounded-lg animate-pulse"></div>
+                    <div x-show="resolver.isLoading" class="h-8 w-40 bg-gray-100 dark:bg-apple-hoverDark rounded-lg animate-pulse"></div>
                 </div>
                 <div>
                     <div class="text-[10px] font-bold text-gray-400 dark:text-gray-500 tracking-widest uppercase mb-3 flex items-center gap-2"><i class="fa-solid fa-satellite-dish"></i>MoviePilot 匹配舱 <i x-show="resolver.isLoading" class="fa-solid fa-circle-notch fa-spin text-indigo-500 ml-1"></i></div>
-                    <div x-show="resolver.isLoading" class="space-y-3"><div class="h-20 w-full bg-gray-50 dark:bg-[#2C2C2E]/50 rounded-[16px] animate-pulse border border-gray-100 dark:border-white/5"></div></div>
+                    <div x-show="resolver.isLoading" class="space-y-3"><div class="h-20 w-full bg-gray-50 dark:bg-apple-hoverDark/50 rounded-[16px] animate-pulse border border-gray-100 dark:border-white/5"></div></div>
                     <div x-show="!resolver.isLoading && resolver.results.length > 0" class="space-y-3">
                         
                         <template x-for="(res, index) in resolver.results" :key="index">
-                            <label class="flex items-center gap-3.5 p-4 rounded-[16px] border cursor-pointer transition-all hover:bg-gray-50 dark:hover:bg-[#2C2C2E]/40" :class="resolver.selectedIndex === index ? 'border-indigo-500 bg-indigo-50/30 dark:bg-indigo-900/10 shadow-md ring-1 ring-indigo-500/20' : 'border-gray-200/80 dark:border-white/5 shadow-sm'">
-                                <input type="radio" :value="index" x-model="resolver.selectedIndex" class="w-4 h-4 text-indigo-600 focus:ring-indigo-500 border-gray-300 dark:border-gray-600 dark:bg-[#1C1C1E] cursor-pointer">
+                            <label class="flex items-center gap-3.5 p-4 rounded-[16px] border cursor-pointer transition-all hover:bg-gray-50 dark:hover:bg-apple-hoverDark/40" :class="resolver.selectedIndex === index ? 'border-indigo-500 bg-indigo-50/30 dark:bg-indigo-900/10 shadow-md ring-1 ring-indigo-500/20' : 'border-gray-200/80 dark:border-white/5 shadow-sm'">
+                                <input type="radio" :value="index" x-model="resolver.selectedIndex" class="w-4 h-4 text-indigo-600 focus:ring-indigo-500 border-gray-300 dark:border-gray-600 dark:bg-apple-cardDark cursor-pointer">
                                 <div class="flex-1 min-w-0">
                                     <div class="font-bold text-[13px] sm:text-[14px] text-gray-900 dark:text-white truncate mb-1" x-text="res.ui_title"></div>
                                     
@@ -381,8 +381,8 @@
                                     </template>
 
                                     <div class="flex flex-wrap items-center gap-2 mt-1.5">
-                                        <span class="text-[10px] px-2 py-0.5 rounded-md font-black border shadow-sm" :class="res.match_score >= 50 ? 'bg-emerald-50 text-emerald-600 border-emerald-200/50 dark:bg-emerald-500/10 dark:text-emerald-400 dark:border-emerald-500/20' : (res.match_score > 0 ? 'bg-indigo-50 text-indigo-600 border-indigo-200/50 dark:bg-indigo-500/10 dark:text-indigo-400 dark:border-indigo-500/20' : 'bg-gray-100 text-gray-500 border-gray-200/50 dark:bg-[#3A3A3C] dark:text-gray-300 dark:border-white/5')">Score: <span x-text="res.match_score"></span></span>
-                                        <span class="text-[10px] font-mono text-gray-500 dark:text-gray-400 font-bold bg-gray-50 dark:bg-[#2C2C2E] px-1.5 py-0.5 rounded border border-gray-200/50 dark:border-white/5 shadow-sm" x-text="formatBytes(res.ui_size)"></span>
+                                        <span class="text-[10px] px-2 py-0.5 rounded-md font-black border shadow-sm" :class="res.match_score >= 50 ? 'bg-emerald-50 text-emerald-600 border-emerald-200/50 dark:bg-emerald-500/10 dark:text-emerald-400 dark:border-emerald-500/20' : (res.match_score > 0 ? 'bg-indigo-50 text-indigo-600 border-indigo-200/50 dark:bg-indigo-500/10 dark:text-indigo-400 dark:border-indigo-500/20' : 'bg-gray-100 text-gray-500 border-gray-200/50 dark:bg-apple-activeDark dark:text-gray-300 dark:border-white/5')">Score: <span x-text="res.match_score"></span></span>
+                                        <span class="text-[10px] font-mono text-gray-500 dark:text-gray-400 font-bold bg-gray-50 dark:bg-apple-hoverDark px-1.5 py-0.5 rounded border border-gray-200/50 dark:border-white/5 shadow-sm" x-text="formatBytes(res.ui_size)"></span>
                                         <span class="text-[10px] text-teal-600 dark:text-teal-400 font-bold flex items-center gap-1 ml-1"><i class="fa-solid fa-server"></i> <span x-text="res.ui_site"></span></span>
                                         <span class="text-[10px] text-emerald-600 dark:text-emerald-400 font-bold flex items-center gap-1 ml-1"><i class="fa-solid fa-seedling"></i> <span x-text="res.ui_seeders"></span></span>
                                         <template x-for="tag in res.extracted_tags" :key="tag"><span class="text-[10px] text-indigo-500 dark:text-indigo-400 font-bold ml-1 bg-indigo-50 dark:bg-indigo-500/10 px-1.5 rounded" x-text="tag"></span></template>
@@ -396,7 +396,7 @@
                 </div>
             </div>
             <div class="px-5 py-4 sm:px-6 sm:py-5 border-t border-gray-100 dark:border-white/5 bg-gray-50/50 dark:bg-black/10 flex gap-3 pb-[env(safe-area-inset-bottom)] shrink-0">
-                <button x-show="resolver.targetType === 'single'" @click="ignoreGap()" class="px-5 py-3 rounded-xl text-[13px] font-bold text-gray-600 bg-white border border-gray-200 hover:bg-gray-50 dark:bg-[#2C2C2E] dark:border-white/5 dark:text-gray-300 dark:hover:bg-[#3A3A3C] transition-colors shadow-sm flex items-center justify-center gap-2 active:scale-95"><i class="fa-solid fa-eye-slash"></i> <span class="hidden sm:inline">忽略单集</span></button>
+                <button x-show="resolver.targetType === 'single'" @click="ignoreGap()" class="px-5 py-3 rounded-xl text-[13px] font-bold text-gray-600 bg-white border border-gray-200 hover:bg-gray-50 dark:bg-apple-hoverDark dark:border-white/5 dark:text-gray-300 dark:hover:bg-apple-activeDark transition-colors shadow-sm flex items-center justify-center gap-2 active:scale-95"><i class="fa-solid fa-eye-slash"></i> <span class="hidden sm:inline">忽略单集</span></button>
                 <button @click="sendToMP()" :disabled="resolver.selectedIndex === null || resolver.isSubmitting" class="flex-1 py-3 rounded-xl text-[13px] font-bold text-white transition-all shadow-md flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed active:scale-[0.98]" :class="resolver.selectedIndex !== null ? 'bg-indigo-600 hover:bg-indigo-700 shadow-indigo-500/30' : 'bg-gray-400 dark:bg-gray-600 shadow-none border border-transparent'">
                     <span x-show="resolver.isSubmitting" class="animate-spin w-4 h-4 border-2 border-white/30 border-t-white rounded-full"></span>
                     <span x-show="!resolver.isSubmitting"><i class="fa-solid fa-bolt mr-1"></i>提交并自动截胡</span>
