@@ -16,6 +16,7 @@ from app.services.risk_service import start_risk_monitor
 
 from app.routers import insight
 from app.core.config import PORT, SECRET_KEY, CONFIG_DIR, FONT_DIR
+from app.core.gzip_text import TextGZipMiddleware
 from app.core.database import init_db
 from app.services.bot_service import bot
 from app.routers import media_request
@@ -255,6 +256,8 @@ app.add_middleware(
     same_site="lax",
     https_only=COOKIE_SECURE,
 )
+# 只压 JSON / HTML 文本（缺集结果 2.5MB → 约 300KB）；海报图、视频透传，不给 JPEG 白烧 CPU
+app.add_middleware(TextGZipMiddleware, minimum_size=1024, level=6)
 
 # 静态文件
 app.mount("/static", StaticFiles(directory="static"), name="static")
