@@ -125,6 +125,29 @@
             </button>
         </div>
         
+        <div class="px-6 py-3 border-b border-gray-100 dark:border-white/5 bg-white dark:bg-transparent flex flex-wrap items-center gap-2">
+            <div class="relative flex-1 min-w-[180px]">
+                <i class="fa-solid fa-user absolute left-3 top-1/2 -translate-y-1/2 text-[11px] text-gray-400 pointer-events-none"></i>
+                <input id="flt-user" list="flt-user-list" autocomplete="off" spellcheck="false" placeholder="按用户筛选…"
+                    oninput="onUserFilterInput()"
+                    class="w-full pl-8 pr-8 py-2 rounded-xl bg-gray-50 dark:bg-black/20 border border-gray-200/80 dark:border-white/10 text-[12px] font-bold text-gray-800 dark:text-gray-100 placeholder:text-gray-400 placeholder:font-medium outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-400/15 transition-all">
+                <button onclick="clearUserFilter()" id="flt-user-x" title="清除用户筛选"
+                    class="absolute right-1.5 top-1/2 -translate-y-1/2 w-6 h-6 items-center justify-center rounded-lg text-gray-400 hover:text-gray-700 dark:hover:text-white transition-colors" style="display:none">
+                    <i class="fa-solid fa-circle-xmark text-[11px]"></i>
+                </button>
+                <datalist id="flt-user-list"></datalist>
+            </div>
+            <div class="relative flex-1 min-w-[180px]">
+                <i class="fa-solid fa-compact-disc absolute left-3 top-1/2 -translate-y-1/2 text-[11px] text-gray-400 pointer-events-none"></i>
+                <select id="flt-app" onchange="onAppFilterChange()"
+                    class="w-full pl-8 pr-8 py-2 rounded-xl bg-gray-50 dark:bg-black/20 border border-gray-200/80 dark:border-white/10 text-[12px] font-bold text-gray-800 dark:text-gray-100 outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-400/15 transition-all appearance-none cursor-pointer">
+                    <option value="">全部播放器</option>
+                </select>
+                <i class="fa-solid fa-chevron-down absolute right-3 top-1/2 -translate-y-1/2 text-[9px] text-gray-400 pointer-events-none"></i>
+            </div>
+            <span id="flt-count" class="text-[11px] font-bold text-gray-500 dark:text-gray-400 shrink-0"></span>
+        </div>
+
         <div class="overflow-x-auto mac-scrollbar flex-1 relative bg-white dark:bg-transparent">
             <table class="w-full min-w-[800px] text-left text-[13px] text-gray-600 dark:text-gray-300">
                 <thead class="text-[11px] text-gray-500 dark:text-gray-400 uppercase bg-gray-50 dark:bg-apple-cardDark tracking-wider border-b border-gray-100 dark:border-white/5 sticky top-0 z-10 backdrop-blur-md">
@@ -146,6 +169,8 @@
                 </tbody>
             </table>
         </div>
+
+        <div id="devices-pager" class="px-6 py-3 border-t border-gray-100 dark:border-white/5 bg-gray-50/40 dark:bg-black/10 flex flex-wrap items-center justify-between gap-2"></div>
     </div>
 
     <!-- 共享号检测：同一分钟多 IP，账号共享画像 -->
@@ -307,7 +332,11 @@
 <script>
 let pieChartInstance = null;
 let barChartInstance = null;
-let allDevicesData = []; 
+let allDevicesData = [];
+const PAGE_SIZE = 50;                      // 设备表每页条数
+let devView = { page: 1, user: '', app: '', device: '' };
+let filteredDevices = [];
+let userFilterTimer = null; 
 
 document.addEventListener('DOMContentLoaded', () => {
     fetchClientsData();
@@ -342,8 +371,9 @@ async function fetchClientsData() {
         allDevicesData = data.devices; 
         renderStatsCards(allDevicesData);
         renderCharts(data.charts);
-        renderTable(allDevicesData);
-        clearFilterTag(); 
+        rebuildDeviceFilterOptions();
+        applyDeviceFilters(false);
+
     } catch (e) {
         document.getElementById('devices-tbody').innerHTML = `<tr><td colspan="5" class="px-6 py-12 text-center text-red-500 text-[13px] font-bold"><i class="fa-solid fa-circle-exclamation mr-2"></i>数据读取失败: ${e.message}</td></tr>`;
     }
@@ -417,7 +447,7 @@ function renderCharts(charts) {
                 if (elements.length === 0) return;
                 const lb = chart.data.labels[elements[0].index];
                 // 「其他」是尾部合并项，不是一个真实软件名，点了应清除筛选而不是筛出空表
-                if (lb === '其他') { clearFilterTag(); renderTable(allDevicesData); return; }
+                if (lb === '其他') { clearAppFilter(); return; }
                 filterTableData('app_name', lb);
             }
         }
@@ -454,31 +484,188 @@ function renderCharts(charts) {
     });
 }
 
+function deviceFilterActive() {
+    return !!(devView.user || devView.app || devView.device);
+}
+
 function filterTableData(filterKey, filterValue) {
-    const filtered = allDevicesData.filter(d => d[filterKey] === filterValue);
-    renderTable(filtered);
-    const tagContainer = document.getElementById('filter-tag-container');
-    const labelName = filterKey === 'app_name' ? '过滤软件' : '过滤设备';
-    tagContainer.innerHTML = `
-        <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 text-[11px] font-bold border border-indigo-100 dark:border-indigo-800/50 animate-pulse-once shadow-sm">
-            <i class="fa-solid fa-filter"></i> ${labelName}: ${filterValue}
-            <button onclick="clearFilter()" class="ml-1 text-indigo-400 hover:text-indigo-600 dark:hover:text-white transition-colors"><i class="fa-solid fa-xmark"></i></button>
-        </span>
-    `;
+    if (filterKey === 'app_name') {
+        devView.app = filterValue || '';
+        const sel = document.getElementById('flt-app');
+        if (sel) sel.value = devView.app;
+    } else {
+        devView.device = filterValue || '';
+    }
+    applyDeviceFilters(true);
     document.getElementById('devices-table-container').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 function clearFilter() {
-    renderTable(allDevicesData);
-    clearFilterTag();
+    devView.user = ''; devView.app = ''; devView.device = ''; devView.page = 1;
+    const u = document.getElementById('flt-user'); if (u) u.value = '';
+    syncUserClearBtn();
+    const sel = document.getElementById('flt-app'); if (sel) sel.value = '';
+    applyDeviceFilters(true);
 }
 
-function clearFilterTag() { document.getElementById('filter-tag-container').innerHTML = ''; }
+function clearUserFilter() {
+    devView.user = '';
+    const u = document.getElementById('flt-user'); if (u) u.value = '';
+    syncUserClearBtn();
+    applyDeviceFilters(true);
+}
+
+function clearAppFilter() {
+    devView.app = '';
+    const sel = document.getElementById('flt-app'); if (sel) sel.value = '';
+    applyDeviceFilters(true);
+}
+
+function clearDeviceFilter() {
+    devView.device = '';
+    applyDeviceFilters(true);
+}
+
+function clearFilterTag() { const c = document.getElementById('filter-tag-container'); if (c) c.innerHTML = ''; }
+
+function syncUserClearBtn() {
+    const x = document.getElementById('flt-user-x');
+    if (x) x.style.display = devView.user ? 'flex' : 'none';
+}
+
+// 播放器下拉与用户联想都从全量数据现算，刷新列表后自动跟上
+function rebuildDeviceFilterOptions() {
+    const appCount = new Map();
+    const users = new Set();
+    (allDevicesData || []).forEach(d => {
+        const a = d.app_name || '(未知)';
+        appCount.set(a, (appCount.get(a) || 0) + 1);
+        if (d.last_user) users.add(d.last_user);
+    });
+    const sel = document.getElementById('flt-app');
+    if (sel) {
+        const keep = devView.app;
+        const opts = [...appCount.entries()]
+            .sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0]), 'zh'))
+            .map(([name, n]) => `<option value="${escapeHtml(name)}">${escapeHtml(name)} · ${n} 台</option>`)
+            .join('');
+        sel.innerHTML = `<option value="">全部播放器 · ${allDevicesData.length} 台</option>` + opts;
+        sel.value = keep && appCount.has(keep) ? keep : '';
+        devView.app = sel.value;
+    }
+    const dl = document.getElementById('flt-user-list');
+    if (dl) dl.innerHTML = [...users].sort((a, b) => String(a).localeCompare(String(b), 'zh'))
+        .map(u => `<option value="${escapeHtml(u)}"></option>`).join('');
+    syncUserClearBtn();
+    const inp = document.getElementById('flt-user');
+    if (inp && devView.user) inp.value = devView.user;
+}
+
+function onUserFilterInput() {
+    clearTimeout(userFilterTimer);
+    userFilterTimer = setTimeout(() => {
+        const el = document.getElementById('flt-user');
+        devView.user = ((el && el.value) || '').trim();
+        syncUserClearBtn();
+        applyDeviceFilters(true);
+    }, 180);
+}
+
+function onAppFilterChange() {
+    const el = document.getElementById('flt-app');
+    devView.app = el ? el.value : '';
+    applyDeviceFilters(true);
+}
+
+function applyDeviceFilters(resetPage) {
+    if (resetPage) devView.page = 1;
+    const u = (devView.user || '').toLowerCase();
+    filteredDevices = (allDevicesData || []).filter(d => {
+        if (u && String(d.last_user || '').toLowerCase().indexOf(u) < 0) return false;
+        if (devView.app && (d.app_name || '(未知)') !== devView.app) return false;
+        if (devView.device && d.name !== devView.device) return false;
+        return true;
+    });
+    const pages = Math.max(1, Math.ceil(filteredDevices.length / PAGE_SIZE));
+    if (devView.page > pages) devView.page = pages;
+    if (devView.page < 1) devView.page = 1;
+    renderTable(filteredDevices.slice((devView.page - 1) * PAGE_SIZE, devView.page * PAGE_SIZE));
+    renderPager(pages);
+    renderFilterChips();
+}
+
+function renderFilterChips() {
+    const c = document.getElementById('filter-tag-container');
+    if (!c) return;
+    const chip = (label, text, fn) => `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 text-[11px] font-bold border border-indigo-100 dark:border-indigo-800/50 shadow-sm animate-pulse-once"><i class="fa-solid fa-filter"></i> ${label}: ${escapeHtml(text)}<button onclick="${fn}" class="ml-1 text-indigo-400 hover:text-indigo-600 dark:hover:text-white transition-colors"><i class="fa-solid fa-xmark"></i></button></span>`;
+    const out = [];
+    if (devView.user) out.push(chip('用户', devView.user, 'clearUserFilter()'));
+    if (devView.app) out.push(chip('播放器', devView.app, 'clearAppFilter()'));
+    if (devView.device) out.push(chip('设备', devView.device, 'clearDeviceFilter()'));
+    c.innerHTML = out.join('');
+}
+
+function gotoPage(n) {
+    const pages = Math.max(1, Math.ceil(filteredDevices.length / PAGE_SIZE));
+    devView.page = Math.min(Math.max(1, parseInt(n, 10) || 1), pages);
+    renderTable(filteredDevices.slice((devView.page - 1) * PAGE_SIZE, devView.page * PAGE_SIZE));
+    renderPager(pages);
+    const box = document.getElementById('devices-table-container');
+    if (box) box.scrollIntoView({ block: 'start', behavior: 'smooth' });
+}
+
+function renderPager(pages) {
+    const el = document.getElementById('devices-pager');
+    if (!el) return;
+    const total = filteredDevices.length;
+    const from = total ? (devView.page - 1) * PAGE_SIZE + 1 : 0;
+    const to = Math.min(devView.page * PAGE_SIZE, total);
+    const filtering = deviceFilterActive();
+    const cnt = document.getElementById('flt-count');
+    if (cnt) cnt.textContent = filtering ? `筛选出 ${total} 台` : '';
+
+    const info = `<span class="text-[11px] font-bold text-gray-500 dark:text-gray-400">${filtering ? '筛选出' : '共'} <b class="text-gray-800 dark:text-gray-200 font-mono">${total}</b> 台${filtering ? ` / ${allDevicesData.length}` : ''}${total ? ` · 第 ${from}–${to} 条` : ''}</span>`;
+
+    const cls = (active, disabled) => active
+        ? 'bg-indigo-500 text-white shadow-sm shadow-indigo-500/30'
+        : disabled ? 'text-gray-300 dark:text-gray-600 cursor-not-allowed'
+        : 'text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-white/10 active:scale-95';
+    const pageBtn = (label, p, active) => `<button ${active ? 'disabled' : `onclick="gotoPage(${p})"`} class="min-w-[30px] h-[30px] px-2 rounded-lg text-[11px] font-black transition-all ${cls(active, false)}">${label}</button>`;
+
+    const parts = [];
+    const push = p => { if (parts[parts.length - 1] !== p) parts.push(p); };
+    if (pages <= 7) {
+        for (let i = 1; i <= pages; i++) push(i);
+    } else {
+        push(1);
+        if (devView.page > 4) push('...');
+        for (let i = Math.max(2, devView.page - 1); i <= Math.min(pages - 1, devView.page + 1); i++) push(i);
+        if (devView.page < pages - 3) push('...');
+        push(pages);
+    }
+    const nums = parts.map(p => p === '...'
+        ? '<span class="px-1 text-[11px] font-black text-gray-300 dark:text-gray-600">…</span>'
+        : pageBtn(p, p, p === devView.page)).join('');
+
+    const prevDis = devView.page <= 1, nextDis = devView.page >= pages;
+    el.innerHTML = `${info}
+        <div class="flex items-center gap-1">
+            <button onclick="gotoPage(${devView.page - 1})" ${prevDis ? 'disabled' : ''} class="h-[30px] px-2.5 rounded-lg text-[11px] font-black transition-all ${cls(false, prevDis)}"><i class="fa-solid fa-chevron-left"></i></button>
+            ${nums}
+            <button onclick="gotoPage(${devView.page + 1})" ${nextDis ? 'disabled' : ''} class="h-[30px] px-2.5 rounded-lg text-[11px] font-black transition-all ${cls(false, nextDis)}"><i class="fa-solid fa-chevron-right"></i></button>
+        </div>`;
+}
+
 
 function renderTable(devices) {
     const tbody = document.getElementById('devices-tbody');
     if (devices.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="5" class="px-6 py-12 text-center text-gray-400 text-[13px] font-bold"><i class="fa-solid fa-ghost mr-2 opacity-50"></i>未找到匹配的设备记录</td></tr>';
+        const filtering = deviceFilterActive();
+        tbody.innerHTML = '<tr><td colspan="5" class="px-6 py-12 text-center text-gray-400 text-[13px] font-bold">'
+            + `<i class="fa-solid ${filtering ? 'fa-magnifying-glass' : 'fa-ghost'} mr-2 opacity-50"></i>`
+            + (filtering ? '没有符合条件的设备' : '还没有设备接入记录')
+            + (filtering ? '<div class="mt-2"><button onclick="clearFilter()" class="text-[11px] font-black text-indigo-500 hover:text-indigo-600 underline underline-offset-2">清空筛选</button></div>' : '')
+            + '</td></tr>';
         return;
     }
     
