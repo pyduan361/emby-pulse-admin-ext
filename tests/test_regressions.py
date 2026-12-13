@@ -8,7 +8,11 @@ python -m unittest discover -s tests）。
 4. core.upstream —— 连续失败后熔断，熔断期不再向上游发请求；
 5. analytics._swr —— 榜单接口的 stale-while-revalidate；
 6. analytics._rank_profile —— Top-N 画像合并查询与原口径一致，失败可回退；
-7. analytics._poster_map / _fill_posters —— 海报批量解析与单片回退。
+7. analytics._poster_map / _fill_posters —— 海报批量解析与单片回退；
+8. analytics._marginal / _pairs_from_merged —— 交叉分组折边际计数，口径不变；
+9. distribution —— 4 条分布 SQL 合并成 1 条四列分组，失败才回退；
+10. user_report —— 8 条 SQL 压到 4 条，趋势与时段由同一条查询折出；
+11. live_sessions —— 过滤历史会话 + 5s 短缓存，上游挂了给旧值。
 """
 import os
 import sys
@@ -369,6 +373,239 @@ class PosterBatchTest(unittest.TestCase):
         with mock.patch.object(self.a.media_api, "get") as g:
             self.assertEqual(self.a._poster_map([{"item_id": "m1", "item_type": "Movie"}]), {})
         self.assertEqual(g.call_count, 0)
+
+
+class MarginalTest(unittest.TestCase):
+    """分布类接口：交叉分组折边际计数，必须与单独 GROUP BY 同口径。"""
+
+    def setUp(self):
+        from app.routers import analytics
+
+        self.a = analytics
+
+    def test_marginal_sums_other_dimensions(self):
+        rows = [
+            {"k1": "Chrome", "k2": "DirectPlay", "c": 6},
+            {"k1": "Chrome", "k2": "Transcode", "c": 2},
+            {"k1": "App", "k2": "DirectPlay", "c": 4},
+        ]
+        self.assertEqual(self.a._marginal(rows, "k1", 8), [
+            {"name": "Chrome", "count": 8, "pct": 66.7},
+            {"name": "App", "count": 4, "pct": 33.3},
+        ])
+        self.assertEqual([r["count"] for r in self.a._marginal(rows, "k2")], [10, 2])
+
+    def test_marginal_limit_and_pct_denominator(self):
+        rows = [{"k1": "a", "c": 5}, {"k1": "b", "c": 3}, {"k1": "c", "c": 2}]
+        out = self.a._marginal(rows, "k1", 2)
+        self.assertEqual([x["name"] for x in out], ["a", "b"])
+        # 与旧 _dist 一致：百分比按「返回的前 N 项」为分母
+        self.assertEqual(out[0]["pct"], 62.5)
+
+    def test_marginal_merges_null_into_unknown(self):
+        rows = [{"k1": None, "c": 1}, {"k1": "", "c": 2}]
+        self.assertEqual(self.a._marginal(rows, "k1"),
+                         [{"name": "未知", "count": 3, "pct": 100.0}])
+
+    def test_pairs_from_merged_aggregates_and_truncates(self):
+        rows = [
+            {"k1": "App", "k4": "Pixel", "c": 2},
+            {"k1": "App", "k4": "Pixel", "c": 3},
+            {"k1": "App", "k4": "TV", "c": 1},
+        ]
+        pairs = self.a._pairs_from_merged(rows)
+        self.assertEqual(pairs[0], {"d": "Pixel", "c": "App", "n": 5})
+        self.assertEqual(len(pairs), 2)
+        self.assertEqual(len(self.a._pairs_from_merged(rows, limit=1)), 1)   # 保留 800 截断口径
+
+
+class DistributionQueryTest(unittest.TestCase):
+    """distribution：4 条 SQL 合并成 1 条四列分组。"""
+
+    def setUp(self):
+        from app.routers import analytics
+
+        self.a = analytics
+        analytics._CACHE.clear()
+
+    def tearDown(self):
+        self.a._CACHE.clear()
+
+    def test_single_statement_feeds_all_four_distributions(self):
+        rows = [
+            {"k1": "Chrome", "k2": "DirectPlay", "k3": "Movie", "k4": "Windows PC", "c": 6},
+            {"k1": "App", "k2": "Transcode", "k3": "Episode", "k4": "Android TV", "c": 4},
+        ]
+        with mock.patch.object(self.a, "query_db", return_value=rows) as q:
+            data = self.a._build_distribution("dist:x", "7d", None, None, None)
+        self.assertEqual(q.call_count, 1)
+        self.assertEqual(data["clients"][0], {"name": "Chrome", "count": 6, "pct": 60.0})
+        self.assertEqual({m["name"] for m in data["methods"]}, {"直接播放", "转码"})
+        self.assertEqual({t["name"] for t in data["types"]}, {"Movie", "Episode"})
+        self.assertEqual(sum(d["count"] for d in data["devices"]), 10)
+        self.assertTrue(data["label"])
+
+    def test_empty_range_costs_only_one_statement(self):
+        with mock.patch.object(self.a, "query_db", return_value=[]) as q:
+            data = self.a._build_distribution("dist:y", "7d", None, None, None)
+        self.assertEqual(q.call_count, 1)          # 空区间不再白付 4 次往返
+        self.assertEqual((data["clients"], data["devices"]), ([], []))
+
+    def test_falls_back_when_multi_column_group_fails(self):
+        def fake(sql, params=()):
+            if "DeviceName AS k4" in sql:
+                raise RuntimeError("unsupported")
+            if " AS k, " in sql:
+                return [{"k": "Chrome", "c": 5}]
+            if "COUNT(*) AS c FROM PlaybackActivity" in sql:
+                return [{"c": 5}]
+            return []
+
+        with mock.patch.object(self.a, "query_db", side_effect=fake) as q:
+            data = self.a._build_distribution("dist:z", "7d", None, None, None)
+        self.assertEqual(data["clients"][0]["name"], "Chrome")
+        self.assertGreater(q.call_count, 1)        # 退回逐维度查询
+
+
+class UserReportQueryTest(unittest.TestCase):
+    """user_report：8 条 SQL 压到 4 条，趋势 / 时段从同一条查询折出来。"""
+
+    def setUp(self):
+        from app.routers import analytics
+
+        self.a = analytics
+        analytics._CACHE.clear()
+
+    def tearDown(self):
+        self.a._CACHE.clear()
+
+    HOURS = [
+        {"k": "2026-12-12 10", "c": 3, "d": 300},
+        {"k": "2026-12-12 11", "c": 2, "d": 100},
+        {"k": "2026-12-13 09", "c": 5, "d": 500},
+    ]
+
+    def _fake(self, calls):
+        def fake(sql, params=()):
+            calls.append(sql)
+            if "COUNT(DISTINCT UserId) AS u" in sql:
+                return [{"c": 10, "u": 2, "s": 900, "i": 5}]
+            if "substr(DateCreated,1,13) AS k" in sql:
+                return self.HOURS
+            if "ClientName AS k1" in sql:
+                return [{"k1": "Chrome", "k3": "DirectPlay", "k4": "Windows PC", "c": 7},
+                        {"k1": "App", "k3": "Transcode", "k4": "Android TV", "c": 3}]
+            return [{"ItemName": "S - s01e01 - ep", "ItemId": "e1", "ItemType": "Episode",
+                     "c": 4, "d": 400}]
+        return fake
+
+    def test_four_statements_and_series_derived(self):
+        calls = []
+        with mock.patch.object(self.a, "query_db", side_effect=self._fake(calls)), \
+                mock.patch.object(self.a, "_fill_posters"):
+            data = self.a._build_user_report("ur:x", "u1", "30d", None, None)
+        self.assertEqual(len(calls), 4)
+        self.assertEqual(data["series"], [
+            {"k": "2026-12-12", "plays": 5, "secs": 400},
+            {"k": "2026-12-13", "plays": 5, "secs": 500},
+        ])
+        self.assertEqual(data["hours"][10], 3)
+        self.assertEqual(data["hours"][11], 2)
+        self.assertEqual(data["hours"][9], 5)
+        self.assertEqual(sum(data["hours"]), 10)
+        self.assertEqual(data["clients"][0], {"name": "Chrome", "count": 7, "pct": 70.0})
+        self.assertEqual({m["name"] for m in data["methods"]}, {"直接播放", "转码"})
+        self.assertEqual(data["kpi"]["plays"], 10)
+
+    def test_hour_bucket_keeps_hourly_series(self):
+        calls = []
+        with mock.patch.object(self.a, "query_db", side_effect=self._fake(calls)), \
+                mock.patch.object(self.a, "_fill_posters"):
+            data = self.a._build_user_report("ur:y", "u1", "24h", None, None)
+        self.assertEqual(data["bucket"], "hour")
+        self.assertEqual([s["k"] for s in data["series"]],
+                         ["2026-12-12 10", "2026-12-12 11", "2026-12-13 09"])
+
+    def test_poster_filled_in_one_batch(self):
+        calls = []
+        with mock.patch.object(self.a, "query_db", side_effect=self._fake(calls)), \
+                mock.patch.object(self.a, "_fill_posters") as fp:
+            self.a._build_user_report("ur:z", "u1", "30d", None, None)
+        self.assertEqual(fp.call_count, 1)         # 不再逐个剧集打上游
+
+
+class LiveSessionsTest(unittest.TestCase):
+    """实时会话：过滤掉历史会话 + 5s 短缓存，别让仪表盘卡在上游 3s。"""
+
+    def setUp(self):
+        from app.routers import analytics
+
+        self.a = analytics
+        analytics._CACHE.clear()
+        self.payload = [{
+            "Id": "s1", "UserName": "alice", "Client": "App", "DeviceName": "Android TV",
+            "NowPlayingItem": {"Id": "i1", "Name": "ep1", "SeriesName": "S",
+                               "RunTimeTicks": 600 * 10000000},
+            "PlayState": {"PositionTicks": 60 * 10000000, "PlayMethod": "DirectPlay"},
+            "TranscodingInfo": {"Height": 1080, "Bitrate": 8000000},
+        }]
+
+    def tearDown(self):
+        self.a._CACHE.clear()
+
+    @staticmethod
+    def _res(payload, status=200):
+        m = mock.Mock(status_code=status)
+        m.json.return_value = payload
+        return m
+
+    def test_uses_active_within_filter(self):
+        with mock.patch.object(self.a.media_api, "get",
+                               return_value=self._res(self.payload)) as g:
+            data = self.a._fetch_live_sessions()
+        self.assertIn("ActiveWithinSeconds", g.call_args[0][0])
+        self.assertEqual(len(data), 1)
+        self.assertEqual(data[0]["quality"], "1080p")
+        self.assertEqual(data[0]["percent"], 10.0)
+
+    def test_falls_back_to_full_list_on_error(self):
+        calls = []
+
+        def fake_get(path, timeout=None):
+            calls.append(path)
+            if "ActiveWithinSeconds" in path:
+                return self._res([], status=500)
+            return self._res(self.payload)
+
+        with mock.patch.object(self.a.media_api, "get", side_effect=fake_get):
+            data = self.a._fetch_live_sessions()
+        self.assertEqual(len(data), 1)
+        self.assertEqual(len(calls), 2)
+
+    def test_returns_none_when_upstream_dead(self):
+        with mock.patch.object(self.a.media_api, "get", side_effect=RuntimeError("down")):
+            self.assertIsNone(self.a._fetch_live_sessions())
+
+    def test_second_poll_hits_cache(self):
+        with mock.patch.object(self.a.media_api, "get",
+                               return_value=self._res(self.payload)) as g:
+            first = self.a.api_live_sessions()
+            second = self.a.api_live_sessions()
+        self.assertEqual(g.call_count, 1)          # 5s 内只打一次上游
+        self.assertEqual(first["count"], second["count"])
+
+    def test_upstream_down_serves_old_value(self):
+        self.a._cache_set(self.a._LIVE_KEY, [{"session_id": "old"}])
+        with mock.patch.object(self.a, "_fetch_live_sessions", return_value=None):
+            out = self.a._build_live_sessions()
+        self.assertEqual(out, [{"session_id": "old"}])
+
+    def test_nobody_playing_is_cached_as_empty_not_failure(self):
+        with mock.patch.object(self.a.media_api, "get",
+                               return_value=self._res([{"Id": "x"}])) as g:
+            self.assertEqual(self.a.api_live_sessions()["count"], 0)
+            self.assertEqual(self.a.api_live_sessions()["count"], 0)
+        self.assertEqual(g.call_count, 1)
 
 
 if __name__ == "__main__":

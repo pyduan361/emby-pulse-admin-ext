@@ -113,14 +113,18 @@ def _rebuild_async(key: str, build):
     threading.Thread(target=_run, daemon=True, name="cache-rebuild").start()
 
 
-def _swr(key: str, build, ttl: Optional[float] = None):
-    """命中即返回；过期返回旧值并后台重建；无值时同步构建。"""
+def _swr(key: str, build, ttl: Optional[float] = None, stale: Optional[float] = None):
+    """命中即返回；过期返回旧值并后台重建；无值时同步构建。
+
+    ``ttl`` / ``stale`` 可按接口单独收紧（实时会话只需要几秒的新鲜度）。
+    """
     ttl = _CACHE_TTL if ttl is None else ttl
+    stale = _CACHE_STALE if stale is None else stale
     val, age = _cache_peek(key)
     if val is not None:
         if age <= ttl:
             return val
-        if age <= _CACHE_STALE:
+        if age <= stale:
             _rebuild_async(key, build)
             return val
     try:
@@ -387,6 +391,46 @@ def _dist(where, params, field: str, limit: int = 8):
              "pct": round(int(_num(r.get("c"))) / total * 100, 1)} for r in rows]
 
 
+def _try_rows(sql: str, params=()):
+    """和 ``_rows`` 一样跑查询，但把「执行失败」和「结果为空」区分开。
+
+    合并查询只在**执行失败**（远端不认识多列分组）时回退，
+    区间内确实没有播放记录时不回退 —— 否则空区间要白付 4 次往返。
+    """
+    try:
+        return (query_db(sql, params) or []), True
+    except Exception as e:
+        logger.warning("[报表] 查询失败: %s | %s", type(e).__name__, str(e)[:120])
+        return [], False
+
+
+def _marginal(rows, key: str, limit: int = 8):
+    """从交叉分组结果里算单个维度的边际分布。
+
+    远端插件按「语句条数」收往返费（每条 0.4s 起），客户端 / 播放方式 /
+    内容类型 / 设备各发一条就是 4 条。按 (a,b,c,d) 分组一次拿回来，
+    再对其它维度求和，得到的边际计数与单独 ``GROUP BY`` 完全一致。
+    """
+    agg: Dict[str, int] = {}
+    for r in rows:
+        k = str(r.get(key) or "未知")
+        agg[k] = agg.get(k, 0) + int(_num(r.get("c")))
+    ranked = sorted(agg.items(), key=lambda kv: (-kv[1], kv[0]))[:max(1, int(limit))]
+    total = sum(v for _, v in ranked) or 1
+    return [{"name": k, "count": v, "pct": round(v / total * 100, 1)}
+            for k, v in ranked]
+
+
+def _pairs_from_merged(rows, dev_key: str = "k4", cli_key: str = "k1", limit: int = 800):
+    """把交叉分组结果折成「设备 × 客户端」次数表，保留原来的 800 条截断口径。"""
+    agg: Dict[tuple, int] = {}
+    for r in rows:
+        k = (str(r.get(dev_key) or ""), str(r.get(cli_key) or ""))
+        agg[k] = agg.get(k, 0) + int(_num(r.get("c")))
+    ranked = sorted(agg.items(), key=lambda kv: -kv[1])[:max(1, int(limit))]
+    return [{"d": k[0], "c": k[1], "n": v} for k, v in ranked]
+
+
 # 设备按「系统家族」归类。原始 DeviceName 是设备自己上报的字符串，
 # 同一类设备会报出 Android TV / AndroidTV / Android、iPhone / iPad、
 # 甚至只报型号（DBY2-W00），直接 COUNT 就会出现一堆重复项。
@@ -404,17 +448,24 @@ _DEV_LABEL = {
 _DEV_ORDER = ["tv", "apple", "android", "harmony", "windows", "macos", "other"]
 
 
-def _device_dist(where, params, limit: int = 8):
-    """按操作系统家族统计设备分布（电视端单独一类）。"""
-    rows = _rows(
+def _device_dist(where, params, limit: int = 8, total: Optional[int] = None,
+                 pairs=None):
+    """按操作系统家族统计设备分布（电视端单独一类）。
+
+    ``pairs`` / ``total`` 可以由调用方从已经查回来的交叉分组结果里折出来，
+    省掉「设备对」和「总数」两条额外 SQL。
+    """
+    rows = pairs if pairs is not None else _rows(
         f"SELECT DeviceName AS d, ClientName AS c, COUNT(*) AS n "
         f"FROM PlaybackActivity {where} "
         f"GROUP BY DeviceName, ClientName ORDER BY n DESC LIMIT 800", params)
-    total_row = _one(f"SELECT COUNT(*) AS c FROM PlaybackActivity {where}", params)
-    total = int(_num(total_row.get("c")))
+    if total is None:
+        total_row = _one(f"SELECT COUNT(*) AS c FROM PlaybackActivity {where}", params)
+        total = int(_num(total_row.get("c")))
+    total = int(total or 0)
 
     agg: Dict[str, int] = {}
-    samples: Dict[str, List[str]] = {}
+    samples: Dict[str, Dict[str, int]] = {}
     seen = 0
     for r in rows:
         n = int(_num(r.get("n")))
@@ -422,8 +473,9 @@ def _device_dist(where, params, limit: int = 8):
         fam = _classify_device(str(r.get("d") or ""), str(r.get("c") or ""))
         agg[fam] = agg.get(fam, 0) + n
         raw = str(r.get("d") or "").strip()
-        if raw and raw not in samples.setdefault(fam, []) and len(samples[fam]) < 4:
-            samples[fam].append(raw)
+        if raw:
+            bucket = samples.setdefault(fam, {})
+            bucket[raw] = bucket.get(raw, 0) + n
 
     # 组合太多被 LIMIT 截断的部分，归到「其他」而不是把百分比算错
     if total > seen:
@@ -436,12 +488,14 @@ def _device_dist(where, params, limit: int = 8):
         cnt = agg.get(key, 0)
         if cnt <= 0:
             continue
+        # 示例设备名按次数降序、同次数按名称排序：同名次设备不会每次刷新换顺序
+        picks = sorted((samples.get(key) or {}).items(), key=lambda kv: (-kv[1], kv[0]))[:3]
         out.append({
             "key": key,
             "name": _DEV_LABEL.get(key, "其他 / 未知"),
             "count": cnt,
             "pct": round(cnt / total * 100, 1),
-            "hint": "、".join(samples.get(key, [])[:3]),
+            "hint": "、".join(k for k, _v in picks),
         })
     out.sort(key=lambda x: -x["count"])
     return out[:max(1, int(limit))]
@@ -454,32 +508,39 @@ def api_distribution(range: str = "7d",
                      user_id: Optional[str] = None):
     """客户端 / 播放方式 / 设备 / 内容类型 分布。"""
     ck = "dist:%s:%s:%s:%s" % (range, start, end, user_id)
-    cached = _cache_get(ck)
-    if cached:
-        return {"status": "success", "data": cached}
+    data = _swr(ck, lambda: _build_distribution(ck, range, start, end, user_id))
+    return {"status": "success", "data": data}
 
+
+def _build_distribution(ck, range, start, end, user_id):
     s, e, _ps, label, _b = resolve_range(range, start, end)
     w, p = _where(user_id, s, e)
 
-    from concurrent.futures import ThreadPoolExecutor
-    jobs = {
-        "clients": ("ClientName", 8),
-        "methods": ("PlaybackMethod", 6),
-        "types": ("ItemType", 6),
-    }
-    out = {}
-    try:
-        with ThreadPoolExecutor(max_workers=4) as ex:
-            futs = {k: ex.submit(_dist, w, p, f, n) for k, (f, n) in jobs.items()}
-            f_dev = ex.submit(_device_dist, w, p, 8)
-            for k, f in futs.items():
-                out[k] = f.result()
-            out["devices"] = f_dev.result()
-    except Exception as ex_:
-        logger.warning("[报表] 分布并发失败: %s", type(ex_).__name__)
-        for k, (f, n) in jobs.items():
-            out[k] = _dist(w, p, f, n)
-        out["devices"] = _device_dist(w, p, 8)
+    # 一条四列交叉分组同时喂饱客户端 / 播放方式 / 内容类型 / 设备四个分布：
+    # 插件每条 SQL 至少 0.4s 且串行，4 条就是 2s 往上，这里只付一次往返。
+    rows, ok = _try_rows(
+        f"SELECT ClientName AS k1, PlaybackMethod AS k2, ItemType AS k3, "
+        f"DeviceName AS k4, COUNT(*) AS c "
+        f"FROM PlaybackActivity {w} "
+        f"GROUP BY ClientName, PlaybackMethod, ItemType, DeviceName", p)
+
+    if ok:
+        total = sum(int(_num(r.get("c"))) for r in rows)
+        out = {
+            "clients": _marginal(rows, "k1", 8),
+            "methods": _marginal(rows, "k2", 6),
+            "types": _marginal(rows, "k3", 6),
+            "devices": _device_dist(w, p, 8, total=total,
+                                    pairs=_pairs_from_merged(rows)),
+        }
+    else:
+        # 远端拒绝多列分组时退回逐维度查询，口径与结果不变
+        out = {
+            "clients": _dist(w, p, "ClientName", 8),
+            "methods": _dist(w, p, "PlaybackMethod", 6),
+            "types": _dist(w, p, "ItemType", 6),
+            "devices": _device_dist(w, p, 8),
+        }
 
     # 播放方式中文化
     method_names = {
@@ -491,7 +552,7 @@ def api_distribution(range: str = "7d",
 
     data = {"label": label, **out}
     _cache_set(ck, data)
-    return {"status": "success", "data": data}
+    return data
 
 
 @router.get("/api/stats/heatmap")
@@ -751,28 +812,72 @@ def api_user_report(user_id: str,
                     end: Optional[str] = None):
     """某个用户的个人报表：KPI、趋势、偏好、设备、时段。"""
     ck = "ur:%s:%s:%s:%s" % (user_id, range, start, end)
-    cached = _cache_get(ck)
-    if cached:
-        return {"status": "success", "data": cached}
+    data = _swr(ck, lambda: _build_user_report(ck, user_id, range, start, end))
+    return {"status": "success", "data": data}
 
+
+def _build_user_report(ck, user_id, range, start, end):
     s, e, _ps, label, bucket = resolve_range(range, start, end)
     w, p = _where(user_id, s, e)
 
-    key = "substr(DateCreated,1,13)" if bucket == "hour" else "substr(DateCreated,1,10)"
+    # 原来 8 条 SQL（KPI、趋势、时段、客户端、设备、设备总数、播放方式、榜单）。
+    # 现在压到 4 条，并且**并发**发出去 —— 插件能并行处理，实测 4 条并发
+    # 0.5s 左右，串行则是 1.7~5.7s（抖动极大）：
+    #   1) KPI；2) 按小时分组的查询 —— 顺手折出趋势与 24 小时时段；
+    #   3) 客户端 × 播放方式 × 设备 交叉分组 —— 一次喂满三个分布；4) 榜单。
+    hour_sql = (f"SELECT substr(DateCreated,1,13) AS k, COUNT(*) AS c, "
+                f"SUM(PlayDuration) AS d FROM PlaybackActivity {w} "
+                f"GROUP BY substr(DateCreated,1,13) ORDER BY k")
+    marg_sql = (f"SELECT ClientName AS k1, PlaybackMethod AS k3, DeviceName AS k4, "
+                f"COUNT(*) AS c FROM PlaybackActivity {w} "
+                f"GROUP BY ClientName, PlaybackMethod, DeviceName")
+    top_sql = (f"SELECT ItemName, ItemId, ItemType, COUNT(*) AS c, SUM(PlayDuration) AS d "
+               f"FROM PlaybackActivity {w} GROUP BY ItemName, ItemId, ItemType "
+               f"ORDER BY c DESC LIMIT 200")
+
     from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(max_workers=5) as ex:
+    with ThreadPoolExecutor(max_workers=4) as ex:
         f_kpi = ex.submit(_kpis, w, p)
-        f_series = ex.submit(_rows,
-                             f"SELECT {key} AS k, COUNT(*) AS c, SUM(PlayDuration) AS d "
-                             f"FROM PlaybackActivity {w} GROUP BY {key} ORDER BY k", p)
-        f_clients = ex.submit(_dist, w, p, "ClientName", 6)
-        f_devices = ex.submit(_device_dist, w, p, 6)
-        f_methods = ex.submit(_dist, w, p, "PlaybackMethod", 6)
+        f_hour = ex.submit(_try_rows, hour_sql, p)
+        f_marg = ex.submit(_try_rows, marg_sql, p)
+        f_top = ex.submit(_rows, top_sql, p)
         kpi = f_kpi.result()
-        series_rows = f_series.result()
-        clients = f_clients.result()
-        devices = f_devices.result()
-        methods = f_methods.result()
+        hour_rows, _ok_hour = f_hour.result()
+        marg, ok = f_marg.result()
+        top = f_top.result()
+
+    series_map: Dict[str, Dict[str, int]] = {}
+    hours = [0] * 24
+    for r in hour_rows:
+        k = str(r.get("k") or "")
+        if len(k) < 13:
+            continue
+        cnt = int(_num(r.get("c")))
+        sk = k if bucket == "hour" else k[:10]
+        slot = series_map.setdefault(sk, {"plays": 0, "secs": 0})
+        slot["plays"] += cnt
+        slot["secs"] += int(_num(r.get("d")))
+        try:
+            h = int(k[11:13])
+        except (TypeError, ValueError):
+            continue
+        if 0 <= h < 24:
+            hours[h] += cnt
+
+    series_rows = [{"k": k, "plays": v["plays"], "secs": v["secs"]}
+                   for k, v in sorted(series_map.items())]
+
+    if ok:
+        total = sum(int(_num(r.get("c"))) for r in marg)
+        clients = _marginal(marg, "k1", 6)
+        methods = _marginal(marg, "k3", 6)
+        devices = _device_dist(w, p, 6, total=total,
+                               pairs=_pairs_from_merged(marg, "k4", "k1"))
+    else:
+        # 有播放记录却拿不到分组，说明远端这次执行失败了，退回逐维度查询
+        clients = _dist(w, p, "ClientName", 6)
+        methods = _dist(w, p, "PlaybackMethod", 6)
+        devices = _device_dist(w, p, 6)
 
     method_names = {
         "DirectPlay": "直接播放", "DirectStream": "直接流式",
@@ -781,10 +886,6 @@ def api_user_report(user_id: str,
     for row in methods:
         row["name"] = method_names.get(row["name"], row["name"])
 
-    top = _rows(
-        f"SELECT ItemName, ItemId, ItemType, COUNT(*) AS c, SUM(PlayDuration) AS d "
-        f"FROM PlaybackActivity {w} GROUP BY ItemName, ItemId, ItemType "
-        f"ORDER BY c DESC LIMIT 200", p)
     agg: Dict[Any, Dict[str, Any]] = {}
     for r in top:
         itype = str(r.get("ItemType") or "")
@@ -806,36 +907,15 @@ def api_user_report(user_id: str,
             slot["name"] = sorted(names.items(), key=lambda kv: (-kv[1], len(kv[0])))[0][0]
     favorites = sorted(agg.values(), key=lambda x: (-x["plays"], -x["secs"]))[:12]
 
-    from concurrent.futures import ThreadPoolExecutor as _TP
-    try:
-        with _TP(max_workers=6) as ex:
-            posters = list(ex.map(lambda it: _poster_for(it["item_id"], it["item_type"]), favorites))
-        for it, url in zip(favorites, posters):
-            it["poster"] = url
-    except Exception:
-        for it in favorites:
-            it["poster"] = None
-
-    hours_rows = _rows(
-        f"SELECT substr(DateCreated,12,2) AS h, COUNT(*) AS c FROM PlaybackActivity {w} "
-        f"GROUP BY substr(DateCreated,12,2) ORDER BY h", p)
-    hours = [0] * 24
-    for r in hours_rows:
-        try:
-            h = int(str(r.get("h") or 0))
-            if 0 <= h < 24:
-                hours[h] = int(_num(r.get("c")))
-        except (TypeError, ValueError):
-            continue
+    # 海报：12 个剧集原来各开一次上游请求，改成批量解析 SeriesId
+    _fill_posters(favorites)
 
     data = {
         "user_id": user_id,
         "label": label,
         "bucket": bucket,
         "kpi": kpi,
-        "series": [{"k": str(r.get("k") or ""),
-                    "plays": int(_num(r.get("c"))),
-                    "secs": int(_num(r.get("d")))} for r in series_rows],
+        "series": series_rows,
         "clients": clients,
         "devices": devices,
         "methods": methods,
@@ -843,7 +923,7 @@ def api_user_report(user_id: str,
         "hours": hours,
     }
     _cache_set(ck, data)
-    return {"status": "success", "data": data}
+    return data
 
 
 # --------------------------------------------------------------------------
@@ -1099,17 +1179,34 @@ def _ticks_to_sec(t):
         return 0
 
 
-@router.get("/api/stats/live_sessions")
-def api_live_sessions():
-    """精简版实时会话：谁在看什么、进度、分辨率、码率、播放方式。
+# 面板 15s 轮询一次「正在播放」，所以给 5s 的极短缓存：
+# 命中即返回，过期先给旧值再后台刷新，谁也不必卡在上游 3s 的等待上。
+_LIVE_TTL = 5.0
+_LIVE_STALE = 45.0
+_LIVE_KEY = "live:sessions"
 
-    不走缓存 —— 这块要的就是实时。
+
+def _fetch_live_sessions():
+    """抓一次上游会话并转成面板结构；上游不可用时返回 None。
+
+    ``/Sessions`` 会把这台服历史上连过的所有客户端全吐出来（实测 586 条 /
+    470KB / 2.4~3.8s），而面板只用其中正在播放的几条。按活跃时间过滤后
+    同样 4 条、25KB、0.4s；过滤请求失败再退回全量，宁可慢不丢数据。
     """
     out = []
     try:
-        res = media_api.get("/Sessions", timeout=6)
+        res = None
+        try:
+            res = media_api.get("/Sessions?ActiveWithinSeconds=3600", timeout=6)
+            if res.status_code != 200:
+                res = None
+        except Exception as e:
+            logger.warning("[报表] 实时会话过滤查询失败，改全量: %s", type(e).__name__)
+            res = None
+        if res is None:
+            res = media_api.get("/Sessions", timeout=6)
         if res.status_code != 200:
-            return {"status": "success", "data": [], "count": 0}
+            return None
         for s in (res.json() or []):
             item = s.get("NowPlayingItem")
             if not item:
@@ -1170,10 +1267,27 @@ def api_live_sessions():
             })
     except Exception as e:
         logger.warning("[报表] 取实时会话失败: %s", type(e).__name__)
-        return {"status": "success", "data": [], "count": 0}
+        return None
 
     out.sort(key=lambda x: -x["percent"])
-    return {"status": "success", "data": out, "count": len(out)}
+    return out
+
+
+def _build_live_sessions():
+    data = _fetch_live_sessions()
+    if data is not None:
+        _cache_set(_LIVE_KEY, data)
+        return data
+    # 上游这一轮挂了：给旧值，别让卡片突然变空
+    old, _age = _cache_peek(_LIVE_KEY)
+    return old or []
+
+
+@router.get("/api/stats/live_sessions")
+def api_live_sessions():
+    """精简版实时会话：谁在看什么、进度、分辨率、码率、播放方式。"""
+    data = _swr(_LIVE_KEY, _build_live_sessions, ttl=_LIVE_TTL, stale=_LIVE_STALE)
+    return {"status": "success", "data": data, "count": len(data)}
 
 
 # --------------------------------------------------------------------------
