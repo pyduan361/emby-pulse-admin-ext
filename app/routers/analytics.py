@@ -18,6 +18,7 @@ from typing import Optional, List, Dict, Any
 from app.core.config import cfg
 from app.core.database import query_db, get_base_filter
 from app.core.media_adapter import media_api
+from app.core import users_cache
 
 import datetime
 import logging
@@ -67,6 +68,67 @@ def _cache_set(key: str, val):
         if len(_CACHE) > _CACHE_MAX:
             _CACHE.clear()
         _CACHE[key] = (time.time(), val)
+
+
+# --------------------------------------------------------------------------
+# 榜单类接口的 stale-while-revalidate
+#
+# 热门内容 / 用户排行冷启动要 1~1.5s（远端插件串行执行 SQL + 批量取海报）。
+# 60s TTL 一到，恰好撞上过期的那次请求就要干等；而页面本身并不需要秒级新鲜。
+# 所以过期后先返回旧值，后台单飞重建 —— 用户侧永远 ≤10ms，
+# 数据最多比真实值晚一轮刷新。完全没缓存（进程刚起）时才同步构建。
+# --------------------------------------------------------------------------
+_CACHE_STALE = 900.0
+_REBUILD_LOCK = threading.Lock()
+_REBUILDING = set()
+
+
+def _cache_peek(key: str):
+    """不看 TTL，返回 (值, 年龄)；没有则 (None, None)。"""
+    with _CACHE_LOCK:
+        hit = _CACHE.get(key)
+    if not hit:
+        return None, None
+    ts, val = hit
+    return val, time.time() - ts
+
+
+def _rebuild_async(key: str, build):
+    """同一 key 只允许一个后台重建线程，避免并发刷新互相打架。"""
+    with _REBUILD_LOCK:
+        if key in _REBUILDING:
+            return
+        _REBUILDING.add(key)
+
+    def _run():
+        try:
+            build()
+        except Exception as e:
+            logger.warning("[报表] 后台重建 %s 失败: %s | %s",
+                           key, type(e).__name__, str(e)[:100])
+        finally:
+            with _REBUILD_LOCK:
+                _REBUILDING.discard(key)
+
+    threading.Thread(target=_run, daemon=True, name="cache-rebuild").start()
+
+
+def _swr(key: str, build, ttl: Optional[float] = None):
+    """命中即返回；过期返回旧值并后台重建；无值时同步构建。"""
+    ttl = _CACHE_TTL if ttl is None else ttl
+    val, age = _cache_peek(key)
+    if val is not None:
+        if age <= ttl:
+            return val
+        if age <= _CACHE_STALE:
+            _rebuild_async(key, build)
+            return val
+    try:
+        return build()
+    except Exception:
+        if val is not None:      # 构建失败还能退回旧值，接口不至于直接 500
+            return val
+        raise
 
 
 def _rf_warm_loop():
@@ -505,23 +567,19 @@ def _title_key(name: str) -> str:
 
 
 def _admin_id():
-    """管理员用户 ID。/Items/{id} 在 Emby 上会 404，必须走 /Users/{uid}/Items/{id}。"""
+    """管理员用户 ID。/Items/{id} 在 Emby 上会 404，必须走 /Users/{uid}/Items/{id}。
+
+    以前这里单独打一次 /Users（1.7MB / 1.9s），和用户页、用户名映射各拉一遍。
+    现在统一走 app.core.users_cache，同一份数据全站共用一次上游往返。
+    """
     cached = _cache_get("admin:id")
     if cached is not None:
         return cached or None
-    out = ""
     try:
-        res = media_api.get("/Users", timeout=6)
-        if res.status_code == 200:
-            users = res.json() or []
-            for u in users:
-                if (u.get("Policy") or {}).get("IsAdministrator"):
-                    out = str(u.get("Id") or "")
-                    break
-            if not out and users:
-                out = str(users[0].get("Id") or "")
+        out = users_cache.get_admin_id()
     except Exception as e:
         logger.warning("[报表] 取管理员 ID 失败: %s", type(e).__name__)
+        out = ""
     _cache_set("admin:id", out)
     return out or None
 
@@ -564,6 +622,63 @@ def _poster_for(item_id: str, item_type: str):
         return None
 
 
+def _poster_map(items):
+    """批量取「剧集 ItemId → 所属剧 SeriesId」。
+
+    原来 Top10 里每个 Episode 都单开一次 ``/Users/{admin}/Items/{id}``，
+    即使 6 路并发也要 1s 以上；Emby 支持 ``/Items?Ids=a,b,c`` 一次拿一批，
+    同样的数据一次往返就够。失败时返回空 dict，调用方回退到单片查询。
+    """
+    ids = []
+    for it in items or []:
+        iid = str(it.get("item_id") or "")
+        if iid and str(it.get("item_type")) == "Episode":
+            ids.append(iid)
+    if not ids:
+        return {}
+    admin = _admin_id()
+    if not admin:
+        return {}
+    out = {}
+    try:
+        res = media_api.get(
+            "/Users/%s/Items?Ids=%s&Fields=SeriesId" % (admin, ",".join(ids[:50])),
+            timeout=8)
+        if res.status_code != 200:
+            return {}
+        for d in (res.json() or {}).get("Items") or []:
+            iid = str(d.get("Id") or "")
+            sid = str(d.get("SeriesId") or "")
+            if iid and sid:
+                out[iid] = sid
+    except Exception as e:
+        logger.warning("[报表] 批量取剧集海报失败，回退单片: %s", type(e).__name__)
+    return out
+
+
+def _fill_posters(items):
+    """给榜单条目补海报：先批量解析 SeriesId，剩下少量再并发单片补。"""
+    sid_map = _poster_map(items)
+    for it in items:
+        sid = sid_map.get(str(it.get("item_id") or ""))
+        if sid:
+            it["poster"] = "/api/proxy/smart_image?item_id=%s&type=Primary" % sid
+
+    rest = [it for it in items if "poster" not in it]
+    if not rest:
+        return
+    from concurrent.futures import ThreadPoolExecutor
+    try:
+        with ThreadPoolExecutor(max_workers=6) as ex:
+            posters = list(ex.map(lambda it: _poster_for(it["item_id"], it["item_type"]), rest))
+        for it, url in zip(rest, posters):
+            it["poster"] = url
+    except Exception as ex_:
+        logger.warning("[报表] 海报并发失败: %s", type(ex_).__name__)
+        for it in rest:
+            it["poster"] = "/api/proxy/smart_image?item_id=%s&type=Primary" % it["item_id"]
+
+
 @router.get("/api/stats/top_content")
 def api_top_content(range: str = "7d",
                     start: Optional[str] = None,
@@ -573,10 +688,11 @@ def api_top_content(range: str = "7d",
                     category: str = "all"):
     """热门内容榜：按剧名聚合（电影/剧集分开），带海报与平均时长。"""
     ck = "top:%s:%s:%s:%s:%s:%s" % (range, start, end, user_id, limit, category)
-    cached = _cache_get(ck)
-    if cached:
-        return {"status": "success", "data": cached}
+    data = _swr(ck, lambda: _build_top_content(ck, range, start, end, user_id, limit, category))
+    return {"status": "success", "data": data}
 
+
+def _build_top_content(ck, range, start, end, user_id, limit, category):
     s, e, _ps, label, _b = resolve_range(range, start, end)
     w, p = _where(user_id, s, e)
     if category in ("Movie", "Episode"):
@@ -615,24 +731,14 @@ def api_top_content(range: str = "7d",
 
     items = sorted(agg.values(), key=lambda x: (-x["plays"], -x["secs"]))[:max(1, min(int(limit), 50))]
 
-    # 海报并发补
-    from concurrent.futures import ThreadPoolExecutor
-    try:
-        with ThreadPoolExecutor(max_workers=6) as ex:
-            posters = list(ex.map(lambda it: _poster_for(it["item_id"], it["item_type"]), items))
-        for it, url in zip(items, posters):
-            it["poster"] = url
-    except Exception as ex_:
-        logger.warning("[报表] 海报并发失败: %s", type(ex_).__name__)
-        for it in items:
-            it["poster"] = None
+    _fill_posters(items)
 
     for it in items:
         it["avg_secs"] = int(it["secs"] / it["plays"]) if it["plays"] else 0
 
     data = {"label": label, "items": items}
     _cache_set(ck, data)
-    return {"status": "success", "data": data}
+    return data
 
 
 # --------------------------------------------------------------------------
@@ -743,6 +849,107 @@ def api_user_report(user_id: str,
 # --------------------------------------------------------------------------
 # 用户排行（播放报表页主体：谁在看、看多久、什么时候看）
 # --------------------------------------------------------------------------
+def _profile_pairs(where, params):
+    """全量口径的「用户 × 客户端 × 设备」次数。仅在合并查询失败时兜底。"""
+    return _rows(
+        f"SELECT UserId AS uid, ClientName AS c, DeviceName AS d, COUNT(*) AS n "
+        f"FROM PlaybackActivity {where} GROUP BY UserId, ClientName, DeviceName "
+        f"ORDER BY n DESC", params)
+
+
+def _pick_client_device(pair_rows):
+    """从 (用户, 客户端, 设备, 次数) 里挑出每个用户最常用的客户端与设备。
+
+    与旧口径一致：按次数降序取第一条；客户端和设备各自独立挑
+    （某条记录客户端为空不影响它贡献设备）。次数相同时用名字做稳定排序，
+    避免 SQL 侧顺序不确定导致同一份数据每次算出来的值不一样。
+    """
+    cli, dev = {}, {}
+    best_c, best_d = {}, {}
+    for r in pair_rows:
+        u = str(r.get("uid") or "")
+        if not u:
+            continue
+        n = int(_num(r.get("n")))
+        c = str(r.get("c") or "").strip()
+        d = str(r.get("d") or "").strip()
+        if c:
+            cur = best_c.get(u)
+            if cur is None or n > cur[0] or (n == cur[0] and c < cur[1]):
+                best_c[u] = (n, c)
+        if d:
+            cur = best_d.get(u)
+            if cur is None or n > cur[0] or (n == cur[0] and d < cur[1]):
+                best_d[u] = (n, d)
+    for u, (_n, c) in best_c.items():
+        cli[u] = c
+    for u, (_n, d) in best_d.items():
+        dev[u] = d
+    return cli, dev
+
+
+def _rank_profile(uids, where, params):
+    """Top-N 用户的客户端/设备偏好 + 24 小时分布。
+
+    旧实现用两条聚合查询扫全表（1.6s + 0.7s）算出**所有**用户的画像，
+    而榜单只展示 Top-N。改成一条查询、且限定 UserId IN (...)：远端插件
+    少一次往返、回传行数从 1000+ 降到几百。合并失败就退回原两条查询。
+    """
+    cli, dev, hours = {}, {}, {}
+    if not uids:
+        return cli, dev, hours
+
+    inlist = ",".join(["?"] * len(uids))
+    ok = True
+    try:
+        rows = query_db(
+            f"SELECT UserId AS uid, ClientName AS c, DeviceName AS d, "
+            f"substr(DateCreated,12,2) AS h, COUNT(*) AS n "
+            f"FROM PlaybackActivity {where} AND UserId IN ({inlist}) "
+            f"GROUP BY UserId, ClientName, DeviceName, substr(DateCreated,12,2)",
+            tuple(params) + tuple(uids)) or []
+    except Exception as e:
+        logger.warning("[报表] 用户画像合并查询失败，回退逐项: %s", type(e).__name__)
+        rows, ok = [], False
+
+    pair_n: Dict[Any, int] = {}
+    for r in rows:
+        u = str(r.get("uid") or "")
+        if not u:
+            continue
+        try:
+            h = int(str(r.get("h") or 0))
+        except (TypeError, ValueError):
+            h = -1
+        n = int(_num(r.get("n")))
+        key = (u, str(r.get("c") or "").strip(), str(r.get("d") or "").strip())
+        pair_n[key] = pair_n.get(key, 0) + n
+        if 0 <= h < 24:
+            hours.setdefault(u, [0] * 24)[h] += n
+
+    if not ok or not rows:
+        # 远端拒绝长 IN 列表、查询出错、或静默返回 0 行时，退回原来的全量两条查询。
+        # （插件对不认识的语法是「静默返回 0 行」，所以这里不能只看有没有异常）
+        cli, dev = _pick_client_device(_profile_pairs(where, params))
+        hrows = _rows(
+            f"SELECT UserId AS uid, substr(DateCreated,12,2) AS h, COUNT(*) AS n "
+            f"FROM PlaybackActivity {where} GROUP BY UserId, substr(DateCreated,12,2)", params)
+        hours = {}
+        for r in hrows:
+            u = str(r.get("uid") or "")
+            try:
+                h = int(str(r.get("h") or 0))
+            except (TypeError, ValueError):
+                continue
+            if u and 0 <= h < 24:
+                hours.setdefault(u, [0] * 24)[h] += int(_num(r.get("n")))
+        return cli, dev, hours
+
+    flat = [{"uid": u, "c": c, "d": d, "n": n} for (u, c, d), n in pair_n.items()]
+    cli, dev = _pick_client_device(flat)
+    return cli, dev, hours
+
+
 @router.get("/api/stats/user_rank")
 def api_user_rank(range: str = "7d",
                   start: Optional[str] = None,
@@ -755,10 +962,11 @@ def api_user_rank(range: str = "7d",
     """
     limit = max(1, min(200, int(limit or 30)))
     ck = "urank:%s:%s:%s:%s" % (range, start, end, limit)
-    cached = _cache_get(ck)
-    if cached:
-        return {"status": "success", "data": cached}
+    data = _swr(ck, lambda: _build_user_rank(ck, range, start, end, limit))
+    return {"status": "success", "data": data}
 
+
+def _build_user_rank(ck, range, start, end, limit):
     s, e, _ps, label, bucket = resolve_range(range, start, end)
     w, p = _where(None, s, e)
     params = tuple(p)
@@ -776,35 +984,9 @@ def api_user_rank(range: str = "7d",
         f"COUNT(DISTINCT ItemId) AS items, "
         f"SUM(PlayDuration) AS secs FROM PlaybackActivity {w}", params)
 
-    # 每个用户最常用的客户端 / 设备：先按次数全局降排，取每个用户第一次出现的
-    pref = _rows(
-        f"SELECT UserId AS uid, ClientName AS c, DeviceName AS d, COUNT(*) AS n "
-        f"FROM PlaybackActivity {w} GROUP BY UserId, ClientName, DeviceName "
-        f"ORDER BY n DESC", params)
-    cli, dev = {}, {}
-    for r in pref:
-        u = str(r.get("uid") or "")
-        if not u:
-            continue
-        c = str(r.get("c") or "").strip()
-        d = str(r.get("d") or "").strip()
-        if c and u not in cli:
-            cli[u] = c
-        if d and u not in dev:
-            dev[u] = d
-
-    hrows = _rows(
-        f"SELECT UserId AS uid, substr(DateCreated,12,2) AS h, COUNT(*) AS n "
-        f"FROM PlaybackActivity {w} GROUP BY UserId, substr(DateCreated,12,2)", params)
-    hours: Dict[str, List[int]] = {}
-    for r in hrows:
-        u = str(r.get("uid") or "")
-        try:
-            h = int(str(r.get("h") or 0))
-        except (TypeError, ValueError):
-            continue
-        if u and 0 <= h < 24:
-            hours.setdefault(u, [0] * 24)[h] += int(_num(r.get("n")))
+    # 画像只需算上榜的人，不必为 500+ 个用户各算一遍
+    uids = [str(r.get("uid") or "") for r in rows if r.get("uid")]
+    cli, dev, hours = _rank_profile(uids, w, params)
 
     names = _user_name_map()
     users = []
@@ -838,26 +1020,19 @@ def api_user_rank(range: str = "7d",
         "users": users,
     }
     _cache_set(ck, data)
-    return {"status": "success", "data": data}
+    return data
 
 
 # --------------------------------------------------------------------------
 # 用户名映射（远端播放表没有 UserName 字段）
 # --------------------------------------------------------------------------
 def _user_name_map():
-    cached = _cache_get("users:map")
-    if cached is not None:
-        return cached
-    out = {}
+    """UserId → 用户名。走全站共享的用户缓存，不和用户管理页各拉一份 /Users。"""
     try:
-        res = media_api.get("/Users", timeout=6)
-        if res.status_code == 200:
-            for u in (res.json() or []):
-                out[str(u.get("Id"))] = str(u.get("Name") or "")
+        return users_cache.get_name_map()
     except Exception as e:
         logger.warning("[报表] 取用户列表失败: %s", type(e).__name__)
-    _cache_set("users:map", out)
-    return out
+        return {}
 
 
 # --------------------------------------------------------------------------

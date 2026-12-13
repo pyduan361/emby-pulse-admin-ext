@@ -4,6 +4,7 @@ from typing import Optional, List
 from app.core.config import cfg
 from app.core.database import query_db
 from app.core.media_adapter import media_api
+from app.core.users_cache import get_users, invalidate as invalidate_users
 import requests
 import datetime
 import secrets
@@ -145,39 +146,11 @@ def _check_expired_async():
     threading.Thread(target=check_expired_users, daemon=True, name="expired-scan").start()
 
 
-# 上游 /Users 一次返回 1.7MB、约 1.9s。管理员反复刷新用户页时没必要每次都打上游，
-# 20s 内复用；上游抖动时允许再用 3 分钟内的旧数据，列表页不至于直接报错。
-_USERS_CACHE = {"ts": 0.0, "data": None}
-_USERS_LOCK = threading.Lock()
-_USERS_TTL = 20.0
-_USERS_STALE = 180.0
-
-
+# 上游 /Users 一次返回 1.7MB、约 1.9s，报表页也要用同一份数据。
+# 缓存收拢到 app.core.users_cache（TTL + 后台刷新 + 旧值兜底），这里只做转发。
 def _load_users():
     """返回 (用户列表, 错误信息)；命中缓存时不产生上游请求。"""
-    now = time.time()
-    with _USERS_LOCK:
-        ts, data = _USERS_CACHE["ts"], _USERS_CACHE["data"]
-    if data is not None and now - ts <= _USERS_TTL:
-        return data, None
-    err = "媒体服务器无法连接"
-    try:
-        res = media_api.get("/Users", timeout=6)
-        if res.status_code == 200:
-            data = res.json()
-            with _USERS_LOCK:
-                _USERS_CACHE["ts"] = time.time()
-                _USERS_CACHE["data"] = data
-            return data, None
-    except Exception as e:
-        err = str(e) or err
-        logger.warning("[用户列表] 上游不可用，尝试旧缓存: %s", type(e).__name__)
-    with _USERS_LOCK:
-        ts, data = _USERS_CACHE["ts"], _USERS_CACHE["data"]
-    if data is not None and now - ts <= _USERS_STALE:
-        logger.warning("[用户列表] 使用 %.0fs 前的缓存数据", now - ts)
-        return data, None
-    return None, err
+    return get_users()
 
 @router.get("/api/manage/libraries")
 def api_get_libraries(request: Request):
@@ -402,6 +375,7 @@ def api_manage_user_update(data: UserUpdateModelEx, request: Request):
             # 🔥 修复3: 移除了所有 p.pop() 清理代码，确保已克隆的 BlockedTags 等属性不会被破坏删除！
             media_api.post(f"/Users/{data.user_id}/Policy", json=p)
             
+        invalidate_users()   # 策略/备注改完，用户列表与报表里的名字不能还是旧的
         return {"status": "success", "message": "用户信息已更新"}
     except Exception as e: return {"status": "error", "message": str(e)}
 
@@ -433,6 +407,7 @@ def api_manage_user_new(data: NewUserModelEx, request: Request):
         v_remark = data.remark if data.remark else ""
         query_db("INSERT INTO users_meta (user_id, expire_date, max_concurrent, is_vip, remark, created_at) VALUES (?, ?, ?, ?, ?, ?)", (new_id, v_exp, v_max, v_vip, v_remark, datetime.datetime.now().isoformat()))
         
+        invalidate_users()   # 新建用户后列表要立刻能看到
         return {"status": "success", "message": "用户创建成功"}
     except Exception as e: return {"status": "error", "message": str(e)}
 
@@ -441,6 +416,7 @@ def api_manage_user_delete(user_id: str, request: Request):
     if not request.session.get("user"): return {"status": "error"}
     if media_api.delete(f"/Users/{user_id}").status_code in [200, 204]:
         query_db("DELETE FROM users_meta WHERE user_id = ?", (user_id,))
+        invalidate_users()   # 删号后列表/报表不能还挂着这个名字
         return {"status": "success"}
     return {"status": "error"}
 
@@ -559,6 +535,7 @@ def api_manage_users_batch(data: BatchActionModelLocal, request: Request):
                     # 🔥 修复3: 这里也去掉了 p.pop() 破坏代码
                     media_api.post(f"/Users/{uid}/Policy", json=p)
 
+        invalidate_users()   # 批量改策略/续期/额度后，列表里的字段要跟着变
         return {"status": "success", "message": f"成功操作了 {len(data.user_ids)} 个用户"}
     except Exception as e: return {"status": "error", "message": str(e)}
 

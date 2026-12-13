@@ -102,6 +102,25 @@ def start_10308_server():
 # ==============================================================================
 # 🔥 定制化纯中文启动面板 (一口气输出完毕防插队)
 # ==============================================================================
+def _prewarm_users():
+    """启动后台预热：/Users 共享缓存 + 播放报表默认视图。
+
+    两件事都不影响服务启动（异常全部吞掉），但能把「重启后第一次打开
+    用户页 / 播放报表」的 2~4 秒等待挪到启动阶段。
+    """
+    try:
+        from app.core.users_cache import get_users
+        get_users()
+    except Exception:
+        pass
+    try:
+        from app.routers import analytics as _an
+        _an.api_top_content(range="7d")
+        _an.api_user_rank(range="7d")
+    except Exception:
+        pass
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     bot.start()
@@ -111,6 +130,9 @@ async def lifespan(app: FastAPI):
     start_risk_monitor()
     # 🔥 客户端封禁守护 + 到期自动停用
     start_enforcer()
+    # 🔥 预热 /Users（1.7MB / 约 1.9s）：用户页和报表都靠它，
+    # 放在启动后台跑，重启后的第一个请求就不用为这 2 秒买单。
+    threading.Thread(target=_prewarm_users, daemon=True, name="users-warm").start()
     
     # 🔥 拿掉 sleep，把面板一口气打印完，绝对整齐！
     print("\n" + "="*55)

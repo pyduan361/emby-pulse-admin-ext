@@ -1,0 +1,178 @@
+"""上游 ``/Users`` 的统一缓存（stale-while-revalidate）。
+
+一次 ``/Users`` 约 1.7MB、耗时 1.9s，而面板里至少三处要用：
+用户管理页（要完整对象树，含 Policy）、播放报表（要 Id → Name 与管理员 Id）、
+以及若干「这个 uid 是谁」的旁路。以前每处各存一份短 TTL 缓存，
+同一份大响应被反复拉取 —— 播放报表冷启动 4.2s 里有 1.9s 就花在这上面。
+
+这里收拢成一份：
+- TTL（默认 60s）内直接命中，不发请求；
+- 过期后**先返回旧值**，只让一个后台线程去刷新（stale-while-revalidate），
+  请求线程不再为这 1.9s 买单；
+- 旧值最长可用到 ``STALE_MAX``（10 分钟），上游抖动时页面不至于整块报错；
+- 刷新失败后有最小重试间隔，避免上游抖的时候被反复撞。
+"""
+import logging
+import threading
+import time
+
+from app.core.media_adapter import media_api
+
+logger = logging.getLogger("uvicorn")
+
+TTL = 60.0
+STALE_MAX = 600.0
+MIN_RETRY = 8.0
+
+_LOCK = threading.Lock()
+_REFRESH_LOCK = threading.Lock()
+
+_DATA = None      # list[dict] | None
+_TS = 0.0
+_ERR = ""
+_REFRESHING = False
+_NEXT_TRY = 0.0
+_LAST_ERR_LOG = 0.0
+
+
+def _fetch(timeout=6):
+    """真正打一次上游。成功返回 (list, None)，失败返回 (None, err)。"""
+    try:
+        res = media_api.get("/Users", timeout=timeout)
+        if res.status_code != 200:
+            return None, "HTTP %s" % res.status_code
+        data = res.json()
+        if not isinstance(data, list):
+            return None, "响应格式异常"
+        return data, None
+    except Exception as e:
+        return None, "%s: %s" % (type(e).__name__, str(e)[:120] or "no message")
+
+
+def _log_err(err):
+    global _LAST_ERR_LOG
+    now = time.time()
+    with _LOCK:
+        if now - _LAST_ERR_LOG < 300:
+            return
+        _LAST_ERR_LOG = now
+    logger.warning("[用户缓存] 上游 /Users 不可用: %s；5 分钟内不再重复记录", err)
+
+
+def _refresh_now(seen_ts=0.0, timeout=6):
+    """同步刷新；同一时刻只有一个线程真正发请求，其余线程复用其结果。"""
+    global _DATA, _TS, _ERR, _NEXT_TRY
+    with _REFRESH_LOCK:
+        with _LOCK:
+            if _DATA is not None and _TS > seen_ts:
+                return True, ""          # 别的线程刚拉完，直接用
+            if time.time() < _NEXT_TRY:
+                return False, _ERR or "上游暂不可用"
+        data, err = _fetch(timeout)
+        with _LOCK:
+            if data is not None:
+                _DATA, _TS, _ERR = data, time.time(), ""
+                return True, ""
+            _ERR = err or "媒体服务器无法连接"
+            _NEXT_TRY = time.time() + MIN_RETRY
+        _log_err(_ERR)
+        return False, _ERR
+
+
+def _refresh_worker():
+    global _REFRESHING
+    try:
+        _refresh_now()
+    except Exception:                # 后台线程不允许把异常抛到无处可去的地方
+        pass
+    finally:
+        with _LOCK:
+            _REFRESHING = False
+
+
+def _kick_refresh():
+    """后台单飞刷新：已有刷新在跑、或刚失败过就跳过。"""
+    global _REFRESHING
+    with _LOCK:
+        if _REFRESHING or time.time() < _NEXT_TRY:
+            return
+        _REFRESHING = True
+    threading.Thread(target=_refresh_worker, daemon=True, name="users-cache").start()
+
+
+def get_users():
+    """返回 (users, err)。有旧值时绝不阻塞；完全没数据时才同步拉一次。"""
+    now = time.time()
+    with _LOCK:
+        data, ts = _DATA, _TS
+    if data is not None:
+        age = now - ts
+        if age <= TTL:
+            return data, None
+        if age <= STALE_MAX:
+            _kick_refresh()          # 过期了也先给旧值，刷新交给后台
+            return data, None
+        # 旧值太老（长时间无人访问），同步刷新一次再返回
+        _refresh_now(seen_ts=ts)
+        with _LOCK:
+            if _DATA is not None:
+                return _DATA, None
+            return None, _ERR or "媒体服务器无法连接"
+
+    _refresh_now()
+    with _LOCK:
+        if _DATA is not None:
+            return _DATA, None
+        return None, _ERR or "媒体服务器无法连接"
+
+
+def get_name_map():
+    """Id → Name。报表里给 UserId 显示成人名用。"""
+    users, _err = get_users()
+    out = {}
+    for u in users or []:
+        try:
+            uid = str(u.get("Id") or "")
+        except AttributeError:
+            continue
+        if uid:
+            out[uid] = str(u.get("Name") or "")
+    return out
+
+
+def get_admin_id():
+    """管理员 Id（``/Items/{id}`` 404，取详情必须走 /Users/{uid}/Items/{id}）。"""
+    users, _err = get_users()
+    if not users:
+        return ""
+    first = ""
+    for u in users:
+        uid = str(u.get("Id") or "")
+        if uid and not first:
+            first = uid
+        if uid and (u.get("Policy") or {}).get("IsAdministrator"):
+            return uid
+    return first
+
+
+def invalidate():
+    """用户增删改后调用：让下一次读取拿到新数据。
+
+    把时间戳清零（等价于「旧值已过期到不可用」），并立刻在后台预热，
+    这样管理员紧接着刷新列表时通常已经是新数据，最坏也只是等一次刷新。
+    """
+    global _TS, _NEXT_TRY
+    with _LOCK:
+        _TS = 0.0
+        _NEXT_TRY = 0.0
+    _kick_refresh()
+
+
+def stats():
+    with _LOCK:
+        return {
+            "age": round(time.time() - _TS, 1) if _DATA is not None else None,
+            "count": len(_DATA or []),
+            "refreshing": _REFRESHING,
+            "last_err": _ERR,
+        }
