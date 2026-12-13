@@ -6,6 +6,7 @@ import threading
 from app.core.config import cfg, DB_PATH
 from app.core.database import add_sys_notification
 from app.core.event_bus import bus
+from app.core.upstream import resilient_get
 
 logger = logging.getLogger("uvicorn")
 
@@ -135,6 +136,7 @@ def get_user_concurrent_limit(user_id: str) -> int:
 _alerted_sessions = set()
 # 🔥 核心更新：状态记忆体，用于记录上一次扫描的并发情况，防刷屏
 _last_playback_state = {}
+_last_err_log = [0.0]
 
 def scan_playbacks_and_alert():
     if not cfg.get("enable_risk_control", True): return
@@ -144,8 +146,11 @@ def scan_playbacks_and_alert():
     if not host or not api_key: return
 
     try:
-        res = requests.get(f"{host}/emby/Sessions", headers={"X-Emby-Token": api_key}, timeout=10)
-        if res.status_code != 200: return
+        # 上游抖动时这里返回 None（内部已重试+熔断+日志限流），本轮按空数据跳过。
+        res = resilient_get(f"{host}/emby/Sessions",
+                            headers={"X-Emby-Token": api_key},
+                            timeout=(3.5, 5.5), retries=1, key="risk-sessions")
+        if res is None or res.status_code != 200: return
         sessions = res.json()
         
         active_playbacks = {}
@@ -220,7 +225,12 @@ def scan_playbacks_and_alert():
         _last_playback_state = current_playback_state
                     
     except Exception as e:
-        logger.error(f"[风控天眼] 扫描异常: {e}")
+        # 网络类错误已经在 resilient_get 里限流记过；到这里的是解析/业务异常，
+        # 同样 5 分钟最多记一条，避免一个坏数据把日志刷满。
+        now = time.time()
+        if now - _last_err_log[0] >= 300:
+            _last_err_log[0] = now
+            logger.error(f"[风控天眼] 扫描异常: {type(e).__name__}: {e}")
 
 def _on_playback_start(data):
     # 稍微延迟等 Emby session 注册完成再扫描

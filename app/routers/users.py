@@ -9,8 +9,11 @@ import datetime
 import secrets
 import base64
 import logging
+import threading
+import time
 
 router = APIRouter()
+logger = logging.getLogger("uvicorn")
 
 # 🔥 自动无损升级数据库，确保有 remark 字段
 try:
@@ -99,7 +102,22 @@ def clone_policy(target_policy: dict, src_policy: dict, copy_lib: bool, copy_pol
             target_policy[k] = v
     return target_policy
 
-def check_expired_users():
+# 到期用户扫描原本在 /api/manage/users 的请求里同步跑：每个到期账号要 1~2 次
+# 上游往返，过期用户一多列表接口就被拖到 3s+。改成后台线程 + 5 分钟节流。
+_EXPIRED_LOCK = threading.Lock()
+_EXPIRED_STATE = {"last": 0.0, "running": False}
+_EXPIRED_GAP = 300.0
+
+
+def check_expired_users(force: bool = False):
+    now = time.time()
+    with _EXPIRED_LOCK:
+        if not force and now - _EXPIRED_STATE["last"] < _EXPIRED_GAP:
+            return
+        if _EXPIRED_STATE["running"]:
+            return
+        _EXPIRED_STATE["last"] = now
+        _EXPIRED_STATE["running"] = True
     try:
         rows = query_db("SELECT user_id, expire_date FROM users_meta WHERE expire_date IS NOT NULL")
         if not rows: return
@@ -117,6 +135,49 @@ def check_expired_users():
                             media_api.post(f"/Users/{uid}/Policy", json=policy)
                 except Exception as e: pass
     except Exception as e: pass
+    finally:
+        with _EXPIRED_LOCK:
+            _EXPIRED_STATE["running"] = False
+
+
+def _check_expired_async():
+    """把到期扫描挪出请求路径。"""
+    threading.Thread(target=check_expired_users, daemon=True, name="expired-scan").start()
+
+
+# 上游 /Users 一次返回 1.7MB、约 1.9s。管理员反复刷新用户页时没必要每次都打上游，
+# 20s 内复用；上游抖动时允许再用 3 分钟内的旧数据，列表页不至于直接报错。
+_USERS_CACHE = {"ts": 0.0, "data": None}
+_USERS_LOCK = threading.Lock()
+_USERS_TTL = 20.0
+_USERS_STALE = 180.0
+
+
+def _load_users():
+    """返回 (用户列表, 错误信息)；命中缓存时不产生上游请求。"""
+    now = time.time()
+    with _USERS_LOCK:
+        ts, data = _USERS_CACHE["ts"], _USERS_CACHE["data"]
+    if data is not None and now - ts <= _USERS_TTL:
+        return data, None
+    err = "媒体服务器无法连接"
+    try:
+        res = media_api.get("/Users", timeout=6)
+        if res.status_code == 200:
+            data = res.json()
+            with _USERS_LOCK:
+                _USERS_CACHE["ts"] = time.time()
+                _USERS_CACHE["data"] = data
+            return data, None
+    except Exception as e:
+        err = str(e) or err
+        logger.warning("[用户列表] 上游不可用，尝试旧缓存: %s", type(e).__name__)
+    with _USERS_LOCK:
+        ts, data = _USERS_CACHE["ts"], _USERS_CACHE["data"]
+    if data is not None and now - ts <= _USERS_STALE:
+        logger.warning("[用户列表] 使用 %.0fs 前的缓存数据", now - ts)
+        return data, None
+    return None, err
 
 @router.get("/api/manage/libraries")
 def api_get_libraries(request: Request):
@@ -132,15 +193,15 @@ def api_get_libraries(request: Request):
 @router.get("/api/manage/users")
 def api_manage_users(request: Request):
     if not request.session.get("user"): return {"status": "error"}
-    check_expired_users()
+    _check_expired_async()
     public_host = cfg.get("emby_public_host") or cfg.get("emby_host", "")
     if public_host.endswith('/'): public_host = public_host[:-1]
     
     try:
-        res = media_api.get("/Users", timeout=5)
-        if res.status_code != 200: return {"status": "error", "message": "媒体服务器无法连接"}
+        emby_users, err = _load_users()
+        if emby_users is None:
+            return {"status": "error", "message": err or "媒体服务器无法连接"}
         
-        emby_users = res.json()
         meta_rows = query_db("SELECT * FROM users_meta")
         meta_map = {r['user_id']: dict(r) for r in meta_rows} if meta_rows else {}
 

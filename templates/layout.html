@@ -13,7 +13,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="EmbyPulse">
     <script src="/static/vendor/tailwind.min.js"></script>
-    <link rel="stylesheet" href="/static/css/pulse.css?v=4">
+    <link rel="stylesheet" href="/static/css/pulse.css?v=5">
     <link rel="stylesheet" href="/static/vendor/fa/all.min.css">
     <script src="/static/vendor/chart.umd.min.js"></script>
     <script src="/static/vendor/html2canvas.min.js"></script>
@@ -211,9 +211,13 @@
                         <i class="fa-solid fa-toolbox"></i>
                     </button>
 
-                    <div class="p-user hidden sm:flex" onclick="window.location.href='/settings'" title="{{ user.name if user else '管理员' }}">
-                        <div class="p-avatar">{{ (user.name if user else 'A')[0] | upper }}</div>
-                        <span class="p-user-name">{{ user.name if user else '管理员' }}</span>
+                    {#- 会话可能来自旧版本登录（只有 id / 没有 name），也可能 name 为空。
+                        这里先做兜底再取首字母：直接 (user.name ...)[0] 在 name 缺失时抛
+                        UndefinedError，会让整页 500（/history /calendar /points /cards /announce）。 -#}
+                    {%- set _uname = ((user.name if user and user.name else '') | string | trim) -%}
+                    <div class="p-user hidden sm:flex" onclick="window.location.href='/settings'" title="{{ _uname or '管理员' }}">
+                        <div class="p-avatar">{{ (_uname or 'A')[0] | upper }}</div>
+                        <span class="p-user-name">{{ _uname or '管理员' }}</span>
                     </div>
                     
                     <div id="global-live-panel" class="absolute top-[110%] right-0 md:right-16 mt-2 w-[280px] sm:w-[340px] bg-white/70 dark:bg-apple-cardDark/70 apple-blur rounded-2xl shadow-[0_16px_40px_rgba(0,0,0,0.12)] dark:shadow-[0_16px_40px_rgba(0,0,0,0.6)] border border-white/60 dark:border-white/10 overflow-hidden z-[100] transform scale-95 opacity-0 hidden transition-all duration-200 origin-top-right">

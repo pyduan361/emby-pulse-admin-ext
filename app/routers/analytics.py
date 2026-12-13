@@ -97,6 +97,42 @@ def _rf_warm_start():
     threading.Thread(target=_rf_warm_loop, daemon=True, name="rf-warm").start()
 
 
+# 仪表盘 overview 的命中率比请求频率页更高（打开后台就会拉），
+# 同样做后台预热：有人看时每 50 秒刷 24h / 7d，30 分钟没人看自动退出。
+_OV_WARM_LOCK = threading.Lock()
+_OV_WARM_ON = False
+_OV_WARM_GAP = 50.0
+_OV_WARM_IDLE = 1800.0
+_OV_LAST_HIT = [0.0]
+
+
+def _ov_warm_loop():
+    global _OV_WARM_ON
+    time.sleep(3)
+    while True:
+        if time.time() - _OV_LAST_HIT[0] > _OV_WARM_IDLE:
+            with _OV_WARM_LOCK:
+                _OV_WARM_ON = False
+            logger.info("[仪表盘] 无人访问，停止预热")
+            return
+        for rg in ("24h", "7d"):
+            try:
+                api_overview(range=rg)
+            except Exception as e:
+                logger.warning("[仪表盘] 预热 %s 失败: %s | %s",
+                               rg, type(e).__name__, str(e)[:100])
+        time.sleep(_OV_WARM_GAP)
+
+
+def _ov_warm_start():
+    global _OV_WARM_ON
+    with _OV_WARM_LOCK:
+        if _OV_WARM_ON:
+            return
+        _OV_WARM_ON = True
+    threading.Thread(target=_ov_warm_loop, daemon=True, name="ov-warm").start()
+
+
 # --------------------------------------------------------------------------
 # 时间范围
 # --------------------------------------------------------------------------
@@ -192,28 +228,21 @@ def _pct(cur, prev):
 # KPI
 # --------------------------------------------------------------------------
 def _kpis(where, params):
-    from concurrent.futures import ThreadPoolExecutor
-    sqls = {
-        "plays": f"SELECT COUNT(*) AS c FROM PlaybackActivity {where}",
-        "users": f"SELECT COUNT(DISTINCT UserId) AS c FROM PlaybackActivity {where}",
-        "duration": f"SELECT SUM(PlayDuration) AS s FROM PlaybackActivity {where}",
-        "items": f"SELECT COUNT(DISTINCT ItemId) AS c FROM PlaybackActivity {where}",
-    }
-    out = {}
-    try:
-        with ThreadPoolExecutor(max_workers=4) as ex:
-            futs = {k: ex.submit(_one, s, params) for k, s in sqls.items()}
-            for k, f in futs.items():
-                out[k] = f.result()
-    except Exception as e:
-        logger.warning("[报表] KPI 并发失败，改串行: %s", type(e).__name__)
-        for k, s in sqls.items():
-            out[k] = _one(s, params)
+    """区间 KPI：4 个指标合并成 1 条聚合查询。
+
+    播放数据走远端插件时每条 SQL 约 0.5~1s，而且插件是**串行**执行的，
+    原来 4 条分开查 → 一个区间要 2s 以上。合并成一条后同样口径只付一次往返，
+    overview 从 9 条 SQL 降到 3 条。
+    """
+    row = _one(
+        f"SELECT COUNT(*) AS c, COUNT(DISTINCT UserId) AS u, "
+        f"SUM(PlayDuration) AS s, COUNT(DISTINCT ItemId) AS i "
+        f"FROM PlaybackActivity {where}", params)
     return {
-        "plays": int(_num(out.get("plays", {}).get("c"))),
-        "users": int(_num(out.get("users", {}).get("c"))),
-        "duration": int(_num(out.get("duration", {}).get("s"))),
-        "items": int(_num(out.get("items", {}).get("c"))),
+        "plays": int(_num(row.get("c"))),
+        "users": int(_num(row.get("u"))),
+        "duration": int(_num(row.get("s"))),
+        "items": int(_num(row.get("i"))),
     }
 
 
@@ -223,9 +252,13 @@ def api_overview(range: str = "7d",
                  end: Optional[str] = None,
                  user_id: Optional[str] = None):
     """区间 KPI + 环比 + 趋势序列。"""
+    # 只记「真人请求」的活跃时间，预热线程自己刷新不算，否则永远退不出预热。
+    if threading.current_thread().name != "ov-warm":
+        _OV_LAST_HIT[0] = time.time()
     ck = "ov:%s:%s:%s:%s" % (range, start, end, user_id)
     cached = _cache_get(ck)
     if cached:
+        _ov_warm_start()
         return {"status": "success", "data": cached}
 
     s, e, ps, label, bucket = resolve_range(range, start, end)
@@ -275,6 +308,7 @@ def api_overview(range: str = "7d",
         "series": series,
     }
     _cache_set(ck, data)
+    _ov_warm_start()
     return {"status": "success", "data": data}
 
 

@@ -927,3 +927,54 @@ html.dark {
     .p-side, .p-topbar, .no-print { display: none !important; }
     .p-card { break-inside: avoid; box-shadow: none; }
 }
+
+/* ==========================================================================
+   跨页一致性补强：旧模板渐进适配，不触碰业务结构
+   ========================================================================== */
+:where(button, [role=button], a, input, select, textarea, summary):focus-visible {
+    outline: 2px solid var(--p-brand);
+    outline-offset: 2px;
+}
+
+:where(button, [role=button])[disabled],
+:where(input, select, textarea)[disabled],
+:where(button, [role=button])[aria-disabled=true] {
+    opacity: .56;
+    cursor: not-allowed;
+    box-shadow: none;
+}
+
+/* 页面级卡片保留原有 hover 行为；此处仅由统一规则处理动效降级。 */
+
+/* 加载、错误与空态使用一致的最小高度和语义色 */
+.p-state {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 72px;
+    padding: 16px;
+    color: var(--p-text-3);
+    font-size: 13px;
+    text-align: center;
+}
+.p-state-error { color: var(--p-danger); }
+.p-state-loading i { color: var(--p-brand); }
+
+/* 小屏表格保留横向滚动，但降低单元格占宽，便于先读关键列 */
+@media (max-width: 767px) {
+    .p-table { font-size: 12.5px; }
+    .p-table th { padding: 9px 10px; }
+    .p-table td { padding: 9px 10px; }
+    .p-card-head { padding: 13px 14px; }
+    .p-card-body, .p-card-pad { padding: 14px; }
+    .p-page-title { font-size: 20px; }
+    .p-page-desc { font-size: 12px; line-height: 1.55; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .apple-card, .p-kpi, .p-btn, .p-seg-item, .p-poster, .p-live-item {
+        transition-duration: .01ms !important;
+        animation-duration: .01ms !important;
+    }
+}
