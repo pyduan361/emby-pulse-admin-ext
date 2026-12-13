@@ -34,6 +34,7 @@
     --p-surface-3: #f1f3f6;
     --p-border: #e5e7eb;
     --p-border-soft: #eef0f3;
+    --p-border-strong: #d3d8e0;
     --p-text: #111827;
     --p-text-2: #4b5563;
     --p-text-3: #6b7280;
@@ -96,6 +97,7 @@ html.dark {
     --p-surface-3: #20252c;
     --p-border: #262b33;
     --p-border-soft: #1e2229;
+    --p-border-strong: #363d48;
     --p-text: #f3f4f6;
     --p-text-2: #d1d5db;
     --p-text-3: #9ca3af;
@@ -978,3 +980,66 @@ html.dark {
         animation-duration: .01ms !important;
     }
 }
+
+/* ==========================================================================
+   跨页统一 v6：页头图标块 / 滚动条 / 焦点环 / 卡片反馈
+   --------------------------------------------------------------------------
+   只做「同一件事在全站长得一样」的收敛，不改任何页面的结构与业务逻辑。
+   做法参考 library-cover-studio：框架层只用一套品牌色 + 一套语义色，
+   颜色留给内容本身；控件焦点、滚动条、卡片反馈都有唯一一套实现。
+   ========================================================================== */
+
+/* 1) 页头图标块
+      10 个旧页面的页头各用一套渐变（蓝/紫/橙/红/粉/灰/青…），
+      尺寸与图标字号也不统一（text-xl / text-[22px]）。
+      统一成品牌渐变 + 44px + 12px 圆角后，页头层级才真正一致。 */
+div.w-12.h-12.rounded-\[14px\].bg-gradient-to-br {
+    width: 44px !important;
+    height: 44px !important;
+    border-radius: var(--p-r) !important;
+    background-image: linear-gradient(135deg, #3b82f6 0%, #4f46e5 100%) !important;
+    box-shadow: 0 6px 16px -6px rgba(37, 99, 235, .45) !important;
+    font-size: 18px !important;
+}
+html.dark div.w-12.h-12.rounded-\[14px\].bg-gradient-to-br {
+    background-image: linear-gradient(135deg, #3b82f6 0%, #6366f1 100%) !important;
+    box-shadow: 0 6px 16px -6px rgba(59, 130, 246, .55) !important;
+}
+
+/* 2) 滚动条：全站同一套细滚动条（原先只有侧栏和 .p-scroll-x 有样式） */
+* {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(156, 163, 175, .42) transparent;
+}
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+    background: rgba(156, 163, 175, .38);
+    border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover { background: rgba(107, 114, 128, .58); }
+
+/* 3) 焦点环：旧页面各自写 focus:ring-2 + slate/blue/brand 三种颜色，
+      这里统一成「品牌边框 + 4px 柔光」，与参考项目的 input:focus 一致。 */
+.apple-card :where(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]), select, textarea):focus,
+.p-card :where(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]), select, textarea):focus {
+    outline: none !important;
+    border-color: var(--p-brand) !important;
+    box-shadow: 0 0 0 4px rgba(37, 99, 235, .14) !important;
+}
+html.dark .apple-card :where(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]), select, textarea):focus,
+html.dark .p-card :where(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]), select, textarea):focus {
+    box-shadow: 0 0 0 4px rgba(96, 165, 250, .22) !important;
+}
+
+/* 4) 卡片反馈：hover 时边框加深 + 轻阴影，全站同一档（原先 .apple-card:hover 是空操作） */
+@media (hover: hover) {
+    .apple-card:hover,
+    .p-card:hover {
+        border-color: var(--p-border-strong) !important;
+        box-shadow: var(--p-shadow-sm) !important;
+    }
+}
+
+/* 5) 页面容器宽度与旧页面的 max-w-[1600px] 对齐，新旧页面左右边界一致 */
+.p-page { max-width: 1600px; }

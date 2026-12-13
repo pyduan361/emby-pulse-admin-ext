@@ -225,7 +225,7 @@
     }
 
     function updatePagination() {
-        document.getElementById('page-info').innerText = `PAGE ${currentPage} / ${totalPages}`;
+        document.getElementById('page-info').innerText = `第 ${currentPage} 页 / 共 ${totalPages} 页`;
         document.getElementById('btn-prev').disabled = currentPage <= 1;
         document.getElementById('btn-next').disabled = currentPage >= totalPages;
     }
