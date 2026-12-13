@@ -246,7 +246,7 @@ function renderCharts(charts) {
             labels: charts.pie.labels,
             datasets: [{
                 data: charts.pie.data,
-                backgroundColor: ['#3b82f6', '#6366f1', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#14b8a6'],
+                backgroundColor: ['#3b82f6', '#6366f1', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#14b8a6', '#94a3b8'],
                 borderWidth: isDark ? 2 : 3,
                 borderColor: isDark ? '#1C1C1E' : '#ffffff',
                 hoverOffset: 6
@@ -261,7 +261,11 @@ function renderCharts(charts) {
             },
             cutout: '68%',
             onClick: (e, elements, chart) => {
-                if (elements.length > 0) filterTableData('app_name', chart.data.labels[elements[0].index]);
+                if (elements.length === 0) return;
+                const lb = chart.data.labels[elements[0].index];
+                // 「其他」是尾部合并项，不是一个真实软件名，点了应清除筛选而不是筛出空表
+                if (lb === '其他') { clearFilterTag(); renderTable(allDevicesData); return; }
+                filterTableData('app_name', lb);
             }
         }
     });

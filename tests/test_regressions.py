@@ -13,6 +13,11 @@ python -m unittest discover -s tests）。
 9. distribution —— 4 条分布 SQL 合并成 1 条四列分组，失败才回退；
 10. user_report —— 8 条 SQL 压到 4 条，趋势与时段由同一条查询折出；
 11. live_sessions —— 过滤历史会话 + 5s 短缓存，上游挂了给旧值。
+12. clients._fetch_active_sessions —— /Sessions 收窄到 ActiveWithinSeconds=3600（体积/耗时
+    降到 1/3，正在播放会话不丢），失败降级为空而不是整页 500；
+13. clients._load_dist —— 饼图/柱状图合并成一条 SQL，且不能在 WHERE/GROUP BY 用别名
+    （远端插件不支持，这是饼图长期退化成「按设备数统计 AppName」的根因）；
+14. clients._cc_get/_cc_set —— 设备表/会话/分布各自短 TTL 缓存。
 """
 import os
 import sys
@@ -606,6 +611,141 @@ class LiveSessionsTest(unittest.TestCase):
             self.assertEqual(self.a.api_live_sessions()["count"], 0)
             self.assertEqual(self.a.api_live_sessions()["count"], 0)
         self.assertEqual(g.call_count, 1)
+
+
+class ClientsDataTest(unittest.TestCase):
+    """客户端管控页 /api/clients/data 从 8~13s 压到 ~4.5s 冷启动 / ~0.3s 命中。
+
+    三个根因：
+      a) /Devices 617KB≈3.3~4.1s 与 /Sessions 653KB≈3.0s 串行 → 6.3s 起步；
+      b) 饼图 SQL 在 WHERE/GROUP BY 用别名，远端插件不认，静默失败 1.3s 后退回
+         「按设备数统计 AppName」，饼图一直显示的是设备数而不是播放量；
+      c) 每台设备的 DateLastActivity 被解析了两次。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        from app.routers import clients as c
+        cls.c = c
+
+    def setUp(self):
+        self.c._CC_CACHE.clear()
+
+    @staticmethod
+    def _res(payload, status=200):
+        class R:
+            status_code = status
+            content = b"{}"
+            def json(self_inner):
+                return payload
+        return R()
+
+    # ---- a) 会话请求必须收窄 ------------------------------------------------
+    def test_sessions_request_narrows_window(self):
+        """必须带 ActiveWithinSeconds，否则每次拖 653KB / 3s。"""
+        seen = {}
+
+        def fake_get(path, **kw):
+            seen["path"] = path
+            return self._res([])
+
+        with mock.patch.object(self.c.media_api, "get", side_effect=fake_get):
+            self.c._fetch_active_sessions()
+        self.assertIn("ActiveWithinSeconds=3600", seen["path"])
+
+    def test_sessions_failure_degrades_to_empty(self):
+        """上游挂了给空列表 + ok=False，调用方按「拿不到在线状态」降级，不能 500。"""
+        with mock.patch.object(self.c.media_api, "get", side_effect=RuntimeError("down")):
+            sigs, ok = self.c._fetch_active_sessions()
+        self.assertEqual(sigs, [])
+        self.assertFalse(ok)
+
+    def test_sessions_only_keeps_now_playing(self):
+        payload = [
+            {"DeviceId": "d1", "Client": "app", "UserName": "u", "NowPlayingItem": {"Id": "x"}},
+            {"DeviceId": "d2", "Client": "app", "UserName": "u"},
+        ]
+        with mock.patch.object(self.c.media_api, "get", return_value=self._res(payload)):
+            sigs, ok = self.c._fetch_active_sessions()
+        self.assertTrue(ok)
+        self.assertEqual([s["device_id"] for s in sigs], ["d1"])
+
+    def test_sessions_second_call_hits_cache(self):
+        with mock.patch.object(self.c.media_api, "get",
+                               return_value=self._res([])) as g:
+            self.c._fetch_active_sessions()
+            self.c._fetch_active_sessions()
+        self.assertEqual(g.call_count, 1)
+
+    # ---- b) 分布 SQL：合并 + 不能用别名 ------------------------------------
+    def test_dist_sql_has_no_alias_in_groupby(self):
+        """别名分组在远端插件上必然返回 0 行 —— 这就是饼图数据错的根因。"""
+        sqls = []
+
+        def fake_q(sql, params=()):
+            sqls.append(sql)
+            return []
+
+        with mock.patch.object(self.c, "query_db", side_effect=fake_q):
+            self.c._load_dist()
+        self.assertTrue(sqls)
+        sql = sqls[0]
+        upper = sql.upper()
+        self.assertNotIn("WHERE C_NAME", upper)
+        self.assertNotIn("GROUP BY C_NAME", upper)
+        # 两个维度一次取回：ClientName + DeviceName 同一条 SQL
+        self.assertIn("CLIENTNAME", upper)
+        self.assertIn("DEVICENAME", upper)
+
+    def test_dist_marginals_match_separate_queries(self):
+        """从交叉分组折出的边际计数，必须与分开两次 GROUP BY 完全一致。"""
+        rows = [
+            {"k1": "A", "k2": "iPhone", "c": 3},
+            {"k1": "A", "k2": "Android", "c": 2},
+            {"k1": "B", "k2": "iPhone", "c": 4},
+        ]
+        with mock.patch.object(self.c, "query_db", return_value=rows):
+            out = self.c._load_dist()
+        pie = dict(zip(out["pie"]["labels"], out["pie"]["data"]))
+        bar = dict(zip(out["bar"]["labels"], out["bar"]["data"]))
+        self.assertEqual(pie["A"], 5)
+        self.assertEqual(pie["B"], 4)
+        self.assertEqual(bar["iPhone"], 7)
+        self.assertEqual(bar["Android"], 2)
+
+    def test_dist_folds_tail_into_other(self):
+        """超过 8 个客户端时尾部合并成「其他」，百分比总和仍是 100%。"""
+        rows = [{"k1": "c%d" % i, "k2": "d", "c": 1} for i in range(12)]
+        with mock.patch.object(self.c, "query_db", return_value=rows):
+            out = self.c._load_dist()
+        self.assertIn("其他", out["pie"]["labels"])
+        self.assertEqual(len(out["pie"]["labels"]), 9)     # 8 + 其他
+        self.assertEqual(sum(out["pie"]["data"]), 12)
+
+    def test_dist_bar_is_top10(self):
+        rows = [{"k1": "c", "k2": "d%d" % i, "c": i + 1} for i in range(20)]
+        with mock.patch.object(self.c, "query_db", return_value=rows):
+            out = self.c._load_dist()
+        self.assertEqual(len(out["bar"]["labels"]), 10)
+        self.assertEqual(out["bar"]["data"][0], 20)        # 降序
+
+    def test_dist_returns_none_when_upstream_empty(self):
+        """分布式查不到时返回 None，让接口退回按设备数统计（原口径），不抛异常。"""
+        with mock.patch.object(self.c, "query_db", return_value=None):
+            self.assertIsNone(self.c._load_dist())
+
+    # ---- c) 缓存 -------------------------------------------------------------
+    def test_cache_ttl_respected(self):
+        self.c._cc_set("k", "v")
+        self.assertEqual(self.c._cc_get("k", 45), "v")
+        self.assertIsNone(self.c._cc_get("k", 0))          # TTL 0 立即过期
+
+    def test_devices_failure_returns_error_not_cache(self):
+        with mock.patch.object(self.c.media_api, "get", side_effect=RuntimeError("x")):
+            items, err = self.c._fetch_devices()
+        self.assertIsNone(items)
+        self.assertIsNotNone(err)
+        self.assertIsNone(self.c._cc_get("devices", 45))   # 失败不能写进缓存
 
 
 if __name__ == "__main__":
