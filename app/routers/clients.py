@@ -4,6 +4,9 @@ import time
 import requests
 import datetime
 import concurrent.futures
+import json
+import re
+import urllib.parse
 from typing import Dict
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
@@ -22,6 +25,11 @@ def ensure_blacklist_schema():
                         app_name TEXT PRIMARY KEY,
                         created_at DATETIME DEFAULT CURRENT_TIMESTAMP
                     )''')
+        cols = [r[1] for r in c.execute("PRAGMA table_info(client_blacklist)")]
+        if "app_key" not in cols:
+            c.execute("ALTER TABLE client_blacklist ADD COLUMN app_key TEXT")
+        if "variants" not in cols:
+            c.execute("ALTER TABLE client_blacklist ADD COLUMN variants TEXT")
         conn.commit()
         conn.close()
     except Exception as e:
@@ -32,25 +40,284 @@ ensure_blacklist_schema()
 class BlacklistModel(BaseModel):
     app_name: str
 
+# ---------------------------------------------------------------------------
+# 黑名单按「软件」生效，而不是按「某个系统的字符串」生效。
+# 同一款 App 在不同平台会上报不同写法，实测库里就有：
+#   Hills(93) / Hills Windows(62)   —— 同一款播放器的手机端与 Windows 端
+#   VidHub(36) / VidHub&quot;\       —— 后者还是带 HTML 实体的脏值
+# 原来用 app_name.lower() 严格相等，封了 Hills 拦不住 Hills Windows。
+# canon_app() 抹掉平台词 / 版本号 / 括号 / 分隔符，得到跨平台归一 key。
+# ---------------------------------------------------------------------------
+_PLATFORM_TOKENS = {
+    "ios", "ipados", "iphone", "ipad", "ipod",
+    "android", "androidtv", "atv", "tvbox",
+    "harmony", "harmonyos", "harmonyosnext", "ohos", "hmos",
+    "tvos", "appletv", "tv",
+    "windows", "win", "win10", "win11", "uwp",
+    "macos", "mac", "osx", "darwin", "linux", "xbox", "ps4", "ps5",
+    "web", "browser", "chrome", "safari", "edge", "firefox",
+    "mobile", "tablet", "phone", "pad", "client", "for", "on", "the", "app",
+}
+_VERSION_RE = re.compile(r"v?\d+(?:[._]\d+)*")
+_ENTITY_RE = re.compile(r"&[a-z]+;|&#\d+;", re.I)
+
+
+def canon_app(name) -> str:
+    """把「软件名 + 平台 + 版本」压成跨平台归一 key。"""
+    if not name:
+        return ""
+    raw = str(name)
+    if "%" in raw:                                   # AfuseKt%2F%28Linux%3BAndroid%29 这类编码脏值
+        try:
+            raw = urllib.parse.unquote_plus(raw)
+        except Exception:
+            pass
+    s = _ENTITY_RE.sub(" ", raw)                     # &quot; 之类的脏值
+    s = s.strip().lower()
+    s = re.sub(r"[\([【（].*?[\)]】）]", " ", s)   # 括号说明
+    s = re.sub(r"[-_/|\u00b7+]+", " ", s)             # 分隔符 -> 空格
+    s = re.sub(r"[^0-9a-z\u4e00-\u9fff]+", " ", s)    # 其余符号 / emoji
+    toks = [x for x in s.split() if x and x not in _PLATFORM_TOKENS]
+    toks = [x for x in toks if not _VERSION_RE.fullmatch(x)]
+    key = "".join(toks)
+    return key or re.sub(r"\s+", "", s) or raw.strip().lower()
+
+
+def _kv_rows(sql, params=()):
+    """本地库直读（client_blacklist / session_snap / dev_map 都在本地）。"""
+    try:
+        conn = sqlite3.connect(DB_PATH, timeout=10)
+        try:
+            cur = conn.execute(sql, params)
+            cols = [c[0] for c in cur.description]
+            return [dict(zip(cols, row)) for row in cur.fetchall()]
+        finally:
+            conn.close()
+    except Exception:
+        return []
+
+
+def _collect_app_names() -> Dict[str, int]:
+    """真实存在的软件名 -> 出现次数（session_snap 反映实际播放，权重最高）。"""
+    counts: Dict[str, int] = {}
+    for r in _kv_rows("SELECT client AS k, COUNT(DISTINCT session_id) AS n FROM session_snap "
+                      "WHERE client IS NOT NULL AND client != '' GROUP BY client"):
+        counts[str(r["k"])] = counts.get(str(r["k"]), 0) + int(r["n"] or 0)
+    for r in _kv_rows("SELECT app_name AS k, COUNT(*) AS n FROM dev_map "
+                      "WHERE app_name IS NOT NULL AND app_name != '' GROUP BY app_name"):
+        counts[str(r["k"])] = counts.get(str(r["k"]), 0) + int(r["n"] or 0)
+    # /Devices 的 AppName 只在缓存已热时并进来，避免打开联想框先等 4 秒
+    try:
+        for d in (_cc_get("devices", _DEV_TTL) or []):
+            an = (d.get("AppName") or "").strip()
+            if an:
+                counts[an] = counts.get(an, 0) + 1
+    except Exception:
+        pass
+    return counts
+
+
+def _grouped_apps() -> Dict[str, dict]:
+    """按 canonical key 聚合，再把「同名前缀」的脏分组并到一起。"""
+    raw_groups: Dict[str, dict] = {}
+    for raw, n in _collect_app_names().items():
+        key = canon_app(raw)
+        if not key:
+            continue
+        g = raw_groups.setdefault(key, {"key": key, "variants": {}, "count": 0})
+        g["variants"][raw] = g["variants"].get(raw, 0) + int(n)
+        g["count"] += int(n)
+
+    # 被截断或带版本尾巴的写法会生成不同 key（afusektreleasep / afusektreleaseplayer），
+    # 按「短 key 是长 key 前缀且不短于 5」并组，避免联想框里跳出同一款 App 的多条残片
+    groups: Dict[str, dict] = {}
+    for key in sorted(raw_groups, key=len):
+        g = raw_groups[key]
+        target = None
+        for exist in groups:
+            if len(exist) >= 5 and key.startswith(exist):
+                target = exist
+                break
+        if target:
+            t = groups[target]
+            for v, c in g["variants"].items():
+                t["variants"][v] = t["variants"].get(v, 0) + c
+            t["count"] += g["count"]
+        else:
+            groups[key] = g
+
+    for g in groups.values():
+        g["name"] = max(g["variants"].items(), key=lambda kv: kv[1])[0]
+    return groups
+
+
+def _variants_for(key: str):
+    g = _grouped_apps().get(key)
+    if not g:
+        return []
+    return sorted(g["variants"].keys(), key=lambda v: -g["variants"][v])
+
+
+def _blacklist_keys() -> set:
+    keys = set()
+    for r in _kv_rows("SELECT app_name, app_key FROM client_blacklist"):
+        keys.add(r.get("app_key") or canon_app(r.get("app_name")))
+    keys.discard("")
+    return keys
+
+
+def display_app(name, strip_platform: bool = False) -> str:
+    """展示名洗干净：URL 编码、HTML 实体、括号里的平台说明。
+
+    strip_platform=True 时再去掉尾部的平台词（Hills Windows -> Hills、Fileball TV -> Fileball），
+    只用于「软件名」本身；变体列表保留平台词，方便看清是哪个端的写法。
+    """
+    s = str(name or "").strip()
+    if "%" in s:
+        try:
+            s = urllib.parse.unquote_plus(s)
+        except Exception:
+            pass
+    s = _ENTITY_RE.sub("", s)
+    s = re.sub(r"[\(\uff08]\s*(?:linux|android|ios|ipados|tvos|windows|harmony)[^\)\uff09]*[\)\uff09]",
+               "", s, flags=re.I)
+    s = re.sub(r"[-_/|\u00b7]+", " ", s).strip()
+    if strip_platform:
+        parts = s.split()
+        while len(parts) > 1 and parts[-1].lower() in _PLATFORM_TOKENS:
+            parts.pop()
+        s = " ".join(parts)
+    return s.strip(" \t\\/|-_\u00b7") or str(name or "").strip()
+
+
+def _clean_list(names):
+    """展示名清洗 + 去重，保持原有顺序。"""
+    out = []
+    for n in names or []:
+        d = display_app(n)
+        if d and d not in out:
+            out.append(d)
+    return out
+
+
+def _key_hit(key: str, keys) -> bool:
+    """归一 key 命中判定：全等，或前缀包含（处理被截断、带版本尾巴的写法）。"""
+    if not key:
+        return False
+    if key in keys:
+        return True
+    for k in keys:
+        if len(k) >= 4 and len(key) >= 4 and (key.startswith(k) or k.startswith(key)):
+            return True
+    return False
+
+
 @router.get("/api/clients/blacklist")
 async def get_blacklist():
-    rows = query_db("SELECT * FROM client_blacklist ORDER BY created_at DESC")
-    return {"status": "success", "data": [dict(r) for r in rows] if rows else []}
+    rows = _kv_rows("SELECT app_name, app_key, variants, created_at FROM client_blacklist "
+                    "ORDER BY created_at DESC")
+    groups = _grouped_apps()
+    out = []
+    for r in rows:
+        key = r.get("app_key") or canon_app(r.get("app_name"))
+        variants = []
+        try:
+            variants = json.loads(r.get("variants") or "[]")
+        except Exception:
+            variants = []
+        variants = _clean_list(variants) or _clean_list(_variants_for(key)) or [r.get("app_name")]
+        g = groups.get(key) or {}
+        out.append({
+            "app_name": r.get("app_name"),
+            "display": display_app(r.get("app_name"), True),
+            "app_key": key,
+            "variants": variants,
+            "count": int(g.get("count") or 0),
+            "created_at": r.get("created_at"),
+        })
+    return {"status": "success", "data": out}
+
+
+@router.get("/api/clients/app_names")
+async def list_app_names(q: str = "", limit: int = 12):
+    """关键词 -> 真实软件候选（跨平台聚合），给黑名单输入框做联想。"""
+    q = (q or "").strip().lower()
+    blocked = _blacklist_keys()
+    rows = []
+    for key, g in _grouped_apps().items():
+        variants = sorted(g["variants"].keys(), key=lambda v: -g["variants"][v])
+        hay = (key + " " + " ".join(v.lower() for v in variants))
+        if q and q not in hay:
+            continue
+        rows.append({
+            "key": key,
+            "name": display_app(g["name"], True),
+            "variants": _clean_list(variants)[:6],
+            "variant_count": len(_clean_list(variants)),
+            "count": g["count"],
+            "blocked": _key_hit(key, blocked),
+        })
+    rows.sort(key=lambda x: (0 if (q and x["key"].startswith(q)) else 1, -x["count"]))
+    limit = max(1, min(int(limit or 12), 30))
+    return {"status": "success", "data": rows[:limit]}
+
 
 @router.post("/api/clients/blacklist")
 async def add_blacklist(data: BlacklistModel):
-    app_name = data.app_name.strip()
-    if not app_name: 
+    name = (data.app_name or "").strip()
+    if not name:
         return {"status": "error", "message": "软件名不能为空"}
+    key = canon_app(name)
+    if not key:
+        return {"status": "error", "message": "无法识别该软件名"}
+
+    # 手动输入半截词（vid）后直接点「添加拦截」：若只可能对应一款软件，自动补全，
+    # 否则 key 太短（<4）不参与前缀匹配，封了也不生效。
+    if len(key) < 4:
+        groups = _grouped_apps()
+        if key not in groups:
+            cands = [k for k in groups if k.startswith(key)]
+            if len(cands) == 1:
+                key = cands[0]
+                name = groups[key]["name"]
+            elif len(cands) > 1:
+                picks = "、".join(display_app(groups[k]["name"], True) for k in cands[:4])
+                return {"status": "error",
+                        "message": f"「{name}」匹配到多款软件（{picks}），请从下拉候选里选一个"}
+
+    clean = []
+    for v in [name] + _variants_for(key):
+        d = display_app(v)
+        if d and d not in clean:
+            clean.append(d)
+    variants = clean
+    payload = json.dumps(variants, ensure_ascii=False)
+
+    for r in _kv_rows("SELECT app_name, app_key FROM client_blacklist"):
+        if (r.get("app_key") or canon_app(r.get("app_name"))) == key:
+            query_db("UPDATE client_blacklist SET variants = ? WHERE app_name = ?",
+                     (payload, r.get("app_name")))
+            return {"status": "success", "app_name": r.get("app_name"), "app_key": key,
+                    "variants": variants, "merged": True,
+                    "message": f"[{r.get('app_name')}] 已在名单，已刷新跨平台写法（{len(variants)} 个）"}
+
     try:
-        query_db("INSERT INTO client_blacklist (app_name) VALUES (?)", (app_name,))
-        return {"status": "success"}
-    except:
-        return {"status": "error", "message": f"[{app_name}] 已存在于黑名单中"}
+        query_db("INSERT INTO client_blacklist (app_name, app_key, variants) VALUES (?, ?, ?)",
+                 (name, key, payload))
+    except Exception:
+        query_db("INSERT OR REPLACE INTO client_blacklist (app_name, app_key, variants) VALUES (?, ?, ?)",
+                 (name, key, payload))
+    return {"status": "success", "app_name": name, "app_key": key, "variants": variants,
+            "message": f"已封杀 {name}，覆盖 {len(variants)} 种平台写法"}
+
 
 @router.delete("/api/clients/blacklist/{app_name}")
 async def delete_blacklist(app_name: str):
-    query_db("DELETE FROM client_blacklist WHERE app_name = ?", (app_name,))
+    name = urllib.parse.unquote(app_name).strip()
+    key = canon_app(name)
+    for r in _kv_rows("SELECT app_name, app_key FROM client_blacklist"):
+        if r.get("app_name") == name or (r.get("app_key") or canon_app(r.get("app_name"))) == key:
+            query_db("DELETE FROM client_blacklist WHERE app_name = ?", (r.get("app_name"),))
     return {"status": "success"}
 
 def parse_emby_utc(date_str):
@@ -220,8 +487,7 @@ async def get_clients_data(request: Request):
     by_pair = {(s["client"].lower(), s["user_name"].lower())
                for s in active_sigs if s["client"] and s["user_name"]}
 
-    blacklist_rows = query_db("SELECT app_name FROM client_blacklist")
-    blacklist = {r["app_name"].lower() for r in blacklist_rows} if blacklist_rows else set()
+    blacklist = _blacklist_keys()
 
     table_data = []
     now_utc = datetime.datetime.utcnow()
@@ -261,7 +527,7 @@ async def get_clients_data(request: Request):
             "last_active": last_active,
             "last_user": last_user,
             "is_active": is_active,
-            "is_blocked": app_name.lower() in blacklist,
+            "is_blocked": _key_hit(canon_app(app_name), blacklist),
         })
 
     table_data.sort(key=lambda x: x["last_active"], reverse=True)
@@ -292,23 +558,39 @@ async def get_clients_data(request: Request):
 
 @router.post("/api/clients/execute_block")
 async def execute_block():
-    blacklist_rows = query_db("SELECT app_name FROM client_blacklist")
-    if not blacklist_rows: 
+    """按「软件」扫荡：同一 App 各平台写法一起注销。
+
+    原来 /Devices 用 timeout=5（甚至 2），而该接口 617KB 实测 3.3~4.1s，
+    慢一点就整批静默失败；现在复用 _fetch_devices 的缓存与 (3.5,12) 超时。
+    """
+    keys = _blacklist_keys()
+    if not keys:
         return {"status": "success", "message": "当前黑名单为空，无设备被阻断"}
-    blacklist = [r['app_name'].lower() for r in blacklist_rows]
-    
+
+    devices, err = _fetch_devices()
+    if err is not None:
+        return {"status": "error", "message": f"读取设备列表失败: {err}"}
+
     blocked_count = 0
-    try:
-        # 🚀 替换为 media_api
-        res = media_api.get("/Devices", timeout=5)
-        devices = res.json().get("Items", [])
-        
-        for d in devices:
-            app_name = (d.get("AppName") or "").lower()
-            if app_name in blacklist:
-                media_api.delete("/Devices", params={"Id": d['Id']}, timeout=2)
-                blocked_count += 1
-                
-        return {"status": "success", "message": f"扫描完成！成功强制注销了 {blocked_count} 个违规设备。"}
-    except Exception as e:
-        return {"status": "error", "message": f"执行阻断失败: {str(e)}"}
+    failed = 0
+    hit_variants = set()
+    for d in (devices or []):
+        app_name = d.get("AppName") or ""
+        if not app_name or not _key_hit(canon_app(app_name), keys):
+            continue
+        try:
+            media_api.delete("/Devices", params={"Id": d.get("Id")}, timeout=(3.5, 15.0))
+            blocked_count += 1
+            hit_variants.add(app_name)
+        except Exception:
+            failed += 1
+
+    with _CC_LOCK:                 # 设备状态已变，让页面立刻刷新
+        _CC_CACHE.pop("devices", None)
+
+    detail = "\u3001".join(sorted(hit_variants)[:6]) or "\u65e0\u5339\u914d\u8bbe\u5907"
+    msg = f"扫荡完成：命中 {blocked_count} 台设备并强制注销（{detail}）"
+    if failed:
+        msg += f"；{failed} 台注销失败"
+    return {"status": "success", "message": msg,
+            "blocked": blocked_count, "variants": sorted(hit_variants)}

@@ -750,3 +750,67 @@ class ClientsDataTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+class BlacklistCrossPlatformTest(unittest.TestCase):
+    """软件黑名单按「软件」跨平台生效。
+
+    实测库里同一款 App 有多种写法：Hills(93) / Hills Windows(62)，
+    VidHub 还带着 HTML 实体脏值。原来用 app_name.lower() 严格相等，
+    封了 Hills 拦不住 Hills Windows —— 等于只封住一个平台。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        from app.routers import clients as c
+        cls.c = c
+
+    def test_platform_variants_share_one_key(self):
+        canon = self.c.canon_app
+        self.assertEqual(canon("Hills"), canon("Hills Windows"))
+        self.assertEqual(canon("VidHub"), canon("VidHub-iOS"))
+        self.assertEqual(canon("VidHub"), canon("VidHub for iPad"))
+        self.assertEqual(canon("VidHub"), canon("vidhub android"))
+        self.assertEqual(canon("VidHub"), canon("VidHub (HarmonyOS)"))
+        self.assertEqual(canon("Fileball"), canon("Fileball TV"))
+        self.assertEqual(canon("Emby for iOS"), "emby")
+
+    def test_dirty_values_normalized(self):
+        canon = self.c.canon_app
+        self.assertEqual(canon('VidHub&quot;\\'), "vidhub")
+        self.assertEqual(canon("Plezy%20Windows"), "plezy")
+        self.assertTrue(
+            canon("AfuseKt%2F%28Linux%3BAndroid+Release%29P").startswith("afusekt"))
+
+    def test_distinct_apps_stay_distinct(self):
+        canon = self.c.canon_app
+        self.assertNotEqual(canon("VidHub"), canon("Vidora"))
+        self.assertNotEqual(canon("YouTube"), canon("YouTube Music"))
+        self.assertNotEqual(canon("SenPlayer"), canon("CapyPlayer"))
+
+    def test_key_hit_prefix_rules(self):
+        hit = self.c._key_hit
+        self.assertTrue(hit("vidhub", {"vidhub"}))
+        self.assertFalse(hit("vidhub", {"vid"}))           # 短于 4 不做前缀，防误封
+        self.assertTrue(hit("vidhub", {"vidhu"}))          # 长前缀才参与匹配
+        self.assertTrue(hit("afusektreleaseplayer", {"afusekt"}))
+        self.assertFalse(hit("rex", {"rexplayer"}))        # 过短不做前缀匹配，防误封
+        self.assertFalse(hit("vidora", {"vidhub"}))
+        self.assertFalse(hit("", {"x"}))
+
+    def test_display_name_cleanup(self):
+        d = self.c.display_app
+        self.assertEqual(d("Hills Windows", True), "Hills")
+        self.assertEqual(d("Plezy%20Windows", True), "Plezy")
+        self.assertEqual(d('VidHub&quot;\\'), "VidHub")
+        self.assertEqual(d("Hills Windows"), "Hills Windows")   # 变体列表保留平台词
+
+    def test_grouped_apps_merges_same_app(self):
+        fake = {"Hills": 93, "Hills Windows": 62, "VidHub": 36, "Vidora": 3}
+        with mock.patch.object(self.c, "_collect_app_names", return_value=fake):
+            g = self.c._grouped_apps()
+        self.assertIn("hills", g)
+        self.assertEqual(g["hills"]["count"], 155)
+        self.assertEqual(len(g["hills"]["variants"]), 2)
+        self.assertIn("vidhub", g)
+        self.assertIn("vidora", g)
+
