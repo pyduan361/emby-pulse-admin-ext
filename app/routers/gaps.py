@@ -159,6 +159,11 @@ def run_scan_task():
                      (len(pending_series), skipped_no_tmdb, len(results)))
         except Exception:
             pass
+        try:
+            query_db("CREATE TABLE IF NOT EXISTS gap_config (key TEXT PRIMARY KEY, value TEXT)")
+            query_db("INSERT OR REPLACE INTO gap_config (key, value) VALUES ('last_verify_ts', ?)", (str(time.time()),))
+        except Exception:
+            pass
     except Exception as e:
         with state_lock: scan_state["error"] = str(e)
     finally:
@@ -193,6 +198,15 @@ def run_verify_task():
         with state_lock:
             if scan_state["is_scanning"] or not scan_state.get("results"): return
             results_copy = json.loads(json.dumps(scan_state["results"]))
+
+        # 节流：校验是逐部问 Emby（1373 部就是 1373 个请求），30 分钟内不重复跑
+        try:
+            query_db("CREATE TABLE IF NOT EXISTS gap_config (key TEXT PRIMARY KEY, value TEXT)")
+            rows = query_db("SELECT value FROM gap_config WHERE key = 'last_verify_ts'")
+            if rows and (time.time() - float(rows[0]["value"])) < 1800:
+                return
+        except Exception:
+            pass
             
         admin_id = get_admin_user_id()
         if not admin_id: return
@@ -236,6 +250,8 @@ def run_verify_task():
                 if not scan_state["is_scanning"]:
                     scan_state["results"] = [s for s in results_copy if len(s.get("gaps", [])) > 0]
                     try: query_db("INSERT OR REPLACE INTO gap_scan_cache (id, result_json, updated_at) VALUES (1, ?, datetime('now', 'localtime'))", (json.dumps(scan_state["results"]),))
+                    except: pass
+                    try: query_db("INSERT OR REPLACE INTO gap_config (key, value) VALUES ('last_verify_ts', ?)", (str(time.time()),))
                     except: pass
     except: pass
 
