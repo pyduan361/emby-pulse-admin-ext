@@ -2,7 +2,7 @@
 {% block title %}映迹工坊 - EmbyPulse{% endblock %}
 
 {% block head %}
-<script src="https://cdn.bootcdn.net/ajax/libs/html2canvas/1.4.1/html2canvas.min.js" defer></script>
+<script src="/static/vendor/html2canvas.min.js" defer></script>
 <style>
     /* === 🔥 Apple 级极简卡片质感 === */
     .apple-card { 
@@ -586,7 +586,7 @@
         if(!currentUserId) return;
         const res = await fetch(`/api/stats/poster_data?user_id=${currentUserId}&period=${currentPeriod}`);
         const json = await res.json();
-        const data = json.data;
+        const data = json.data || {};
 
         document.getElementById('p-period').innerText = getDateLabel(currentPeriod);
         document.getElementById('p-plays').innerText = data.plays;

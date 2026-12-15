@@ -253,8 +253,11 @@
             }
 
             const newUrl = new URL(window.location);
-            if (userId === 'all') newUrl.searchParams.delete('user_id');
-            else newUrl.searchParams.set('user_id', userId);
+            const usp = new URLSearchParams(newUrl.search);
+            if (userId === 'all') usp.delete('user_id');
+            else usp.set('user_id', userId);
+            const usq = usp.toString();
+            newUrl.search = usq ? ('?' + usq) : '';
             window.history.pushState({}, '', newUrl);
 
             await fetchUserDetails(userId === 'all' ? null : userId);
