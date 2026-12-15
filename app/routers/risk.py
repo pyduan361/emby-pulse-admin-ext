@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 import sqlite3
 import requests
@@ -20,7 +20,9 @@ class ConfigRequest(BaseModel):
     default_max_concurrent: int
 
 @router.get("/online")
-def get_online_status():
+def get_online_status(request: Request):
+    if not (request.session.get("user") or {}).get("is_admin"):
+        raise HTTPException(status_code=403, detail="管理员权限不足")
     """获取所有在线用户的风控大盘数据"""
     host = cfg.get("emby_host", "").rstrip('/')
     api_key = cfg.get("emby_api_key", "")
@@ -66,7 +68,9 @@ def get_online_status():
         return {"error": str(e)}
 
 @router.post("/kick")
-def api_kick_session(req: ActionRequest):
+def api_kick_session(req: ActionRequest, request: Request):
+    if not (request.session.get("user") or {}).get("is_admin"):
+        raise HTTPException(status_code=403, detail="管理员权限不足")
     """🔥 真·物理拔网线：直接注销第三方播放器的设备 Token"""
     host = cfg.get("emby_host", "").rstrip('/')
     api_key = cfg.get("emby_api_key", "")
@@ -84,14 +88,18 @@ def api_kick_session(req: ActionRequest):
     return {"message": "已成功拔掉该设备的网线！"}
 
 @router.post("/ban")
-def api_ban_user(req: ActionRequest):
+def api_ban_user(req: ActionRequest, request: Request):
+    if not (request.session.get("user") or {}).get("is_admin"):
+        raise HTTPException(status_code=403, detail="管理员权限不足")
     if ban_user(req.user_id):
         log_risk_action(req.user_id, req.username, "ban", req.reason)
         return {"message": f"用户 {req.username} 已被关入小黑屋并冻结"}
     raise HTTPException(status_code=500, detail="封禁失败，请检查 API 权限")
 
 @router.get("/logs")
-def get_risk_logs():
+def get_risk_logs(request: Request):
+    if not (request.session.get("user") or {}).get("is_admin"):
+        raise HTTPException(status_code=403, detail="管理员权限不足")
     """获取历史审计日志"""
     try:
         conn = sqlite3.connect(DB_PATH)
@@ -104,7 +112,9 @@ def get_risk_logs():
     except: return {"data": []}
 
 @router.get("/config")
-def get_risk_config():
+def get_risk_config(request: Request):
+    if not (request.session.get("user") or {}).get("is_admin"):
+        raise HTTPException(status_code=403, detail="管理员权限不足")
     """获取风控设置"""
     return {
         "enable_risk_control": cfg.get("enable_risk_control", False),
@@ -112,7 +122,9 @@ def get_risk_config():
     }
 
 @router.post("/config")
-def update_risk_config(req: ConfigRequest):
+def update_risk_config(req: ConfigRequest, request: Request):
+    if not (request.session.get("user") or {}).get("is_admin"):
+        raise HTTPException(status_code=403, detail="管理员权限不足")
     """保存风控设置"""
     cfg["enable_risk_control"] = req.enable_risk_control
     cfg["default_max_concurrent"] = req.default_max_concurrent
@@ -120,7 +132,9 @@ def update_risk_config(req: ConfigRequest):
     return {"message": "配置已生效"}
 
 @router.get("/summary")
-def get_risk_summary():
+def get_risk_summary(request: Request):
+    if not (request.session.get("user") or {}).get("is_admin"):
+        raise HTTPException(status_code=403, detail="管理员权限不足")
     """空闲状态下的风控战报简报"""
     try:
         conn = sqlite3.connect(DB_PATH)

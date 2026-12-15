@@ -315,12 +315,36 @@ async function loadLines(doPing) {
             + '<div class="text-[11px] p-muted truncate font-mono">' + esc(r.host || '') + '</div></div>'
             + '</div>'
             + '<div class="flex items-center gap-2 shrink-0">' + mainTag
+            + '<button type="button" class="p-btn p-btn-ghost p-btn-sm" title="复制线路信息" onclick="copyLineInfo(' + idx + ')"><i class="fa-solid fa-copy"></i><span class="hidden sm:inline">复制</span></button>'
             + '<span id="me-line-st-' + idx + '" class="text-[11px] p-muted font-mono">待测速</span></div></div>';
     }).join('');
     if (doPing !== false) {
         rows.forEach(r => pingLine(Number(r.index == null ? 0 : r.index)));
     }
     if (ic) ic.classList.remove('fa-spin');
+}
+
+async function copyLineInfo(i) {
+    try {
+        const d = await getJSON('/api/user/lines');
+        const rows = d && d.status === 'success' && Array.isArray(d.data) ? d.data : [];
+        const r = rows.find(x => Number(x.index) === Number(i));
+        if (!r) return meToast('线路信息不可用，请刷新后重试', false);
+        const text = [r.name || '未命名线路', r.host || ''].filter(Boolean).join('\n');
+        if (navigator.clipboard && window.isSecureContext) {
+            await navigator.clipboard.writeText(text);
+        } else {
+            const input = document.createElement('textarea');
+            input.value = text; input.setAttribute('readonly', '');
+            input.style.position = 'fixed'; input.style.opacity = '0';
+            document.body.appendChild(input); input.select();
+            const ok = document.execCommand('copy'); input.remove();
+            if (!ok) throw new Error('clipboard unavailable');
+        }
+        meToast('线路信息已复制', true);
+    } catch (e) {
+        meToast('复制失败，请检查浏览器剪贴板权限', false);
+    }
 }
 
 async function pingLine(i) {

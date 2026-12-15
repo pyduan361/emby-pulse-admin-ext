@@ -10,6 +10,7 @@ import struct
 import hashlib
 import xml.etree.ElementTree as ET
 import logging
+import html
 
 logger = logging.getLogger("uvicorn")
 
@@ -22,12 +23,12 @@ router = APIRouter()
 
 @router.get("/api/bot/settings")
 def api_get_bot_settings(request: Request):
-    if not request.session.get("user"): return {"status": "error"}
+    if not (request.session.get("user") or {}).get("is_admin"): return {"status": "error", "message": "管理员权限不足"}
     return {"status": "success", "data": cfg.get_all()}
 
 @router.post("/api/bot/settings")
 def api_save_bot_settings(data: BotSettingsModel, request: Request):
-    if not request.session.get("user"): return {"status": "error"}
+    if not (request.session.get("user") or {}).get("is_admin"): return {"status": "error", "message": "管理员权限不足"}
     cfg.set("tg_bot_token", data.tg_bot_token); cfg.set("tg_chat_id", data.tg_chat_id)
     cfg.set("enable_bot", data.enable_bot)
     cfg.set("enable_notify", data.enable_notify)
@@ -85,7 +86,7 @@ def api_save_bot_settings(data: BotSettingsModel, request: Request):
 @router.post("/api/bot/stats_push_now")
 def api_stats_push_now(request: Request, period: str = "day"):
     """立即试推一次榜单（日榜口径=昨天，周榜=近 7 天）。"""
-    if not request.session.get("user"): return {"status": "error"}
+    if not (request.session.get("user") or {}).get("is_admin"): return {"status": "error", "message": "管理员权限不足"}
     try:
         ok, msg = bot.push_stats(period)
         return {"status": "success" if ok else "error", "message": msg}
@@ -95,7 +96,7 @@ def api_stats_push_now(request: Request, period: str = "day"):
 
 @router.post("/api/bot/test")
 def api_test_bot(request: Request):
-    if not request.session.get("user"): return {"status": "error"}
+    if not (request.session.get("user") or {}).get("is_admin"): return {"status": "error", "message": "管理员权限不足"}
     token = cfg.get("tg_bot_token"); chat_id = cfg.get("tg_chat_id"); proxy = cfg.get("proxy_url")
     if not token: return {"status": "error", "message": "请先保存配置"}
     try:
@@ -106,7 +107,7 @@ def api_test_bot(request: Request):
 
 @router.post("/api/bot/test_wecom")
 def api_test_wecom(request: Request):
-    if not request.session.get("user"): return {"status": "error"}
+    if not (request.session.get("user") or {}).get("is_admin"): return {"status": "error", "message": "管理员权限不足"}
     corpid = cfg.get("wecom_corpid"); corpsecret = cfg.get("wecom_corpsecret"); agentid = cfg.get("wecom_agentid")
     proxy_url = cfg.get("wecom_proxy_url", "https://qyapi.weixin.qq.com").rstrip('/')
     touser = cfg.get("wecom_touser", "@all")
@@ -148,10 +149,10 @@ async def telegram_webhook(token: str, request: Request):
                 items = search_emby(keyword)
                 if not items: send_tg_msg(chat_id, "TxT 未找到相关资源")
                 else:
-                    msg = f"🔍 搜索结果: {keyword}\n\n"
+                    msg = f"🔍 搜索结果: {html.escape(keyword)}\n\n"
                     for item in items[:5]:
                         link = get_playback_url(item['Id'])
-                        msg += f"🎬 <b>{item['Name']}</b> ({item.get('ProductionYear', 'N/A')})\n🔗 <a href='{link}'>点击播放</a>\n\n"
+                        msg += f"🎬 <b>{html.escape(str(item.get('Name') or '未命名'))}</b> ({html.escape(str(item.get('ProductionYear') or 'N/A'))})\n🔗 <a href='{html.escape(str(link), quote=True)}'>点击播放</a>\n\n"
                     send_tg_msg(chat_id, msg)
         elif text == "/start":
             send_tg_msg(chat_id, "👋 欢迎使用 EmbyPulse 机器人！\n支持指令:\n/search <关键词> - 搜索资源")
