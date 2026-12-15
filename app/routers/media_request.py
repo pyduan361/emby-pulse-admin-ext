@@ -176,20 +176,43 @@ def request_system_login(data: RequestLoginModel, request: Request):
 @router.get("/api/requests/check")
 def check_auth(request: Request):
     user = request.session.get("req_user")
-    if user: 
+    if user:
         user_id = user.get("Id")
         expire_date = "永久有效"
+        created_at = ""
+        points = 0
+        req_quota = -1
         if user_id:
             try:
-                row = query_db("SELECT expire_date FROM users_meta WHERE user_id = ?", (user_id,))
-                if row and row[0]['expire_date']:
-                    expire_date = row[0]['expire_date']
-            except: pass
-            
+                rows = query_db(
+                    "SELECT expire_date, created_at, points, req_quota FROM users_meta WHERE user_id = ?",
+                    (user_id,), one=True)
+                if rows:
+                    try:
+                        row = dict(rows)
+                    except Exception:
+                        row = {}
+                    if row:
+                        expire_date = row.get("expire_date") or "永久有效"
+                        created_at = row.get("created_at") or ""
+                        points = int(row.get("points") or 0)
+                        q = row.get("req_quota")
+                        req_quota = -1 if q is None else int(q)
+            except Exception:
+                pass
+        # 入驻天数：主面板个人中心直接展，不丢给前端算（时区差异会算偏）
+        age_days = None
+        if created_at:
+            try:
+                t0 = datetime.datetime.strptime(str(created_at)[:19], "%Y-%m-%d %H:%M:%S")
+                age_days = (datetime.datetime.now() - t0).days
+            except Exception:
+                age_days = None
         emby_url = cfg.get("emby_public_url") or cfg.get("emby_external_url") or cfg.get("emby_host") or ""
         return {
-            "status": "success", 
-            "user": {**user, "expire_date": expire_date},
+            "status": "success",
+            "user": {**user, "expire_date": expire_date, "created_at": created_at,
+                     "account_age_days": age_days, "points": points, "req_quota": req_quota},
             "server_url": emby_url.rstrip('/')
         }
     return {"status": "error"}

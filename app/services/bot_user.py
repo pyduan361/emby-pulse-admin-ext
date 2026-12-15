@@ -2933,7 +2933,7 @@ def _submit_tmdb(bot, cid, platform, item, season: int = 0):
     icon = "📺" if kind == "tv" else "🎬"
     season_txt = f"　第 {season} 季" if season else ("　整部剧" if kind == "tv" else "")
     web = _admin_web_url()
-    tail = f"\n进度：{web}/request" if web else "\n进度随时发 /requests 查。"
+    tail = f"\n进度：{web}/reqs" if web else "\n进度可在 /start 面板「🎬 求片」里看。"
     if left > 0:
         tail += f"\n剩余额度：<b>{left - 1}</b> 次"
     _say(

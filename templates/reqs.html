@@ -1,0 +1,322 @@
+{% extends "layout.html" %}
+{% set active_page = 'reqs' %}
+
+{% block title %}求片 - EmbyPulse{% endblock %}
+
+{% block content %}
+<div class="p-page">
+
+    <div class="p-page-head">
+        <div>
+            <h1 class="p-page-title">
+                <i class="fa-solid fa-clapperboard text-brand-500 text-[20px]"></i> 求片
+            </h1>
+            <p class="p-page-desc">搜片 → 提交心愿 → 看进度，全程在主面板里完成</p>
+        </div>
+        <div class="flex items-center gap-2.5 flex-wrap">
+            <button onclick="loadAllReqs(true)" class="p-btn p-btn-ghost p-btn-icon" title="刷新">
+                <i class="fa-solid fa-rotate" id="req-refresh-icon"></i>
+            </button>
+            <a href="/me" class="p-btn p-btn-ghost"><i class="fa-solid fa-house-user"></i> 个人中心</a>
+        </div>
+    </div>
+
+    <!-- ============ 搜索 ============ -->
+    <div class="p-card mb-4">
+        <div class="p-card-head">
+            <div>
+                <div class="p-card-title"><i class="fa-solid fa-magnifying-glass"></i> 搜索影片</div>
+                <div class="p-card-sub">输入中文名或原名，回车直接搜 · 找不到就换个关键词</div>
+            </div>
+        </div>
+        <div class="p-card-body">
+            <form onsubmit="doSearch(event)" class="flex items-center gap-2 flex-wrap">
+                <input id="req-q" type="text" autocomplete="off" placeholder="例如：沙丘 2 / 漫长的季节"
+                       class="flex-1 min-w-[220px] px-3 py-2.5 rounded-lg border border-gray-200/70 dark:border-white/10 bg-white dark:bg-apple-hoverDark text-[14px] outline-none focus:ring-1 focus:ring-brand-500">
+                <button type="submit" class="p-btn p-btn-primary">
+                    <i class="fa-solid fa-magnifying-glass"></i> 搜索
+                </button>
+            </form>
+            <div id="req-hint" class="text-[11px] p-muted mt-2.5">输入片名开始，结果里点一张海报即可提交求片心愿。</div>
+        </div>
+    </div>
+
+    <!-- ============ 搜索结果 ============ -->
+    <div class="p-card mb-4 hidden" id="req-results-card">
+        <div class="p-card-head">
+            <div>
+                <div class="p-card-title"><i class="fa-solid fa-film"></i> 搜索结果</div>
+                <div class="p-card-sub" id="req-results-sub">点选一张海报 → 下面会出现确认区 → 点提交</div>
+            </div>
+            <button onclick="clearSearch()" class="p-btn p-btn-ghost p-btn-sm"><i class="fa-solid fa-xmark"></i> 清空</button>
+        </div>
+        <div class="p-card-body">
+            <div class="p-poster-grid" id="req-results"></div>
+        </div>
+    </div>
+
+    <!-- ============ 确认提交 ============ -->
+    <div class="p-card mb-4 hidden" id="req-confirm-card">
+        <div class="p-card-head">
+            <div>
+                <div class="p-card-title"><i class="fa-solid fa-circle-check"></i> 确认求片</div>
+                <div class="p-card-sub">提交后会立刻通知管理员，状态变化也会在 Telegram 里推送给你</div>
+            </div>
+        </div>
+        <div class="p-card-body">
+            <div class="flex items-center gap-4 flex-wrap">
+                <div id="req-pick-poster" class="w-14 h-20 rounded-lg overflow-hidden border border-gray-200/60 dark:border-white/10 shrink-0"></div>
+                <div class="flex-1 min-w-[200px]">
+                    <div id="req-pick-title" class="text-[16px] font-black"></div>
+                    <div id="req-pick-meta" class="text-[12px] p-muted mt-1"></div>
+                    <div class="flex items-center gap-2 mt-3 flex-wrap">
+                        <span id="req-season-wrap" class="items-center gap-2 hidden">
+                            <label class="text-[12px] font-bold">第几季</label>
+                            <input id="req-season" type="num" value="1" min="1" max="30"
+                                   class="w-16 px-2 py-1.5 rounded-lg border border-gray-200/70 dark:border-white/10 bg-white dark:bg-apple-hoverDark text-[13px]">
+                        </span>
+                        <button id="req-submit-btn" onclick="submitPick()" class="p-btn p-btn-primary">
+                            <i class="fa-solid fa-paper-plane"></i> 提交求片
+                        </button>
+                        <button onclick="cancelPick()" class="p-btn p-btn-ghost">取消</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ============ 我的求片 ============ -->
+    <div class="p-card mb-4">
+        <div class="p-card-head">
+            <div>
+                <div class="p-card-title"><i class="fa-solid fa-clapperboard"></i> 我的求片</div>
+                <div class="p-card-sub">待处理 → 已通过 → 已入库；被拒绝会附原因</div>
+            </div>
+            <button onclick="loadMyReqs(true)" class="p-btn p-btn-ghost p-btn-sm"><i class="fa-solid fa-rotate"></i> 刷新</button>
+        </div>
+        <div class="p-card-body" id="my-reqs">
+            <div class="p-empty"><i class="fa-solid fa-clapperboard"></i><span>加载中…</span></div>
+        </div>
+    </div>
+
+    <!-- ============ 最近入库 ============ -->
+    <div class="p-card">
+        <div class="p-card-head">
+            <div>
+                <div class="p-card-title"><i class="fa-solid fa-box-archive"></i> 最近入库</div>
+                <div class="p-card-sub">新上架的片子，直接客户端可看；没找到就上面搜一下求片</div>
+            </div>
+        </div>
+        <div class="p-card-body">
+            <div class="p-poster-grid" id="latest-grid"></div>
+        </div>
+    </div>
+
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+/* ============================================================
+   求片（原独立用户中心「心愿工坊」的主面板版）
+   接口：/api/requests/search | /subit | /my | /safe_latest
+   =========================================================== */
+const STATUS_TXT = { 0: '待处理', 1: '已通过', 2: '已入库', 3: '已拒绝', 4: '已接单' };
+const STATUS_CLS = { 0: 'warn', 1: 'info', 2: 'ok', 3: 'danger', 4: 'brand' };
+let SEARCH = [];
+let PICKED = null;
+
+function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[c]));
+}
+
+function reqToast(msg, ok) {
+    try {
+        const box = document.getElementById('global-toast-container');
+        const t = document.createElement('div');
+        t.className = 'flex items-center gap-3 bg-white/95 dark:bg-apple-cardDark/95 backdrop-blur-2xl border border-gray-100 dark:border-white/5 p-3 rounded-2xl shadow-xl transform translate-x-full opacity-0 transition-all duration-400 pointer-events-auto w-[280px] md:w-80';
+        t.innerHTML = '<div class="w-10 h-10 rounded-full ' + (ok ? 'bg-brand-500' : 'bg-red-500') + ' flex items-center justify-center shrink-0"><i class="fa-solid ' + (ok ? 'fa-check' : 'fa-xmark') + ' text-white"></i></div>'
+            + '<div class="flex-1 min-w-0"><div class="text-[10px] font-bold text-gray-500 mb-0.5">求片</div><div class="text-[13px] font-medium truncate">' + esc(msg) + '</div></div>';
+        box.appendChild(t);
+        setTimeout(() => { t.classList.remove('translate-x-full', 'opacity-0'); t.classList.add('translate-x-0', 'opacity-100'); }, 50);
+        setTimeout(() => { t.classList.remove('translate-x-0', 'opacity-100'); t.classList.add('translate-x-full', 'opacity-0'); setTimeout(() => t.remove(), 400); }, 3200);
+    } catch (e) { }
+}
+
+async function getJSON(url) {
+    try {
+        const r = await fetch(url);
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return await r.json();
+    } catch (e) { console.warn('[求片]', url, e.message); return null; }
+}
+
+async function postJSON(url, body) {
+    try {
+        const r = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body || {})
+        });
+        return await r.json();
+    } catch (e) { console.warn('[求片]', url, e.message); return null; }
+}
+
+function posterUrl(p) {
+    const s = String(p || '');
+    if (!s) return '';
+    return s.startsWith('http') ? s : ('https://image.tmdb.org/t/p/w500' + s);
+}
+
+/* ---------- 搜索 ---------- */
+async function doSearch(ev) {
+    if (ev && ev.preventDefault) ev.preventDefault();
+    const q = String(document.getElementById('req-q').value || '').trim();
+    if (q.length < 2) return reqToast('请多输入几个字再搜', false);
+    const hint = document.getElementById('req-hint');
+    hint.textContent = '正在搜索「' + q + '」…';
+    const d = await getJSON('/api/requests/search?query=' + encodeURIComponent(q));
+    if (!d || d.status != 'success') {
+        hint.textContent = '搜索失败：' + ((d && d.message) || '网络异常，稍后再试');
+        return;
+    }
+    SEARCH = d.data || [];
+    hint.textContent = '搜到 ' + SEARCH.length + ' 条结果。点一张海报进入确认。';
+    renderResults();
+}
+
+function renderResults() {
+    const card = document.getElementById('req-results-card');
+    const grid = document.getElementById('req-results');
+    if (!SEARCH.length) {
+        card.classList.remove('hidden');
+        grid.innerHTML = '<div class="p-empty col-span-full"><i class="fa-solid fa-film"></i><span>没搜到，换个名字试试</span></div>';
+        return;
+    }
+    card.classList.remove('hidden');
+    grid.innerHTML = SEARCH.map((it, i) => {
+        const isTv = it.media_type === 'tv';
+        const meta = [it.year || '', isTv ? '剧集' : '电影', it.vote_average ? (it.vote_average + ' 分') : ''].filter(x => x).join(' · ');
+        return '<div class="p-poster" title="' + esc(it.title) + '" onclick="pickResult(' + i + ')">'
+            + (it.poster_path ? '<img src="' + esc(posterUrl(it.poster_path)) + '" loading="lazy" alt="' + esc(it.title) + '" onerror="this.style.display=\'none\'">' : '')
+            + '<span class="p-poster-tag">' + (isTv ? '剧集' : '电影') + '</span>'
+            + '<div class="p-poster-cap">'
+            + '<div class="p-poster-name">' + esc(it.title) + '</div>'
+            + '<div class="p-poster-meta">' + esc(meta) + '</div>'
+            + '</div></div>';
+    }).join('');
+}
+
+function clearSearch() {
+    SEARCH = [];
+    document.getElementById('req-results-card').classList.add('hidden');
+    document.getElementById('req-q').value = '';
+    document.getElementById('req-hint').textContent = '输入片名开始，结果里点一张海报即可提交求片心愿。';
+    cancelPick();
+}
+
+/* ---------- 选择与确认 ---------- */
+function pickResult(i) {
+    PICKED = SEARCH[i];
+    if (!PICKED) return;
+    const isTv = PICKED.media_type === 'tv';
+    document.getElementById('req-pick-poster').innerHTML =
+        (PICKED.poster_path ? '<img src="' + esc(posterUrl(PICKED.poster_path)) + '" class="w-full h-full object-cover">' : '');
+    document.getElementById('req-pick-title').textContent = PICKED.title || '';
+    const meta = [PICKED.year || '', isTv ? '剧集' : '电影', PICKED.vote_average ? (PICKED.vote_average + ' 分') : ''].filter(x => x).join(' · ');
+    document.getElementById('req-pick-meta').textContent = meta + (PICKED.overview ? ' · ' + String(PICKED.overview).slice(0, 60) : '');
+    const wrap = document.getElementById('req-season-wrap');
+    if (isTv) wrap.classList.remove('hidden'); else wrap.classList.add('hidden');
+    document.getElementById('req-season').value = '1';
+    document.getElementById('req-confirm-card').classList.remove('hidden');
+}
+
+function cancelPick() {
+    PICKED = null;
+    document.getElementById('req-confirm-card').classList.add('hidden');
+}
+
+async function submitPick() {
+    if (!PICKED) return;
+    const isTv = PICKED.media_type === 'tv';
+    const season = isTv ? (Number(document.getElementById('req-season').value) || 1) : 0;
+    const d = await postJSON('/api/requests/submit', {
+        tmdb_id: PICKED.tmdb_id,
+        season: season,
+        media_type: PICKED.media_type,
+        title: PICKED.title,
+        year: PICKED.year || '',
+        postery_path: PICKED.poster_path || ''
+    });
+    if (!d) return reqToast('网络异常，请重试', false);
+    if (d.status === 'success') {
+        reqToast(d.message || '心愿已提交', true);
+        cancelPick();
+        loadMyReqs(true);
+    } else {
+        reqToast(d.message || '提交失败', false);
+    }
+}
+
+/* ---------- 我的求片 ---------- */
+async function loadMyReqs(force) {
+    const el = document.getElementById('my-reqs');
+    if (force) el.innerHTML = '<div class="p-empty"><i class="fa-solid fa-rotate fa-spin"></i><span>加载中…</span></div>';
+    const d = await getJSON('/api/requests/my');
+    const rows = (d && d.status == 'success' && d.data) || [];
+    if (!rows.length) {
+        el.innerHTML = '<div class="p-empty"><i class="fa-solid fa-clapperboard"></i><span>还没提交过求片，在上面搜一部开始</span></div>';
+        return;
+    }
+    el.innerHTML = rows.map(r => {
+        const st = Number(r.status == null ? 0 : r.status);
+        const txt = STATUS_TXT[st] || '处理中';
+        const cls = STATUS_CLS[st] || 'mute';
+        const img = r.poster_path
+            ? '<img src="' + esc(posterUrl(r.poster_path)) + '" loading="lazy" class="w-10 h-14 rounded object-cover shrink-0" onerror="this.style.display=\'none\'">'
+            : '';
+        const reason = (st === 3 && r.reject_reason)
+            ? '<div class="text-[11px] text-red-500 mt-1">拒绝原因：' + esc(r.reject_reason) + '</div>' : '';
+        return '<div class="flex items-center gap-3 py-2.5 border-b border-gray-100/60 dark:border-white/5">'
+            + img
+            + '<div class="flex-1 min-w-0"><div class="text-[13px] font-bold truncate">' + esc(r.title || '—') + ' <span class="p-muted font-medium">(' + esc(r.year || '') + ')</span></div>'
+            + '<div class="text-[11px] p-muted mt-0.5">提交于 ' + esc(String(r.requested_at || '').slice(0, 16)) + '</div>'
+            + reason + '</div>'
+            + '<span class="p-badge ' + cls + ' shrink-0">' + txt + '</span></div>';
+    }).join('');
+}
+
+/* ---------- 最近入库 ---------- */
+async function loadLatest() {
+    const el = document.getElementById('latest-grid');
+    const d = await getJSON('/api/requests/safe_latest?limit=12');
+    const items = (d && d.status == 'success' && d.data) || [];
+    if (!items.length) {
+        el.innerHTML = '<div class="p-empty col-span-full"><i class="fa-solid fa-box-archive"></i><span>暂无入库记录</span></div>';
+        return;
+    }
+    el.innerHTML = items.map(it => {
+        const isSeries = it.Type === 'Series';
+        const title = it.Name || '未知';
+        const sub = isSeries ? (it.Year ? String(it.Year) : '剧集') : (it.Year ? String(it.Year) : '电影');
+        return '<div class="p-poster" title="' + esc(title) + '">'
+            + '<img src="/api/proxy/smart_image?item_id=' + encodeURIComponent(String(it.Id)) + '&type=Primary" loading="lazy" alt="' + esc(title) + '" onerror="this.style.display=\'none\'">'
+            + '<span class="p-poster-tag">' + (isSeries ? '剧集' : '电影') + '</span>'
+            + '<div class="p-poster-cap"><div class="p-poster-name">' + esc(title) + '</div>'
+            + '<div class="p-poster-meta">' + esc(sub) + '</div></div></div>';
+    }).join('');
+}
+
+function loadAllReqs(force) {
+    const ic = document.getElementById('req-refresh-icon');
+    if (ic) ic.classList.add('fa-spin');
+    Promise.all([loadMyReqs(force), loadLatest()]).then(() => {
+        if (ic) ic.classList.remove('fa-spin');
+    });
+}
+
+loadAllReqs(false);
+</script>
+{% endblock %}

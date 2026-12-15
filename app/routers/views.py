@@ -47,7 +47,20 @@ PAGE_TITLES = {
     "report": "映迹工坊",
     "settings": "系统设置",
     "about": "关于与支持",
+    "me": "个人中心",
+    "reqs": "求片",
 }
+
+
+def _ctx_user(request: Request) -> dict:
+    """模板里的 user：管理员用 session.user，会员用 req_user 拼一份同形格。"""
+    u = request.session.get("user")
+    if u:
+        return u
+    r = request.session.get("req_user") or {}
+    if r:
+        return {"id": r.get("Id"), "name": r.get("Name"), "is_admin": False}
+    return {}
 
 
 def get_common_vars(request: Request, active_page: str, extra_vars: dict = None):
@@ -131,8 +144,10 @@ def get_common_vars(request: Request, active_page: str, extra_vars: dict = None)
         "emby_url": emby_url,  # 👈 现在这里传出去的绝对是 100% 干净、适应当前网络的网址
         "server_id": server_id,
         "is_pro": is_pro,
-        # 右上角头像/用户名读这里。以前没传，模板只能兜底成「管理员」。
-        "user": request.session.get("user") or {},
+        # 右上角头像/用户名读这里。会员只写 req_user，统一映射成同形格供模板用。
+        "user": _ctx_user(request),
+        # 侧栏/底栏两套菜单靠它切：管理员看全量，会员只看个人中心与求片
+        "is_admin": bool((request.session.get("user") or {}).get("is_admin")),
     }
     if extra_vars: vars_dict.update(extra_vars)
     return vars_dict
@@ -170,21 +185,6 @@ async def get_manifest():
 
 from fastapi.responses import PlainTextResponse
 
-@router.get("/request_manifest.json")
-async def get_request_manifest():
-    return JSONResponse({
-        "name": "用户中心 - EmbyPulse",
-        "short_name": "用户中心",
-        "start_url": "/request",
-        "display": "standalone",
-        "background_color": "#f8fafc",
-        "theme_color": "#4f46e5",
-        # 🔥 重点修改：这里改为你的 logo-app-2.png
-        "icons": [
-            {"src": "/static/img/logo-app-2.png", "sizes": "192x192", "type": "image/png"}, 
-            {"src": "/static/img/logo-app-2.png", "sizes": "512x512", "type": "image/png"}
-        ]
-    })
 
 @router.get("/sw.js")
 async def get_service_worker():
@@ -195,15 +195,15 @@ async def get_service_worker():
 async def index(request: Request):
     if check_login(request):
         return templates.TemplateResponse("index.html", get_common_vars(request, "dashboard"))
-    # 普通会员登录后不该看到后台，直接送进用户中心
+    # 普通会员不该看到后台，直接送进主面板里的「个人中心」
     if request.session.get("req_user"):
-        return RedirectResponse("/request")
+        return RedirectResponse("/me")
     return RedirectResponse("/login")
 
 @router.get("/login", response_class=HTMLResponse)
 async def login_page(request: Request):
     if check_login(request): return RedirectResponse("/")
-    if request.session.get("req_user"): return RedirectResponse("/request")
+    if request.session.get("req_user"): return RedirectResponse("/me")
     return templates.TemplateResponse("login.html", {"request": request, "version": APP_VERSION})
 
 @router.get("/invite/{code}", response_class=HTMLResponse)
@@ -298,15 +298,19 @@ async def history_page(request: Request):
     if not user: return RedirectResponse(url="/login", status_code=303)
     return templates.TemplateResponse("history.html", get_common_vars(request, "history", {"user": user}))
 
-@router.get("/request", response_class=HTMLResponse)
-async def request_page(request: Request):
-    req_user = request.session.get("req_user")
-    return templates.TemplateResponse("request.html", {"request": request, "req_user": req_user, "version": APP_VERSION})
+@router.get("/me", response_class=HTMLResponse)
+async def me_page(request: Request):
+    """个人中心：资料 / 茉莉币 / 我的求片，学会主面板里直接做完。"""
+    if not (request.session.get("user") or request.session.get("req_user")):
+        return RedirectResponse("/login")
+    return templates.TemplateResponse("me.html", get_common_vars(request, "me"))
 
-@router.get("/request_login", response_class=HTMLResponse)
-async def request_login_page(request: Request):
-    if request.session.get("req_user"): return RedirectResponse("/request")
-    return templates.TemplateResponse("request_login.html", {"request": request, "version": APP_VERSION})
+@router.get("/reqs", response_class=HTMLResponse)
+async def reqs_page(request: Request):
+    """求片：搜片 / 提交心愿 / 看进度，原独立用户中心「心愿工坊」。"""
+    if not (request.session.get("user") or request.session.get("req_user")):
+        return RedirectResponse("/login")
+    return templates.TemplateResponse("reqs.html", get_common_vars(request, "reqs"))
 
 @router.get("/requests_admin", response_class=HTMLResponse)
 async def requests_admin_page(request: Request):

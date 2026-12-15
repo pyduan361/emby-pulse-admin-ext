@@ -1,0 +1,271 @@
+{% extends "layout.html" %}
+{% set active_page = 'me' %}
+
+{% block title %}个人中心 - EmbyPulse{% endblock %}
+
+{% block content %}
+<div class="p-page">
+
+    <div class="p-page-head">
+        <div>
+            <h1 class="p-page-title">
+                <i class="fa-solid fa-house-user text-brand-500 text-[20px]"></i> 个人中心
+            </h1>
+            <p class="p-page-desc">账号资料、茉莉币、我的求片 · 不用离开主面板</p>
+        </div>
+        <div class="flex items-center gap-2.5 flex-wrap">
+            <button onclick="loadMe(true)" class="p-btn p-btn-ghost p-btn-icon" title="刷新资料">
+                <i class="fa-solid fa-rotate" id="me-refresh-icon"></i>
+            </button>
+            <a href="/reqs" class="p-btn p-btn-primary">
+                <i class="fa-solid fa-clapperboard"></i> 去求片
+            </a>
+        </div>
+    </div>
+
+    <!-- ============ 资料 + 资产 ============ -->
+    <div class="p-grid p-grid-12 mb-4">
+        <div class="p-card p-col-4">
+            <div class="p-card-body">
+                <div class="flex items-center gap-4">
+                    <div id="me-avatar-box" class="w-16 h-16 rounded-full overflow-hidden border border-gray-200/60 dark:border-white/10 shrink-0"></div>
+                    <div class="min-w-0">
+                        <div id="me-name" class="text-[18px] font-black truncate">—</div>
+                        <div id="me-uid" class="text-[11px] p-muted font-mono truncate">—</div>
+                    </div>
+                </div>
+                <div class="p-grid p-grid-2 mt-4">
+                    <div>
+                        <div class="text-[11px] p-muted">账号有效期</div>
+                        <div id="me-exp" class="text-[14px] font-bold mt-0.5">—</div>
+                    </div>
+                    <div>
+                        <div class="text-[11px] p-muted">入驻天数</div>
+                        <div id="me-age" class="text-[14px] font-bold mt-0.5">—</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="p-col-8">
+            <div class="p-grid p-grid-3">
+                <div class="p-kpi">
+                    <div class="p-kpi-label"><i class="fa-solid fa-coins"></i> 茉莉币</div>
+                    <div class="p-kpi-value"><span id="me-points" class="p-num">—</span></div>
+                    <div class="p-kpi-foot"><span>签到、求片都用它</span></div>
+                </div>
+                <div class="p-kpi">
+                    <div class="p-kpi-label"><i class="fa-solid fa-clapperboard"></i> 求片额度</div>
+                    <div class="p-kpi-value"><span id="me-quota" class="p-num">—</span></div>
+                    <div class="p-kpi-foot"><span id="me-quota-sub">—</span></div>
+                </div>
+                <div class="p-kpi">
+                    <div class="p-kpi-label"><i class="fa-solid fa-calendar-days"></i> 今日签到</div>
+                    <div class="p-kpi-value"><span id="me-checkin-state" class="p-num">—</span></div>
+                    <div class="p-kpi-foot">
+                        <button id="me-checkin-btn" onclick="doCheckin()" class="p-btn p-btn-primary p-btn-sm">
+                            <i class="fa-solid fa-gift"></i> 立即签到
+                        </button>
+                        <span id="me-checkin-done" class="p-muted hidden">明天再来</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="p-card mt-4">
+                <div class="p-card-head">
+                    <div class="p-card-title"><i class="fa-solid fa-coins"></i> 茉莉币流水</div>
+                    <span class="p-muted text-[11px]">最近 50 条</span>
+                </div>
+                <div class="p-card-body p-scroll-x" style="max-height: 300px; overflow-y: auto;" id="me-logs">
+                    <div class="p-empty"><i class="fa-solid fa-chart-simple"></i><span>加载中…</span></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ============ 我的求片 ============ -->
+    <div class="p-card">
+        <div class="p-card-head">
+            <div>
+                <div class="p-card-title"><i class="fa-solid fa-clapperboard"></i> 我的求片</div>
+                <div class="p-card-sub">状态变化会在 Telegram 里同步通知，不用守着刷新</div>
+            </div>
+            <div class="flex items-center gap-2">
+                <button onclick="loadReqs(true)" class="p-btn p-btn-ghost p-btn-sm">
+                    <i class="fa-solid fa-rotate"></i> 刷新
+                </button>
+                <a href="/reqs" class="p-btn p-btn-soft p-btn-sm">去求片 <i class="fa-solid fa-arrow-right text-[11px]"></i></a>
+            </div>
+        </div>
+        <div class="p-card-body" id="my-reqs">
+            <div class="p-empty"><i class="fa-solid fa-clapperboard"></i><span>加载中…</span></div>
+        </div>
+    </div>
+
+    <!-- ============ 快捷入口 ============ -->
+    <div class="p-card mt-4">
+        <div class="p-card-head">
+            <div class="p-card-title"><i class="fa-solid fa-compass"></i> 更多</div>
+        </div>
+        <div class="p-card-body flex items-center gap-2.5 flex-wrap">
+            <a href="/reqs" class="p-btn p-btn-soft p-btn-sm"><i class="fa-solid fa-clapperboard"></i> 求片心愿</a>
+            <a href="/myfreq" class="p-btn p-btn-soft p-btn-sm"><i class="fa-solid fa-wave-square"></i> 我的请求频率</a>
+            <a href="/logout" class="p-btn p-btn-danger p-btn-sm"><i class="fa-solid fa-arrow-right-from-bracket"></i> 退出登录</a>
+        </div>
+    </div>
+
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+/* ============================================================
+   个人中心
+   数据源：/api/requests/check（资料+有效期）
+          /api/user/points/info | /logs | /checkin
+          /api/requests/my
+   =========================================================== */
+const STATUS_TXT = { 0: '待处理', 1: '已通过', 2: '已入库', 3: '已拒绝', 4: '已接单' };
+const STATUS_CLS = { 0: 'warn', 1: 'info', 2: 'ok', 3: 'danger', 4: 'brand' };
+
+function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[c]));
+}
+
+function meToast(msg, ok) {
+    try {
+        const box = document.getElementById('global-toast-container');
+        const t = document.createElement('div');
+        t.className = 'flex items-center gap-3 bg-white/95 dark:bg-apple-cardDark/95 backdrop-blur-2xl border border-gray-100 dark:border-white/5 p-3 rounded-2xl shadow-xl transform translate-x-full opacity-0 transition-all duration-400 pointer-events-auto w-[280px] md:w-80';
+        t.innerHTML = '<div class="w-10 h-10 rounded-full ' + (ok ? 'bg-brand-500' : 'bg-red-500') + ' flex items-center justify-center shrink-0"><i class="fa-solid ' + (ok ? 'fa-check' : 'fa-xmark') + ' text-white"></i></div>'
+            + '<div class="flex-1 min-w-0"><div class="text-[10px] font-bold text-gray-500 mb-0.5">个人中心</div><div class="text-[13px] font-medium truncate">' + esc(msg) + '</div></div>';
+        box.appendChild(t);
+        setTimeout(() => { t.classList.remove('translate-x-full', 'opacity-0'); t.classList.add('translate-x-0', 'opacity-100'); }, 50);
+        setTimeout(() => { t.classList.remove('translate-x-0', 'opacity-100'); t.classList.add('translate-x-full', 'opacity-0'); setTimeout(() => t.remove(), 400); }, 3200);
+    } catch (e) { }
+}
+
+async function getJSON(url) {
+    try {
+        const r = await fetch(url);
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return await r.json();
+    } catch (e) { console.warn('[个人中心]', url, e.message); return null; }
+}
+
+async function postJSON(url, body) {
+    try {
+        const r = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body || {})
+        });
+        return await r.json();
+    } catch (e) { console.warn('[个人中心]', url, e.message); return null; }
+}
+
+/* ---------- 资料 ---------- */
+async function loadProfile() {
+    const d = await getJSON('/api/requests/check');
+    if (!d || d.status != 'success' || !d.user) {
+        document.getElementById('me-name').textContent = '未登录或会话已过期';
+        return;
+    }
+    const u = d.user;
+    document.getElementById('me-avatar-box').innerHTML =
+        '<img src="/api/proxy/user_image/' + encodeURIComponent(String(u.Id || '0')) + '" alt="头像" class="w-full h-full object-cover" onerror="this.style.display=\'none\'">';
+    document.getElementById('me-name').textContent = u.Name || '—';
+    document.getElementById('me-uid').textContent = '用户 ID ' + (u.Id || '—');
+    const exp = String(u.expire_date || '');
+    const per = exp.includes('2099') || exp.includes('3000') || exp.includes('永久') || !exp;
+    document.getElementById('me-exp').textContent = per ? '永久有效' : exp;
+    document.getElementById('me-age').textContent = (u.account_age_days == null ? '—' : (u.account_age_days + ' 天'));
+}
+
+/* ---------- 资产 / 签到 ---------- */
+async function loadPoints() {
+    const d = await getJSON('/api/user/points/info');
+    if (!d || d.status != 'success') return;
+    const info = d.data || {};
+    document.getElementById('me-points').textContent = String(info.points == null ? 0 : info.points);
+    const q = info.req_quota;
+    document.getElementById('me-quota').textContent = (q == null || q < 0) ? '不限' : String(q);
+    document.getElementById('me-quota-sub').textContent = (q == null || q < 0) ? '随便求，不限额' : (q === 0 ? '已用完，可找管理员追加' : '还能提交 ' + q + ' 次');
+
+    const done = !!info.has_checked_in;
+    document.getElementById('me-checkin-state').textContent = done ? '已签到' : '未签到';
+    const btn = document.getElementById('me-checkin-btn');
+    const tip = document.getElementById('me-checkin-done');
+    if (done) { btn.classList.add('hidden'); tip.classList.remove('hidden'); }
+    else { btn.classList.remove('hidden'); tip.classList.add('hidden'); }
+}
+
+async function doCheckin() {
+    const d = await postJSON('/api/user/points/checkin', {});
+    if (!d) return meToast('网络异常，请重试', false);
+    meToast(d.message || (d.status === 'success' ? '签到成功' : '签到失败'), d.status === 'success');
+    if (d.status === 'success') { loadPoints(); loadLogs(); }
+}
+
+async function loadLogs() {
+    const el = document.getElementById('me-logs');
+    const d = await getJSON('/api/user/points/logs');
+    const rows = (d && d.status == 'success' && d.data) || [];
+    if (!rows.length) {
+        el.innerHTML = '<div class="p-empty"><i class="fa-solid fa-chart-simple"></i><span>还没有茉莉币记录</span></div>';
+        return;
+    }
+    el.innerHTML = rows.map(r => {
+        const amt = Number(r.amount || 0);
+        const sign = amt > 0 ? '+' : '';
+        const cls = amt > 0 ? 'text-green-600 dark:text-green-400' : 'text-red-500';
+        const when = String(r.created_at || '').slice(0, 16);
+        return '<div class="flex items-center justify-between gap-3 py-2 border-b border-gray-100/60 dark:border-white/5">'
+            + '<div class="min-w-0 flex-1"><div class="text-[12px] font-bold truncate">' + esc(r.action || '—') + '</div>'
+            + '<div class="text-[10px] p-muted mt-0.5">' + esc(when) + '</div></div>'
+            + '<div class="text-right shrink-0"><div class="text-[12px] font-black ' + cls + '">' + sign + amt + '</div>'
+            + '<div class="text-[10px] p-muted">余 ' + esc(r.balance == null ? '—' : r.balance) + '</div></div></div>';
+    }).join('');
+}
+
+/* ---------- 我的求片 ---------- */
+async function loadReqs(force) {
+    const el = document.getElementById('my-reqs');
+    if (force) el.innerHTML = '<div class="p-empty"><i class="fa-solid fa-rotate fa-spin"></i><span>加载中…</span></div>';
+    const d = await getJSON('/api/requests/my');
+    const rows = (d && d.status == 'success' && d.data) || [];
+    if (!rows.length) {
+        el.innerHTML = '<div class="p-empty"><i class="fa-solid fa-clapperboard"></i><span>还没提交过求片，点右上角「去求片」开始</span></div>';
+        return;
+    }
+    el.innerHTML = rows.map(r => {
+        const st = Number(r.status == null ? 0 : r.status);
+        const txt = STATUS_TXT[st] || '处理中';
+        const cls = STATUS_CLS[st] || 'mute';
+        const img = r.poster_path
+            ? '<img src="' + esc(String(r.poster_path).startsWith('http') ? r.poster_path : ('https://image.tmdb.org/t/p/w200' + r.poster_path)) + '" many="lazy" class="w-10 h-14 rounded object-cover shrink-0" onerror="this.style.display=\'none\'">'
+            : '';
+        const reason = (st === 3 && r.reject_reason)
+            ? '<div class="text-[11px] text-red-500 mt-1">拒绝原因：' + esc(r.reject_reason) + '</div>' : '';
+        return '<div class="flex items-center gap-3 py-2.5 border-b border-gray-100/60 dark:border-white/5">'
+            + img
+            + '<div class="flex-1 min-w-0"><div class="text-[13px] font-bold truncate">' + esc(r.title || '—') + ' <span class="p-muted font-medium">(' + esc(r.year || '') + ')</span></div>'
+            + '<div class="text-[11px] p-muted mt-0.5">提交于 ' + esc(String(r.requested_at || '').slice(0, 16)) + '</div>'
+            + reason + '</div>'
+            + '<span class="p-badge ' + cls + ' shrink-0">' + txt + '</span></div>';
+    }).join('');
+}
+
+function loadMe(force) {
+    const ic = document.getElementById('me-refresh-icon');
+    if (ic) ic.classList.add('fa-spin');
+    Promise.all([loadProfile(), loadPoints(), loadLogs(), loadReqs(force)]).then(() => {
+        if (ic) ic.classList.remove('fa-spin');
+    });
+}
+
+loadMe(false);
+</script>
+{% endblock %}

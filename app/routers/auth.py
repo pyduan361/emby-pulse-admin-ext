@@ -148,8 +148,8 @@ async def api_login(data: LoginModel, request: Request):
             uname = user_info.get("Name")
             is_admin = bool(user_info.get("Policy", {}).get("IsAdministrator", False))
 
-            # 同一个入口：管理员进后台，普通会员进用户中心。
-            # 管理员顺手把 req_user 也写进去，点「用户中心」不用再登一次。
+            # 同一个入口：管理员进后台，普通会员进主面板的个人中心。
+            # 管理员顺手把 req_user 也写进去，用自己的身份看个人中心时不用再登。
             if is_admin:
                 request.session["user"] = {
                     "id": uid,
@@ -166,7 +166,7 @@ async def api_login(data: LoginModel, request: Request):
             return JSONResponse(content={
                 "status": "success",
                 "role": "admin" if is_admin else "member",
-                "redirect": "/" if is_admin else "/request",
+                "redirect": "/" if is_admin else "/me",
                 "name": uname,
             })
         

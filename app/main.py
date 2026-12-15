@@ -36,71 +36,6 @@ if not os.path.exists(FONT_DIR): os.makedirs(FONT_DIR)
 init_db()
 
 # ==============================================================================
-# 🔥 真·物理隔离：10308 专属 ASGI 独立引擎 (无视任何反代环境)
-# ==============================================================================
-async def user_portal_app(scope, receive, send):
-    if scope["type"] == "lifespan":
-        while True:
-            message = await receive()
-            if message["type"] == "lifespan.startup":
-                await send({"type": "lifespan.startup.complete"})
-            elif message["type"] == "lifespan.shutdown":
-                await send({"type": "lifespan.shutdown.complete"})
-                return
-
-    elif scope["type"] == "http":
-        path = scope.get("path", "")
-        
-        # 强制送去求片中心
-        if path == "/":
-            scope["path"] = "/request"
-            scope["raw_path"] = b"/request"
-            
-        # 铁血隔离白名单：放行求片页面、静态资源、以及所有受密码保护的底层 API
-        allowed = (
-            "/request", 
-            "/request_login", 
-            "/static", 
-            "/favicon.ico",
-            "/api"
-        )
-        if not scope["path"].startswith(allowed):
-            async def send_404():
-                await send({"type": "http.response.start", "status": 404, "headers": [(b"content-type", b"text/html; charset=utf-8")]})
-                await send({"type": "http.response.body", "body": "<h1>404 Not Found</h1><p>非法越界，后台管理界面已被物理阻断。</p>".encode("utf-8")})
-            return await send_404()
-            
-        await app(scope, receive, send)
-    else:
-        await app(scope, receive, send)
-
-def start_10308_server():
-    try:
-        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        if hasattr(socket, 'SO_REUSEPORT'):
-            try: sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
-            except OSError: pass
-        sock.bind(('0.0.0.0', 10308))
-        sock.listen(100)
-    except OSError:
-        return
-
-    import uvicorn
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
-    
-    # 错误日志才会打印，保证前台安静
-    config = uvicorn.Config(app=user_portal_app, log_level="error")
-    
-    server = uvicorn.Server(config)
-    server.install_signal_handlers = lambda: None
-    try:
-        loop.run_until_complete(server.serve(sockets=[sock]))
-    except BaseException:
-        pass
-
-# ==============================================================================
 # 🔥 定制化纯中文启动面板 (一口气输出完毕防插队)
 # ==============================================================================
 def _prewarm_users():
@@ -125,8 +60,6 @@ def _prewarm_users():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     bot.start()
-    # 唤醒 10308 独立守护引擎
-    threading.Thread(target=start_10308_server, daemon=True).start()
     # 🔥 唤醒风控天眼
     start_risk_monitor()
     # 🔥 客户端封禁守护 + 到期自动停用
@@ -141,8 +74,7 @@ async def lifespan(app: FastAPI):
     print("🤖 [消息通知] 机器人模块已就绪")
     print("👁️ [风险管控] 并发天眼已开启，时刻监控越界行为！")
     print("🛡️ [管理增强] 开户/改密/设备白名单/客户端封禁已就绪（/adminhelp）")
-    print(f"🌍 [核心后台] 管理员仪表盘运行在端口: {PORT}")
-    print("🎈 [用户中心] 独立求片门户运行在端口: 10308")
+    print(f"🌍 [核心后台] 主面板运行在端口: {PORT}")
     print("✅ [系统状态] 物理隔离架构已启动，安全防护中！")
     print("="*55 + "\n")
     
@@ -158,7 +90,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(lifespan=lifespan)
 
 # ==============================================================================
-# 单入口角色守卫：同一个网址，管理员看后台，会员只看用户中心
+# 单入口角色守卫：同一个网址，管理员看后台，会员只看主面板里的个人中心 / 求片
 # ==============================================================================
 from starlette.middleware.base import BaseHTTPMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -172,20 +104,24 @@ def _path_in(path: str, prefixes) -> bool:
     return False
 
 
-# 普通会员能碰的路径：只有用户中心那套
+# 普通会员能碰的路径：主面板里的「个人中心 / 求片」及其接口
 _MEMBER_PATHS = (
-    "/request",
-    "/request_login",
+    "/me",
+    "/reqs",
     # 会员自己的请求频率页及其接口：接口内只按会话里的 uid 取数，
     # 拿不到任何别人的数据，所以可以放进会员白名单。
     "/myfreq",
     "/api/load/myfreq",
     "/api/requests",
     "/api/proxy/user_image",
+    # 求片页「最近入库」海报、个人中心茉莉币/额度/签到/流水
+    "/api/proxy/smart_image",
+    "/api/user/points",
     "/api/register",
     "/api/login",
     "/api/user/card",
     "/api/watch",
+    "/api/announce",
     "/static",
     "/invite",
     "/logout",
@@ -194,14 +130,12 @@ _MEMBER_PATHS = (
     "/sw.js",
 )
 
-# 没登录也能碰的路径：登录页、注册页、用户中心登录接口、静态资源
+# 没登录也能碰的路径：登录页、注册页、登录接口、静态资源
 _PUBLIC_PATHS = (
     "/login",
     "/api/login",
     "/api/register",
     "/api/wallpaper",
-    "/request",
-    "/request_login",
     "/api/requests",
     "/api/proxy/user_image",
     "/api/announce",
@@ -224,16 +158,18 @@ class RoleGate(BaseHTTPMiddleware):
         if request.session.get("user"):
             return await call_next(request)
 
-        # 2) 会员：只放行用户中心，越界就送回 /request
+        # 2) 会员：只放行主面板里的个人中心 / 求片，越界就送回 /me
         if request.session.get("req_user"):
+            if path == "/":
+                return RedirectResponse("/me", status_code=302)
             if _path_in(path, _MEMBER_PATHS):
                 return await call_next(request)
             if path.startswith("/api/"):
                 return JSONResponse(
-                    {"status": "error", "message": "无权访问该接口（会员账号仅限用户中心）"},
+                    {"status": "error", "message": "无权访问该接口（会员账号只能用个人中心与求片）"},
                     status_code=403,
                 )
-            return RedirectResponse("/request", status_code=302)
+            return RedirectResponse("/me", status_code=302)
 
         # 3) 未登录
         if _path_in(path, _PUBLIC_PATHS):

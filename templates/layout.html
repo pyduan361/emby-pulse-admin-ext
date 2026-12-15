@@ -101,6 +101,7 @@
             </div>
         </div>
 
+        {% if is_admin %}
         <div class="p-side-search">
             <button onclick="openGlobalSearch()">
                 <i class="fa-solid fa-magnifying-glass text-[12px]"></i>
@@ -108,8 +109,10 @@
                 <kbd class="text-[10px] font-mono font-bold bg-white dark:bg-black/40 px-1.5 py-0.5 rounded border border-gray-200/70 dark:border-white/10">⌘K</kbd>
             </button>
         </div>
+        {% endif %}
 
         <nav id="sidebar-nav" class="p-side-nav">
+                {% if is_admin %}
                 <div class="p-side-group" data-group="data">
                     <button type="button" class="p-side-group-btn" onclick="toggleSideGroup('data')">
                         <span>数据与分析</span><i class="fa-solid fa-chevron-down chev"></i>
@@ -145,7 +148,8 @@
                     <a href="/cards" class="p-side-link{% if active_page == 'cards' %} active{% endif %}"><i class="fa-solid fa-ticket"></i><span>卡密管理</span></a>
                     <a href="/points" class="p-side-link{% if active_page == 'points' %} active{% endif %}"><i class="fa-solid fa-wallet"></i><span>茉莉币</span></a>
                     <a href="/announce" class="p-side-link{% if active_page == 'announce' %} active{% endif %}"><i class="fa-solid fa-bullhorn"></i><span>公告中心</span></a>
-                    <a href="/request" class="p-side-link"><i class="fa-solid fa-house-user"></i><span>用户中心</span><span class="ext"><i class="fa-solid fa-arrow-up-right-from-square"></i></span></a>
+                    <a href="/me" class="p-side-link{% if active_page == 'me' %} active{% endif %}"><i class="fa-solid fa-house-user"></i><span>个人中心</span></a>
+                    <a href="/reqs" class="p-side-link{% if active_page == 'reqs' %} active{% endif %}"><i class="fa-solid fa-clapperboard"></i><span>求片</span></a>
                     </div>
                 </div>
                 <div class="p-side-group" data-group="sec">
@@ -170,6 +174,19 @@
                     <a href="/about" class="p-side-link{% if active_page == 'about' %} active{% endif %}"><i class="fa-solid fa-circle-info"></i><span>关于与支持</span></a>
                     </div>
                 </div>
+                {% else %}
+                <div class="p-side-group" data-group="me">
+                    <button type="button" class="p-side-group-btn" onclick="toggleSideGroup('me')">
+                        <span>我的</span><i class="fa-solid fa-chevron-down chev"></i>
+                    </button>
+                    <div class="p-side-items">
+                    <a href="/me" class="p-side-link{% if active_page == 'me' %} active{% endif %}"><i class="fa-solid fa-house-user"></i><span>个人中心</span></a>
+                    <a href="/reqs" class="p-side-link{% if active_page == 'reqs' %} active{% endif %}"><i class="fa-solid fa-clapperboard"></i><span>求片</span></a>
+                    <a href="/myfreq" class="p-side-link{% if active_page == 'myfreq' %} active{% endif %}"><i class="fa-solid fa-wave-square"></i><span>我的请求频率</span></a>
+                    <a href="/logout" class="p-side-link"><i class="fa-solid fa-arrow-right-from-bracket"></i><span>退出登录</span></a>
+                    </div>
+                </div>
+                {% endif %}
         </nav>
 
         <div class="p-side-foot">
@@ -218,7 +235,7 @@
                         这里先做兜底再取首字母：直接 (user.name ...)[0] 在 name 缺失时抛
                         UndefinedError，会让整页 500（/history /calendar /points /cards /announce）。 -#}
                     {%- set _uname = ((user.name if user and user.name else '') | string | trim) -%}
-                    <div class="p-user hidden sm:flex" onclick="window.location.href='/request'" title="{{ _uname or '个人中心' }} · 点击进入个人中心">
+                    <div class="p-user hidden sm:flex" onclick="window.location.href='/me'" title="{{ _uname or '个人中心' }} · 点击进入个人中心">
                         <div class="p-avatar">{{ (_uname or 'A')[0] | upper }}</div>
                         <span class="p-user-name">{{ _uname or '个人中心' }}</span>
                     </div>
@@ -303,7 +320,11 @@
 
     <div class="md:hidden fixed bottom-6 left-1/2 -translate-x-1/2 w-[90%] z-50">
         <div class="bg-white/70 dark:bg-apple-hoverDark/70 apple-blur border border-white/40 dark:border-white/10 rounded-full shadow-[0_8px_30px_rgba(0,0,0,0.1)] px-2 py-1.5 flex justify-between items-center">
+            {% if is_admin %}
             <a href="/" class="flex flex-col items-center justify-center flex-1 py-1.5 transition-colors {% if active_page == 'dashboard' %}text-brand-500{% else %}text-gray-500 dark:text-gray-400{% endif %}"><i class="fa-solid fa-chart-line text-[17px] mb-0.5"></i><span class="text-[10px] font-medium">数据</span></a>
+            {% else %}
+            <a href="/me" class="flex flex-col items-center justify-center flex-1 py-1.5 transition-colors {% if active_page == 'me' %}text-brand-500{% else %}text-gray-500 dark:text-gray-400{% endif %}"><i class="fa-solid fa-house-user text-[17px] mb-0.5"></i><span class="text-[10px] font-medium">我的</span></a>
+            {% endif %}
             <div id="mobile-dynamic-nav-container" class="flex flex-2 w-1/2 justify-around"></div>
             <button onclick="toggleBottomSheet()" class="flex flex-col items-center justify-center flex-1 py-1.5 text-gray-500 dark:text-gray-400 transition-colors"><i class="fa-solid fa-bars text-[17px] mb-0.5"></i><span class="text-[10px] font-medium">菜单</span></button>
         </div>
@@ -312,6 +333,7 @@
     <div id="bottom-sheet-overlay" onclick="toggleBottomSheet()" class="fixed inset-0 bg-black/40 z-[60] hidden backdrop-blur-sm transition-opacity opacity-0 md:hidden"></div>
     <div id="bottom-sheet" class="fixed inset-x-0 bottom-0 z-[70] bg-apple-bgLight/80 dark:bg-apple-bgDark/80 apple-blur rounded-t-[32px] shadow-[0_-10px_40px_rgba(0,0,0,0.15)] transform translate-y-full transition-transform duration-400 ease-out border-t border-white/50 dark:border-white/10 md:hidden pb-10 flex flex-col max-h-[85vh]">
         <div class="flex justify-center pt-4 pb-3 shrink-0"><div class="w-10 h-1.5 bg-gray-400/50 dark:bg-gray-600/50 rounded-full"></div></div><div class="px-5 py-2 overflow-y-auto mac-scrollbar space-y-5 flex-1" id="sheet-scroll-content">
+            {% if is_admin %}
             <div class="bg-white/60 dark:bg-apple-cardDark/60 backdrop-blur-md rounded-2xl overflow-hidden shadow-sm border border-white/50 dark:border-white/5">
                 <a href="/content" class="flex items-center justify-between p-3.5 active:bg-gray-50/50 dark:active:bg-apple-hoverDark/50 border-b border-gray-200/50 dark:border-white/5"><div class="flex items-center gap-3"><div class="w-7 h-7 rounded-[8px] bg-purple-500 text-white flex justify-center items-center"><i class="fa-solid fa-film"></i></div><span class="text-[15px] font-medium">内容排行</span></div><i class="fa-solid fa-chevron-right text-[12px] text-gray-400 dark:text-gray-500"></i></a>
                 <a href="/details" class="flex items-center justify-between p-3.5 active:bg-gray-50/50 dark:active:bg-apple-hoverDark/50 border-b border-gray-200/50 dark:border-white/5"><div class="flex items-center gap-3"><div class="w-7 h-7 rounded-[8px] bg-blue-500 text-white flex justify-center items-center"><i class="fa-solid fa-magnifying-glass-chart"></i></div><span class="text-[15px] font-medium">数据洞察</span></div><i class="fa-solid fa-chevron-right text-[12px] text-gray-400 dark:text-gray-500"></i></a>
@@ -343,6 +365,14 @@
                 <a href="/about" class="flex items-center justify-between p-3.5 active:bg-gray-50/50 dark:active:bg-apple-hoverDark/50 border-t border-gray-200/50 dark:border-white/5"><div class="flex items-center gap-3"><div class="w-7 h-7 rounded-[8px] bg-gray-400 text-white flex justify-center items-center"><i class="fa-solid fa-circle-info"></i></div><span class="text-[15px] font-medium">关于与支持</span></div><i class="fa-solid fa-chevron-right text-[12px] text-gray-400 dark:text-gray-500"></i></a>
             </div>
             
+            {% else %}
+            <div class="bg-white/60 dark:bg-apple-cardDark/60 backdrop-blur-md rounded-2xl overflow-hidden shadow-sm border border-white/50 dark:border-white/5">
+                <a href="/me" class="flex items-center justify-between p-3.5 active:bg-gray-50/50 dark:active:bg-apple-hoverDark/50 border-b border-gray-200/50 dark:border-white/5"><div class="flex items-center gap-3"><div class="w-7 h-7 rounded-[8px] bg-brand-500 text-white flex justify-center items-center"><i class="fa-solid fa-house-user"></i></div><span class="text-[15px] font-medium">个人中心</span></div><i class="fa-solid fa-chevron-right text-[12px] text-gray-400 dark:text-gray-500"></i></a>
+                <a href="/reqs" class="flex items-center justify-between p-3.5 active:bg-gray-50/50 dark:active:bg-apple-hoverDark/50 border-b border-gray-200/50 dark:border-white/5"><div class="flex items-center gap-3"><div class="w-7 h-7 rounded-[8px] bg-sky-500 text-white flex justify-center items-center"><i class="fa-solid fa-clapperboard"></i></div><span class="text-[15px] font-medium">求片</span></div><i class="fa-solid fa-chevron-right text-[12px] text-gray-400 dark:text-gray-500"></i></a>
+                <a href="/myfreq" class="flex items-center justify-between p-3.5 active:bg-gray-50/50 dark:active:bg-apple-hoverDark/50"><div class="flex items-center gap-3"><div class="w-7 h-7 rounded-[8px] bg-indigo-500 text-white flex justify-center items-center"><i class="fa-solid fa-wave-square"></i></div><span class="text-[15px] font-medium">我的请求频率</span></div><i class="fa-solid fa-chevron-right text-[12px] text-gray-400 dark:text-gray-500"></i></a>
+            </div>
+
+            {% endif %}
             <a href="/logout" id="mobile-logout-btn" class="flex items-center justify-center gap-2 w-full py-3.5 mt-2 mb-10 bg-red-50/80 dark:bg-red-500/10 backdrop-blur-md text-red-500 dark:text-red-400 rounded-2xl font-bold text-[14px] shadow-sm border border-red-100 dark:border-red-500/20 active:scale-95 transition-transform"><i class="fa-solid fa-arrow-right-from-bracket"></i> 退出登录</a>
         </div>
     </div>
