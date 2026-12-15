@@ -125,6 +125,22 @@
         </div>
     </div>
 
+    <!-- ============ Emby 线路 ============ -->
+    <div class="p-card mt-4">
+        <div class="p-card-head">
+            <div>
+                <div class="p-card-title"><i class="fa-solid fa-network-wired"></i> Emby 线路</div>
+                <div class="p-card-sub">与后台「系统设置 → 公网访问入口」实时同步 · 首项为主线路</div>
+            </div>
+            <button onclick="loadLines(true)" class="p-btn p-btn-ghost p-btn-sm">
+                <i class="fa-solid fa-rotate" id="me-lines-refresh"></i> 重新测速
+            </button>
+        </div>
+        <div class="p-card-body" id="me-lines">
+            <div class="p-empty"><i class="fa-solid fa-network-wired"></i><span>加载中…</span></div>
+        </div>
+    </div>
+
     <!-- ============ 我的求片 ============ -->
     <div class="p-card">
         <div class="p-card-head">
@@ -272,6 +288,56 @@ async function loadLogs() {
     }).join('');
 }
 
+/* ---------- Emby 线路 ---------- */
+async function loadLines(doPing) {
+    const el = document.getElementById('me-lines');
+    const ic = document.getElementById('me-lines-refresh');
+    if (ic) ic.classList.add('fa-spin');
+    const d = await getJSON('/api/user/lines');
+    if (!d || d.status != 'success') {
+        el.innerHTML = '<div class="p-empty p-state-error"><i class="fa-solid fa-network-wired"></i><span>线路列表取不到，稍后重试</span></div>';
+        if (ic) ic.classList.remove('fa-spin');
+        return;
+    }
+    const rows = d.data || [];
+    if (!rows.length) {
+        el.innerHTML = '<div class="p-empty"><i class="fa-solid fa-network-wired"></i><span>后台还没配置公网访问入口</span></div>';
+        if (ic) ic.classList.remove('fa-spin');
+        return;
+    }
+    el.innerHTML = rows.map(r => {
+        const idx = Number(r.index == null ? 0 : r.index);
+        const mainTag = r.main ? '<span class="p-badge brand shrink-0">主线路</span>' : '<span class="p-badge mute shrink-0">备用</span>';
+        return '<div class="flex items-center justify-between gap-3 py-2.5 border-b border-gray-100/60 dark:border-white/5">'
+            + '<div class="flex items-center gap-3 min-w-0 flex-1">'
+            + '<div class="w-8 h-8 rounded-lg bg-blue-50 dark:bg-blue-500/10 text-brand-500 flex items-center justify-center shrink-0"><i class="fa-solid fa-network-wired"></i></div>'
+            + '<div class="min-w-0"><div class="text-[13px] font-bold truncate">' + esc(r.name || '未命名线路') + '</div>'
+            + '<div class="text-[11px] p-muted truncate font-mono">' + esc(r.host || '') + '</div></div>'
+            + '</div>'
+            + '<div class="flex items-center gap-2 shrink-0">' + mainTag
+            + '<span id="me-line-st-' + idx + '" class="text-[11px] p-muted font-mono">待测速</span></div></div>';
+    }).join('');
+    if (doPing !== false) {
+        rows.forEach(r => pingLine(Number(r.index == null ? 0 : r.index)));
+    }
+    if (ic) ic.classList.remove('fa-spin');
+}
+
+async function pingLine(i) {
+    const el = document.getElementById('me-line-st-' + i);
+    if (!el) return;
+    el.textContent = '测速中…';
+    const d = await postJSON('/api/user/lines/test', { index: i });
+    if (!d || d.status !== 'success') { el.textContent = '测速失败'; el.className = 'text-[11px] font-mono text-gray-500'; return; }
+    if (d.ok) {
+        el.textContent = '可达 · ' + (d.ms == null ? '?' : d.ms) + ' ms';
+        el.className = 'text-[11px] font-mono font-bold text-green-600 dark:text-green-400';
+    } else {
+        el.textContent = '不可达';
+        el.className = 'text-[11px] font-mono font-bold text-red-500';
+    }
+}
+
 /* ---------- 我的求片 ---------- */
 async function loadReqs(force) {
     const el = document.getElementById('my-reqs');
@@ -287,7 +353,7 @@ async function loadReqs(force) {
         const txt = STATUS_TXT[st] || '处理中';
         const cls = STATUS_CLS[st] || 'mute';
         const img = r.poster_path
-            ? '<img src="' + esc(String(r.poster_path).startsWith('http') ? r.poster_path : ('https://image.tmdb.org/t/p/w200' + r.poster_path)) + '" many="lazy" class="w-10 h-14 rounded object-cover shrink-0" onerror="this.style.display=\'none\'">'
+            ? '<img src="' + esc(String(r.poster_path).startsWith('http') ? r.poster_path : ('https://image.tmdb.org/t/p/w200' + r.poster_path)) + '" loading="lazy" class="w-10 h-14 rounded object-cover shrink-0" onerror="this.style.display=\'none\'">'
             : '';
         const reason = (st === 3 && r.reject_reason)
             ? '<div class="text-[11px] text-red-500 mt-1">拒绝原因：' + esc(r.reject_reason) + '</div>' : '';
@@ -363,7 +429,7 @@ async function savePassword() {
 function loadMe(force) {
     const ic = document.getElementById('me-refresh-icon');
     if (ic) ic.classList.add('fa-spin');
-    Promise.all([loadProfile(), loadPoints(), loadLogs(), loadReqs(force)]).then(() => {
+    Promise.all([loadProfile(), loadPoints(), loadLogs(), loadReqs(force), loadLines(true)]).then(() => {
         if (ic) ic.classList.remove('fa-spin');
     });
 }

@@ -197,7 +197,7 @@
         <header class="p-topbar">
             <div class="flex items-center gap-2.5 md:hidden">
 <img src="/static/img/logo-moli.gif" class="w-7 h-7 rounded-full object-cover">
-                <span class="font-black text-[16px] tracking-tight text-gray-900 dark:text-white">茉莉 Emby</span>
+                <span class="font-black text-[16px] tracking-tight text-gray-900 dark:text-white hidden sm:inline-block">茉莉 Emby</span>
             </div>
 
             {% set _crumb_map = {'dashboard': '仪表盘', 'playreport': '播放报表', 'reqfreq': '请求频率', 'loadtriage': '负载排查', 'content': '内容排行', 'details': '数据洞察', 'history': '播放历史', 'insight': '质量盘点', 'gaps': '缺集管理', 'dedupe': '去重管理', 'calendar': '追剧日历', 'users': '用户管理', 'requests_admin': '工单大厅', 'cards': '卡密管理', 'points': '茉莉币', 'announce': '公告中心', 'risk': '风险管控', 'admin_ext': '账号与设备', 'clients': '客户端管控', 'bot': '机器人助手', 'tasks': '任务中心', 'report': '映迹工坊', 'settings': '系统设置', 'about': '关于与支持', 'myfreq': '我的频率'} %}
@@ -234,9 +234,9 @@
                         这里先做兜底再取首字母：直接 (user.name ...)[0] 在 name 缺失时抛
                         UndefinedError，会让整页 500（/history /calendar /points /cards /announce）。 -#}
                     {%- set _uname = ((user.name if user and user.name else '') | string | trim) -%}
-                    <div class="p-user hidden sm:flex" onclick="window.location.href='/me'" title="{{ _uname or '个人中心' }} · 点击进入个人中心">
+                    <div class="p-user flex" onclick="window.location.href='/me'" title="{{ _uname or '个人中心' }} · 点击进入个人中心">
                         <div class="p-avatar">{% if is_admin %}<img src="/static/img/logo-moli.gif" alt="{{ _uname or '个人中心' }}">{% else %}{{ (_uname or 'A')[0] | upper }}{% endif %}</div>
-                        <span class="p-user-name">{{ _uname or '个人中心' }}</span>
+                        <span class="p-user-name hidden sm:inline-block">{{ _uname or '个人中心' }}</span>
                     </div>
                     
                     <div id="global-live-panel" class="absolute top-[110%] right-0 md:right-16 mt-2 w-[280px] sm:w-[340px] bg-white/70 dark:bg-apple-cardDark/70 apple-blur rounded-2xl shadow-[0_16px_40px_rgba(0,0,0,0.12)] dark:shadow-[0_16px_40px_rgba(0,0,0,0.6)] border border-white/60 dark:border-white/10 overflow-hidden z-[100] transform scale-95 opacity-0 hidden transition-all duration-200 origin-top-right">
@@ -333,6 +333,11 @@
     <div id="bottom-sheet" class="fixed inset-x-0 bottom-0 z-[70] bg-apple-bgLight/80 dark:bg-apple-bgDark/80 apple-blur rounded-t-[32px] shadow-[0_-10px_40px_rgba(0,0,0,0.15)] transform translate-y-full transition-transform duration-400 ease-out border-t border-white/50 dark:border-white/10 md:hidden pb-10 flex flex-col max-h-[85vh]">
         <div class="flex justify-center pt-4 pb-3 shrink-0"><div class="w-10 h-1.5 bg-gray-400/50 dark:bg-gray-600/50 rounded-full"></div></div><div class="px-5 py-2 overflow-y-auto mac-scrollbar space-y-5 flex-1" id="sheet-scroll-content">
             {% if is_admin %}
+            <div class="bg-white/60 dark:bg-apple-cardDark/60 backdrop-blur-md rounded-2xl overflow-hidden shadow-sm border border-white/50 dark:border-white/5">
+                <a href="/me" class="flex items-center justify-between p-3.5 active:bg-gray-50/50 dark:active:bg-apple-hoverDark/50 border-b border-gray-200/50 dark:border-white/5"><div class="flex items-center gap-3"><div class="w-7 h-7 rounded-[8px] bg-brand-500 text-white flex justify-center items-center"><i class="fa-solid fa-house-user"></i></div><span class="text-[15px] font-medium">个人中心</span></div><i class="fa-solid fa-chevron-right text-[12px] text-gray-400 dark:text-gray-500"></i></a>
+                <a href="/reqs" class="flex items-center justify-between p-3.5 active:bg-gray-50/50 dark:active:bg-apple-hoverDark/50"><div class="flex items-center gap-3"><div class="w-7 h-7 rounded-[8px] bg-sky-500 text-white flex justify-center items-center"><i class="fa-solid fa-clapperboard"></i></div><span class="text-[15px] font-medium">求片</span></div><i class="fa-solid fa-chevron-right text-[12px] text-gray-400 dark:text-gray-500"></i></a>
+            </div>
+
             <div class="bg-white/60 dark:bg-apple-cardDark/60 backdrop-blur-md rounded-2xl overflow-hidden shadow-sm border border-white/50 dark:border-white/5">
                 <a href="/content" class="flex items-center justify-between p-3.5 active:bg-gray-50/50 dark:active:bg-apple-hoverDark/50 border-b border-gray-200/50 dark:border-white/5"><div class="flex items-center gap-3"><div class="w-7 h-7 rounded-[8px] bg-purple-500 text-white flex justify-center items-center"><i class="fa-solid fa-film"></i></div><span class="text-[15px] font-medium">内容排行</span></div><i class="fa-solid fa-chevron-right text-[12px] text-gray-400 dark:text-gray-500"></i></a>
                 <a href="/details" class="flex items-center justify-between p-3.5 active:bg-gray-50/50 dark:active:bg-apple-hoverDark/50 border-b border-gray-200/50 dark:border-white/5"><div class="flex items-center gap-3"><div class="w-7 h-7 rounded-[8px] bg-blue-500 text-white flex justify-center items-center"><i class="fa-solid fa-magnifying-glass-chart"></i></div><span class="text-[15px] font-medium">数据洞察</span></div><i class="fa-solid fa-chevron-right text-[12px] text-gray-400 dark:text-gray-500"></i></a>
@@ -740,12 +745,29 @@
             searchResults.innerHTML = html;
         }
 
-        const NAV_MAP = { 'requests_admin': { icon: 'fa-clapperboard', text: '工单', url: '/requests_admin' }, 'users': { icon: 'fa-users-gear', text: '用户', url: '/users_manage' }, 'details': { icon: 'fa-magnifying-glass-chart', text: '洞察', url: '/details' }, 'insight': { icon: 'fa-chart-pie', text: '全景', url: '/insight' }, 'gaps': { icon: 'fa-puzzle-piece', text: '缺集', url: '/gaps' }, 'dedupe': { icon: 'fa-clone', text: '去重', url: '/dedupe' }, 'content': { icon: 'fa-film', text: '排行', url: '/content' }, 'history': { icon: 'fa-clock-rotate-left', text: '历史', url: '/history' }, 'calendar': { icon: 'fa-calendar-days', text: '日历', url: '/calendar' }, 'bot': { icon: 'fa-robot', text: '机器', url: '/bot' }, 'clients': { icon: 'fa-desktop', text: '管控', url: '/clients' }, 'risk': { icon: 'fa-shield-halved', text: '风控', url: '/risk' }, 'cards': { icon: 'fa-ticket', text: '卡密', url: '/cards' }, 'announce': { icon: 'fa-bullhorn', text: '公告', url: '/announce' }, 'report': { icon: 'fa-wand-magic-sparkles', text: '工坊', url: '/report' }, 'tasks': { icon: 'fa-bolt', text: '任务', url: '/tasks' }, 'settings': { icon: 'fa-gear', text: '设置', url: '/settings' }, 'about': { icon: 'fa-circle-info', text: '关于', url: '/about' } };
+        const EP_IS_ADMEN = {% if is_admin %}true{% else %}false{% endif %};
+        const NAV_MAP = { 'requests_admin': { icon: 'fa-clapperboard', text: '工单', url: '/requests_admin' }, 'users': { icon: 'fa-users-gear', text: '用户', url: '/users_manage' }, 'details': { icon: 'fa-magnifying-glass-chart', text: '洞察', url: '/details' }, 'insight': { icon: 'fa-chart-pie', text: '全景', url: '/insight' }, 'gaps': { icon: 'fa-puzzle-piece', text: '缺集', url: '/gaps' }, 'dedupe': { icon: 'fa-clone', text: '去重', url: '/dedupe' }, 'content': { icon: 'fa-film', text: '排行', url: '/content' }, 'history': { icon: 'fa-clock-rotate-left', text: '历史', url: '/history' }, 'calendar': { icon: 'fa-calendar-days', text: '日历', url: '/calendar' }, 'bot': { icon: 'fa-robot', text: '机器', url: '/bot' }, 'clients': { icon: 'fa-desktop', text: '管控', url: '/clients' }, 'risk': { icon: 'fa-shield-halved', text: '风控', url: '/risk' }, 'cards': { icon: 'fa-ticket', text: '卡密', url: '/cards' }, 'announce': { icon: 'fa-bullhorn', text: '公告', url: '/announce' }, 'report': { icon: 'fa-wand-magic-sparkles', text: '工坊', url: '/report' }, 'tasks': { icon: 'fa-bolt', text: '任务', url: '/tasks' }, 'settings': { icon: 'fa-gear', text: '设置', url: '/settings' }, 'about': { icon: 'fa-circle-info', text: '关于', url: '/about' }, 'me': { icon: 'fa-house-user', text: '我的', url: '/me' }, 'reqs': { icon: 'fa-clapperboard', text: '求片', url: '/reqs' }, 'myfreq': { icon: 'fa-wave-square', text: '频率', url: '/myfreq' } };
+        const NAV_MEMBER_KEYS = ['me', 'reqs', 'myfreq'];
+        function mobileNavDefault() { return EP_IS_ADMEN ? ['requests_admin', 'users'] : ['me', 'reqs']; }
+        function readMobileNav() {
+            let arr = null;
+            try { arr = JSON.parse(localStorage.getItem('ep_mobile_nav') || 'null'); } catch (e) { arr = null; }
+            if (!Array.isArray(arr) || !arr.length) arr = mobileNavDefault();
+            if (!EP_IS_ADMEN) {
+                arr = arr.filter(k => NAV_MEMBER_KEYS.includes(k));
+                if (arr.length < 2) arr = mobileNavDefault();
+            }
+            return arr;
+        }
         function renderMobileDynamicNav() {
-            if(window.innerWidth > 768) return; const savedNavs = JSON.parse(localStorage.getItem('ep_mobile_nav') || '["requests_admin", "users"]'); const container = document.getElementById('mobile-dynamic-nav-container'); if(!container) return;
+            if(window.innerWidth > 768) return;
+            const savedNavs = readMobileNav();
+            const container = document.getElementById('mobile-dynamic-nav-container');
+            if(!container) return;
             const activePath = window.location.pathname; let html = '';
-            savedNavs.forEach(key => { const item = NAV_MAP[key] || NAV_MAP['requests_admin']; const isActive = activePath.includes(item.url) ? 'text-brand-500' : 'text-gray-500 dark:text-gray-400'; const badgeHtml = key === 'requests_admin' ? `<span id="notify-badge-mobile" class="hidden absolute top-1 right-1/4 h-2 w-2 bg-red-500 rounded-full border border-white dark:border-apple-cardDark animate-pulse"></span>` : ''; html += `<a href="${item.url}" class="flex flex-col items-center justify-center flex-1 py-1.5 transition-colors relative ${isActive}"><i class="fa-solid ${item.icon} text-[17px] mb-0.5"></i><span class="text-[10px] font-medium">${item.text}</span>${badgeHtml}</a>`; });
-            container.innerHTML = html; if(savedNavs.includes('requests_admin') && typeof fetchNotifications === 'function') fetchNotifications();
+            savedNavs.forEach(key => { const item = NAV_MAP[key] || NAV_MAP[EP_IS_ADMEN ? 'requests_admin' : 'me']; const isActive = activePath.includes(item.url) ? 'text-brand-500' : 'text-gray-500 dark:text-gray-400'; const badgeHtml = key === 'requests_admin' ? `<span id="notify-badge-mobile" class="hidden absolute top-1 right-1/4 h-2 w-2 bg-red-500 rounded-full border border-white dark:border-apple-cardDark animate-pulse"></span>` : ''; html += `<a href="${item.url}" class="flex flex-col items-center justify-center flex-1 py-1.5 transition-colors relative ${isActive}"><i class="fa-solid ${item.icon} text-[17px] mb-0.5"></i><span class="text-[10px] font-medium">${item.text}</span>${badgeHtml}</a>`; });
+            container.innerHTML = html;
+            if(savedNavs.includes('requests_admin') && typeof fetchNotifications === 'function') fetchNotifications();
         }
 
         document.addEventListener('DOMContentLoaded', () => {
@@ -769,7 +791,16 @@
             }
         });
 
-        function openNavConfigModal() { toggleBottomSheet(); const modal = document.getElementById('nav-config-modal'); const s1 = document.getElementById('nav-select-1'); const s2 = document.getElementById('nav-select-2'); let options = ''; for(let key in NAV_MAP) { options += `<option value="${key}">${NAV_MAP[key].text}</option>`; } s1.innerHTML = options; s2.innerHTML = options; const savedNavs = JSON.parse(localStorage.getItem('ep_mobile_nav') || '["requests_admin", "users"]'); s1.value = savedNavs[0] || 'requests_admin'; s2.value = savedNavs[1] || 'users'; modal.classList.remove('hidden'); void modal.offsetWidth; modal.classList.remove('opacity-0'); modal.querySelector('div').classList.remove('scale-95'); }
+        function openNavConfigModal() {
+            toggleBottomSheet(); const modal = document.getElementById('nav-config-modal'); const s1 = document.getElementById('nav-select-1'); const s2 = document.getElementById('nav-select-2');
+            let options = '';
+            for(let key in NAV_MAP) { if (!EP_IS_ADMEN && !NAV_MEMBER_KEYS.includes(key)) continue; options += `<option value="${key}">${NAV_MAP[key].text}</option>`; }
+            s1.innerHTML = options; s2.innerHTML = options;
+            const savedNavs = readMobileNav();
+            s1.value = savedNavs[0] || (EP_IS_ADMEN ? 'requests_admin' : 'me');
+            s2.value = savedNavs[1] || (EP_IS_ADMEN ? 'users' : 'reqs');
+            modal.classList.remove('hidden'); void modal.offsetWidth; modal.classList.remove('opacity-0'); modal.querySelector('div').classList.remove('scale-95');
+        }
         function closeNavConfigModal() { const modal = document.getElementById('nav-config-modal'); modal.classList.add('opacity-0'); modal.querySelector('div').classList.add('scale-95'); setTimeout(() => modal.classList.add('hidden'), 300); }
         function saveNavConfig() { localStorage.setItem('ep_mobile_nav', JSON.stringify([document.getElementById('nav-select-1').value, document.getElementById('nav-select-2').value])); renderMobileDynamicNav(); closeNavConfigModal(); }
 

@@ -120,6 +120,7 @@ _MEMBER_PATHS = (
     # 个人中心：自助改头像 / 改密 / 原图头像（含动图）
     "/api/user/avatar",
     "/api/user/password",
+    "/api/user/lines",
     "/api/user/image",
     "/api/register",
     "/api/login",

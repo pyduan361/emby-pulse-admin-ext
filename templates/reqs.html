@@ -70,9 +70,9 @@
                     <div id="req-pick-title" class="text-[16px] font-black"></div>
                     <div id="req-pick-meta" class="text-[12px] p-muted mt-1"></div>
                     <div class="flex items-center gap-2 mt-3 flex-wrap">
-                        <span id="req-season-wrap" class="items-center gap-2 hidden">
+                        <span id="req-season-wrap" class="hidden items-center gap-2">
                             <label class="text-[12px] font-bold">第几季</label>
-                            <input id="req-season" type="num" value="1" min="1" max="30"
+                            <input id="req-season" type="number" value="1" min="1" max="30"
                                    class="w-16 px-2 py-1.5 rounded-lg border border-gray-200/70 dark:border-white/10 bg-white dark:bg-apple-hoverDark text-[13px]">
                         </span>
                         <button id="req-submit-btn" onclick="submitPick()" class="p-btn p-btn-primary">
@@ -228,7 +228,7 @@ function pickResult(i) {
     const meta = [PICKED.year || '', isTv ? '剧集' : '电影', PICKED.vote_average ? (PICKED.vote_average + ' 分') : ''].filter(x => x).join(' · ');
     document.getElementById('req-pick-meta').textContent = meta + (PICKED.overview ? ' · ' + String(PICKED.overview).slice(0, 60) : '');
     const wrap = document.getElementById('req-season-wrap');
-    if (isTv) wrap.classList.remove('hidden'); else wrap.classList.add('hidden');
+    if (isTv) { wrap.classList.remove('hidden'); wrap.classList.add('inline-flex'); } else { wrap.classList.add('hidden'); wrap.classList.remove('inline-flex'); }
     document.getElementById('req-season').value = '1';
     document.getElementById('req-confirm-card').classList.remove('hidden');
 }
@@ -248,7 +248,7 @@ async function submitPick() {
         media_type: PICKED.media_type,
         title: PICKED.title,
         year: PICKED.year || '',
-        postery_path: PICKED.poster_path || ''
+        poster_path: PICKED.poster_path || ''
     });
     if (!d) return reqToast('网络异常，请重试', false);
     if (d.status === 'success') {

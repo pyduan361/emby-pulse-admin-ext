@@ -453,3 +453,48 @@ async def get_login_posters(limit: int = 24, since: str = ""):
             "data": cache["data"][:limit], "at": int(cache["at"]),
             "ttl": _LOGIN_POSTERS_TTL, "cache_ok": not bool(cache["err"]),
             "message": cache["err"]}
+
+# ==============================================================================
+# 个人中心 → Emby 线路（与后台「系统设置 → 公网访问入口」同一份配置）
+# ==============================================================================
+def _lines_ok(request: Request) -> bool:
+    return bool(request.session.get("user") or request.session.get("req_user"))
+
+
+@router.get("/api/user/lines")
+def api_user_lines(request: Request):
+    try:
+        if not _lines_ok(request):
+            return JSONResponse({"status": "error", "message": "未登录"}, status_code=401)
+        from app.services import bot_user as _bot_user
+        routes = _bot_user._emby_routes()
+        out = []
+        for i, r in enumerate(routes):
+            url = str(r.get("url") or "").strip()
+            host = (url.split("//")[-1] if "//" in url else url).rstrip("/")
+            out.append({
+                "index": i,
+                "name": r.get("name") or "未命名线路",
+                "host": host,
+                "main": bool(r.get("main")),
+            })
+        return JSONResponse({"status": "success", "data": out})
+    except Exception as e:
+        return JSONResponse({"status": "error", "message": f"线路读取失败: {str(e)}"})
+
+
+@router.post("/api/user/lines/test")
+async def api_user_line_test(request: Request):
+    try:
+        if not _lines_ok(request):
+            return JSONResponse({"status": "error", "message": "未登录"}, status_code=401)
+        data = await request.json()
+        idx = int((data or {}).get("index") or 0)
+        from app.services import bot_user as _bot_user
+        routes = _bot_user._emby_routes()
+        if idx < 0 or idx >= len(routes):
+            return JSONResponse({"status": "error", "message": "线路不存在"})
+        ms = _bot_user._route_ping(routes[idx].get("url") or "")
+        return JSONResponse({"status": "success", "index": idx, "ok": ms is not None, "ms": ms})
+    except Exception as e:
+        return JSONResponse({"status": "error", "message": f"测速失败: {str(e)}"})
