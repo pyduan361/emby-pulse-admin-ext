@@ -361,3 +361,40 @@ async def get_wallpaper():
 async def dedupe_page(request: Request):
     if not check_login(request): return RedirectResponse("/login")
     return templates.TemplateResponse("dedupe.html", get_common_vars(request, "dedupe"))
+
+# ==========================================
+# 登录页背景：热门影片海报墙（公开只读，进程内缓存 10 分钟）
+# ==========================================
+_LOGIN_POSTERS = {"at": 0.0, "data": []}
+
+
+@router.get("/api/login/posters")
+async def get_login_posters(limit: int = 24):
+    now = time.time()
+    if _LOGIN_POSTERS["data"] and now - _LOGIN_POSTERS["at"] < 600:
+        return {"status": "success", "data": _LOGIN_POSTERS["data"][:limit]}
+    tmdb_key = cfg.get("tmdb_api_key")
+    proxy = cfg.get("proxy_url")
+    proxies = {"https": proxy, "http": proxy} if proxy else None
+    out = []
+    if tmdb_key:
+        try:
+            res = requests.get(
+                f"https://api.themoviedb.org/3/trending/all/day?api_key={tmdb_key}&language=zh-CN",
+                proxies=proxies, timeout=5)
+            if res.status_code == 200:
+                for it in res.json().get("results", []):
+                    pp = it.get("poster_path")
+                    if not pp:
+                        continue
+                    out.append({
+                        "id": it.get("id"),
+                        "title": it.get("title") or it.get("name") or "",
+                        "poster": pp if pp.startswith("http") else "https://image.tmdb.org/t/p/w500" + pp,
+                    })
+        except:
+            pass
+    if out:
+        _LOGIN_POSTERS["at"] = now
+        _LOGIN_POSTERS["data"] = out
+    return {"status": "success", "data": out[:limit]}

@@ -3,13 +3,13 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>登录 - EmbyPulse</title>
-    
+    <title>登录 - 茉莉 Emby</title>
+
     <link rel="manifest" href="/manifest.json">
     <link rel="apple-touch-icon" href="/apple-touch-icon.png">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-    <meta name="apple-mobile-web-app-title" content="EmbyPulse">
+    <meta name="apple-mobile-web-app-title" content="茉莉 Emby">
     <meta name="theme-color" content="#4f46e5">
     <script src="/static/vendor/tailwind.min.js"></script>
     <link rel="stylesheet" href="/static/vendor/fa/all.min.css">
@@ -28,44 +28,72 @@
         }
     </script>
     <style>
-        body { background-color: #000; transition: background-color 0.5s ease; }
+        body { background-color: #06060c; transition: background-color 0.5s ease; }
         @media (prefers-reduced-motion: reduce) {
             *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
         }
         @media (max-width: 420px) {
             .apple-glass { padding: 24px !important; border-radius: 22px !important; }
         }
-        
-        .bg-poster {
-            position: fixed; inset: 0; z-index: -2;
-            background-size: cover; background-position: center;
-            transition: opacity 1.5s ease-in-out, transform 10s linear;
-            opacity: 0; transform: scale(1.05);
-        }
-        .bg-poster.loaded { opacity: 1; transform: scale(1); }
 
-        .bg-dimmer {
-            position: fixed; inset: 0; z-index: -1;
-            background-color: transparent;
-            transition: background-color 0.5s ease;
+        /* ===== 背景：电影海报卡片流动墙 ===== */
+        .bg-stage {
+            position: fixed; inset: 0; z-index: -2; overflow: hidden;
+            background-color: #07070e;
             pointer-events: none;
         }
-        html.dark .bg-dimmer {
-            background-color: rgba(0, 0, 0, 0.6);
+        .bg-row {
+            position: absolute; display: flex; gap: 14px; width: max-content;
+            will-change: transform;
+            animation: posters-slide 150s linear infinite;
+        }
+        @keyframes posters-slide {
+            0% { transform: translate3d(0, 0, 0); }
+            100% { transform: translate3d(-50%, 0, 0); }
+        }
+        .poster-card {
+            width: 148px; height: 214px; flex: none;
+            border-radius: 14px; overflow: hidden;
+            background-color: rgba(255, 255, 255, 0.06);
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            box-shadow: 0 16px 36px rgba(0, 0, 0, 0.5);
+        }
+        .poster-card img {
+            width: 100%; height: 100%; display: block;
+            object-fit: cover;
+            filter: saturate(0.92) brightness(0.82);
+        }
+
+        .bg-veil {
+            position: fixed; inset: 0; z-index: -1; pointer-events: none;
+            background-color: rgba(6, 6, 12, 0.46);
+            transition: background-color 0.5s ease;
+        }
+
+        .bg-fader {
+            position: fixed; inset: 0; z-index: 0; pointer-events: none;
+            background-image:
+                linear-gradient(to bottom, rgba(7, 7, 14, 0.92) 0%, rgba(7, 7, 14, 0.30) 16%, rgba(7, 7, 14, 0) 38%, rgba(7, 7, 14, 0) 62%, rgba(7, 7, 14, 0.35) 84%, rgba(7, 7, 14, 0.92) 100%),
+                radial-gradient(circle at 50% 48%, rgba(7, 7, 14, 0) 0%, rgba(7, 7, 14, 0.18) 55%, rgba(7, 7, 14, 0.55) 100%);
+        }
+
+        @media (max-width: 640px) {
+            .poster-card { width: 104px; height: 152px; border-radius: 11px; }
+            .bg-row { gap: 10px; }
         }
 
         .apple-glass {
-            background: rgba(255, 255, 255, 0.65);
+            background: rgba(255, 255, 255, 0.68);
             backdrop-filter: blur(30px) saturate(180%);
             -webkit-backdrop-filter: blur(30px) saturate(180%);
-            border: 1px solid rgba(255, 255, 255, 0.5);
-            box-shadow: 0 20px 40px rgba(0, 0, 0, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.55);
+            box-shadow: 0 24px 60px rgba(0, 0, 0, 0.32);
             transition: all 0.5s cubic-bezier(0.4, 0, 0.2, 1);
         }
         html.dark .apple-glass {
-            background: rgba(25, 25, 28, 0.65);
-            border: 1px solid rgba(255, 255, 255, 0.1);
-            box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
+            background: rgba(20, 20, 26, 0.66);
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
         }
 
         .shake { animation: shake 0.5s cubic-bezier(.36,.07,.19,.97) both; }
@@ -87,20 +115,23 @@
         <i id="theme-icon" class="fa-solid fa-moon text-lg"></i>
     </button>
 
-    <div id="bg-img" class="bg-poster"></div>
-    <div class="bg-dimmer"></div>
+    <div id="bg-stage" class="bg-stage"></div>
+    <div class="bg-veil"></div>
+    <div class="bg-fader"></div>
 
     <div class="apple-glass w-[85%] md:w-full max-w-[400px] mx-auto p-7 md:p-10 rounded-[28px] md:rounded-[32px] z-10" id="login-card">
-        
+
         <div class="text-center mb-8 md:mb-9">
-            <img src="/static/img/logo-app.png" alt="EmbyPulse Logo" class="w-16 h-16 md:w-[76px] md:h-[76px] object-cover mx-auto mb-3 md:mb-4 rounded-[18px] md:rounded-[22px] shadow-lg border border-white/60 dark:border-white/10 bg-white dark:bg-apple-cardDark">
-            <h1 class="text-[24px] md:text-[28px] font-black tracking-tight text-gray-900 dark:text-white mb-1 md:mb-1.5">EmbyPulse</h1>
+            <div class="flex items-center justify-center gap-3 md:gap-4 mb-3 md:mb-4">
+                <img src="/static/img/logo-moli.png" alt="茉莉 Emby" class="w-[56px] h-[56px] md:w-[68px] md:h-[68px] rounded-full shrink-0 object-cover shadow-lg border-[2px] border-white/80 dark:border-white/20 bg-white/10">
+                <h1 class="text-[25px] md:text-[31px] font-black tracking-tight text-gray-900 dark:text-white">茉莉 Emby</h1>
+            </div>
             <p class="text-[12px] md:text-[13px] text-gray-600 dark:text-gray-300 font-bold tracking-widest">您的专属私域流媒体管家</p>
             <p class="text-[11px] text-gray-500 dark:text-gray-400 font-medium mt-2">同一个登录口：管理员进管理后台，会员进主面板的个人中心</p>
         </div>
 
         <form id="login-form" class="space-y-4 md:space-y-5" onsubmit="handleLogin(event)">
-            
+
             <div>
                 <label class="block text-[11px] font-bold text-gray-600 dark:text-gray-400 mb-2 pl-1 uppercase tracking-wider">账号</label>
                 <div class="flex items-center bg-white/70 dark:bg-black/30 border border-gray-200 dark:border-white/10 rounded-[16px] focus-within:ring-2 focus-within:ring-brand-500/50 focus-within:border-brand-500 focus-within:bg-white dark:focus-within:bg-black/50 transition-all shadow-sm group overflow-hidden">
@@ -134,7 +165,7 @@
     </div>
 
     <div class="absolute bottom-6 text-center z-10 w-full drop-shadow-md pointer-events-none">
-        <p class="text-[10px] text-white/80 font-mono tracking-tight bg-black/20 inline-block px-3 py-1 rounded-full backdrop-blur-sm" id="bg-source">Wallpaper loading...</p>
+        <p class="text-[10px] text-white/80 dark:text-white/80 font-mono tracking-tight bg-black/20 inline-block px-3 py-1 rounded-full backdrop-blur-sm" id="bg-source">茉莉 Emby · 每一部好片都值得被遇见</p>
     </div>
 
     <script>
@@ -173,24 +204,63 @@
 
         initTheme();
 
-        async function loadBackground() {
-            try {
-                const res = await fetch('/api/wallpaper');
-                const json = await res.json();
-                
-                if(json.status === 'success' && json.url) {
-                    const img = new Image();
-                    img.src = json.url;
-                    img.onload = () => {
-                        const el = document.getElementById('bg-img');
-                        el.style.backgroundImage = `url('${json.url}')`;
-                        el.classList.add('loaded'); 
-                        if(json.title) document.getElementById('bg-source').innerText = "Wallpaper by " + json.title;
-                    };
+        async function loadPosterWall() {
+            const stage = document.getElementById('bg-stage');
+            if (!stage) return;
+
+            function buildWall(items) {
+                const rows = 5;
+                const perRow = 8;
+                const pool = items.slice();
+                for (let i = pool.length - 1; i > 0; i--) {
+                    const j = Math.floor(Math.random() * (i + 1));
+                    const t = pool[i]; pool[i] = pool[j]; pool[j] = t;
                 }
-            } catch(e) { console.error("BG Error:", e); }
+                for (let r = 0; r < rows; r++) {
+                    const row = document.createElement('div');
+                    row.className = 'bg-row';
+                    row.style.top = (-200 + r * 230) + 'px';
+                    row.style.animationDuration = (128 + r * 27) + 's';
+                    row.style.animationDirection = (r % 2 ? 'reverse' : 'normal');
+                    row.style.opacity = (0.82 + (r % 2) * 0.1);
+                    for (let d = 0; d < 2; d++) {
+                        for (let k = 0; k < perRow; k++) {
+                            const it = pool[(r * perRow + k) % pool.length];
+                            const card = document.createElement('div');
+                            card.className = 'poster-card';
+                            const img = document.createElement('img');
+                            img.src = it.poster;
+                            img.loading = 'lazy';
+                            img.alt = it.title || '';
+                            card.appendChild(img);
+                            row.appendChild(card);
+                        }
+                    }
+                    stage.appendChild(row);
+                }
+            }
+
+            try {
+                const res = await fetch('/api/login/posters?limit=24');
+                const json = await res.json();
+                const list = (json && json.data) || [];
+                if (list.length) {
+                    buildWall(list);
+                    return;
+                }
+            } catch (e) { console.error('Poster wall error:', e); }
+
+            try {
+                const res2 = await fetch('/api/wallpaper');
+                const j2 = await res2.json();
+                if (j2 && j2.status === 'success' && j2.url) {
+                    stage.style.backgroundImage = "url('" + j2.url + "')";
+                    stage.style.backgroundSize = 'cover';
+                    stage.style.backgroundPosition = 'center';
+                }
+            } catch (e2) { console.error('BG fallback error:', e2); }
         }
-        loadBackground();
+        loadPosterWall();
 
         async function handleLogin(e) {
             e.preventDefault();
@@ -229,10 +299,10 @@
                 btnIcon.className = "fa-solid fa-arrow-right-to-bracket text-[14px] opacity-80";
                 btn.disabled = false;
                 btn.classList.remove('opacity-80', 'cursor-not-allowed', 'scale-[0.98]');
-                
+
                 card.classList.add('shake');
                 setTimeout(() => card.classList.remove('shake'), 500);
-                
+
                 const toast = document.createElement('div');
                 toast.className = 'fixed top-10 left-1/2 transform -translate-x-1/2 bg-white/90 dark:bg-apple-hoverDark/90 backdrop-blur-xl text-red-500 border border-red-200 dark:border-red-500/20 px-6 py-3.5 rounded-full shadow-2xl z-50 text-[13px] font-bold flex items-center animate-bounce whitespace-nowrap';
                 toast.innerHTML = `<i class="fa-solid fa-triangle-exclamation mr-2.5 text-lg"></i> ${err.message}`;
