@@ -9,6 +9,7 @@ from app.core.config import cfg
 from app.core.database import query_db
 import logging
 import random
+import hashlib
 
 logger = logging.getLogger("uvicorn")
 templates = Jinja2Templates(directory="templates")
@@ -363,38 +364,92 @@ async def dedupe_page(request: Request):
     return templates.TemplateResponse("dedupe.html", get_common_vars(request, "dedupe"))
 
 # ==========================================
-# 登录页背景：热门影片海报墙（公开只读，进程内缓存 10 分钟）
+# 登录页背景：热门影片海报墙（公开只读，进程内缓存 + 版本号，支持增量刷新）
 # ==========================================
-_LOGIN_POSTERS = {"at": 0.0, "data": []}
+_LOGIN_POSTERS = {"at": 0.0, "try_at": 0.0, "data": [], "version": "", "err": ""}
+_LOGIN_POSTERS_TTL = 60          # 缓存新鲜期（秒）：期间不访问上游
+_LOGIN_POSTERS_RETRY = 30        # 上游失败后的最小重试间隔（秒）
+_LOGIN_POSTERS_EMPTY_RETRY = 8   # 无数据可回退时的重试间隔（秒）
 
 
-@router.get("/api/login/posters")
-async def get_login_posters(limit: int = 24):
-    now = time.time()
-    if _LOGIN_POSTERS["data"] and now - _LOGIN_POSTERS["at"] < 600:
-        return {"status": "success", "data": _LOGIN_POSTERS["data"][:limit]}
+def _posters_sig(items):
+    h = hashlib.sha1()
+    for it in items:
+        h.update(("%s|%s|%s\n" % (it.get("id"), it.get("title"), it.get("poster"))).encode("utf-8"))
+    return h.hexdigest()[:16]
+
+
+def _fetch_login_posters():
+    """返回 (out, err)。out 为 None 表示本次取数失败（err 为原因）。"""
     tmdb_key = cfg.get("tmdb_api_key")
     proxy = cfg.get("proxy_url")
     proxies = {"https": proxy, "http": proxy} if proxy else None
+    if not tmdb_key:
+        return None, "未配置影片数据源"
+    try:
+        res = requests.get(
+            f"https://api.themoviedb.org/3/trending/all/day?api_key={tmdb_key}&language=zh-CN",
+            proxies=proxies, timeout=5)
+        if res.status_code != 200:
+            return None, "影片数据源返回 %s" % res.status_code
+        raw = res.json().get("results") or []
+    except:
+        return None, "影片数据源请求超时或异常"
     out = []
-    if tmdb_key:
-        try:
-            res = requests.get(
-                f"https://api.themoviedb.org/3/trending/all/day?api_key={tmdb_key}&language=zh-CN",
-                proxies=proxies, timeout=5)
-            if res.status_code == 200:
-                for it in res.json().get("results", []):
-                    pp = it.get("poster_path")
-                    if not pp:
-                        continue
-                    out.append({
-                        "id": it.get("id"),
-                        "title": it.get("title") or it.get("name") or "",
-                        "poster": pp if pp.startswith("http") else "https://image.tmdb.org/t/p/w500" + pp,
-                    })
-        except:
-            pass
-    if out:
-        _LOGIN_POSTERS["at"] = now
-        _LOGIN_POSTERS["data"] = out
-    return {"status": "success", "data": out[:limit]}
+    seen = []
+    for it in raw:
+        pp = it.get("poster_path")
+        if not pp:
+            continue
+        pid = it.get("id")
+        if pid in seen:
+            continue
+        seen.append(pid)
+        out.append({
+            "id": pid,
+            "title": it.get("title") or it.get("name") or "",
+            "poster": pp if pp.startswith("http") else "https://image.tmdb.org/t/p/w500" + pp,
+        })
+    if not out:
+        return None, "影片数据源暂无可用海报"
+    return out, ""
+
+
+@router.get("/api/login/posters")
+async def get_login_posters(limit: int = 24, since: str = ""):
+    """登录页海报墙数据源。
+    - 新鲜期内直接回进程缓存，避免每次打上游；
+    - 过期后才尝试上游，失败时保留上一次数据（cache_ok=false）并按间隔重试；
+    - 传 since=<版本号> 时，若内容未变只回 changed=false，省流量；
+    - 完全取不到时回 status=error 与 retry_after，前端据此退避。"""
+    now = time.time()
+    cache = _LOGIN_POSTERS
+
+    if cache["data"] and now - cache["at"] < _LOGIN_POSTERS_TTL:
+        pass
+    else:
+        wate = _LOGIN_POSTERS_RETRY if cache["data"] else _LOGIN_POSTERS_EMPTY_RETRY
+        if now - cache["try_at"] >= wate:
+            cache["try_at"] = now
+            out, err = _fetch_login_posters()
+            if out is not None:
+                cache["data"] = out
+                cache["version"] = _posters_sig(out)
+                cache["at"] = now
+                cache["err"] = ""
+            else:
+                cache["err"] = err or "影片数据源暂时不可用"
+                if not cache["data"]:
+                    return {"status": "error", "message": cache["err"], "data": [], "version": "",
+                            "cache_ok": False, "retry_after": _LOGIN_POSTERS_EMPTY_RETRY,
+                            "ttl": _LOGIN_POSTERS_TTL}
+
+    version = cache["version"]
+    if since and since == version:
+        return {"status": "success", "changed": False, "version": version, "data": [],
+                "at": int(cache["at"]), "ttl": _LOGIN_POSTERS_TTL,
+                "cache_ok": not bool(cache["err"]), "message": cache["err"]}
+    return {"status": "success", "changed": True, "version": version,
+            "data": cache["data"][:limit], "at": int(cache["at"]),
+            "ttl": _LOGIN_POSTERS_TTL, "cache_ok": not bool(cache["err"]),
+            "message": cache["err"]}

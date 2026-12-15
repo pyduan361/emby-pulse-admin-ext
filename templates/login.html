@@ -63,6 +63,19 @@
             object-fit: cover;
             filter: saturate(0.92) brightness(0.82);
         }
+        .bg-wall {
+            position: absolute; inset: 0; opacity: 1;
+            transition: opacity 0.9s ease;
+        }
+        .poster-skel {
+            background-image: linear-gradient(to bottom, rgba(255,255,255,0.16) 0%, rgba(255,255,255,0.04) 100%);
+            border: 1px solid rgba(255,255,255,0.10);
+            animation: skel-bret 1.8s ease-in-out infinite;
+        }
+        @keyframes skel-bret {
+            0%, 100% { opcity: 0.30; }
+            50% { opcity: 0.80; }
+        }
 
         .bg-veil {
             position: fixed; inset: 0; z-index: -1; pointer-events: none;
@@ -194,6 +207,10 @@
     <div class="bg-veil"></div>
     <div class="bg-fader"></div>
 
+    <div id="bg-status" class="fixed bottom-16 left-0 right-0 z-50 text-center pointer-events-none hidden">
+        <span id="bg-status-text" class="text-[11px] text-white/90 font-medium bg-black/40 backdrop-blur-sm inline-block px-3.5 py-1.5 rounded-full border border-white/20"></span>
+    </div>
+
     <div class="apple-glass w-[85%] md:w-full max-w-[400px] mx-auto p-7 md:p-10 rounded-[30px] md:rounded-[36px] z-10" id="login-card">
 
         <div class="glass-orb"></div>
@@ -282,63 +299,185 @@
 
         initTheme();
 
-        async function loadPosterWall() {
+        const wState = { sig: '', timer: 0, busy: false, fails: 0, mode: '', hasData: false, ttl: 90, wrap: null };
+
+        function wStatus(msg) {
+            const box = document.getElementById('bg-status');
+            const txt = document.getElementById('bg-status-text');
+            if (!box || !txt) return;
+            if (msg) {
+                txt.innerText = msg;
+                box.classList.remove('hidden');
+            } else {
+                box.classList.add('hidden');
+            }
+        }
+
+        function wClearTimer() {
+            if (wState.timer) { clearTimeout(wState.timer); wState.timer = 0; }
+        }
+
+        function wSchedule(sec) {
+            wClearTimer();
+            const wait = Math.max(5, sec || 30);
+            wState.timer = setTimeout(() => wSyncWall(), wait * 1000);
+        }
+
+        function wCollectRows(stage, items) {
+            const rows = 5;
+            const perRow = 8;
+            const pool = items.slice();
+            for (let i = pool.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                const t = pool[i]; pool[i] = pool[j]; pool[j] = t;
+            }
+            const wrap = document.createElement('div');
+            wrap.className = 'bg-wall';
+            for (let r = 0; r < rows; r++) {
+                const row = document.createElement('div');
+                row.className = 'bg-row';
+                row.style.top = (-200 + r * 230) + 'px';
+                row.style.animationDuration = (128 + r * 27) + 's';
+                row.style.animationDirection = (r % 2 ? 'reverse' : 'normal');
+                row.style.opacity = (0.82 + (r % 2) * 0.1);
+                for (let d = 0; d < 2; d++) {
+                    for (let k = 0; k < perRow; k++) {
+                        const it = pool[(r * perRow + k) % pool.length];
+                        const card = document.createElement('div');
+                        card.className = 'poster-card';
+                        const img = document.createElement('img');
+                        img.src = it.poster;
+                        img.loading = 'lazy';
+                        img.alt = it.title || '';
+                        card.appendChild(img);
+                        row.appendChild(card);
+                    }
+                }
+                wrap.appendChild(row);
+            }
+            return wrap;
+        }
+
+        function wSwapWrap(stage, wrap) {
+            const old = wState.wrap;
+            wrap.style.opacity = 0;
+            stage.appendChild(wrap);
+            setTimeout(() => { wrap.style.opacity = 1; }, 30);
+            if (old) {
+                setTimeout(() => {
+                    old.style.opacity = 0;
+                    setTimeout(() => old.remove(), 1000);
+                }, 90);
+            }
+            wState.wrap = wrap;
+        }
+
+        function wSkeleton(stage) {
+            const wrap = document.createElement('div');
+            wrap.className = 'bg-wall';
+            for (let r = 0; r < 5; r++) {
+                const row = document.createElement('div');
+                row.className = 'bg-row';
+                row.style.top = (-200 + r * 230) + 'px';
+                row.style.animationDuration = (128 + r * 27) + 's';
+                row.style.animationDirection = (r % 2 ? 'reverse' : 'normal');
+                row.style.opacity = 0.7;
+                for (let k = 0; k < 16; k++) {
+                    const card = document.createElement('div');
+                    card.className = 'poster-card poster-skel';
+                    row.appendChild(card);
+                }
+                wrap.appendChild(row);
+            }
+            wState.wrap = wrap;
+            stage.appendChild(wrap);
+        }
+
+        function wBuild(items) {
             const stage = document.getElementById('bg-stage');
             if (!stage) return;
+            const wrap = wCollectRows(stage, items);
+            wSwapWrap(stage, wrap);
+            stage.style.backgroundImage = 'none';
+            wState.hasData = true;
+            wState.mode = 'wall';
+            wStatus('');
+        }
 
-            function buildWall(items) {
-                const rows = 5;
-                const perRow = 8;
-                const pool = items.slice();
-                for (let i = pool.length - 1; i > 0; i--) {
-                    const j = Math.floor(Math.random() * (i + 1));
-                    const t = pool[i]; pool[i] = pool[j]; pool[j] = t;
+        async function wFadeback() {
+            if (wState.mode === 'wall') return;
+            try {
+                const res = await fetch('/api/wallpaper');
+                const j = await res.json();
+                if (j && j.status === 'success' && j.url && wState.mode !== 'wall') {
+                    const stage = document.getElementById('bg-stage');
+                    if (stage) {
+                        stage.style.backgroundImage = "url('" + j.url + "')";
+                        stage.style.backgroundSize = 'cover';
+                        stage.style.backgroundPosition = 'center';
+                    }
+                    wState.mode = 'image';
                 }
-                for (let r = 0; r < rows; r++) {
-                    const row = document.createElement('div');
-                    row.className = 'bg-row';
-                    row.style.top = (-200 + r * 230) + 'px';
-                    row.style.animationDuration = (128 + r * 27) + 's';
-                    row.style.animationDirection = (r % 2 ? 'reverse' : 'normal');
-                    row.style.opacity = (0.82 + (r % 2) * 0.1);
-                    for (let d = 0; d < 2; d++) {
-                        for (let k = 0; k < perRow; k++) {
-                            const it = pool[(r * perRow + k) % pool.length];
-                            const card = document.createElement('div');
-                            card.className = 'poster-card';
-                            const img = document.createElement('img');
-                            img.src = it.poster;
-                            img.loading = 'lazy';
-                            img.alt = it.title || '';
-                            card.appendChild(img);
-                            row.appendChild(card);
+            } catch (e) { console.error('BG fallback error:', e); }
+        }
+
+        async function wSyncWall() {
+            if (wState.busy) { wSchedule(10); return; }
+            if (document.hidden) { wSchedule(20); return; }
+            wState.busy = true;
+            const stage = document.getElementById('bg-stage');
+            if (!stage) { wState.busy = false; return; }
+            if (!wState.hasData && !wState.wrap) {
+                wSkeleton(stage);
+                wStatus('海报加载中…');
+            }
+            let url = '/api/login/posters?limit=24';
+            if (wState.sig) url += '&since=' + encodeURIComponent(wState.sig);
+            try {
+                const res = await fetch(url);
+                const json = await res.json();
+                if (json && json.status === 'success') {
+                    wState.fails = 0;
+                    wState.ttl = json.ttl || 90;
+                    if (json.version && json.version !== wState.sig) {
+                        const items = json.data || [];
+                        if (items.length) {
+                            wBuild(items);
+                            wState.sig = json.version;
+                        } else {
+                            wState.sig = '';
+                            wStatus('暂无可展示海报 · 稍后自动重试');
+                            if (!wState.hasData) wFadeback();
                         }
                     }
-                    stage.appendChild(row);
-                }
-            }
-
-            try {
-                const res = await fetch('/api/login/posters?limit=24');
-                const json = await res.json();
-                const list = (json && json.data) || [];
-                if (list.length) {
-                    buildWall(list);
+                    if (json.cache_ok !== false && wState.hasData) wStatus('');
+                    if (json.cache_ok === false) wStatus('已使用缓存海报 · 稍后自动重试');
+                    wState.busy = false;
+                    wSchedule(json.ttl || 90);
                     return;
                 }
-            } catch (e) { console.error('Poster wall error:', e); }
-
-            try {
-                const res2 = await fetch('/api/wallpaper');
-                const j2 = await res2.json();
-                if (j2 && j2.status === 'success' && j2.url) {
-                    stage.style.backgroundImage = "url('" + j2.url + "')";
-                    stage.style.backgroundSize = 'cover';
-                    stage.style.backgroundPosition = 'center';
+                throw new Error((json && json.message) || '海报源暂不可用');
+            } catch (e) {
+                wState.fails++;
+                wState.busy = false;
+                if (wState.hasData) {
+                    wStatus('海报更新失败，稍后自动重试');
+                } else {
+                    wStatus('海报源暂不可用，稍后自动重试');
+                    wFadeback();
                 }
-            } catch (e2) { console.error('BG fallback error:', e2); }
+                const wait = Math.min(120, 10 * Math.pow(2, Math.min(wState.fails, 3)));
+                wSchedule(wait);
+            }
         }
-        loadPosterWall();
+
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) {
+                wState.fails = 0;
+                wSyncWall();
+            }
+        });
+        wSyncWall();
 
         async function handleLogin(e) {
             e.preventDefault();
