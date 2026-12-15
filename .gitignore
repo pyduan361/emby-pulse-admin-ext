@@ -10,3 +10,8 @@ data/*
 !data/.gitkeep
 # 忽略本地测试数据
 *.db
+# 本地回滚点备份，不纳入版本库
+*.bak
+*.bak_*
+*.bak-*
+*.orig

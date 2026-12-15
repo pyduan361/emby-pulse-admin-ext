@@ -130,7 +130,9 @@ def get_common_vars(request: Request, active_page: str, extra_vars: dict = None)
         "page_title": page_title,
         "emby_url": emby_url,  # 👈 现在这里传出去的绝对是 100% 干净、适应当前网络的网址
         "server_id": server_id,
-        "is_pro": is_pro
+        "is_pro": is_pro,
+        # 右上角头像/用户名读这里。以前没传，模板只能兜底成「管理员」。
+        "user": request.session.get("user") or {},
     }
     if extra_vars: vars_dict.update(extra_vars)
     return vars_dict

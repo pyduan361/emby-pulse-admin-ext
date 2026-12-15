@@ -426,9 +426,8 @@ async def submit_media_request(request: Request):
         try:
             add_sys_notification("request", f"收到新求片: {title}", f"用户 {uname} 提交了新的心愿单", "/requests_admin")
             season_str = f" 第 {season} 季" if media_type == "tv" else ""
-            msg = f"🎬 <b>收到新求片心愿</b>\n\n👤 <b>用户：</b>{uname}\n📺 <b>内容：</b>{title} ({year}){season_str}\n\n请及时前往后台审批处理。"
+            msg = f"🎬 <b>收到新求片心愿</b>\n\n👤 <b>用户：</b>{uname}\n📺 <b>内容：</b>{title} ({year}){season_str}\n\n直接在下面按钮处理，处理完系统会自动通知用户，不用回网页。"
             
-            admin_url = cfg.get("pulse_url") or cfg.get_main_public_url() or "http://127.0.0.1:10307"
             mp_on = bool(str(cfg.get("moviepilot_url") or "").strip() and str(cfg.get("moviepilot_token") or "").strip())
             if mp_on:
                 first = [{"text": "🚀 推送 MP", "callback_data": f"req_approve_{tmdb_id}"},
@@ -436,9 +435,10 @@ async def submit_media_request(request: Request):
             else:
                 first = [{"text": "✋ 我来上片", "callback_data": f"req_manual_{tmdb_id}"},
                          {"text": "✅ 已上片完成", "callback_data": f"req_finish_{tmdb_id}"}]
+            # 不再挂「网页审批」链接：点链接还得跳回网页，审批全在 TG 里做完
             keyboard = {"inline_keyboard": [
                 first,
-                [{"text": "❌ 拒绝求片", "callback_data": f"req_reject_menu_{tmdb_id}"}, {"text": "💻 网页审批", "url": f"{admin_url.rstrip('/')}/requests_admin"}]
+                [{"text": "❌ 拒绝求片", "callback_data": f"req_reject_menu_{tmdb_id}"}],
             ]}
             
             bot.send_photo("sys_notify", f"https://image.tmdb.org/t/p/w500{poster_path}" if poster_path else REPORT_COVER_URL, msg, reply_markup=keyboard, platform="all")
@@ -513,6 +513,17 @@ def batch_manage_action(data: BulkAdminActionModel, request: Request):
             execute_sql("DELETE FROM media_requests WHERE tmdb_id = ? AND season = ?", (tid, sn))
             execute_sql("DELETE FROM request_users WHERE tmdb_id = ? AND season = ?", (tid, sn))
             
+
+        # 网页上点完拒绝/上片，用户那边也得收到消息
+        _st = {"approve": 1, "manual": 4, "reject": 3, "finish": 2}.get(data.action)
+        if data.action == "approve" and not (cfg.get("moviepilot_url") and cfg.get("moviepilot_token")):
+            _st = 4
+        if _st is not None:
+            try:
+                from app.services.bot_user import notify_request_users
+                notify_request_users(tid, sn, _st, reason=data.reject_reason)
+            except Exception as _ne:
+                print(f"[求片通知] 失败: {_ne}")
     return {"status": "success", "message": f"操作已执行"}
 
 @router.post("/api/manage/requests/action")
@@ -604,12 +615,11 @@ def submit_feedback(data: FeedbackSubmitModel, request: Request):
            f"🏷️ <b>问题</b>：{data.issue_type}\n"
            f"📝 <b>描述</b>：{data.description or '无'}")
     
-    admin_url = cfg.get("pulse_url") or str(request.base_url).rstrip('/')
+    # 同上：不再挂网页链接，TG 里点完就算处理完
     keyboard = {"inline_keyboard": [
         [{"text": "🛠️ 标记修复中", "callback_data": f"feed_fix_{feed_id}"},
          {"text": "✅ 标记已修复", "callback_data": f"feed_done_{feed_id}"}],
-        [{"text": "❌ 暂不处理(忽略)", "callback_data": f"feed_reject_{feed_id}"},
-         {"text": "💻 网页处理", "url": f"{admin_url}/requests_admin"}]
+        [{"text": "❌ 暂不处理(忽略)", "callback_data": f"feed_reject_{feed_id}"}],
     ]}
     
     img_url = actual_poster or REPORT_COVER_URL

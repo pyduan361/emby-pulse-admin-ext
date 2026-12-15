@@ -10,6 +10,7 @@ import json
 import re
 import html
 import ipaddress
+import socket
 import sqlite3
 import urllib3
 from collections import defaultdict
@@ -24,6 +25,130 @@ from app.services import admin_ops
 # 禁用 HTTPS 测速时的无用警告
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 logger = logging.getLogger("uvicorn")
+
+
+def _safe_err(e):
+    """异常文本脱敏：requests 的报错里带着 /bot<token>/getUpdates，直接落盘等于泄露凭据。"""
+    msg = f"{type(e).__name__}: {e}"
+    msg = re.sub(r"bot\d+:[A-Za-z0-9_-]+", "bot<token>", msg)
+    msg = re.sub(r"\b(\d{8,10}:[A-Za-z0-9_-]{30,})\b", "<token>", msg)
+    return msg[:200]
+
+
+def _strip_tags(s: str) -> str:
+    """HTML 发送被拒时的兜底：把标签剥掉，实体还原。"""
+    try:
+        import html as _html
+        return _html.unescape(re.sub(r"<[^>]+>", "", s or ""))
+    except Exception:
+        return re.sub(r"<[^>]+>", "", s or "")
+
+
+class _TgNetwork:
+    """Telegram 出网兜底（对齐 hermes 的 hostname-preserving 方案）。
+
+    2026-12-14 13:00–18:28 面板 bot 连续 5 小时 `Max retries exceeded`，
+    单纯重试打不出去。这里改成：DoH 先拿到 IPv4 字面量，TCP 直连 IP，
+    而 Host 头与 TLS SNI 仍然是 api.telegram.org —— 证书校验完全不受影响。
+    对 requests 透明，靠替换 socket.getaddrinfo 实现。
+    """
+
+    HOST = "api.telegram.org"
+    # 149.154.160.0/20 段的 Bot API 入口，DoH 也失联时的最后保险
+    SEED = ("149.154.166.110", "149.154.167.220")
+    DOH = (
+        ("https://cloudflare-dns.com/dns-query", {"name": HOST, "type": "A"}),
+        ("https://dns.alidns.com/resolve", {"name": HOST, "type": "A"}),
+    )
+    REFRESH_S = 1800
+
+    def __init__(self):
+        self._ips = []
+        self._ts = 0.0
+        self._orig = None
+        self._lock = threading.Lock()
+
+    # ---- DoH ----
+    def _doh(self, url, params):
+        try:
+            r = requests.get(url, params=params, timeout=6,
+                             headers={"accept": "application/dns-json"})
+            if r.status_code != 200:
+                return []
+            data = r.json()
+            ips = []
+            for a in (data.get("Answer") or []):
+                if a.get("type") == 1:
+                    ip = str(a.get("data") or "").strip()
+                    if ip.count(".") == 3:
+                        ips.append(ip)
+            return ips
+        except Exception:
+            return []
+
+    def refresh(self, force=False):
+        now = time.time()
+        with self._lock:
+            if not force and self._ips and now - self._ts < self.REFRESH_S:
+                return list(self._ips)
+        ips = []
+        for url, params in self.DOH:
+            ips = self._doh(url, params)
+            if ips:
+                break
+        if not ips:
+            ips = list(self.SEED)
+            logger.warning("[Bot网络] DoH 均不可用，回落到种子 IP")
+        with self._lock:
+            # DoH 通常只回 1 条 A 记录，种子 IP 一起并入池，才有线路可轮换
+            self._ips = list(dict.fromkeys(list(ips) + list(self.SEED)))
+            self._ts = now
+        logger.info(f"[Bot网络] 线路池={','.join(self._ips)}")
+        return list(self._ips)
+
+    def rotate(self):
+        """连接失败后换下一条线路，并置脏等下次强制刷新。"""
+        with self._lock:
+            if len(self._ips) > 1:
+                self._ips.append(self._ips.pop(0))
+            self._ts = 0.0
+            return self._ips[0] if self._ips else None
+
+    def current(self):
+        with self._lock:
+            return self._ips[0] if self._ips else "系统DNS"
+
+    # ---- getaddrinfo 补丁 ----
+    def install(self):
+        if self._orig is not None:
+            return
+        try:
+            self.refresh()
+        except Exception:
+            pass
+        orig = socket.getaddrinfo
+        net = self
+
+        def patched(host, port, family=0, type=0, proto=0, flags=0):
+            if host == net.HOST:
+                try:
+                    ips = net.refresh()
+                except Exception:
+                    ips = []
+                if ips:
+                    out = []
+                    for ip in ips:
+                        out.append((socket.AF_INET, socket.SOCK_STREAM,
+                                    socket.IPPROTO_TCP, "", (ip, port)))
+                    if out:
+                        return out
+            return orig(host, port, family, type, proto, flags)
+
+        socket.getaddrinfo = patched
+        self._orig = orig
+
+
+tgnet = _TgNetwork()
 
 def get_admin_id():
     key = cfg.get("emby_api_key"); host = cfg.get("emby_host")
@@ -1984,10 +2109,11 @@ class NotificationBot:
         if isinstance(photo_io, (bytes, bytearray)):
             photo_bytes = bytes(photo_io)
         elif isinstance(photo_io, str):
-            try: 
+            try:
                 res = requests.get(photo_io, proxies=self._get_proxies() if "tmdb" in photo_io.lower() else None, headers={"User-Agent": "Mozilla/5.0"}, timeout=10)
                 if res.status_code == 200: photo_bytes = res.content
-            except: pass
+            except Exception:
+                pass
         else: photo_bytes = photo_io.read()
 
         wecom_photo_bytes = photo_bytes
@@ -1995,10 +2121,11 @@ class NotificationBot:
             if isinstance(wecom_photo_io, (bytes, bytearray)):
                 wecom_photo_bytes = bytes(wecom_photo_io)
             elif isinstance(wecom_photo_io, str):
-                try: 
+                try:
                     res = requests.get(wecom_photo_io, proxies=self._get_proxies() if "tmdb" in wecom_photo_io.lower() else None, headers={"User-Agent": "Mozilla/5.0"}, timeout=10)
                     if res.status_code == 200: wecom_photo_bytes = res.content
-                except: pass
+                except Exception:
+                    pass
             else: wecom_photo_bytes = wecom_photo_io.read()
 
         if platform in ["all", "wecom"] and cfg.get("wecom_corpid"):
@@ -2007,17 +2134,24 @@ class NotificationBot:
         if platform in ["all", "tg"] and cfg.get("tg_bot_token"):
             raw_cids = str(cfg.get("tg_chat_id", ""))
             tg_cids = [chat_id] if platform == "tg" else [c.strip() for c in raw_cids.replace('，', ',').split(',') if c.strip()]
-            
+
             for tg_cid in tg_cids:
-                try:
-                    data = {"chat_id": tg_cid, "caption": caption, "parse_mode": parse_mode}
-                    if reply_markup: data["reply_markup"] = json.dumps(reply_markup)
-                    if photo_bytes: 
-                        r = requests.post(f"https://api.telegram.org/bot{cfg.get('tg_bot_token')}/sendPhoto", data=data, files={"photo": ("image.jpg", io.BytesIO(photo_bytes), "image/jpeg")}, proxies=self._get_proxies(), timeout=20)
-                        if r.status_code != 200: self.send_message(tg_cid, caption, parse_mode, reply_markup, platform="tg")
-                    else: 
-                        self.send_message(tg_cid, caption, parse_mode, reply_markup, platform="tg")
-                except: 
+                sent = False
+                if photo_bytes:
+                    try:
+                        data = {"chat_id": tg_cid, "caption": caption, "parse_mode": parse_mode}
+                        if reply_markup: data["reply_markup"] = json.dumps(reply_markup)
+                        r = requests.post(f"https://api.telegram.org/bot{cfg.get('tg_bot_token')}/sendPhoto", data=data, files={"photo": ("image.jpg", io.BytesIO(photo_bytes), "image/jpeg")}, proxies=self._get_proxies(), timeout=25)
+                        sent = (r.status_code == 200)
+                        if not sent:
+                            try:
+                                desc = (r.json() or {}).get("description") or ""
+                            except Exception:
+                                desc = ""
+                            logger.warning(f"[Bot发送] chat={tg_cid} 图片面板 HTTP {r.status_code} {desc or str(r.text)[:120]}，改发文本")
+                    except Exception as e:
+                        logger.warning(f"[Bot发送] chat={tg_cid} 图片面板异常 {_safe_err(e)}，改发文本")
+                if not sent:
                     self.send_message(tg_cid, caption, parse_mode, reply_markup, platform="tg")
 
     def send_message(self, chat_id, text, parse_mode="HTML", reply_markup=None, platform="all"):
@@ -2027,13 +2161,34 @@ class NotificationBot:
         if platform in ["all", "tg"] and cfg.get("tg_bot_token"):
             raw_cids = str(cfg.get("tg_chat_id", ""))
             tg_cids = [chat_id] if platform == "tg" else [c.strip() for c in raw_cids.replace('，', ',').split(',') if c.strip()]
-            
+
             for tg_cid in tg_cids:
-                try:
-                    data = {"chat_id": tg_cid, "text": text, "parse_mode": parse_mode}
-                    if reply_markup: data["reply_markup"] = json.dumps(reply_markup)
-                    requests.post(f"https://api.telegram.org/bot{cfg.get('tg_bot_token')}/sendMessage", json=data, proxies=self._get_proxies(), timeout=10)
-                except: pass
+                if self._tg_send_text(tg_cid, text, parse_mode, reply_markup):
+                    continue
+                # HTML 实体没配对时 Telegram 直接 400 拒收，这里退成纯文本再发一次
+                if parse_mode and self._tg_send_text(tg_cid, _strip_tags(text), None, reply_markup):
+                    logger.warning(f"[Bot发送] chat={tg_cid} HTML 解析失败，已按纯文本重发")
+
+    def _tg_send_text(self, tg_cid, text, parse_mode=None, reply_markup=None):
+        """发一条文本并如实回报成败，失败原因必须落日志。"""
+        params = {"chat_id": tg_cid, "text": text}
+        if parse_mode:
+            params["parse_mode"] = parse_mode
+        if reply_markup:
+            params["reply_markup"] = json.dumps(reply_markup)
+        try:
+            r = requests.post(f"https://api.telegram.org/bot{cfg.get('tg_bot_token')}/sendMessage", json=params, proxies=self._get_proxies(), timeout=10)
+        except Exception as e:
+            logger.warning(f"[Bot发送] chat={tg_cid} 发送异常 {_safe_err(e)}")
+            return False
+        if r.status_code == 200:
+            return True
+        try:
+            desc = (r.json() or {}).get("description") or ""
+        except Exception:
+            desc = ""
+        logger.warning(f"[Bot发送] chat={tg_cid} HTTP {r.status_code} {desc or str(r.text)[:120]}")
+        return False
 
     def send_private(self, chat_id, text, parse_mode="HTML") -> bool:
         """给单个用户私聊，返回 Telegram 是否真的收下了。
@@ -2061,14 +2216,42 @@ class NotificationBot:
 
     def _polling_loop(self):
         token = cfg.get("tg_bot_token")
+        # 预热一次出网线路：DoH 拿到可用 IPv4 之后，即使系统 DNS 抽风也能直连。
+        try:
+            tgnet.refresh(force=True)
+        except Exception:
+            pass
+        logger.info(f"[Bot轮询] 出网线路={tgnet.current()}")
+        backoff = 0
         while self.running:
             raw_cids = str(cfg.get("tg_chat_id", ""))
             admin_ids = [c.strip() for c in raw_cids.replace('，', ',').split(',') if c.strip()]
             
             try:
-                res = requests.get(f"https://api.telegram.org/bot{token}/getUpdates", params={"offset": self.offset, "timeout": 30}, proxies=self._get_proxies(), timeout=35)
+                # allowed_updates 在 Telegram 侧是「粘性」的：只要历史上某次传过 ["message"]，
+                # 之后不带该参数的 getUpdates 会沿用旧列表，callback_query 就永远不投递。
+                # 症状非常有欺骗性——文字消息全正常，所有按钮点了毫无反应。所以每次都显式声明。
+                res = requests.get(
+                    f"https://api.telegram.org/bot{token}/getUpdates",
+                    params={
+                        "offset": self.offset,
+                        "timeout": 30,
+                        "allowed_updates": json.dumps([
+                            "message", "edited_message", "callback_query",
+                            "inline_query", "chosen_inline_result",
+                            "my_chat_member", "chat_member", "chat_join_request",
+                            "message_reaction", "pre_checkout_query",
+                        ]),
+                    },
+                    proxies=self._get_proxies(), timeout=35,
+                )
                 if res.status_code == 200:
-                    for u in res.json().get("result", []):
+                    updates = res.json().get("result", [])
+                    backoff = 0
+                    if updates:
+                        # 有流量就打一行：既证明链路通，也方便对账「用户说发了但 bot 说没收到」
+                        logger.info(f"[Bot轮询] 本轮 {len(updates)} 条 update，最新 offset→{updates[-1].get('update_id')}")
+                    for u in updates:
                         self.offset = u["update_id"] + 1
                         # 不要在这里按 tg_chat_id 过滤发送者。
                         # bot 现在同时服务管理员和普通会员，前置过滤会让
@@ -2088,15 +2271,20 @@ class NotificationBot:
                             cq = u["callback_query"]
                             threading.Thread(target=self._handle_callback, args=(cq,)).start()
                 else:
-                    logger.warning(f"[Bot轮询] HTTP {res.status_code} - {res.text[:200]}")
+                    logger.warning(f"[Bot轮询] HTTP {res.status_code} - {str(res.text)[:200]}")
                     time.sleep(5)
             # 异常必须落日志：原先的裸 except 会把「token 失效 / 网络不通 / 证书错误」
             # 全部静默吞掉，表现为「日志说已就绪、但 bot 完全不回话」，无法排查。
             except Exception as e:
-                logger.warning(f"[Bot轮询] 异常 {type(e).__name__}: {str(e)[:200]}")
-                time.sleep(5)
+                backoff = 60 if backoff >= 60 else (3 if backoff < 3 else min(backoff * 2, 60))
+                # 连接类故障换一条线路再试；Telegram 偶尔会 RST 掉单个 IP
+                if isinstance(e, (requests.exceptions.ConnectionError, requests.exceptions.Timeout)):
+                    tgnet.rotate()
+                logger.warning(f"[Bot轮询] 异常 {_safe_err(e)}；{backoff}s 后重试（线路 {tgnet.current()}）")
+                time.sleep(backoff)
 
     def _handle_callback(self, cq):
+        logger.info(f"[Bot按钮] cid={((cq.get('message') or {}).get('chat') or {}).get('id')} data={str(cq.get('data') or '')[:40]!r}")
         # 回调也要记 TG 身份：按钮里也能完成绑定，上下文必须在分发之前放好
         try:
             _frm = cq.get("from") or {}
@@ -2176,16 +2364,17 @@ class NotificationBot:
                 return
             
             elif action == "back":
-                tid = parts[2]; admin_url = cfg.get("pulse_url") or "http://127.0.0.1:10307"
+                tid = parts[2]
                 if _mp_on():
                     first = [{"text": "🚀 推送 MP", "callback_data": f"req_approve_{tid}"},
                              {"text": "✋ 手动接单", "callback_data": f"req_manual_{tid}"}]
                 else:
                     first = [{"text": "✋ 我来上片", "callback_data": f"req_manual_{tid}"},
                              {"text": "✅ 已上片完成", "callback_data": f"req_finish_{tid}"}]
+                # 同上：网页审批链接去掉，按钮里已经能做完
                 keyboard = {"inline_keyboard": [
                     first,
-                    [{"text": "❌ 拒绝求片", "callback_data": f"req_reject_menu_{tid}"}, {"text": "💻 网页审批", "url": f"{admin_url}/requests_admin"}]
+                    [{"text": "❌ 拒绝求片", "callback_data": f"req_reject_menu_{tid}"}],
                 ]}
                 try: requests.post(f"https://api.telegram.org/bot{token}/editMessageReplyMarkup", json={"chat_id": cid, "message_id": mid, "reply_markup": keyboard}, proxies=proxies, timeout=5)
                 except: pass
@@ -2228,6 +2417,14 @@ class NotificationBot:
             elif action_db == "reject":
                 for r in rows: query_db("UPDATE media_requests SET status = 3, reject_reason = ? WHERE tmdb_id = ? AND season = ?", (reject_reason, tid, r['season']))
                 action_text = f"❌ 已拒绝 ({reject_reason})"
+
+            # 状态变了就得让求片的人知道，不能让他自己去翻进度
+            _st = {"approve": (1 if _mp_on() else 4), "manual": 4,
+                   "finish": 2, "reject": 3}.get(action_db)
+            if _st is not None:
+                for _r in rows:
+                    bot_user.notify_request_users(tid, _r["season"], _st,
+                                                  reason=reject_reason)
                 
             msg_obj = cq["message"]
             operator = cq.get('from', {}).get('first_name', 'Admin')
@@ -2247,7 +2444,7 @@ class NotificationBot:
         if not token: return
         # 会员命令：所有人输入 / 都能看到，里面不含任何管理命令
         base = list(bot_user.USER_COMMANDS_META)
-        base.append({"command": "search", "description": "🔍 搜索资源"})
+        # /search 已并入 USER_COMMANDS_META，这里不再单独追加
         url = f"https://api.telegram.org/bot{token}/setMyCommands"
         proxies = self._get_proxies()
 
@@ -2288,6 +2485,7 @@ class NotificationBot:
 
     def _handle_message(self, text, cid, platform="tg"):
         text = (text or "").strip()
+        logger.info(f"[Bot收信] cid={cid} text={text[:60]!r}")
 
         # 先归一化 /stats@MyBot 这类带机器人名的下发形式。
         # 原实现把这一步放在管理命令之后，导致 /new@MyBot 之类根本匹配不到。

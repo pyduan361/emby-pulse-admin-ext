@@ -345,10 +345,12 @@ def _start_kb(cid, bound=None) -> dict:
             [("🏆 观看排行", "u_rank")],
         ]
     else:
+        # 未绑定的人只留「注册 / 绑定 / 帮助」：兑换商店要扣币、状态页线路要身份，
+        # 放在这里点了必然失败，属于无效按钮。
         rows = [
             [("🎟 使用注册码", "u_reg_code"), ("👑 创建账户", "u_create")],
-            [("⭕ 换绑TG", "u_rebind"), ("🔍 绑定TG", "u_bind_help")],
-            [("🏪 兑换商店", "p_store"), ("🎯 签到", "u_checkin")],
+            [("🔍 绑定TG", "u_bind_help"), ("⭕ 换绑TG", "u_rebind")],
+            [("❓ 使用帮助", "u_help")],
         ]
     if _can_manage(cid):
         rows.append([("👮 管理菜单", "p_admin")])
@@ -1890,8 +1892,86 @@ def _status_snapshot() -> dict:
     return out
 
 
+_ROUTE_UA = "EmbyPulse-Bot/1.0"
+
+
+def _emby_routes():
+    """读后台「系统设置 → 公网访问入口」的线路表。
+
+    和网页面板用的是同一份配置（cfg.emby_public_url），后台改完立刻生效，
+    bot 这边不缓存、不落库，所以两边永远同步。
+    """
+    raw = str(cfg.get("emby_public_url") or "").strip()
+    routes = []
+    if raw:
+        parsed = None
+        try:
+            parsed = json.loads(raw)
+        except Exception:
+            parsed = None
+        if isinstance(parsed, list):
+            for item in parsed:
+                if isinstance(item, dict):
+                    url = str(item.get("url") or "").strip()
+                    if not url:
+                        continue
+                    routes.append({
+                        "name": str(item.get("name") or "").strip() or "未命名线路",
+                        "url": url.rstrip("/"),
+                    })
+                elif isinstance(item, str) and item.strip():
+                    routes.append({"name": "未命名线路", "url": item.strip().rstrip("/")})
+        else:
+            routes.append({"name": "主线路", "url": raw.rstrip("/")})
+    if not routes:
+        # 后台没配多线路时，退回主入口（和网页面板的默认首选一致）
+        fallback = ""
+        try:
+            fallback = str(cfg.get_main_public_url() or "")
+        except Exception:
+            fallback = ""
+        fallback = (fallback or str(cfg.get("emby_host") or "")).strip()
+        if fallback:
+            routes.append({"name": "主线路", "url": fallback.rstrip("/")})
+    # 和网页面板口径一致：只认列表第一项为首选，不看旧的 is_main 标记
+    for i, r in enumerate(routes):
+        r["main"] = (i == 0)
+    return routes[:8]
+
+
+def _route_ping(url, timeout=2.5):
+    """测一条线路的延迟，失败返回 None。"""
+    try:
+        t0 = time.time()
+        requests.get(
+            url + "/web/favicon.ico", timeout=timeout, verify=False,
+            headers={"User-Agent": _ROUTE_UA},
+        )
+        return int((time.time() - t0) * 1000)
+    except Exception:
+        return None
+
+
+def _route_speed(routes):
+    """并发测速，避免几条线路串行把整条消息拖到十几秒。"""
+    if not routes:
+        return []
+    from concurrent.futures import ThreadPoolExecutor
+    out = [None] * len(routes)
+    with ThreadPoolExecutor(max_workers=min(8, len(routes))) as pool:
+        futs = [(pool.submit(_route_ping, r["url"]), i) for i, r in enumerate(routes)]
+        for fut, i in futs:
+            try:
+                out[i] = fut.result(timeout=4)
+            except Exception:
+                out[i] = None
+    return [(routes[i], out[i]) for i in range(len(routes))]
+
+
 def cmd_status(bot, cid, args, platform="tg"):
-    """只暴露聚合数字，不给任何用户名。"""
+    """服务器状态。含 Emby 线路，整页只给已绑定账号看。"""
+    if not _require_bind(bot, cid, platform):
+        return
     d = _status_snapshot()
     if not d["ok"]:
         return _say(bot, cid, "❌ 未配置 Emby 地址", platform, _start_kb(cid))
@@ -1909,7 +1989,36 @@ def cmd_status(bot, cid, args, platform="tg"):
     # 版本号属于运维信息，只对管理员显示
     if _can_manage(cid) and d["version"]:
         lines.append(f"⚙️ 服务版本：{_e(d['version'])}")
-    _say(bot, cid, "\n".join(lines), platform, _start_kb(cid))
+
+    # Emby 线路：和网页面板同一份配置，未绑定的人进不来（函数入口已拦）
+    try:
+        speeds = _route_speed(_emby_routes())
+    except Exception as exc:
+        logger.warning(f"[服务器状态] 线路测速失败: {exc}")
+        speeds = []
+    lines.append("")
+    if speeds:
+        lines.append("🌐 <b>Emby 线路</b>")
+        for r, ms in speeds:
+            star = " 📌" if r["main"] else ""
+            # 服务器侧探测只判「通不通」：同机回环或 NAT 回流会把延迟放大，
+            # 拿它当红黄绿灯会误伤，绿/黄/红交给用户面板的本地测速。
+            if ms is None:
+                lines.append(f"❌ {_e(r['name'])}{star} <b>超时</b>")
+            else:
+                lines.append(f"✅ {_e(r['name'])}{star} <b>{ms}ms</b>")
+            lines.append(f"　<code>{_e(r['url'])}</code>")
+        lines.append("<i>点地址可复制；延迟为服务器侧测速，仅供参考</i>")
+    else:
+        lines.append("🌐 <b>Emby 线路</b>：后台还没配置公网入口")
+    # 以前这里直接复用 _start_kb，等于把整个主面板又贴一遍——和 /start 的按钮完全重复。
+    nav = [[
+        _btn("🔄 刷新", "u_status"),
+        _btn("♻️ 回主界面", "p_home"),
+    ]]
+    if _can_manage(cid):
+        nav.append([_btn("⚙️ 管理菜单", "p_admin")])
+    _say(bot, cid, "\n".join(lines), platform, {"inline_keyboard": nav})
 
 
 # ==============================================================
@@ -2074,7 +2183,19 @@ def cmd_coins(bot, cid, args, platform="tg"):
 
 
 def cmd_store(bot, cid, args, platform="tg"):
-    """茉莉币商城。商品来自面板 point_config，按钮直接兑换。"""
+    """兑换商店入口：默认就是主面板「🏪 兑换商店」那一页。
+
+    /store all 才看后台 point_config 里配置的商品清单。以前这两页各卖一份
+    同样的续期 / 注册码，等于两个门进两个柜台，货还是一样。
+    """
+    if not args or str(args[0]).lower() not in ("all", "全部", "list"):
+        text, kb = _store_panel(cid)
+        return _say(bot, cid, text, platform, kb)
+    return _store_all_page(bot, cid, platform)
+
+
+def _store_all_page(bot, cid, platform="tg"):
+    """后台配置的商品清单（管理端「茉莉币 → 商城配置」）。"""
     if not _require_bind(bot, cid, platform):
         return
     b = get_binding(cid)
@@ -2198,6 +2319,8 @@ def _do_buy(bot, cid, item_id, platform="tg"):
 
 def cmd_rank(bot, cid, args, platform="tg"):
     """近 30 天观看时长排行榜（Sakura 的 uranks/srank 精简版）。"""
+    if not _require_bind(bot, cid, platform):
+        return
     cutoff = (datetime.datetime.now() - datetime.timedelta(days=30)).strftime("%Y-%m-%d %H:%M:%S")
     rows = _usage_query(
         "SELECT UserId, SUM(PlayDuration) as dur, COUNT(*) as n FROM PlaybackActivity "
@@ -2274,9 +2397,94 @@ def cmd_count(bot, cid, args, platform="tg"):
 _REQ_STATUS = {0: "⏳ 待处理", 1: "📥 已通过（待下载）", 2: "✅ 已入库", 3: "❌ 已拒绝", 4: "🖐 已接单，正在上片"}
 
 
+# 求片状态变了要推给用户看的文案
+_REQ_NOTICE = {
+    1: ("📥", "已通过，正在自动下载"),
+    2: ("✅", "已入库，可以看了"),
+    3: ("❌", "被拒绝了"),
+    4: ("🖐", "已接单，管理员正在上片"),
+}
+
+
+def notify_request_users(tid, season=0, status=0, reason=None, title=None) -> int:
+    """求片状态一变就推给所有求过这部的人。
+
+    bot 面板、推送消息上的按钮、网页批量审核，三条链路都走这里，
+    免得一边通知一边不通知。返回成功发送条数。
+    """
+    try:
+        tid = int(tid)
+        season = int(season or 0)
+        status = int(status or 0)
+    except (TypeError, ValueError):
+        return 0
+
+    try:
+        rows = query_db(
+            "SELECT user_id FROM request_users WHERE tmdb_id = ? AND season = ?",
+            (tid, season),
+        ) or []
+    except Exception as e:
+        logger.warning(f"[求片通知] 读请求人失败: {e}")
+        return 0
+    if not rows:
+        logger.info(f"[求片通知] tmdb={tid} s={season} 没有关联用户，跳过")
+        return 0
+
+    if not title:
+        try:
+            r = query_db(
+                "SELECT title FROM media_requests WHERE tmdb_id = ? AND season = ?",
+                (tid, season), one=True,
+            )
+            title = (r["title"] if r else "") or f"TMDB {tid}"
+        except Exception:
+            title = f"TMDB {tid}"
+
+    name = str(title)
+    if season:
+        name += f" 第{season}季"
+
+    icon, tail = _REQ_NOTICE.get(status, ("🎬", "状态更新"))
+    text = f"{icon} <b>{_e(name)}</b> {tail}"
+    if status == 3:
+        text += f"\n<i>原因：{_e(str(reason or '管理员未说明'))}</i>"
+        text += "\n\n想看的别的还在，可以再点「➕ 我要求片」。"
+    elif status == 2:
+        text += "\n\n直接搜片名就能看，不用再翻进度。"
+    elif status in (1, 4):
+        text += "\n\n入库后我会再推一条，不用守着。"
+
+    kb = {"inline_keyboard": [[
+        _btn("🎯 我的求片", "u_requests"),
+        _btn("🏠 主面板", "p_home"),
+    ]]}
+
+    try:
+        from app.services.bot_service import bot as _bot
+    except Exception as e:
+        logger.warning(f"[求片通知] 拿不到 bot 实例: {e}")
+        return 0
+
+    sent = 0
+    for ru in rows:
+        chat = chat_of_user(ru["user_id"])
+        if not chat:
+            logger.info(f"[求片通知] user={ru['user_id']} 没绑 TG，跳过")
+            continue
+        try:
+            _bot.send_message(chat, text, reply_markup=kb, platform="tg")
+            sent += 1
+        except Exception as e:
+            logger.warning(f"[求片通知] 发给 chat={chat} 失败: {e}")
+    logger.info(f"[求片通知] tmdb={tid} s={season} status={status} 发出 {sent}/{len(rows)}")
+    return sent
+
+
+
 def _req_kb(cid) -> dict:
     return {"inline_keyboard": [
-        [_btn("➕ 我要求片", "p_req_new"), _btn("🔄 刷新进度", "p_req")],
+        [_btn("➕ 我要求片", "p_req_new"), _btn("🔄 刷新进度", "u_requests")],
         [_btn("♻️ 回主界面", "p_home")],
     ]}
 
@@ -2849,6 +3057,12 @@ def _panel_text(cid) -> str:
     )
     # 已经绑定的人不再关心注册名额，那些行只留给未注册的人
     if bound:
+        # 安全码按钮在「👥 用户功能」里，首页先漏一行状态，免得以为这功能没了
+        try:
+            if not _sec_get(b["user_id"]):
+                base += "\n🔐 安全码 | ⚠️ 未设置 → 点「👥 用户功能」"
+        except Exception:
+            pass
         return base
     return (
         f"{base}\n"
@@ -3038,42 +3252,35 @@ def cmd_register(bot, cid, args, platform="tg"):
 # ==============================================================
 
 def cmd_help(bot, cid, args, platform="tg"):
-    _say(
-        bot, cid,
-        "❓ <b>用户命令</b>\n"
-        "━━━━━━━━━━━━━━\n"
-        "<code>/start</code> 主面板（绑定、注册、签到、兑换都在按钮里）\n"
-        "<code>/me</code> 我的账号信息\n"
-        "<code>/mydevices</code> 观看记录与常用设备\n"
-        "<code>/passwd 旧密码 新密码</code> 修改密码\n"
-        "<code>/resetpw 安全码 新密码</code> 忘记密码时用安全码重置\n"
-        "<code>/safecode</code> 设置/查看安全码（6 位数字即可，只能设一次）\n"
-        "<code>/quota</code> 并发配额\n"
-        "<code>/status</code> 服务器状态\n"
-        "<code>/latest</code> 最新入库\n"
-        "<code>/hot</code> 近 7 天热播\n"
-        "<code>/checkin</code> 每日签到领茉莉币\n"
-        "<code>/coins</code> 我的茉莉币与流水\n"
-        "<code>/store</code> 商城货架（也可用 /start → 兑换商店）\n"
-        "<code>/rank</code> 近 30 天观看榜\n"
-        "<code>/count</code> 媒体库统计\n"
-        "<code>/requests</code> 我的求片\n"
-        "<code>/register 邀请码 用户名 密码</code> 用注册码建号\n"
-        "<code>/cancel</code> 取消进行中的操作\n"
-        "<code>/unbind</code> 解绑\n"
-        "<code>/whoami</code> 查自己的 ID 和权限\n\n"
-        "💡 绑定账号、注册新号、兑换续期/注册码都在 <code>/start</code> 面板里点按钮，不用记命令。",
-        platform,
+    """帮助按身份生成：普通用户只看到自己真的能用的命令，管理指令一条都不出现。"""
+    L = chr(10)
+    lines = ["❓ <b>常用命令</b>", "━━━━━━━━━━━━━━"]
+    for m in USER_COMMANDS_META:
+        hint = CMD_HINTS.get(m["command"], "")
+        lines.append("<code>/%s</code>%s · %s" % (m["command"], hint, m["description"]))
+    lines.append("")
+    lines.append("💡 <b>其余功能不用记命令</b>，发 <code>/start</code> 直接点按钮：")
+    lines.append("　🎯 签到　🍒 茉莉币　🏪 兑换商店　🎬 求片")
+    lines.append("　🌐 服务器状态　🏆 观看排行　👥 用户功能")
+    lines.append("　👥 用户功能里：🔐 安全码　🆘 忘记密码　🔑 改密码　💠 我的设备")
+    lines.append("　未绑定的人：🎟 使用注册码　👑 创建账户　🔍 绑定TG　⭕ 换绑TG")
+    lines.append("")
+    lines.append(
+        "习惯打字的也都能用：<code>/checkin</code> <code>/coins</code> "
+        "<code>/store</code> <code>/rank</code> <code>/requests</code> "
+        "<code>/status</code> <code>/me</code> <code>/mydevices</code> "
+        "<code>/passwd</code> <code>/safecode</code>"
     )
+    _say(bot, cid, L.join(lines), platform)
+
     if _can_manage(cid):
-        _say(
-            bot, cid,
-            "👮 <b>你是管理员</b>\n\n"
-            "发 <code>/start</code>，最下面一行就是「👮 管理菜单」，"
-            "开关注册、发码、用户管理、求片审核全在里面。\n"
-            "要用命令就发 <code>/adminhelp</code>。",
-            platform,
-        )
+        _say(bot, cid, L.join([
+            "👮 <b>你的身份是管理员</b>",
+            "",
+            "管理指令单独一份，发 <code>/adminhelp</code> 查看（要看全量就发 "
+            "<code>/adminhelp all</code>）。",
+            "不想记命令就发 <code>/start</code>，最下面一行是「👮 管理菜单」。",
+        ]), platform)
 
 
 def cmd_whoami(bot, cid, args, platform="tg"):
@@ -3695,10 +3902,9 @@ def _member_panel(cid) -> tuple:
         f"点下面的按钮操作，红色状态代表需要注意。"
     )
     rows = [
-        [("🛒 兑换商店", "p_store"), ("🔑 重置密码", "p_pass")],
         [("🔐 安全码", "p_safe"), ("🆘 忘记密码", "p_forgot")],
-        [("💠 我的设备", "u_devices"), ("📊 我的配额", "u_quota")],
-        [("🎬 显示/隐藏账号", "p_toggle"), ("🍒 我的茉莉币", "u_coins")],
+        [("🔑 改密码", "p_pass"), ("💠 我的设备", "u_devices")],
+        [("📊 我的配额", "u_quota"), ("👁 显示/隐藏账号", "p_toggle")],
         [("♻️ 回主界面", "p_home")],
     ]
     return text, {"inline_keyboard": [[_btn(t, d) for t, d in r] for r in rows]}
@@ -3735,7 +3941,7 @@ def _store_panel(cid) -> tuple:
     ]
     if _whitelist_on():
         rows[1].append(("♾️ 兑换白名单", "p_whitelist"))
-    rows.append([("🔍 查询我的注册码", "p_codes"), ("🗂 全部商品", "u_store")])
+    rows.append([("🔍 我的注册码", "p_codes"), ("🔄 刷新", "p_store")])
     rows.append([("♻️ 回主界面", "p_home")])
     return "\n".join(lines), {"inline_keyboard": [[_btn(t, d) for t, d in r] for r in rows]}
 
@@ -4558,15 +4764,9 @@ def _admin_req_do(bot, cid, platform, mode: str, tmdb_id, season, reason=None):
     except Exception:
         pass
 
-    # 通知所有求过这部的人（同一部可能有多个用户点过）
+    # 通知所有求过这部的人——和网页端共用同一个函数，文案/按钮不会再两套
     try:
-        rows_u = query_db(
-            "SELECT user_id FROM request_users WHERE tmdb_id = ? AND season = ?", (tid, sea)
-        ) or []
-        for ru in rows_u:
-            chat = chat_of_user(ru["user_id"])
-            if chat:
-                bot.send_message(chat, f"{user_head}：<b>{_e(name)}</b>", platform="tg")
+        notify_request_users(tid, sea, st, reason=reason, title=row["title"] or name)
     except Exception as e:
         logger.warning(f"[求片] 通知用户失败: {e}")
 
@@ -5081,40 +5281,27 @@ def _flow_toggle_do(bot, cid, platform, on: bool):
 # 分发
 # ==============================================================
 _HANDLERS = {
+    # 只留面板按钮做不到的：进出面板、搜片、绑定/注册、密码自救、取消
     "start": cmd_start,
     "help": cmd_help,
     "bind": cmd_bind,
     "unbind": cmd_unbind,
-    "me": cmd_me,
-    "quota": cmd_quota,
-    "mydevices": cmd_mydevices,
-    "device": cmd_mydevices,
-    "dev": cmd_mydevices,
-    "passwd": cmd_passwd,
-    "pass": cmd_passwd,
-    # 忘记密码：凭安全码重置（不需要旧密码）
+    "register": cmd_register,
     "resetpw": cmd_resetpw,
     "resetpwd": cmd_resetpw,
     "safecode": cmd_safecode,
     "sc": cmd_safecode,
-    "status": cmd_status,
-    "latest": cmd_latest,
-    "hot": cmd_hot,
-    "checkin": cmd_checkin,
-    "requests": cmd_requests,
-    "request": cmd_requests,
-    "req": cmd_requests,
-    "register": cmd_register,
-    "coins": cmd_coins,
-    "balance": cmd_coins,
-    "store": cmd_store,
-    "shop": cmd_store,
-    "rank": cmd_rank,
-    "count": cmd_count,
-    "myinfo": cmd_me,
     "cancel": cmd_cancel,
     "whoami": cmd_whoami,
     # 管理端也用 /invite，这里不重复注册，避免冲突
+}
+
+# 这些指令正式下线：功能全在 /start 面板按钮里，不再作为命令执行。
+# 老用户顺手打出来时回一句指路，免得以为 bot 挂了。
+_GONE_CMDS = {
+    "checkin", "coins", "balance", "store", "shop", "rank", "hot", "latest",
+    "requests", "request", "req", "status", "count", "me", "myinfo", "quota",
+    "mydevices", "device", "dev", "passwd", "pass",
 }
 
 # 这些命令是所有会员都能用的（不需要绑定）
@@ -5133,6 +5320,10 @@ def handle_command(text: str, cid, platform: str, bot) -> bool:
     parts = raw.split()
     cmd = parts[0][1:].split("@")[0].lower()
     args = parts[1:]
+
+    if cmd in _GONE_CMDS:
+        # 用户明确要求：下线指令不再回任何提示，直接静默吞掉（功能都在 /start 面板里）
+        return True
 
     handler = _HANDLERS.get(cmd)
     if not handler:
@@ -5203,6 +5394,10 @@ def _admin_cb(sub: str, cid, bot, platform="tg"):
             [_btn("🎟 再生成一批", "p_a_gen"), _btn("♻️ 返回管理菜单", "p_admin")],
         ]}
         _say(bot, cid, text, platform, kb)
+    elif sub == "noop":
+        # 列表页的页码指示（1/68）也做成了按钮，点它本来就不该有反应，
+        # 但不能掉进下面的「未知动作」分支去弹「按钮已失效」。
+        pass
     elif sub == "codes_clear":
         _admin_codes_clear(bot, cid, platform)
     elif sub.startswith("users:"):
@@ -5309,6 +5504,8 @@ def _handle_panel_cb(action: str, cid, bot, platform="tg"):
             idx = -1
         _req_pick(bot, cid, platform, idx)
     elif action == "store":
+        if not get_binding(cid):
+            return _require_bind(bot, cid, platform)
         _pending_clear(cid)
         _panel_send(bot, cid, platform, _store_panel(cid))
     elif action == "cancel":
@@ -5379,7 +5576,12 @@ def handle_callback(cq, bot) -> bool:
     data = (cq.get("data") or "")
     if data.startswith("rb_"):
         return _handle_rebind_callback(cq, bot)
-    if not (data.startswith("u_") or data.startswith("p_")):
+    # 注意 a_ 前缀：管理面板内页的按钮（用户列表翻页 a_users:1、进详情 a_u:<id>、
+    # 用户操作 a_ud:dev:<id>、改价 a_price:xxx、删白名单 a_wl_del:<id>、
+    # 求片审核 a_req_ok:xxx）发的都是裸 a_，不是 p_a_。
+    # 早期这里只放行 u_/p_，这些按钮点下去直接被当成「不认识的回调」丢掉：
+    # 不报错、不回应、日志里连一行都没有。所以必须一起放行。
+    if not (data.startswith("u_") or data.startswith("p_") or data.startswith("a_")):
         return False
 
     cid = str(cq["message"]["chat"]["id"])
@@ -5391,9 +5593,10 @@ def handle_callback(cq, bot) -> bool:
     except Exception:
         pass
 
-    if data.startswith("p_"):
+    if data.startswith("p_") or data.startswith("a_"):
+        # p_xxx -> "xxx"；a_xxx 保持原样（_handle_panel_cb 里自己判 a_ 转 _admin_cb）
         try:
-            _handle_panel_cb(data[2:], cid, bot)
+            _handle_panel_cb(data[2:] if data.startswith("p_") else data, cid, bot)
         except Exception as e:
             logger.error(f"[面板] 回调 {data} 异常: {e}\n{traceback.format_exc()}")
             _say(bot, cid, f"❌ 操作失败：{_e(e)}", "tg")
@@ -5413,7 +5616,7 @@ def handle_callback(cq, bot) -> bool:
     elif action == "coins":
         cmd_coins(bot, cid, [], "tg")
     elif action == "store":
-        cmd_store(bot, cid, [], "tg")
+        _store_all_page(bot, cid, "tg")
     elif action.startswith("sub:"):
         _do_sub(bot, cid, action.split(":", 1)[1], "tg")
     elif action.startswith("unsub:"):
@@ -5599,26 +5802,23 @@ _HANDLERS.update({
 
 
 USER_COMMANDS_META = [
-    {"command": "start", "description": "🏠 主菜单"},    {"command": "me", "description": "👤 我的信息"},
-    {"command": "quota", "description": "📊 我的配额"},
-    {"command": "mydevices", "description": "📺 观看记录与设备"},
-    {"command": "passwd", "description": "🔑 修改密码"},
-    {"command": "resetpw", "description": "🆘 忘记密码（用安全码重置）"},
-    {"command": "safecode", "description": "🔐 安全码"},
-    {"command": "status", "description": "📡 服务器状态"},
-    {"command": "latest", "description": "🆕 最新入库"},
-    {"command": "hot", "description": "🔥 热播榜"},
-    {"command": "checkin", "description": "✅ 每日签到"},
-    {"command": "coins", "description": "🍒 我的茉莉币"},
-    {"command": "store", "description": "🛒 茉莉币商城"},
-    {"command": "redeem", "description": "🎫 兑换卡密"},
-    {"command": "sub", "description": "🍿 追剧订阅"},
-    {"command": "mysubs", "description": "📋 我的订阅"},
-    {"command": "rank", "description": "🏆 观看排行榜"},
-    {"command": "count", "description": "📚 媒体库统计"},
-    {"command": "requests", "description": "🎬 求片 / 我的求片进度"},
-    {"command": "register", "description": "📝 用注册码建号"},
-    {"command": "whoami", "description": "🪪 我的ID与权限"},
-    {"command": "cancel", "description": "❎ 取消当前操作"},
+    {"command": "start", "description": "🏠 主面板（功能都在按钮里）"},
+    {"command": "search", "description": "🔍 搜索影视资源"},
     {"command": "help", "description": "❓ 帮助"},
 ]
+
+# 面板按钮已经能做的事，不再单独占菜单位。指令照样能用（_HANDLERS 里都在），
+# 只是不在 /help 和 Telegram 命令列表里重复出现第二遍。
+PANEL_ONLY_CMDS = [
+    "checkin", "coins", "store", "rank", "requests", "status",
+    "me", "mydevices", "passwd",
+]
+
+# 旧别名（/dev、/balance、/shop、/hot …）全部在 _HANDLERS 里直接指向同一个函数，
+# 不需要再维护一张没人读的映射表。
+
+# 只有带参数的命令才需要提示用法
+CMD_HINTS = {
+    "search": " 关键词",
+    "passwd": " 旧密码 新密码",
+}

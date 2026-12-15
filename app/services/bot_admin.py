@@ -555,7 +555,31 @@ def cmd_invite(bot, cid, args, platform):
     _say(bot, cid, f"🎟 <b>邀请码</b>（{days} 天 × {len(codes)} 个）\n\n{body}", platform)
 
 
-HELP_TEXT = (
+HELP_TEXT = chr(10).join([
+    "🛠 <b>管理指令（常用）</b>",
+    "",
+    "👉 不想记命令就发 <code>/start</code> → <b>👮 管理菜单</b>，全部功能都有按钮。",
+    "",
+    "<b>账号</b>",
+    "/new 用户名 [天数] [密码] — 开户",
+    "/users [关键词] — 账号总览　/user 用户名 — 单个详情",
+    "/renew 用户名 天数 — 续期（自动解停）",
+    "/ban 用户名 · /unban 用户名 — 停用 / 恢复",
+    "/del 用户名 confirm — 删除账号",
+    "/invite 天数 [数量] — 发注册码",
+    "/reglimit 数字 — 注册人数上限（0 = 不限）",
+    "/coins 用户名 ±数量 [原因] — 加减茉莉币",
+    "",
+    "<b>现场</b>",
+    "/sessions — 当前播放　/kick 序号 — 踢掉某一路",
+    "/devices 用户名 — 设备列表　/why 用户名 — 禁播诊断",
+    "",
+    "📎 全量指令（改价、封客户端、禁播开关、报表、换绑、批量续期…）：",
+    "<code>/adminhelp all</code>",
+])
+
+
+HELP_TEXT_FULL = (
     "🛠 <b>管理指令</b>\n\n"
     "👉 不想记命令就发 <code>/start</code>，点底部的 <b>👮 管理菜单</b>，\n"
     "注册开关、发码、用户管理、定价、审计、求片审核全是按钮。\n\n"
@@ -660,6 +684,9 @@ def cmd_rebind(bot, cid, args, platform):
 
 
 def cmd_adminhelp(bot, cid, args, platform):
+    """默认只给常用指令，/adminhelp all 才吐全量——避免一屏几十条把人淹了。"""
+    if args and str(args[0]).strip().lower() in ("all", "full", "-a"):
+        return _say(bot, cid, HELP_TEXT_FULL, platform)
     _say(bot, cid, HELP_TEXT, platform)
 
 
@@ -907,6 +934,15 @@ def handle_command(text: str, cid, platform: str, bot) -> bool:
         return True
 
     if not _can_manage_cmd(cid):
+        # /coins 这类命令会员层也有同名实现（查自己的余额）。
+        # 之前一律拦下来提示「无权限」，等于把会员的 /coins 打死了；
+        # 会员层有同名命令时直接放行，交给后面的分发包处理。
+        try:
+            from app.services import bot_user as _bu
+            if cmd in _bu._HANDLERS:
+                return False
+        except Exception:
+            pass
         logger.warning(f"[管理命令] 拒绝无权限用户 {cid} 执行 /{cmd}")
         _say(bot, cid, "⛔ 无权限。发 /whoami 看自己的 ID，或绑定 Emby 管理员账号。", platform)
         return True
@@ -922,22 +958,23 @@ def handle_command(text: str, cid, platform: str, bot) -> bool:
 
 
 ADMIN_COMMANDS_META = [
+    {"command": "adminhelp", "description": "🛠 管理帮助（全量：/adminhelp all）"},
     {"command": "new", "description": "🆕 一键开户"},
     {"command": "users", "description": "👥 账号总览"},
-    {"command": "stats", "description": "📊 今日播放大盘"},
-    {"command": "check", "description": "🩺 连通性检测"},
-    {"command": "reset", "description": "🔑 重置密码"},
-    {"command": "clearcode", "description": "🔓 清空安全码（用户设错时）"},
-    {"command": "testchan", "description": "🔎 测试通知频道连通性"},
-    {"command": "renew", "description": "📅 续期"},
-    {"command": "coins", "description": "🍒 茉莉币（查/加减）"},
-    {"command": "renewall", "description": "📆 全员续期"},
-    {"command": "devices", "description": "📱 设备列表"},
-    {"command": "noplay", "description": "🚫 开关播放权限"},
-    {"command": "banclient", "description": "⛔ 禁客户端"},
-    {"command": "sessions", "description": "🟢 当前播放"},
-    {"command": "why", "description": "🔎 禁播诊断"},
+    {"command": "renew", "description": "📅 续期（自动解停）"},
+    {"command": "ban", "description": "⛔ 停用 / 解禁"},
+    {"command": "del", "description": "🗑 删除账号"},
+    {"command": "sessions", "description": "▶️ 当前播放"},
+    {"command": "devices", "description": "📺 设备列表"},
+    {"command": "invite", "description": "🎟 发注册码"},
     {"command": "reglimit", "description": "🎟 注册人数上限"},
-    {"command": "rebind", "description": "🔁 换绑审批"},
-    {"command": "adminhelp", "description": "🛠 管理菜单"},
+    {"command": "coins", "description": "🍒 茉莉币加 / 减"},
+]
+
+# 不进菜单、但照常可用的管理指令（明细见 /adminhelp all）
+ADMIN_COMMANDS_HIDDEN = [
+    "create", "delete", "reset", "expire", "user", "unban", "cap", "vip",
+    "coinsall", "renewall", "clearcode", "clearsc", "rebind",
+    "bandev", "allowdev", "lockdev", "noplay", "banclient", "unbanclient", "clients",
+    "kick", "why", "stats", "weekly", "monthly", "yearly", "check", "testchan", "chan", "score",
 ]

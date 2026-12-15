@@ -218,9 +218,9 @@
                         这里先做兜底再取首字母：直接 (user.name ...)[0] 在 name 缺失时抛
                         UndefinedError，会让整页 500（/history /calendar /points /cards /announce）。 -#}
                     {%- set _uname = ((user.name if user and user.name else '') | string | trim) -%}
-                    <div class="p-user hidden sm:flex" onclick="window.location.href='/settings'" title="{{ _uname or '管理员' }}">
+                    <div class="p-user hidden sm:flex" onclick="window.location.href='/request'" title="{{ _uname or '个人中心' }} · 点击进入个人中心">
                         <div class="p-avatar">{{ (_uname or 'A')[0] | upper }}</div>
-                        <span class="p-user-name">{{ _uname or '管理员' }}</span>
+                        <span class="p-user-name">{{ _uname or '个人中心' }}</span>
                     </div>
                     
                     <div id="global-live-panel" class="absolute top-[110%] right-0 md:right-16 mt-2 w-[280px] sm:w-[340px] bg-white/70 dark:bg-apple-cardDark/70 apple-blur rounded-2xl shadow-[0_16px_40px_rgba(0,0,0,0.12)] dark:shadow-[0_16px_40px_rgba(0,0,0,0.6)] border border-white/60 dark:border-white/10 overflow-hidden z-[100] transform scale-95 opacity-0 hidden transition-all duration-200 origin-top-right">
