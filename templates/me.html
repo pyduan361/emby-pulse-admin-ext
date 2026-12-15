@@ -34,6 +34,16 @@
                         <div id="me-uid" class="text-[11px] p-muted font-mono truncate">—</div>
                     </div>
                 </div>
+                <div class="flex items-center gap-2 mt-3 flex-wrap">
+                    <button onclick="document.getElementById('me-avatar-file').click()" class="p-btn p-btn-soft p-btn-sm">
+                        <i class="fa-solid fa-upload"></i> 修改头像
+                    </button>
+                    <button id="me-avatar-save" onclick="saveAvatar()" class="p-btn p-btn-primary p-btn-sm hidden">
+                        <i class="fa-solid fa-check"></i> 保存头像
+                    </button>
+                    <span id="me-avatar-tip" class="text-[10px] p-muted">支持 JPG / Png / GIF</span>
+                    <input type="file" id="me-avatar-file" accept="image/*" class="hidden" onchange="pickAvatar()">
+                </div>
                 <div class="p-grid p-grid-2 mt-4">
                     <div>
                         <div class="text-[11px] p-muted">账号有效期</div>
@@ -79,6 +89,38 @@
                 <div class="p-card-body p-scroll-x" style="max-height: 300px; overflow-y: auto;" id="me-logs">
                     <div class="p-empty"><i class="fa-solid fa-chart-simple"></i><span>加载中…</span></div>
                 </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ============ 账号安全 ============ -->
+    <div class="p-card mt-4">
+        <div class="p-card-head">
+            <div>
+                <div class="p-card-title"><i class="fa-solid fa-lock"></i> 账号安全</div>
+                <div class="p-card-sub">修改后，面板登录与 Emby 登录用的是同一份新密码</div>
+            </div>
+        </div>
+        <div class="p-card-body">
+            <div class="p-grid p-grid-3">
+                <div>
+                    <label class="block text-[11px] font-bold text-gray-600 dark:text-gray-400 mb-1.5">当前密码</label>
+                    <input type="password" id="me-oldpw" class="w-full px-3 py-2.5 bg-white/70 dark:bg-black/30 border border-gray-200 dark:border-white/10 rounded-xl text-[13px]" placeholder="输入当前密码">
+                </div>
+                <div>
+                    <label class="block text-[11px] font-bold text-gray-600 dark:text-gray-400 mb-1.5">新密码</label>
+                    <input type="password" id="me-newpw" class="w-full px-3 py-2.5 bg-white/70 dark:bg-black/30 border border-gray-200 dark:border-white/10 rounded-xl text-[13px]" placeholder="输入新密码">
+                </div>
+                <div>
+                    <label class="block text-[11px] font-bold text-gray-600 dark:text-gray-400 mb-1.5">确认新密码</label>
+                    <input type="password" id="me-newpw2" class="w-full px-3 py-2.5 bg-white/70 dark:bg-black/30 border border-gray-200 dark:border-white/10 rounded-xl text-[13px]" placeholder="再输一次新密码">
+                </div>
+            </div>
+            <div class="flex items-center gap-2.5 mt-3">
+                <button id="me-pw-btn" onclick="savePassword()" class="p-btn p-btn-primary p-btn-sm">
+                    <i class="fa-solid fa-key"></i> 修改密码
+                </button>
+                <span class="text-[11px] p-muted">下次登录请使用新密码</span>
             </div>
         </div>
     </div>
@@ -175,7 +217,7 @@ async function loadProfile() {
     }
     const u = d.user;
     document.getElementById('me-avatar-box').innerHTML =
-        '<img src="/api/proxy/user_image/' + encodeURIComponent(String(u.Id || '0')) + '" alt="头像" class="w-full h-full object-cover" onerror="this.style.display=\'none\'">';
+        '<img src="/api/user/image/' + encodeURIComponent(String(u.Id || '0')) + '?t=' + Math.random() + '" alt="头像" class="w-full h-full object-cover" onerror="this.style.display=\'none\'">';
     document.getElementById('me-name').textContent = u.Name || '—';
     document.getElementById('me-uid').textContent = '用户 ID ' + (u.Id || '—');
     const exp = String(u.expire_date || '');
@@ -256,6 +298,66 @@ async function loadReqs(force) {
             + reason + '</div>'
             + '<span class="p-badge ' + cls + ' shrink-0">' + txt + '</span></div>';
     }).join('');
+}
+
+/* ---------- 修改头像 ---------- */
+let _avatarFile = null;
+
+function pickAvatar() {
+    const inp = document.getElementById('me-avatar-file');
+    if (!inp.files || !inp.files[0]) return;
+    _avatarFile = inp.files[0];
+    document.getElementById('me-avatar-tip').textContent = '已选择：' + _avatarFile.name;
+    const box = document.getElementById('me-avatar-box');
+    try {
+        const reader = new FileReader();
+        reader.onload = e => { box.innerHTML = '<img src="' + e.target.result + '" alt="头像预览" class="w-full h-full object-cover">'; };
+        reader.readAsDataURL(_avatarFile);
+    } catch (e) { }
+    document.getElementById('me-avatar-save').classList.remove('hidden');
+}
+
+async function saveAvatar() {
+    if (!_avatarFile) return meToast('请先选择图片', false);
+    const btn = document.getElementById('me-avatar-save');
+    btn.classList.add('disabled');
+    try {
+        const formData = new FormData();
+        formData.append('file', _avatarFile);
+        const r = await fetch('/api/user/avatar', { method: 'POST', body: formData });
+        const d = await r.json();
+        if (d && d.status === 'success') {
+            meToast('头像已更新', true);
+            _avatarFile = null;
+            document.getElementById('me-avatar-file').value = '';
+            document.getElementById('me-avatar-save').classList.add('hidden');
+            document.getElementById('me-avatar-tip').textContent = '支持 JPG / Png / GIF';
+            loadProfile();
+        } else {
+            meToast((d && d.message) || '头像上传失败', false);
+        }
+    } catch (e) { meToast('网络异常，请重试', false); }
+    btn.classList.remove('disabled');
+}
+
+/* ---------- 修改密码 ---------- */
+async function savePassword() {
+    const oldpw = document.getElementById('me-oldpw').value || '';
+    const pw1 = document.getElementById('me-newpw').value || '';
+    const pw2 = document.getElementById('me-newpw2').value || '';
+    if (!oldpw || !pw1) return meToast('请填写当前密码和新密码', false);
+    if (pw1 !== pw2) return meToast('两次输入的新密码不一致', false);
+    const btn = document.getElementById('me-pw-btn');
+    btn.classList.add('disabled');
+    const d = await postJSON('/api/user/password', { old_password: oldpw, new_password: pw1 });
+    btn.classList.remove('disabled');
+    if (!d) return meToast('网络异常，请重试', false);
+    meToast(d.message || (d.status === 'success' ? '密码已修改' : '修改失败'), d.status === 'success');
+    if (d.status === 'success') {
+        document.getElementById('me-oldpw').value = '';
+        document.getElementById('me-newpw').value = '';
+        document.getElementById('me-newpw2').value = '';
+    }
 }
 
 function loadMe(force) {

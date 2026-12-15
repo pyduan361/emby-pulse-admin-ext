@@ -272,7 +272,7 @@ def api_get_single_user(user_id: str, request: Request):
 def get_user_avatar(user_id: str):
     try:
         res = media_api.get(f"/Users/{user_id}/Images/Primary", params={"quality": 90}, timeout=5, stream=True)
-        if res.status_code == 200: return Response(content=res.content, media_type="image/jpeg", headers={"Cache-Control": "no-cache"})
+        if res.status_code == 200: return Response(content=res.content, media_type=res.headers.get("Content-Type", "image/jpeg"), headers={"Cache-Control": "no-cache"})
         return Response(status_code=404)
     except: return Response(status_code=404)
 
@@ -627,3 +627,79 @@ def api_get_users():
             return {"status": "success", "data": data}
         return {"status": "success", "data": []}
     except: return {"status": "error"}
+
+# ==========================================
+# C 端：会员自助（个人中心）
+# ==========================================
+class UserPasswordModel(BaseModel):
+    old_password: str
+    new_password: str
+
+
+@router.post("/api/user/avatar")
+async def api_user_change_avatar(request: Request, url: str = Form(None), file: UploadFile = File(None)):
+    """会员改自己的头像：只改登录态对应的那个用户，绝不收外部传的 user_id。"""
+    try:
+        ru = request.session.get("req_user") or {}
+        uid = ru.get("Id")
+        if not uid:
+            return {"status": "error", "message": "未登录或会话已过期"}
+        img_data = None
+        c_type = "image/png"
+        if url:
+            d = requests.get(url, timeout=10)
+            if d.status_code == 200:
+                img_data = d.content
+                c_type = d.headers.get("Content-Type", "image/png")
+        elif file:
+            img_data = await file.read()
+            c_type = file.content_type or "image/jpeg"
+        if not img_data:
+            return {"status": "error", "message": "请选择要上传的图片"}
+        if len(img_data) > 6 * 1024 * 1024:
+            return {"status": "error", "message": "图片太大了（最大 6MB）"}
+        b64 = base64.b64encode(img_data)
+        media_api.delete(f"/Users/{uid}/Images/Primary")
+        r = media_api.post(f"/Users/{uid}/Images/Primary", data=b64, headers={"Content-Type": c_type})
+        if r.status_code not in (200, 201, 204):
+            return {"status": "error", "message": f"保存头像失败（HTTP {r.status_code}）"}
+        return {"status": "success", "message": "头像已更新"}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
+
+@router.post("/api/user/password")
+async def api_user_change_password(data: UserPasswordModel, request: Request):
+    """会员自助改密：先验旧密码，再写回 Emby——面板登录与 Emby 登录共用同一份凭据。"""
+    try:
+        ru = request.session.get("req_user") or {}
+        uid = ru.get("Id")
+        uname = ru.get("Name")
+        if not uid or not uname:
+            return {"status": "error", "message": "未登录或会话已过期"}
+        old_pw = (data.old_password or "").strip()
+        new_pw = (data.new_password or "").strip()
+        if not old_pw or not new_pw:
+            return {"status": "error", "message": "请填写旧密码和新密码"}
+        from app.core.password_policy import check_password
+        ok_pw, why = check_password(new_pw, uname)
+        if not ok_pw:
+            return {"status": "error", "message": f"新密码不符合要求：{why}"}
+        host = cfg.get("emby_host")
+        if not host:
+            return {"status": "error", "message": "系统未配置 Emby 连接"}
+        headers = {"X-Emby-Authorization": 'MediaBrowser Client="EmbyPulse", Device="Web", DeviceId="EmbyPulse", Version="1.0.0"'}
+        v_res = requests.post(f"{host.rstrip('/')}/emby/Users/AuthenticateByName",
+                              json={"Username": uname, "Pw": old_pw}, headers=headers, timeout=10)
+        if v_res.status_code != 200:
+            return {"status": "error", "message": "旧密码不正确"}
+        last = ""
+        for body in ({"Id": uid, "NewPw": new_pw},
+                     {"Id": uid, "CurrentPw": old_pw, "NewPw": new_pw}):
+            r = media_api.post(f"/Users/{uid}/Password", json=body, timeout=10)
+            if r.status_code in (200, 204):
+                return {"status": "success", "message": "密码已修改，下次登录请用新密码"}
+            last = f"HTTP {r.status_code}"
+        return {"status": "error", "message": f"密码修改失败：{last}"}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
