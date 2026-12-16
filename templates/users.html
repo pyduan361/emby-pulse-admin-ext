@@ -811,7 +811,7 @@ function renderUsers() {
     filtered.forEach(u => {
         const avatarUrl = "/api/user/image/" + u.Id + "?v=" + (u.PrimaryImageTag || Date.now());
         const avatarTag = u.PrimaryImageTag 
-            ? `<div class="relative w-10 h-10 shrink-0"><img src="${avatarUrl}" class="w-full h-full rounded-full object-cover absolute inset-0 shadow-sm" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex'"><div class="w-full h-full rounded-full bg-brand-50 flex items-center justify-center text-brand-500 font-bold hidden uppercase text-sm">${u.Name[0]}</div></div>` 
+            ? `<div class="relative w-10 h-10 shrink-0"><img src="${avatarUrl}" loading="lazy" class="w-full h-full rounded-full object-cover absolute inset-0 shadow-sm" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex'"><div class="w-full h-full rounded-full bg-brand-50 flex items-center justify-center text-brand-500 font-bold hidden uppercase text-sm">${u.Name[0]}</div></div>` 
             : `<div class="w-10 h-10 rounded-full bg-brand-50 dark:bg-apple-hoverDark flex items-center justify-center text-brand-500 font-bold uppercase text-[15px] shadow-sm shrink-0 border border-gray-100 dark:border-white/5">${u.Name[0]}</div>`;
         
         let badge = "";

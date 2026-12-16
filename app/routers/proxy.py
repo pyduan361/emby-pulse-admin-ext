@@ -178,10 +178,10 @@ def proxy_smart_image(item_id: str, name: str = "", year: str = "", type: str = 
 @router.get("/api/proxy/user_image/{user_id}")
 def proxy_user_image(user_id: str, tag: str = None):
     try:
-        params = {"width": 200, "height": 200, "mode": "Crop", "quality": 90}
+        params = {"quality": 82, "maxHeight": 200, "maxWidth": 200}
         if tag: params["tag"] = tag
-        # 🚀 替换为 media_api
-        resp = media_api.get(f"/Users/{user_id}/Images/Primary", params=params, timeout=3, stream=True)
+        # 限制输出尺寸，避免大动图拖慢/超时；Emby 对 maxHeight/maxWidth 才生效。
+        resp = media_api.get(f"/Users/{user_id}/Images/Primary", params=params, timeout=(3.5, 12.0))
         if resp.status_code == 200:
             return Response(content=resp.content, media_type=resp.headers.get("Content-Type", "image/jpeg"))
     except: pass

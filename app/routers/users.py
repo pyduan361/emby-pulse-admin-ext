@@ -2,7 +2,8 @@ from fastapi import APIRouter, Request, Response, UploadFile, File, Form
 from pydantic import BaseModel
 from typing import Optional, List
 from app.core.config import cfg
-from app.core.database import query_db
+from app.core.database import query_db, DB_PATH
+import os
 from app.core.media_adapter import media_api
 from app.core.users_cache import get_users, invalidate as invalidate_users
 import requests
@@ -268,13 +269,52 @@ def api_get_single_user(user_id: str, request: Request):
         return {"status": "error"}
     except: return {"status": "error"}
 
-@router.get("/api/user/image/{user_id}")
-def get_user_avatar(user_id: str):
+def _avatar_media_type(data: bytes) -> str:
     try:
-        res = media_api.get(f"/Users/{user_id}/Images/Primary", params={"quality": 90}, timeout=5, stream=True)
-        if res.status_code == 200: return Response(content=res.content, media_type=res.headers.get("Content-Type", "image/jpeg"), headers={"Cache-Control": "no-cache"})
+        if data[:3] == b"GIF": return "image/gif"
+        if data[:3] == b"\xff\xd8\xff": return "image/jpeg"
+        if data[:8] == b"\x89PNG\r\n\x1a\n": return "image/png"
+    except Exception:
+        pass
+    return "image/jpeg"
+
+
+@router.get("/api/user/image/{user_id}")
+def get_user_avatar(user_id: str, v: str = None):
+    # 头像列表/个人中心最大只显示 64px：向 Emby 申请 160px 缩略图，并把结果按
+    # PrimaryImageTag(v) 缓存到 data/avatar_cache，避免大动图/原图拖慢甚至超时导致空白。
+    cache_dir = os.path.join(os.path.dirname(DB_PATH), "avatar_cache")
+    safe_v = "".join(c for c in str(v or "") if c in "a-zA-Z0-9_-")[:80]
+    cache_path = os.path.join(cache_dir, f"av_{user_id}_{safe_v}.bin") if safe_v else None
+    if cache_path:
+        try:
+            if os.path.exists(cache_path):
+                data = open(cache_path, "rb").read()
+                if data:
+                    return Response(content=data, media_type=_avatar_media_type(data), headers={"Cache-Control": "public, max-age=86400"})
+        except Exception:
+            pass
+    try:
+        res = media_api.get(
+            f"/Users/{user_id}/Images/Primary",
+            params={"quality": 82, "maxHeight": 160, "maxWidth": 160},
+            timeout=(3.5, 12.0),
+        )
+        if res.status_code == 200:
+            data = res.content or b""
+            if data:
+                if cache_path:
+                    try:
+                        os.makedirs(cache_dir, exist_ok=True)
+                        f = open(cache_path, "wb")
+                        f.write(data)
+                        f.close()
+                    except Exception:
+                        pass
+                return Response(content=data, media_type=_avatar_media_type(data), headers={"Cache-Control": "public, max-age=86400"})
         return Response(status_code=404)
-    except: return Response(status_code=404)
+    except Exception:
+        return Response(status_code=404)
 
 @router.post("/api/manage/user/image")
 async def api_update_user_image(request: Request, user_id: str = Form(...), url: str = Form(None), file: UploadFile = File(None)):
