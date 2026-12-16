@@ -168,7 +168,11 @@ def request_system_login(data: RequestLoginModel, request: Request):
         res = requests.post(f"{host}/emby/Users/AuthenticateByName", json={"Username": data.username, "Pw": data.password}, headers=headers, timeout=8)
         if res.status_code == 200:
             user_info = res.json().get("User", {})
-            request.session["req_user"] = {"Id": user_info.get("Id"), "Name": user_info.get("Name")}
+            request.session["req_user"] = {
+                "Id": user_info.get("Id"),
+                "Name": user_info.get("Name"),
+                "date_created": user_info.get("DateCreated") or "",
+            }
             # 同一个入口：管理员从用户中心登录，也直接拿到后台权限
             if user_info.get("Policy", {}).get("IsAdministrator"):
                 request.session["user"] = {
@@ -210,12 +214,42 @@ def check_auth(request: Request):
                         req_quota = -1 if q is None else int(q)
             except Exception:
                 pass
+        # 入驻时间兜底：老用户的 users_meta.created_at 可能为空，回查 Emby 的
+        # DateCreated，并顺手补写回本地，后续就不用再查上游。
+        if not created_at:
+            created_at = str(user.get("date_created") or "")
+        if not created_at and user_id:
+            try:
+                host = str(cfg.get("emby_host") or "").rstrip("/")
+                key = cfg.get("emby_api_key")
+                if host and key:
+                    resp = requests.get(
+                        f"{host}/emby/Users/{user_id}",
+                        params={"api_key": key}, timeout=4,
+                    )
+                    if resp.status_code == 200:
+                        created_at = str((resp.json() or {}).get("DateCreated") or "")
+                        if created_at:
+                            try:
+                                query_db(
+                                    "UPDATE users_meta SET created_at = ? "
+                                    "WHERE user_id = ? AND (created_at IS NULL OR created_at = '')",
+                                    (created_at, user_id),
+                                )
+                            except Exception:
+                                pass
+            except Exception as e:
+                logger.warning(f"[入驻天数] 回查 Emby 创建时间失败 user={user_id}: {e}")
+
         # 入驻天数：主面板个人中心直接展，不丢给前端算（时区差异会算偏）
         age_days = None
         if created_at:
             try:
-                t0 = datetime.datetime.strptime(str(created_at)[:19], "%Y-%m-%d %H:%M:%S")
+                raw = str(created_at).strip().replace("T", " ").replace("Z", "")[:19]
+                t0 = datetime.datetime.strptime(raw, "%Y-%m-%d %H:%M:%S")
                 age_days = (datetime.datetime.now() - t0).days
+                if age_days < 0:
+                    age_days = 0
             except Exception:
                 age_days = None
         emby_url = cfg.get("emby_public_url") or cfg.get("emby_external_url") or cfg.get("emby_host") or ""
