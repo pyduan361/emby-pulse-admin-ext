@@ -1,5 +1,5 @@
 {% extends "layout.html" %}
-{% block title %}映迹工坊 - EmbyPulse{% endblock %}
+{% block title %}映迹工坊 - 茉莉 Emby{% endblock %}
 
 {% block head %}
 <script src="/static/vendor/html2canvas.min.js" defer></script>
@@ -706,7 +706,7 @@
                 scrollX: 0
             });
             const link = document.createElement('a');
-            link.download = `EmbyPulse_${currentUserName}_${currentPeriod}.png`;
+            link.download = `茉莉Emby_${currentUserName}_${currentPeriod}.png`;
             link.href = canvas.toDataURL();
             link.click();
         } catch(e) { 
