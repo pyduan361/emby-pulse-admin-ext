@@ -380,9 +380,9 @@ def _start_kb(cid, bound=None) -> dict:
     if bound:
         rows = [
             [("👥 用户功能", "p_members"), ("🌐 服务器状态", "u_status")],
-            [("🎬 求片", "u_requests"), ("🎯 签到", "u_checkin")],
-            [("🏪 兑换商店", "p_store"), ("🍒 我的茉莉币", "u_coins")],
-            [("🏆 观看排行", "u_rank")],
+            [("🎬 求完片", "p_req_new"), ("📋 求片进度查询", "u_requests")],
+            [("🎯 签到", "u_checkin"), ("🏪 兑换商店", "p_store")],
+            [("🍒 我的茉莉币", "u_coins"), ("🏆 观看排行", "u_rank")],
         ]
     else:
         # 未绑定的人只留「注册 / 绑定 / 帮助」：兑换商店要扣币、状态页线路要身份，
@@ -2721,10 +2721,10 @@ _REQ_NOTICE = {
 
 
 def _req_kb(cid) -> dict:
-    return {"inline_keyboard": [
-        [_btn("➕ 我要求片", "p_req_new"), _btn("🔄 刷新进度", "u_requests")],
-        [_btn("📜 求片规则", "u_reqrules"), _btn("♻️ 回主界面", "p_home")],
-    ]}
+    return {"inline_keyboard": [[
+        _btn("🎬 继续求片", "p_req_new"),
+        _btn("♻️ 返回主菜单", "p_home"),
+    ]]}
 
 
 def _req_block_kb() -> dict:
@@ -2769,30 +2769,53 @@ def _my_req_rows(cid, limit=10):
         return []
 
 
+def _req_progress_label(status: int) -> str:
+    """给求片进度查询页展示更明确的一步进度。"""
+    return {
+        0: "📝 进度：已提交，等待管理员审核",
+        1: "📥 进度：已通过，正在自动下载",
+        4: "🖐 进度：已接单，管理员正在上片",
+        2: "✅ 进度：已入库，可以观看",
+        3: "❌ 进度：已拒绝",
+    }.get(int(status or 0), "📝 进度：处理中")
+
+
 def _req_panel(cid) -> tuple:
-    rows = _my_req_rows(cid)
-    lines = ["🎯 <b>我的求片</b>", "━━━━━━━━━━━━━━"]
     _b = get_binding(cid)
-    if _b:
-        lines.append(f"🎟 我的求片额度：<b>{_req_quota_txt(_req_quota(_b['user_id']))}</b>")
-        lines.append("")
-    lines.append("📜 内容限制：不受理 18+、三级片、肉番、里番及其他成人色情向资源。")
+    if not _b:
+        return (
+            "📋 <b>求片进度查询</b>\n━━━━━━━━━━━━━━\n\n"
+            "你还没有绑定 Emby 账号，绑定后才能提交求片和查看进度。\n"
+            "请先发 <code>/start</code> 从主菜单绑定。",
+            _start_kb(cid),
+        )
+    rows = _my_req_rows(cid)
+    lines = ["📋 <b>求片进度查询</b>", "━━━━━━━━━━━━━━"]
+    lines.append(f"👤 用户：<b>{_e(str(_b['username'] or '') or '未命名')}</b>")
+    lines.append(f"🎟 求片额度：<b>{_req_quota_txt(_req_quota(_b['user_id']))}</b>")
+    lines.append(f"📊 已提交：<b>{len(rows)}</b> 条")
     lines.append("")
     if not rows:
-        lines.append("还没有求片记录。")
-        lines.append("")
-        lines.append("库里找不到想看的？点 <b>➕ 我要求片</b>，发个片名，")
-        lines.append("我从 TMDB 搜出条目，你点一下确认，管理员上完片会通知你。")
-    for r in rows:
-        title = str(r["title"] or "")
-        season = int((r["season"] if "season" in r.keys() else 0) or 0)
-        status = int((r["status"] if "status" in r.keys() else 0) or 0)
-        if season > 0:
-            title = f"{title} 第{season}季"
-        line = f"• {_e(title)} — {_REQ_STATUS.get(status, '未知')}"
-        if status == 3 and "reject_reason" in r.keys() and r["reject_reason"]:
-            line += f"\n  <i>{_e(str(r['reject_reason']))}</i>"
-        lines.append(line)
+        lines.append("当前还没有求片记录。")
+        lines.append("点下方「🎬 继续求片」提交片名；管理员上片后会在 TG 通知你。")
+    else:
+        for i, r in enumerate(rows):
+            title = str(r["title"] or "")
+            season = int((r["season"] if "season" in r.keys() else 0) or 0)
+            status = int((r["status"] if "status" in r.keys() else 0) or 0)
+            if season > 0:
+                title = f"{title} 第{season}季"
+            created = str(r["created_at"] or "")[:16] if "created_at" in r.keys() else ""
+            lines.append(f"{i + 1}. <b>{_e(title)}</b>")
+            lines.append(f"　 {_req_progress_label(status)}")
+            if created:
+                lines.append(f"　 🕘 提交时间：{_e(created)}")
+            if status == 3 and "reject_reason" in r.keys() and r["reject_reason"]:
+                lines.append(f"　 <i>原因：{_e(str(r['reject_reason']))}</i>")
+            lines.append("")
+        lines.append("状态变化会在 Telegram 主动通知你。")
+    lines.append("")
+    lines.append("📜 内容限制：不受理 18+、三级片、肉番、里番及其他成人色情向资源。")
     return "\n".join(lines), _req_kb(cid)
 
 
@@ -6438,7 +6461,7 @@ def _handle_panel_cb(action: str, cid, bot, platform="tg"):
     elif action == "members":
         _pending_clear(cid)
         _panel_send(bot, cid, platform, _member_panel(cid))
-    elif action == "req":
+    elif action in ("req", "req_progress", "req_query"):
         _pending_clear(cid)
         if not get_binding(cid):
             return _require_bind(bot, cid, platform)
@@ -6582,7 +6605,7 @@ def handle_callback(cq, bot) -> bool:
         cmd_mysubs(bot, cid, [], "tg")
     elif action == "rank":
         cmd_rank(bot, cid, [], "tg")
-    elif action == "requests":
+    elif action in ("requests", "request_progress", "req_progress", "req_query"):
         cmd_requests(bot, cid, [], "tg")
     elif action == "reqrules":
         cmd_reqrules(bot, cid, [], "tg")

@@ -3,7 +3,7 @@ import requests
 import json
 import time
 from fastapi import APIRouter, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, FileResponse, JSONResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, FileResponse, JSONResponse, Response
 from fastapi.templating import Jinja2Templates
 from app.core.config import cfg
 from app.core.database import query_db
@@ -161,18 +161,28 @@ async def get_apple_touch_icon():
     icon_path_old = os.path.join("static", "img", "logo-app-2.png")
     
     if os.path.exists(icon_path_new): 
-        return FileResponse(icon_path_new)
+        return _fresh_icon_response(icon_path_new)
     elif os.path.exists(icon_path_old): 
-        return FileResponse(icon_path_old)
+        return _fresh_icon_response(icon_path_old)
         
     return RedirectResponse("/static/img/logo-light.png")
+
+def _fresh_icon_response(path: str):
+    """图标带 no-cache，换标后浏览器/内置 WebView 不会继续用旧缓存。"""
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+        return Response(content=data, media_type="image/png",
+                        headers={"Cache-Control": "no-cache, max-age=0, must-revaldate"})
+    except Exception:
+        return FileResponse(path)
 
 @router.get("/favicon.ico")
 async def get_favicon():
     icon_path = os.path.join("static", "img", "favicon-moli.png")
     if not os.path.exists(icon_path):
         icon_path = os.path.join("static", "img", "favicon.png")
-    return FileResponse(icon_path)
+    return _fresh_icon_response(icon_path)
 
 @router.get("/manifest.json")
 async def get_manifest():
@@ -183,7 +193,7 @@ async def get_manifest():
         "display": "standalone",
         "background_color": "#ffffff",
         "theme_color": "#4f46e5",
-        "icons": [{"src": "/static/img/favicon-moli.png?v=3", "sizes": "200x200", "type": "image/png"}]
+        "icons": [{"src": "/static/img/favicon-moli.png?v=4", "sizes": "200x200", "type": "image/png"}]
     })
 
 from fastapi.responses import PlainTextResponse
@@ -307,6 +317,11 @@ async def me_page(request: Request):
     if not (request.session.get("user") or request.session.get("req_user")):
         return RedirectResponse("/login")
     return templates.TemplateResponse("me.html", get_common_vars(request, "me"))
+
+@router.get("/request", response_class=HTMLResponse)
+@router.get("/requests", response_class=HTMLResponse)
+async def request_alias(request: Request):
+    return RedirectResponse("/reqs")
 
 @router.get("/reqs", response_class=HTMLResponse)
 async def reqs_page(request: Request):

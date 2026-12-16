@@ -108,6 +108,8 @@ def _path_in(path: str, prefixes) -> bool:
 _MEMBER_PATHS = (
     "/me",
     "/reqs",
+    "/request",
+    "/requests",
     # 会员个人功能：请求频率接口只按会话里的 uid 取数。
     # 普通只读页面：页面路由无管理写操作，页面所用数据接口仍需接口层独立授权。
     "/myfreq",
