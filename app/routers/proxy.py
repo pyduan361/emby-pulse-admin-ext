@@ -181,7 +181,12 @@ def proxy_user_image(user_id: str, tag: str = None):
         params = {"quality": 82, "maxHeight": 200, "maxWidth": 200}
         if tag: params["tag"] = tag
         # 限制输出尺寸，避免大动图拖慢/超时；Emby 对 maxHeight/maxWidth 才生效。
-        resp = media_api.get(f"/Users/{user_id}/Images/Primary", params=params, timeout=(3.5, 12.0))
+        host = str(cfg.get("emby_host") or "").rstrip("/")
+        key = cfg.get("emby_api_key")
+        if not host or not key:
+            return Response(status_code=404)
+        params["api_key"] = key
+        resp = requests.get(f"{host}/emby/Users/{user_id}/Images/Primary", params=params, timeout=8)
         if resp.status_code == 200:
             return Response(content=resp.content, media_type=resp.headers.get("Content-Type", "image/jpeg"))
     except: pass

@@ -296,10 +296,14 @@ def get_user_avatar(user_id: str, v: str = None):
         except Exception:
             pass
     try:
-        res = media_api.get(
-            f"/Users/{user_id}/Images/Primary",
-            params={"quality": 82, "maxHeight": 160, "maxWidth": 160},
-            timeout=(3.5, 12.0),
+        host = str(cfg.get("emby_host") or "").rstrip("/")
+        key = cfg.get("emby_api_key")
+        if not host or not key:
+            return Response(status_code=404)
+        res = requests.get(
+            f"{host}/emby/Users/{user_id}/Images/Primary",
+            params={"quality": 82, "maxHeight": 160, "maxWidth": 160, "api_key": key},
+            timeout=8,
         )
         if res.status_code == 200:
             data = res.content or b""
