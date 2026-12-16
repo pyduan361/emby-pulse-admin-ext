@@ -380,7 +380,7 @@ def _start_kb(cid, bound=None) -> dict:
     if bound:
         rows = [
             [("👥 用户功能", "p_members"), ("🌐 服务器状态", "u_status")],
-            [("🎬 求完片", "p_req_new"), ("📋 求片进度查询", "u_requests")],
+            [("🎬 求片", "p_req_new"), ("📋 求片进度查询", "u_requests")],
             [("🎯 签到", "u_checkin"), ("🏪 兑换商店", "p_store")],
             [("🍒 我的茉莉币", "u_coins"), ("🏆 观看排行", "u_rank")],
         ]
@@ -3164,7 +3164,7 @@ def handle_request_intent(text: str, cid, platform, bot) -> bool:
         if parsed.get("invalid"):
             if parsed.get("reason") == "need_query":
                 _say(bot, cid,
-                     "🔁 <b>要查什么片？</b>\n把片名或关键词跟在后面，例：<code>求完片 沙丘2 2024</code>\n也可以直接发片名，如 <code>沙丘2</code>。",
+                     "🔁 <b>要查什么片？</b>\n把片名或关键词跟在后面，例：<code>求片 沙丘2 2024</code>\n也可以直接发片名，如 <code>沙丘2</code>。",
                      platform, _req_block_kb())
             else:
                 _say(bot, cid, "🔁 <b>片名太短</b>\n请至少输入两个字，例：<code>求片 沙丘2 2024</code>", platform, _req_block_kb())
