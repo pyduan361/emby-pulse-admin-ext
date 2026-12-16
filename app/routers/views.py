@@ -156,9 +156,9 @@ def get_common_vars(request: Request, active_page: str, extra_vars: dict = None)
 @router.get("/apple-touch-icon.png")
 @router.get("/apple-touch-icon-precomposed.png")
 async def get_apple_touch_icon():
-    # 🔥 优先尝试读取新图标，如果没有才读取旧图标
-    icon_path_new = os.path.join("static", "img", "logo-app-2.png")
-    icon_path_old = os.path.join("static", "img", "logo-app.png")
+    # 优先使用当前品牌（茉莉 Emby）图标，没有才回退旧图标
+    icon_path_new = os.path.join("static", "img", "logo-moli.png")
+    icon_path_old = os.path.join("static", "img", "logo-app-2.png")
     
     if os.path.exists(icon_path_new): 
         return FileResponse(icon_path_new)
@@ -169,19 +169,21 @@ async def get_apple_touch_icon():
 
 @router.get("/favicon.ico")
 async def get_favicon():
-    icon_path = os.path.join("static", "img", "logo-app.png")
+    icon_path = os.path.join("static", "img", "favicon-moli.png")
+    if not os.path.exists(icon_path):
+        icon_path = os.path.join("static", "img", "favicon.png")
     return FileResponse(icon_path)
 
 @router.get("/manifest.json")
 async def get_manifest():
     return JSONResponse({
-        "name": "EmbyPulse 映迹",
-        "short_name": "EmbyPulse",
+        "name": "茉莉 Emby 映迹",
+        "short_name": "茉莉 Emby",
         "start_url": "/",
         "display": "standalone",
         "background_color": "#ffffff",
         "theme_color": "#4f46e5",
-        "icons": [{"src": "/static/img/logo-app.png", "sizes": "180x180", "type": "image/png"}, {"src": "/static/img/logo-app.png", "sizes": "512x512", "type": "image/png"}]
+        "icons": [{"src": "/static/img/favicon-moli.png?v=2", "sizes": "200x200", "type": "image/png"}]
     })
 
 from fastapi.responses import PlainTextResponse
