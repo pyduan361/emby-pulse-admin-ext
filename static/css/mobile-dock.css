@@ -163,6 +163,9 @@ html.dark .ep-dock-badge { border-color: #1c1c22; }
 
 /* 内容避让：固定底栏本身不盖住页面底部内容（仅手机端） */
 @media (max-width: 767px) {
+    body.has-mobile-dock main {
+        padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)) !important;
+    }
     body.has-mobile-dock .p-page {
         padding: 14px 12px calc(96px + env(safe-area-inset-bottom, 0px));
     }
