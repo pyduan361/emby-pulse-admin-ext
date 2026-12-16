@@ -2144,6 +2144,269 @@ def chat_of_user(uid):
         return None
 
 
+_REQ_NOTIFY_LOCK = threading.RLock()
+
+
+def ensure_request_notify_schema() -> None:
+    """求片通知幂等记录与管理员消息索引。"""
+    try:
+        conn = sqlite3.connect(DB_PATH, timeout=15)
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS request_notification_log (
+                tmdb_id INTEGER NOT NULL,
+                season INTEGER NOT NULL DEFAULT 0,
+                event TEXT NOT NULL,
+                recipient TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                attempts INTEGER NOT NULL DEFAULT 0,
+                last_error TEXT,
+                sent_at TEXT,
+                updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (tmdb_id, season, event, recipient)
+            )"""
+        )
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS request_admin_messages (
+                tmdb_id INTEGER NOT NULL,
+                season INTEGER NOT NULL DEFAULT 0,
+                admin_chat_id TEXT NOT NULL,
+                message_id INTEGER NOT NULL,
+                base_text TEXT NOT NULL,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (tmdb_id, season, admin_chat_id)
+            )"""
+        )
+        conn.commit()
+        conn.close()
+    except Exception as e:
+        logger.warning(f"[求片] 通知表初始化失败: {e}")
+
+
+try:
+    ensure_request_notify_schema()
+except Exception:
+    pass
+
+
+def _request_admin_keyboard(status: int, tid: int, season: int) -> dict:
+    """按工单状态生成唯一一套管理员按钮，所有入口共用。"""
+    mp_on = bool(str(cfg.get("moviepilot_url") or "").strip() and str(cfg.get("moviepilot_token") or "").strip())
+    if status == 0:
+        first = ([_btn("🚀 推送 MP", f"a_req_ok:{tid}_{season}"),
+                  _btn("🖐 我来上片", f"a_req_take:{tid}_{season}")]
+                 if mp_on else
+                 [_btn("🖐 我来上片", f"a_req_take:{tid}_{season}")])
+        rows = [first, [_btn("✖️ 拒绝", f"a_req_no:{tid}_{season}")]]
+    elif status in (1, 4):
+        rows = [[_btn("✅ 已上片完成", f"a_req_done:{tid}_{season}")]]
+    else:
+        rows = []
+    return {"inline_keyboard": rows}
+
+
+def _request_status_text(status: int, reason: str = "") -> str:
+    labels = {
+        0: "⏳ 待处理",
+        1: "📥 已通过，等待下载",
+        2: "✅ 已入库",
+        3: f"❌ 已拒绝{f'：{reason}' if reason else ''}",
+        4: "🖐 已接单，正在上片",
+    }
+    return labels.get(int(status or 0), "未知状态")
+
+
+def notify_request_users(tid, season=0, status=0, reason=None, title=None, bot=None) -> dict:
+    """按状态通知该工单所有求片人；同一状态只发送一次。"""
+    try:
+        tid, season, status = int(tid), int(season or 0), int(status or 0)
+    except (TypeError, ValueError):
+        return {"sent": 0, "failed": 0, "skipped": 0}
+    if bot is None:
+        try:
+            from app.services.bot_service import bot as bot_instance
+            bot = bot_instance
+        except Exception as e:
+            logger.warning(f"[求片] 无法取得通知 bot: {e}")
+            return {"sent": 0, "failed": 0, "skipped": 0}
+    row = query_db("SELECT title FROM media_requests WHERE tmdb_id = ? AND season = ?", (tid, season), one=True)
+    media_title = title or (str(row["title"] or "") if row else f"TMDB {tid}")
+    if season:
+        media_title += f" 第{season}季"
+
+    icon, tail = _REQ_NOTICE.get(status, ("🎬", "状态更新"))
+    text = f"{icon} <b>{_e(media_title)}</b> {tail}"
+    if status == 3:
+        text += f"\n<i>原因：{_e(str(reason or '管理员未说明'))}</i>"
+        text += "\n\n想看的别的还在，可以再点「➕ 我要求片」。"
+    elif status == 2:
+        text += "\n\n直接搜片名就能看，不用再翻进度。"
+    elif status in (1, 4):
+        text += "\n\n入库后我会再推一条，不用守着。"
+
+    kb = {"inline_keyboard": [[
+        _btn("🎯 我的求片", "u_requests"),
+        _btn("🏠 主面板", "p_home"),
+    ]]}
+    result = {"sent": 0, "failed": 0, "skipped": 0}
+    rows = query_db("SELECT DISTINCT user_id FROM request_users WHERE tmdb_id = ? AND season = ?", (tid, season)) or []
+    if not rows:
+        logger.info(f"[求片通知] tmdb={tid} s={season} 没有关联用户，跳过")
+        return result
+    send_private = getattr(bot, "send_private", None)
+    with _REQ_NOTIFY_LOCK:
+        for ru in rows:
+            uid = str(ru["user_id"] or "").strip()
+            chat = chat_of_user(uid)
+            if not chat:
+                result["failed"] += 1
+                logger.warning(f"[求片] 用户未绑定 Telegram，无法通知 uid={uid} tmdb={tid} season={season}")
+                continue
+            recipient = str(chat)
+            event = f"status:{status}"
+            try:
+                conn = sqlite3.connect(DB_PATH, timeout=15)
+                cur = conn.cursor()
+                cur.execute(
+                    "SELECT status FROM request_notification_log WHERE tmdb_id=? AND season=? AND event=? AND recipient=?",
+                    (tid, season, event, recipient),
+                )
+                old = cur.fetchone()
+                if old and old[0] == "sent":
+                    conn.close()
+                    result["skipped"] += 1
+                    continue
+                cur.execute(
+                    "INSERT INTO request_notification_log "
+                    "(tmdb_id, season, event, recipient, status, attempts, updated_at) "
+                    "VALUES (?, ?, ?, ?, 'pending', 1, CURRENT_TIMESTAMP) "
+                    "ON CONFLICT(tmdb_id, season, event, recipient) DO UPDATE SET "
+                    "status='pending', attempts=attempts+1, updated_at=CURRENT_TIMESTAMP",
+                    (tid, season, event, recipient),
+                )
+                conn.commit()
+                conn.close()
+            except Exception as e:
+                result["failed"] += 1
+                logger.warning(f"[求片] 通知幂等记录失败 uid={uid}: {e}")
+                continue
+            ok = False
+            err_text = ""
+            try:
+                if callable(send_private):
+                    ok = bool(send_private(recipient, text, "HTML"))
+                else:
+                    bot.send_message(recipient, text, reply_markup=kb, platform="tg")
+                    ok = True
+            except Exception as e:
+                err_text = str(e)[:200]
+                logger.warning(f"[求片] 通知用户失败 chat={recipient} tmdb={tid} season={season}: {e}")
+            try:
+                conn = sqlite3.connect(DB_PATH, timeout=15)
+                if ok:
+                    conn.execute(
+                        "UPDATE request_notification_log SET status='sent', sent_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP, last_error=NULL "
+                        "WHERE tmdb_id=? AND season=? AND event=? AND recipient=?",
+                        (tid, season, event, recipient),
+                    )
+                else:
+                    conn.execute(
+                        "UPDATE request_notification_log SET status='failed', last_error=?, updated_at=CURRENT_TIMESTAMP "
+                        "WHERE tmdb_id=? AND season=? AND event=? AND recipient=?",
+                        (err_text or "Telegram API rejected or unavailable", tid, season, event, recipient),
+                    )
+                conn.commit()
+                conn.close()
+            except Exception as e:
+                logger.warning(f"[求片] 通知结果落库失败 chat={recipient}: {e}")
+            result["sent" if ok else "failed"] += 1
+    logger.info(f"[求片通知] tmdb={tid} s={season} status={status} {result}")
+    return result
+
+
+def change_request_status(tid, season, new_status, reason=None, source="", bot=None) -> dict:
+    """所有 bot/网页入口共用的原子状态变更与用户通知服务。"""
+    try:
+        tid, season, new_status = int(tid), int(season or 0), int(new_status)
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "无效的工单标识"}
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    conn.row_factory = sqlite3.Row
+    try:
+        row = conn.execute(
+            "SELECT tmdb_id, title, status, reject_reason FROM media_requests WHERE tmdb_id=? AND season=?",
+            (tid, season),
+        ).fetchone()
+        if not row:
+            return {"ok": False, "error": "工单不存在"}
+        old_status = int(row["status"] or 0)
+        # 兼容历史通知卡片：旧卡片曾同时展示「接单/完成」，因此允许 0 直接确认完成；
+        # 新版面板不会展示这条捷径，但状态服务仍需安全、幂等地处理旧按钮。
+        allowed = {0: {0, 1, 2, 3, 4}, 1: {1, 2, 3, 4}, 4: {2, 3, 4}, 2: {2}, 3: {3}}
+        if new_status not in allowed.get(old_status, set()):
+            return {"ok": False, "error": f"当前状态 {_request_status_text(old_status)}，不能变更为 {_request_status_text(new_status)}", "status": old_status}
+        if new_status == 3:
+            conn.execute(
+                "UPDATE media_requests SET status=?, reject_reason=?, updated_at=CURRENT_TIMESTAMP WHERE tmdb_id=? AND season=? AND status=?",
+                (new_status, reason or "管理员拒绝", tid, season, old_status),
+            )
+        else:
+            conn.execute(
+                "UPDATE media_requests SET status=?, updated_at=CURRENT_TIMESTAMP WHERE tmdb_id=? AND season=? AND status=?",
+                (new_status, tid, season, old_status),
+            )
+        conn.commit()
+    except Exception as e:
+        conn.rollback()
+        logger.error(f"[求片] 状态更新失败 tmdb={tid} season={season}: {e}")
+        return {"ok": False, "error": str(e)}
+    finally:
+        conn.close()
+    changed = old_status != new_status
+    if changed:
+        try:
+            notify_request_users(tid, season, new_status, reason=reason, title=row["title"], bot=bot)
+        except Exception as e:
+            logger.warning(f"[求片] 状态已更新但用户通知异常: {e}")
+        try:
+            sync_request_admin_messages(tid, season, new_status, reason=reason, title=row["title"])
+        except Exception as e:
+            logger.warning(f"[求片] 管理员卡片同步异常: {e}")
+    return {"ok": True, "changed": changed, "old_status": old_status, "status": new_status, "title": row["title"]}
+
+
+def sync_request_admin_messages(tid, season, status, reason=None, title=None) -> dict:
+    """编辑所有管理员手里的该工单消息；数据库状态仍是最终事实。"""
+    try:
+        tid, season, status = int(tid), int(season or 0), int(status)
+    except (TypeError, ValueError):
+        return {"updated": 0, "failed": 0}
+    token = str(cfg.get("tg_bot_token") or "").strip()
+    if not token:
+        return {"updated": 0, "failed": 0}
+    rows = query_db(
+        "SELECT admin_chat_id, message_id, base_text FROM request_admin_messages WHERE tmdb_id=? AND season=?",
+        (tid, season),
+    ) or []
+    result = {"updated": 0, "failed": 0}
+    for row in rows:
+        text = f"{row['base_text']}\n\n━━━━━━━━━━━━━━\n{_request_status_text(status, reason)}"
+        body = {"chat_id": row["admin_chat_id"], "message_id": int(row["message_id"]), "text": text,
+                "parse_mode": "HTML", "reply_markup": _request_admin_keyboard(status, tid, season)}
+        try:
+            r = requests.post(f"https://api.telegram.org/bot{token}/editMessageText", json=body, timeout=10)
+            data = r.json() if r.content else {}
+            if r.status_code == 200 and data.get("ok"):
+                result["updated"] += 1
+            else:
+                result["failed"] += 1
+                logger.warning(f"[求片] 同步管理员卡片失败 chat={row['admin_chat_id']} message={row['message_id']}: {data.get('description') or r.status_code}")
+        except Exception as e:
+            result["failed"] += 1
+            logger.warning(f"[求片] 同步管理员卡片异常 chat={row['admin_chat_id']} message={row['message_id']}: {e}")
+    return result
+
+
 def cmd_coins(bot, cid, args, platform="tg"):
     """我的茉莉币余额 + 最近流水。"""
     if not _require_bind(bot, cid, platform):
@@ -2406,82 +2669,6 @@ _REQ_NOTICE = {
 }
 
 
-def notify_request_users(tid, season=0, status=0, reason=None, title=None) -> int:
-    """求片状态一变就推给所有求过这部的人。
-
-    bot 面板、推送消息上的按钮、网页批量审核，三条链路都走这里，
-    免得一边通知一边不通知。返回成功发送条数。
-    """
-    try:
-        tid = int(tid)
-        season = int(season or 0)
-        status = int(status or 0)
-    except (TypeError, ValueError):
-        return 0
-
-    try:
-        rows = query_db(
-            "SELECT user_id FROM request_users WHERE tmdb_id = ? AND season = ?",
-            (tid, season),
-        ) or []
-    except Exception as e:
-        logger.warning(f"[求片通知] 读请求人失败: {e}")
-        return 0
-    if not rows:
-        logger.info(f"[求片通知] tmdb={tid} s={season} 没有关联用户，跳过")
-        return 0
-
-    if not title:
-        try:
-            r = query_db(
-                "SELECT title FROM media_requests WHERE tmdb_id = ? AND season = ?",
-                (tid, season), one=True,
-            )
-            title = (r["title"] if r else "") or f"TMDB {tid}"
-        except Exception:
-            title = f"TMDB {tid}"
-
-    name = str(title)
-    if season:
-        name += f" 第{season}季"
-
-    icon, tail = _REQ_NOTICE.get(status, ("🎬", "状态更新"))
-    text = f"{icon} <b>{_e(name)}</b> {tail}"
-    if status == 3:
-        text += f"\n<i>原因：{_e(str(reason or '管理员未说明'))}</i>"
-        text += "\n\n想看的别的还在，可以再点「➕ 我要求片」。"
-    elif status == 2:
-        text += "\n\n直接搜片名就能看，不用再翻进度。"
-    elif status in (1, 4):
-        text += "\n\n入库后我会再推一条，不用守着。"
-
-    kb = {"inline_keyboard": [[
-        _btn("🎯 我的求片", "u_requests"),
-        _btn("🏠 主面板", "p_home"),
-    ]]}
-
-    try:
-        from app.services.bot_service import bot as _bot
-    except Exception as e:
-        logger.warning(f"[求片通知] 拿不到 bot 实例: {e}")
-        return 0
-
-    sent = 0
-    for ru in rows:
-        chat = chat_of_user(ru["user_id"])
-        if not chat:
-            logger.info(f"[求片通知] user={ru['user_id']} 没绑 TG，跳过")
-            continue
-        try:
-            _bot.send_message(chat, text, reply_markup=kb, platform="tg")
-            sent += 1
-        except Exception as e:
-            logger.warning(f"[求片通知] 发给 chat={chat} 失败: {e}")
-    logger.info(f"[求片通知] tmdb={tid} s={season} status={status} 发出 {sent}/{len(rows)}")
-    return sent
-
-
-
 def _req_kb(cid) -> dict:
     return {"inline_keyboard": [
         [_btn("➕ 我要求片", "p_req_new"), _btn("🔄 刷新进度", "u_requests")],
@@ -2687,7 +2874,7 @@ def _tmdb_search(name: str, limit: int = 5, year: str = "") -> list:
 
 
 def _notify_new_request(tid, season, title, username, kind="movie"):
-    """把新求片推给管理员。没配 MoviePilot 就按「手动上片」给按钮。"""
+    """统一向每位管理员发送一条新求片卡片，并记录消息 ID 供后续同步。"""
     mp_on = bool(str(cfg.get("moviepilot_url") or "").strip() and str(cfg.get("moviepilot_token") or "").strip())
     web = _admin_web_url()
 
@@ -2696,9 +2883,8 @@ def _notify_new_request(tid, season, title, username, kind="movie"):
                  _btn("🖐 我来上片", f"a_req_take:{tid}_{season}")]
         tail = "🚀 已配 MoviePilot，点左边自动下。"
     else:
-        first = [_btn("🖐 我来上片", f"a_req_take:{tid}_{season}"),
-                 _btn("✅ 已上片完成", f"a_req_done:{tid}_{season}")]
-        tail = "🖐 手动上片模式：下好片点「✅ 已上片完成」，用户会收到通知。"
+        first = [_btn("🖐 我来上片", f"a_req_take:{tid}_{season}")]
+        tail = "🖐 手动上片模式：接单后会出现「✅ 已上片完成」。"
 
     kbd = [first, [_btn("✖️ 拒绝", f"a_req_no:{tid}_{season}")]]
     if web:
@@ -2713,23 +2899,94 @@ def _notify_new_request(tid, season, title, username, kind="movie"):
         f"🆔 TMDB：<code>tmdb.{tid}</code>\n\n"
         f"{tail}"
     )
-    for aid in _admin_ids():
-        try:
-            _send_raw(aid, text, {"inline_keyboard": kbd})
-        except Exception as e:
-            logger.warning(f"[求片] 通知管理员 {aid} 失败: {e}")
+    result = {"sent": 0, "failed": 0, "skipped": 0}
+    with _REQ_NOTIFY_LOCK:
+        for aid in dict.fromkeys(_admin_ids()):
+            recipient = str(aid)
+            event = "new_request"
+            try:
+                conn = sqlite3.connect(DB_PATH, timeout=15)
+                cur = conn.cursor()
+                cur.execute(
+                    "SELECT status FROM request_notification_log WHERE tmdb_id=? AND season=? AND event=? AND recipient=?",
+                    (int(tid), int(season or 0), event, recipient),
+                )
+                old = cur.fetchone()
+                if old and old[0] == "sent":
+                    conn.close()
+                    result["skipped"] += 1
+                    continue
+                cur.execute(
+                    "INSERT INTO request_notification_log "
+                    "(tmdb_id, season, event, recipient, status, attempts, updated_at) "
+                    "VALUES (?, ?, ?, ?, 'pending', 1, CURRENT_TIMESTAMP) "
+                    "ON CONFLICT(tmdb_id, season, event, recipient) DO UPDATE SET "
+                    "status='pending', attempts=attempts+1, updated_at=CURRENT_TIMESTAMP",
+                    (int(tid), int(season or 0), event, recipient),
+                )
+                conn.commit()
+                conn.close()
+                response = _send_raw(aid, text, {"inline_keyboard": kbd})
+                if not response.get("ok"):
+                    raw = response.get("description") or "Telegram API rejected or unavailable"
+                    try:
+                        conn = sqlite3.connect(DB_PATH, timeout=15)
+                        conn.execute(
+                            "UPDATE request_notification_log SET status='failed', last_error=?, updated_at=CURRENT_TIMESTAMP "
+                            "WHERE tmdb_id=? AND season=? AND event=? AND recipient=?",
+                            (str(raw)[:200], int(tid), int(season or 0), event, recipient),
+                        )
+                        conn.commit()
+                        conn.close()
+                    except Exception:
+                        pass
+                    result["failed"] += 1
+                    continue
+                message_id = ((response.get("result") or {}).get("message_id"))
+                if message_id:
+                    conn = sqlite3.connect(DB_PATH, timeout=15)
+                    conn.execute(
+                        "INSERT INTO request_admin_messages (tmdb_id, season, admin_chat_id, message_id, base_text, updated_at) "
+                        "VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP) ON CONFLICT(tmdb_id, season, admin_chat_id) DO UPDATE SET "
+                        "message_id=excluded.message_id, base_text=excluded.base_text, updated_at=CURRENT_TIMESTAMP",
+                        (int(tid), int(season or 0), recipient, int(message_id), text),
+                    )
+                    conn.execute(
+                        "UPDATE request_notification_log SET status='sent', sent_at=CURRENT_TIMESTAMP, last_error=NULL, updated_at=CURRENT_TIMESTAMP "
+                        "WHERE tmdb_id=? AND season=? AND event=? AND recipient=?",
+                        (int(tid), int(season or 0), event, recipient),
+                    )
+                    conn.commit()
+                    conn.close()
+                result["sent"] += 1
+            except Exception as e:
+                result["failed"] += 1
+                logger.warning(f"[求片] 通知管理员 {aid} 失败: {e}")
+    if result["failed"]:
+        logger.warning(f"[求片] 新单通知未完全送达 tmdb={tid} season={season}: {result}")
+    return result
 
 
 def _send_raw(cid, text, keyboard=None):
-    """绕过 bot 对象直接打 TG（后台任务里没有 bot 实例时用）。"""
-    token = cfg.get("tg_bot_token")
+    """发送 Telegram 管理员卡片并严格检查 Telegram 返回值。"""
+    token = str(cfg.get("tg_bot_token") or "").strip()
     if not token:
-        return
+        logger.warning(f"[求片] 未配置 tg_bot_token，无法通知管理员 chat={cid}")
+        return {"ok": False, "description": "missing tg_bot_token"}
     body = {"chat_id": cid, "text": text, "parse_mode": "HTML",
             "disable_web_page_preview": True}
     if keyboard:
         body["reply_markup"] = keyboard
-    requests.post(f"https://api.telegram.org/bot{token}/sendMessage", json=body, timeout=10)
+    try:
+        response = requests.post(f"https://api.telegram.org/bot{token}/sendMessage", json=body, timeout=10)
+        data = response.json() if response.content else {}
+        if response.status_code != 200 or not data.get("ok"):
+            logger.warning(f"[求片] Telegram 管理员通知失败 chat={cid}: {data.get('description') or response.status_code}")
+            return {"ok": False, "description": data.get("description") or str(response.status_code)}
+        return data
+    except Exception as e:
+        logger.warning(f"[求片] Telegram 管理员通知异常 chat={cid}: {e}")
+        return {"ok": False, "description": str(e)}
 
 
 def _submit_request(bot, cid, platform, title, kind="movie"):
@@ -4608,11 +4865,11 @@ def _admin_req_panel() -> tuple:
             "FROM media_requests WHERE status = 0 ORDER BY created_at DESC LIMIT 3"
         ) or []
         taken = query_db(
-            "SELECT tmdb_id, title, year, season, media_type, created_at "
-            "FROM media_requests WHERE status = 4 ORDER BY updated_at DESC LIMIT 3"
+            "SELECT tmdb_id, title, year, season, media_type, created_at, status "
+            "FROM media_requests WHERE status IN (1, 4) ORDER BY updated_at DESC LIMIT 3"
         ) or []
         n0 = query_db("SELECT COUNT(*) AS n FROM media_requests WHERE status = 0", one=True)
-        n4 = query_db("SELECT COUNT(*) AS n FROM media_requests WHERE status = 4", one=True)
+        n4 = query_db("SELECT COUNT(*) AS n FROM media_requests WHERE status IN (1, 4)", one=True)
         n0 = int((n0["n"] if n0 and "n" in n0.keys() else 0) or 0)
         n4 = int((n4["n"] if n4 and "n" in n4.keys() else 0) or 0)
     except Exception:
@@ -4742,33 +4999,15 @@ def _admin_req_do(bot, cid, platform, mode: str, tmdb_id, season, reason=None):
         st, head, note = 3, f"✖️ 已拒绝（{why}）", f"已拒绝：{why}"
         user_head = f"❌ 你的求片被拒绝（{why}）"
 
-    try:
-        if st == 3:
-            query_db(
-                "UPDATE media_requests SET status = 3, reject_reason = ?, "
-                "updated_at = CURRENT_TIMESTAMP WHERE tmdb_id = ? AND season = ?",
-                (reason or "管理员拒绝", tid, sea),
-            )
-        else:
-            query_db(
-                "UPDATE media_requests SET status = ?, updated_at = CURRENT_TIMESTAMP "
-                "WHERE tmdb_id = ? AND season = ?",
-                (st, tid, sea),
-            )
-    except Exception as e:
-        logger.error(f"[求片] 更新状态失败: {e}")
+    change = change_request_status(tid, sea, st, reason=reason, source="bot", bot=bot)
+    if not change.get("ok"):
+        return _say(bot, cid, f"⚠️ {change.get('error', '状态更新失败')}", platform, _admin_req_panel()[1])
 
     try:
         from app.services import admin_ops
         admin_ops.audit("求片审核", f"tmdb={tid} s={sea}", note, source="bot")
     except Exception:
         pass
-
-    # 通知所有求过这部的人——和网页端共用同一个函数，文案/按钮不会再两套
-    try:
-        notify_request_users(tid, sea, st, reason=reason, title=row["title"] or name)
-    except Exception as e:
-        logger.warning(f"[求片] 通知用户失败: {e}")
 
     txt, kb = _admin_req_panel()
     _say(bot, cid, f"{head}：<b>{_e(name)}</b>\n\n{txt}", platform, kb)

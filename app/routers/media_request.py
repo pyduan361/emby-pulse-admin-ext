@@ -3,6 +3,7 @@ import requests
 import json
 import time
 import datetime
+import logging
 from fastapi import APIRouter, Request, Depends
 from pydantic import BaseModel
 from typing import Optional, List
@@ -13,6 +14,9 @@ from app.core import guard
 # 🔥 补回丢失的这一行：引入基础数据模型
 from app.schemas.models import MediaRequestSubmitModel as BaseSubmitModel
 from app.services.bot_service import bot
+from app.services import bot_user
+
+logger = logging.getLogger("uvicorn")
 
 router = APIRouter()
 
@@ -449,24 +453,12 @@ async def submit_media_request(request: Request):
         
         try:
             add_sys_notification("request", f"收到新求片: {title}", f"用户 {uname} 提交了新的心愿单", "/requests_admin")
-            season_str = f" 第 {season} 季" if media_type == "tv" else ""
-            msg = f"🎬 <b>收到新求片心愿</b>\n\n👤 <b>用户：</b>{uname}\n📺 <b>内容：</b>{title} ({year}){season_str}\n\n直接在下面按钮处理，处理完系统会自动通知用户，不用回网页。"
-            
-            mp_on = bool(str(cfg.get("moviepilot_url") or "").strip() and str(cfg.get("moviepilot_token") or "").strip())
-            if mp_on:
-                first = [{"text": "🚀 推送 MP", "callback_data": f"req_approve_{tmdb_id}"},
-                         {"text": "✋ 手动接单", "callback_data": f"req_manual_{tmdb_id}"}]
-            else:
-                first = [{"text": "✋ 我来上片", "callback_data": f"req_manual_{tmdb_id}"},
-                         {"text": "✅ 已上片完成", "callback_data": f"req_finish_{tmdb_id}"}]
-            # 不再挂「网页审批」链接：点链接还得跳回网页，审批全在 TG 里做完
-            keyboard = {"inline_keyboard": [
-                first,
-                [{"text": "❌ 拒绝求片", "callback_data": f"req_reject_menu_{tmdb_id}"}],
-            ]}
-            
-            bot.send_photo("sys_notify", f"https://image.tmdb.org/t/p/w500{poster_path}" if poster_path else REPORT_COVER_URL, msg, reply_markup=keyboard, platform="all")
-        except: pass
+            # 面板与 bot 提交共用同一条 Telegram 管理员通知路径，避免 sys_notify 配置分叉与重复。
+            notify_result = bot_user._notify_new_request(tmdb_id, season, title, uname, media_type or "movie")
+            if notify_result.get("failed"):
+                logger.warning(f"[求片] 面板提交管理员通知未完全送达: {notify_result}")
+        except Exception as e:
+            logger.warning(f"[求片] 面板提交通知异常: {e}")
 
         return {"status": "success", "message": "心愿已提交！系统将尽快处理您的请求。"}
         
@@ -507,48 +499,49 @@ def get_all_requests(request: Request):
 def batch_manage_action(data: BulkAdminActionModel, request: Request):
     if not request.session.get("user"): return {"status": "error", "message": "权限不足"}
         
+    results = []
     for item in data.items:
-        tid = item['tmdb_id']; sn = item['season']
+        tid = int(item['tmdb_id']); sn = int(item.get('season') or 0)
         if data.action == "approve":
-            conn = sqlite3.connect(DB_PATH); conn.row_factory = sqlite3.Row; c = conn.cursor()
-            c.execute("SELECT * FROM media_requests WHERE tmdb_id = ? AND season = ?", (tid, sn))
-            row = c.fetchone()
-            conn.close()
-            
-            mp_url = cfg.get("moviepilot_url"); mp_token = cfg.get("moviepilot_token")
-            if mp_url and mp_token and row:
-                payload = { "name": row["title"], "tmdbid": int(tid), "year": str(row["year"]), "type": "电影" if row["media_type"]=="movie" else "电视剧" }
-                if row["media_type"] == "tv": payload["season"] = sn
-                try: requests.post(f"{mp_url.rstrip('/')}/api/v1/subscribe/", json=payload, headers={"X-API-KEY": mp_token.strip().strip("'\"")}, timeout=10)
-                except: pass
-                execute_sql("UPDATE media_requests SET status = 1 WHERE tmdb_id = ? AND season = ?", (tid, sn))
+            row = query_db("SELECT * FROM media_requests WHERE tmdb_id = ? AND season = ?", (tid, sn), one=True)
+            if not row:
+                results.append({"tmdb_id": tid, "season": sn, "ok": False, "error": "工单不存在"})
+                continue
+            mp_on = bool(str(cfg.get("moviepilot_url") or "").strip() and str(cfg.get("moviepilot_token") or "").strip())
+            if mp_on:
+                pushed, note = bot_user._mp_subscribe(row)
+                target_status = 1 if pushed else 4
             else:
-                # 没配 MoviePilot 就是手动上片：直接当接单，别停在「待下载」
-                execute_sql("UPDATE media_requests SET status = 4 WHERE tmdb_id = ? AND season = ?", (tid, sn))
-            
+                note, target_status = "手动上片", 4
+            result = bot_user.change_request_status(tid, sn, target_status, source="web", bot=bot)
+            result.update({"tmdb_id": tid, "season": sn, "action": data.action, "note": note})
+            results.append(result)
+            continue
+
         elif data.action == "manual":
-            execute_sql("UPDATE media_requests SET status = 4 WHERE tmdb_id = ? AND season = ?", (tid, sn))
-            
+            target_status = 4
         elif data.action == "reject":
-            execute_sql("UPDATE media_requests SET status = 3, reject_reason = ? WHERE tmdb_id = ? AND season = ?", (data.reject_reason, tid, sn))
+            target_status = 3
         elif data.action == "finish":
-            execute_sql("UPDATE media_requests SET status = 2 WHERE tmdb_id = ? AND season = ?", (tid, sn))
+            target_status = 2
         elif data.action == "delete":
             execute_sql("DELETE FROM media_requests WHERE tmdb_id = ? AND season = ?", (tid, sn))
             execute_sql("DELETE FROM request_users WHERE tmdb_id = ? AND season = ?", (tid, sn))
-            
+            results.append({"tmdb_id": tid, "season": sn, "ok": True, "deleted": True})
+            continue
+        else:
+            results.append({"tmdb_id": tid, "season": sn, "ok": False, "error": "不支持的操作"})
+            continue
+        result = bot_user.change_request_status(
+            tid, sn, target_status,
+            reason=data.reject_reason if data.action == "reject" else None,
+            source="web", bot=bot,
+        )
+        result.update({"tmdb_id": tid, "season": sn, "action": data.action})
+        results.append(result)
 
-        # 网页上点完拒绝/上片，用户那边也得收到消息
-        _st = {"approve": 1, "manual": 4, "reject": 3, "finish": 2}.get(data.action)
-        if data.action == "approve" and not (cfg.get("moviepilot_url") and cfg.get("moviepilot_token")):
-            _st = 4
-        if _st is not None:
-            try:
-                from app.services.bot_user import notify_request_users
-                notify_request_users(tid, sn, _st, reason=data.reject_reason)
-            except Exception as _ne:
-                print(f"[求片通知] 失败: {_ne}")
-    return {"status": "success", "message": f"操作已执行"}
+    failed = [r for r in results if not r.get("ok")]
+    return {"status": "error" if failed else "success", "message": "部分操作失败" if failed else "操作已执行", "results": results}
 
 @router.post("/api/manage/requests/action")
 def manage_request_action(data: AdminActionModel, request: Request):

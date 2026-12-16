@@ -2364,20 +2364,17 @@ class NotificationBot:
                 return
             
             elif action == "back":
+                # 旧卡片返回键统一重建为带 season 的新版回调，避免同一 TMDB 多季串单。
                 tid = parts[2]
-                if _mp_on():
-                    first = [{"text": "🚀 推送 MP", "callback_data": f"req_approve_{tid}"},
-                             {"text": "✋ 手动接单", "callback_data": f"req_manual_{tid}"}]
-                else:
-                    first = [{"text": "✋ 我来上片", "callback_data": f"req_manual_{tid}"},
-                             {"text": "✅ 已上片完成", "callback_data": f"req_finish_{tid}"}]
-                # 同上：网页审批链接去掉，按钮里已经能做完
-                keyboard = {"inline_keyboard": [
-                    first,
-                    [{"text": "❌ 拒绝求片", "callback_data": f"req_reject_menu_{tid}"}],
-                ]}
-                try: requests.post(f"https://api.telegram.org/bot{token}/editMessageReplyMarkup", json={"chat_id": cid, "message_id": mid, "reply_markup": keyboard}, proxies=proxies, timeout=5)
-                except: pass
+                row = query_db("SELECT season, status, title FROM media_requests WHERE tmdb_id = ? ORDER BY season LIMIT 1", (tid,), one=True)
+                if not row:
+                    return
+                season = int(row["season"] or 0)
+                keyboard = bot_user._request_admin_keyboard(int(row["status"] or 0), int(tid), season)
+                try:
+                    requests.post(f"https://api.telegram.org/bot{token}/editMessageReplyMarkup", json={"chat_id": cid, "message_id": mid, "reply_markup": keyboard}, proxies=proxies, timeout=5)
+                except Exception as e:
+                    logger.warning(f"[求片] 重建旧卡片失败: {e}")
                 return
 
             tid = parts[2]; reject_reason = None
@@ -2388,43 +2385,41 @@ class NotificationBot:
             else:
                 action_db = action
 
-            rows = query_db("SELECT season, title, media_type, year FROM media_requests WHERE tmdb_id = ? AND status IN (0, 4)", (tid,))
+            rows = query_db("SELECT tmdb_id, season, title, media_type, year FROM media_requests WHERE tmdb_id = ? AND status IN (0, 1, 4)", (tid,))
             if not rows:
                 try: requests.post(f"https://api.telegram.org/bot{token}/editMessageReplyMarkup", json={"chat_id": cid, "message_id": mid, "reply_markup": {"inline_keyboard": []}}, proxies=proxies, timeout=5)
                 except: pass
                 return
                 
             if action_db == "approve":
-                mp_url = cfg.get("moviepilot_url"); mp_token = cfg.get("moviepilot_token")
                 if not _mp_on():
-                    # 没配 MP 就直接当接单处理，别再摆一个点不通的推送
-                    for r in rows: query_db("UPDATE media_requests SET status = 4 WHERE tmdb_id = ? AND season = ?", (tid, r['season']))
                     action_text = "🖐 已接单：请手动上片，完成后点「已上片」"
                 else:
-                    for r in rows:
-                        payload = { "name": r["title"], "tmdbid": int(tid), "year": str(r["year"]), "type": "电影" if r["media_type"]=="movie" else "电视剧" }
-                        if r["media_type"] == "tv": payload["season"] = r['season']
-                        try: requests.post(f"{mp_url.rstrip('/')}/api/v1/subscribe/", json=payload, headers={"X-API-KEY": mp_token.strip().strip("'\"")}, timeout=10)
-                        except: pass
-                        query_db("UPDATE media_requests SET status = 1 WHERE tmdb_id = ? AND season = ?", (tid, r['season']))
                     action_text = "✅ 已审批：推送 MP 自动下载"
             elif action_db == "manual":
-                for r in rows: query_db("UPDATE media_requests SET status = 4 WHERE tmdb_id = ? AND season = ?", (tid, r['season']))
                 action_text = "✅ 已接单：手动上片，好了点「已上片完成」"
             elif action_db == "finish":
-                for r in rows: query_db("UPDATE media_requests SET status = 2 WHERE tmdb_id = ? AND season = ?", (tid, r['season']))
                 action_text = "✅ 已标记入库"
             elif action_db == "reject":
-                for r in rows: query_db("UPDATE media_requests SET status = 3, reject_reason = ? WHERE tmdb_id = ? AND season = ?", (reject_reason, tid, r['season']))
                 action_text = f"❌ 已拒绝 ({reject_reason})"
 
-            # 状态变了就得让求片的人知道，不能让他自己去翻进度
-            _st = {"approve": (1 if _mp_on() else 4), "manual": 4,
-                   "finish": 2, "reject": 3}.get(action_db)
-            if _st is not None:
-                for _r in rows:
-                    bot_user.notify_request_users(tid, _r["season"], _st,
-                                                  reason=reject_reason)
+            for r in rows:
+                if action_db == "approve" and _mp_on():
+                    change = bot_user._mp_subscribe(r)
+                    target_status = 1 if change[0] else 4
+                elif action_db == "approve":
+                    target_status = 4
+                elif action_db == "manual":
+                    target_status = 4
+                elif action_db == "finish":
+                    target_status = 2
+                else:
+                    target_status = 3
+                bot_user.change_request_status(
+                    r["tmdb_id"], r["season"], target_status,
+                    reason=reject_reason if action_db == "reject" else None,
+                    source="legacy_bot", bot=self,
+                )
                 
             msg_obj = cq["message"]
             operator = cq.get('from', {}).get('first_name', 'Admin')
