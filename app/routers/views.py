@@ -157,7 +157,7 @@ def get_common_vars(request: Request, active_page: str, extra_vars: dict = None)
 @router.get("/apple-touch-icon-precomposed.png")
 async def get_apple_touch_icon():
     # 优先使用当前品牌（茉莉 Emby）图标，没有才回退旧图标
-    icon_path_new = os.path.join("static", "img", "logo-moli.png")
+    icon_path_new = os.path.join("static", "img", "favicon-moli.png")
     icon_path_old = os.path.join("static", "img", "logo-app-2.png")
     
     if os.path.exists(icon_path_new): 
@@ -183,7 +183,7 @@ async def get_manifest():
         "display": "standalone",
         "background_color": "#ffffff",
         "theme_color": "#4f46e5",
-        "icons": [{"src": "/static/img/favicon-moli.png?v=2", "sizes": "200x200", "type": "image/png"}]
+        "icons": [{"src": "/static/img/favicon-moli.png?v=3", "sizes": "200x200", "type": "image/png"}]
     })
 
 from fastapi.responses import PlainTextResponse

@@ -441,7 +441,7 @@ function renderLive(d) {
     el.innerHTML = list.map(s => `
         <div class="p-live-item mb-2.5">
             ${s.poster ? `<img class="p-live-thumb" src="${esc(s.poster)}" loading="lazy"
-                 onerror="this.src='/static/img/favicon-moli.png?v=2'">` : '<div class="p-live-thumb"></div>'}
+                 onerror="this.src='/static/img/favicon-moli.png?v=3'">` : '<div class="p-live-thumb"></div>'}
             <div class="flex-1 min-w-0">
                 <div class="p-live-name">${esc(s.title)}</div>
                 <div class="p-live-meta">
