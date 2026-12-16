@@ -622,9 +622,7 @@ HELP_TEXT_FULL = (
 
 def cmd_rebind(bot, cid, args, platform):
     """换绑审批：/rebind 查看待办，/rebind ok 3 同意，/rebind no 3 拒绝。"""
-    import sqlite3 as _sqlite3
-
-    from app.core.database import DB_PATH, query_db
+    from app.core.database import query_db
     from app.services import bot_user
 
     T = bot_user.REBIND_TABLE
@@ -636,51 +634,53 @@ def cmd_rebind(bot, cid, args, platform):
         rid = int(args[1])
         approve = args[0].lower() in ("ok", "yes", "pass")
 
-        row = query_db(f"SELECT * FROM {T} WHERE id = ?", (rid,), one=True)
-        if not row:
+        # 与回调按钮共用同一原子处理：同意=改绑新账号，拒绝=仅标记不改绑定。
+        res = bot_user._apply_rebind_decision(rid, approve, cid)
+        code = res.get("code")
+        if code == "missing":
             return _say(bot, cid, f"❌ 申请 #{rid} 不存在", platform)
-        if row["status"] != "pending":
-            return _say(bot, cid, f"ℹ️ 申请 #{rid} 已处理过（{row['status']}）", platform)
+        if code == "already":
+            row = res.get("request") or {}
+            st = row.get("status") or ""
+            return _say(bot, cid, f"ℹ️ 申请 #{rid} 已处理过（{_e(st)}），不会重复生效。", platform)
+        if code in ("legacy", "changed", "target_taken", "error"):
+            return _say(
+                bot, cid,
+                f"❌ 申请 #{rid} 未处理：{_e(bot_user._rebind_failure_text(res))}",
+                platform,
+            )
 
-        target = row["chat_id"]
-        old_name = row["old_username"] or ""
-        if approve:
-            bot_user._drop_binding(target)
-            status, tail = "approved", "✅ 已同意换绑"
-            user_msg = (
-                f"✅ <b>换绑申请已通过</b>\n\n"
-                f"原账号 <b>{_e(old_name)}</b> 已与你的 TG 解绑。\n\n"
-                f"现在可以发：<code>/bind 新用户名 密码</code>"
+        row = res.get("request") or {}
+        target = row.get("chat_id") or ""
+        old_name = row.get("old_username") or ""
+        new_name = row.get("new_username") or ""
+        approved = (code == "approved")
+        notified = bot_user._send_rebind_result(bot, target, approved, old_name, new_name)
+        try:
+            from app.services import admin_ops as _ao
+            _ao.audit(
+                "换绑审批", f"request={rid} chat={target}",
+                f"{'同意' if approved else '拒绝'} {old_name} -> {new_name}", source="bot",
+            )
+        except Exception:
+            pass
+        if approved:
+            tail = (
+                f"✅ 已同意换绑 #{rid}：<b>{_e(old_name)}</b> → <b>{_e(new_name)}</b>\n"
+                f"已自动改绑为新账号并解绑原账号。"
             )
         else:
-            status, tail = "rejected", "❌ 已拒绝换绑"
-            user_msg = (
-                f"❌ <b>换绑申请未通过</b>\n\n"
-                f"你与 <b>{_e(old_name)}</b> 的绑定保持不变。"
+            tail = (
+                f"❌ 已拒绝换绑 #{rid}\n"
+                f"原绑定 <b>{_e(old_name)}</b> 保持不变。"
             )
-
-        conn = _sqlite3.connect(DB_PATH, timeout=15)
-        conn.execute(
-            f"UPDATE {T} SET status = ?, handled_at = ?, handled_by = ? WHERE id = ?",
-            (status, bot_user._now(), str(cid), rid),
-        )
-        conn.commit()
-        conn.close()
-        try:
-            bot.send_message(target, user_msg, platform="tg")
-        except Exception as e:
-            logger.warning(f"[换绑] 通知用户 {target} 失败: {e}")
-        return _say(bot, cid, f"{tail} #{rid}（<b>{_e(old_name)}</b>），已通知用户。", platform)
+        tail += "\n已通知用户。" if notified else "\n⚠️ 用户通知发送失败，请手动联系。"
+        return _say(bot, cid, tail, platform)
 
     rows = query_db(f"SELECT * FROM {T} WHERE status = 'pending' ORDER BY id DESC LIMIT 10") or []
     if not rows:
         return _say(bot, cid, "✅ 当前没有待审批的换绑申请。", platform)
-
-    lines = [f"🔁 <b>待审批换绑</b>（{len(rows)} 条）", "━━━━━━━━━━━━━━"]
-    for r in rows:
-        lines.append(f"#{r['id']}  <b>{_e(r['old_username'] or '')}</b>  TG <code>{r['chat_id']}</code>  {r['created_at']}")
-    lines += ["", "同意：<code>/rebind ok 编号</code>", "拒绝：<code>/rebind no 编号</code>"]
-    _say(bot, cid, "\n".join(lines), platform)
+    _say(bot, cid, bot_user._format_rebind_list(rows), platform)
 
 
 def cmd_adminhelp(bot, cid, args, platform):

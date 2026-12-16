@@ -220,6 +220,10 @@ def get_binding(cid):
 
 def _save_binding(cid, user_id, username) -> None:
     ensure_bind_schema()
+    # 换绑必须走管理员审批，任何普通绑定写入都不能直接覆盖已有绑定。
+    old = query_db(f"SELECT user_id FROM {BIND_TABLE} WHERE chat_id = ?", (str(cid),), one=True)
+    if old and str(old["user_id"]) != str(user_id):
+        raise ValueError("换绑需要管理员审批，禁止直接覆盖绑定")
     # 绑定这一刻的 TG 身份就在线程上下文里，直接写进去，用户不用等下一轮同步
     tg_uname, tg_fname = _tg_profile()
     tg_synced = _now() if (tg_uname or tg_fname) else None
@@ -249,7 +253,10 @@ def _drop_binding(cid) -> None:
 
 
 def ensure_rebind_schema() -> None:
-    """换绑审批表。一条申请一行动，status: pending / approved / rejected。"""
+    """换绑审批表。一条申请一行，status: pending / approved / rejected。
+
+    记录原绑定与目标新账号；只有管理员审批通过后才把新账号写入 tg_bindings。
+    """
     try:
         conn = sqlite3.connect(DB_PATH, timeout=15)
         conn.execute(
@@ -258,6 +265,8 @@ def ensure_rebind_schema() -> None:
                 chat_id     TEXT NOT NULL,
                 old_user_id TEXT,
                 old_username TEXT,
+                new_user_id TEXT,
+                new_username TEXT,
                 reason      TEXT,
                 status      TEXT DEFAULT 'pending',
                 created_at  TEXT,
@@ -265,7 +274,31 @@ def ensure_rebind_schema() -> None:
                 handled_by  TEXT
             )"""
         )
+        _cols = {r[1] for r in conn.execute(f"PRAGMA table_info({REBIND_TABLE})").fetchall()}
+        for _col, _ddl in (("new_user_id", "TEXT"), ("new_username", "TEXT")):
+            if _col not in _cols:
+                conn.execute(f"ALTER TABLE {REBIND_TABLE} ADD COLUMN {_col} {_ddl}")
+        # 旧版待审申请没有目标新账号，无法直接执行新绑定；升级时统一关闭，避免
+        # 阻塞用户重新提交，也避免管理员误点通过。原绑定保持不变。
+        _legacy_note = "系统升级：旧版换绑申请缺少新账号信息，请重新提交"
+        cur = conn.execute(
+            f"UPDATE {REBIND_TABLE} SET status = 'rejected', handled_at = ?, handled_by = 'system', "
+            f"reason = CASE WHEN COALESCE(reason, '') = '' THEN ? ELSE reason || ' | ' || ? END "
+            f"WHERE status = 'pending' "
+            f"AND (new_user_id IS NULL OR new_user_id = '' OR new_username IS NULL OR new_username = '')",
+            (_now(), _legacy_note, _legacy_note),
+        )
+        if cur.rowcount:
+            logger.warning(f"[换绑] 已关闭 {cur.rowcount} 条旧版待审申请（缺少新账号），用户需重新提交")
         conn.execute(f"CREATE INDEX IF NOT EXISTS idx_rebind_status ON {REBIND_TABLE}(status)")
+        try:
+            # 同一 TG 同时只允许一条待审申请，避免重复提交或并发写入多条。
+            conn.execute(
+                f"CREATE UNIQUE INDEX IF NOT EXISTS idx_rebind_one_pending "
+                f"ON {REBIND_TABLE}(chat_id) WHERE status = 'pending'"
+            )
+        except Exception as e:
+            logger.warning(f"[换绑] 待审唯一索引创建失败（可能已有重复待审）: {e}")
         conn.commit()
         conn.close()
     except Exception as e:
@@ -3342,48 +3375,63 @@ def cmd_bind(bot, cid, args, platform="tg"):
             platform,
         )
     username, password = args[0], " ".join(args[1:])
+
+    old = get_binding(cid)
+    if old:
+        pending = _pending_rebind(cid)
+        if pending:
+            return _say(bot, cid, _rebind_pending_notice(pending), platform, _start_kb(cid))
+
     user = _emby_auth(username, password)
     if not user:
-        return _say(bot, cid, "❌ 绑定失败：用户名或密码错误。\n请确认是 <b>Emby 账号</b>（不是网站账号）。", platform)
+        return _say(
+            bot, cid,
+            "❌ 绑定失败：用户名或密码错误。\n请确认是 <b>Emby 账号</b>（不是网站账号）。"
+            + ("\n当前绑定保持不变。" if old else ""),
+            platform,
+        )
 
     uid = user.get("Id")
     real_name = user.get("Name") or username
+    if not uid:
+        return _say(bot, cid, "❌ 绑定失败：无法识别该 Emby 账号。", platform)
 
-    # 已绑定其它账号时不允许直接覆盖——必须走管理员审批的换绑流程，
-    # 否则「换绑需审批」这条规则发个 /bind 就绕过去了。
-    old = get_binding(cid)
-    if old and str(old["user_id"]) != str(uid):
-        pending = _pending_rebind(cid)
-        tip = (
-            "你的换绑申请还在等管理员审批，通过后再绑定。"
-            if pending else
-            "如需换绑，请点菜单「🔴 换绑TG」或发 <code>/unbind</code> 提交申请，管理员同意后才能绑新号。"
-        )
+    # 首次绑定：保持原流程，校验通过后直接生效。
+    if not old:
+        _save_binding(cid, uid, real_name)
+        policy = user.get("Policy") or {}
+        role = "管理员" if policy.get("IsAdministrator") else "会员"
         return _say(
             bot, cid,
-            f"⚠️ 你当前已绑定 <b>{_e(old['username'])}</b>，不能直接绑另一个账号。\n\n"
-            f"{tip}",
+            f"✅ <b>绑定成功</b>\n\n"
+            f"账号：<b>{_e(real_name)}</b>（{role}）\n"
+            f"现在可以查看到期时间、配额、签到和求片进度了。",
             platform, _start_kb(cid),
         )
 
-    _save_binding(cid, uid, real_name)
+    # 已绑定同一账号：无需换绑，只刷新资料。
+    if str(old["user_id"]) == str(uid):
+        _save_binding(cid, uid, real_name)
+        return _say(
+            bot, cid,
+            f"ℹ️ 你当前绑定的就是 <b>{_e(real_name)}</b>，无需换绑。",
+            platform, _start_kb(cid),
+        )
 
-    policy = user.get("Policy") or {}
-    role = "管理员" if policy.get("IsAdministrator") else "会员"
-    _say(
-        bot, cid,
-        f"✅ <b>绑定成功</b>\n\n"
-        f"账号：<b>{_e(real_name)}</b>（{role}）\n"
-        f"现在可以查看到期时间、配额、签到和求片进度了。",
-        platform, _start_kb(cid),
-    )
+    # 已绑定其它账号：不能直接改绑定，转为提交换绑申请，等待管理员审批。
+    return _submit_rebind_with_user(bot, cid, platform, old, user, username)
 
 
 def cmd_unbind(bot, cid, args, platform="tg"):
     b = get_binding(cid)
     if not b:
         return _say(bot, cid, "当前没有绑定任何账号。", platform)
-    _apply_rebind(bot, cid, platform)
+    pending = _pending_rebind(cid)
+    if pending:
+        return _say(bot, cid, _rebind_pending_notice(pending), platform, _start_kb(cid))
+    if len(args) >= 2:
+        return cmd_bind(bot, cid, args, platform)
+    return _ask_rebind(bot, cid, platform)
 
 
 # ==============================================================
@@ -3436,6 +3484,16 @@ def _create_emby_user(username: str, password: str, days: int):
 
 
 def cmd_register(bot, cid, args, platform="tg"):
+    bound = get_binding(cid)
+    if bound:
+        return _say(
+            bot, cid,
+            f"⚠️ 你当前已绑定 <b>{_e(bound['username'])}</b>，不能直接用注册码再开新号覆盖绑定。\n\n"
+            "如需换绑，请点「👥 用户功能」→「🔁 换绑 Emby 账号」，或发送：\n"
+            "<code>/bind 新用户名 新密码</code>\n\n"
+            "提交后由管理员审批，通过前原绑定保持不变。",
+            platform, _start_kb(cid),
+        )
     if len(args) < 3:
         return _say(
             bot, cid,
@@ -3583,7 +3641,9 @@ def _bind_help(bot, cid, platform="tg"):
         "例：<code>/bind zhangsan 123456</code>\n\n"
         "• 密码只用于这一次验证，不会保存\n"
         "• 一个 Telegram 号只能绑定一个 Emby 账号\n"
-        "• 换号请先 <code>/unbind</code>",
+        "• 首次绑定直接生效\n"
+        "• 已绑定后换号：发送 <code>/bind 新用户名 新密码</code> 或点「🔁 换绑 Emby 账号」提交换绑申请，"
+        "管理员审批通过后才会切换，拒绝或待审时原绑定保持不变",
         platform,
     )
 
@@ -3596,8 +3656,9 @@ def _reg_code_hint(bot, cid, platform="tg"):
         return _say(
             bot, cid,
             f"ℹ️ 你当前已绑定 <b>{_e(b['username'])}</b>。\n\n"
-            f"想再开一个新账号，请先用 <code>/unbind</code> 解绑本号，\n"
-            f"再发 <code>/register 邀请码 用户名 密码</code>。\n\n"
+            f"想换绑其它账号，请点「👥 用户功能」→「🔁 换绑 Emby 账号」，\n"
+            f"或发送 <code>/bind 新用户名 新密码</code> 提交换绑申请，\n"
+            f"管理员审批通过后才会切换；待审或拒绝时原绑定保持不变。\n\n"
             f"（一个 Telegram 号只对应一个 Emby 账号，避免到期与配额对不上）",
             platform,
         )
@@ -3852,82 +3913,335 @@ def _notify_admins(bot, text, keyboard=None):
     return sent
 
 
-def _edit_msg(cid, mid, text):
+def _edit_msg(cid, mid, text, clear_buttons=True):
     try:
+        payload = {"chat_id": cid, "message_id": mid, "text": text, "parse_mode": "HTML"}
+        if clear_buttons:
+            payload["reply_markup"] = {"inline_keyboard": []}
         requests.post(
             f"https://api.telegram.org/bot{cfg.get('tg_bot_token')}/editMessageText",
-            json={"chat_id": cid, "message_id": mid, "text": text,
-                  "reply_markup": {"inline_keyboard": []}},
+            json=payload,
             timeout=8,
         )
     except Exception:
         pass
 
 
-def _apply_rebind(bot, cid, platform="tg", reason=""):
-    """申请换绑：写一条待审批记录并通知管理员。
+def _row_val(row, key, default=""):
+    try:
+        v = row[key]
+        return default if v is None else v
+    except Exception:
+        return default
 
-    管理员本人直接生效——审批人就是他自己，再走一遍流程没意义。
-    """
+
+def _rebind_pending_notice(req):
+    """待审换绑提示：明确原绑定仍有效，不会重复提交。"""
+    rid = _row_val(req, "id", "")
+    new_name = _row_val(req, "new_username", "") or "（未记录）"
+    created = _row_val(req, "created_at", "")
+    lines = [
+        f"⏳ 你的换绑申请 <b>#{_e(rid)}</b> 正在等待管理员审批。",
+        f"目标账号：<b>{_e(new_name)}</b>",
+    ]
+    if created:
+        lines.append(f"提交时间：{_e(created)}")
+    lines += [
+        "",
+        "待审期间原绑定保持不变，仍可正常使用，不能直接改绑或重复提交。",
+        "审批通过后会通知你，并自动切换为目标账号，无需再 /bind。",
+    ]
+    return "\n".join(lines)
+
+
+def _format_rebind_list(rows):
+    lines = [f"🔁 <b>待审批换绑</b>（{len(rows)} 条）", "━━━━━━━━━━━━━━"]
+    for r in rows:
+        old = _row_val(r, "old_username", "") or "—"
+        new = _row_val(r, "new_username", "") or "（未记录）"
+        lines.append(
+            f"#{_row_val(r, 'id', '')} <b>{_e(old)}</b> → <b>{_e(new)}</b>\n"
+            f"   TG <code>{_e(str(_row_val(r, 'chat_id', '')))}</code> · {_e(str(_row_val(r, 'created_at', '') or ''))}"
+        )
+    lines += ["", "同意：<code>/rebind ok 编号</code>", "拒绝：<code>/rebind no 编号</code>"]
+    return "\n".join(lines)
+
+
+def _rebind_user_message(approve, old_name, new_name):
+    if approve:
+        return (
+            f"✅ <b>换绑申请已通过</b>\n\n"
+            f"新账号 <b>{_e(new_name)}</b> 已自动绑定到你的 Telegram。\n"
+            f"原账号 <b>{_e(old_name)}</b> 已解除与你的 Telegram 绑定。\n\n"
+            f"无需再发 /bind，直接发 /start 或 /me 就会使用新账号。\n"
+            f"你的 Emby 账号与到期时间不受影响。"
+        )
+    return (
+        f"❌ <b>换绑申请未通过</b>\n\n"
+        f"你与 <b>{_e(old_name)}</b> 的绑定保持不变。\n"
+        f"目标账号未生效，可继续使用原账号；如需再次换绑，请重新提交申请。"
+    )
+
+
+def _send_rebind_result(bot, target_cid, approve, old_name, new_name):
+    try:
+        bot.send_message(str(target_cid), _rebind_user_message(approve, old_name, new_name), platform="tg")
+        return True
+    except Exception as e:
+        logger.warning(f"[换绑] 通知用户 {target_cid} 失败: {e}")
+        return False
+
+
+def _rebind_failure_text(res):
+    code = res.get("code")
+    return {
+        "legacy": "该申请来自旧流程，未记录目标新账号，无法自动换绑；请拒绝后让用户重新提交。",
+        "changed": "用户当前绑定与申请时的原账号不一致，本次未改动绑定；请拒绝后让用户重新提交。",
+        "target_taken": "目标新账号现已绑定其它 Telegram，本次未改动绑定；请拒绝该申请。",
+        "error": f"处理异常：{res.get('error', '')}",
+    }.get(code, "处理失败")
+
+
+def _ask_rebind(bot, cid, platform, prefix=""):
     b = get_binding(cid)
     if not b:
         return _bind_help(bot, cid, platform)
+    pending = _pending_rebind(cid)
+    if pending:
+        return _say(bot, cid, _rebind_pending_notice(pending), platform, _start_kb(cid))
+    head = f"{prefix}\n\n" if prefix else ""
+    _ask(
+        bot, cid, platform, "rebind",
+        f"{head}🔁 <b>换绑 Emby 账号</b>\n\n"
+        f"当前绑定：<b>{_e(b['username'])}</b>（审批通过前继续有效）\n\n"
+        "请回一句话：<code>新用户名 新密码</code>\n"
+        "例：<code>lisi 123456</code>\n\n"
+        "• 先验证新账号，再提交管理员审批\n"
+        "• 管理员同意后才会切换绑定；拒绝或待审都保持原绑定不变\n"
+        "• 新密码只用于本次验证，不会保存",
+    )
 
-    if _is_admin(cid):
-        _drop_binding(cid)
+
+def _submit_rebind_with_user(bot, cid, platform, old, user, input_username):
+    """校验并提交换绑申请（不修改原绑定），随后通知管理员。"""
+    uid = str(user.get("Id") or "")
+    if not uid:
+        return _say(bot, cid, "❌ 换绑失败：无法识别新账号。\n当前绑定保持不变。", platform, _start_kb(cid))
+    real_name = str(user.get("Name") or input_username or "")
+    if str(old["user_id"]) == uid:
         return _say(
             bot, cid,
-            f"🔴 已解绑 <b>{_e(b['username'])}</b>（管理员操作，直接生效）。\n\n"
-            f"现在可以发 <code>/bind 用户名 密码</code> 绑定新账号。",
+            f"ℹ️ 你当前绑定的就是 <b>{_e(real_name or old['username'])}</b>，无需换绑。",
             platform, _start_kb(cid),
         )
 
-    if _pending_rebind(cid):
+    other = query_db(
+        f"SELECT chat_id FROM {BIND_TABLE} WHERE user_id = ? AND chat_id != ?",
+        (uid, str(cid)), one=True,
+    )
+    if other:
         return _say(
             bot, cid,
-            "⏳ 你之前提交的换绑申请还在等管理员审批，请耐心等待。\n"
-            "审批结果我会主动通知你。",
-            platform,
+            "❌ <b>无法提交换绑</b>\n\n"
+            "该 Emby 账号已经绑定其它 Telegram，不能作为换绑目标。\n"
+            "当前绑定保持不变。",
+            platform, _start_kb(cid),
         )
 
     ensure_rebind_schema()
-    conn = sqlite3.connect(DB_PATH, timeout=15)
-    cur = conn.execute(
-        f"INSERT INTO {REBIND_TABLE} (chat_id, old_user_id, old_username, reason, status, created_at) "
-        f"VALUES (?, ?, ?, ?, 'pending', ?)",
-        (str(cid), b["user_id"], b["username"], reason, _now()),
-    )
-    rid = cur.lastrowid
-    conn.commit()
-    conn.close()
+    now = _now()
+    rid = None
+    conn = None
+    try:
+        conn = sqlite3.connect(DB_PATH, timeout=15)
+        conn.row_factory = sqlite3.Row
+        conn.execute("BEGIN IMMEDIATE")
+        dup = conn.execute(
+            f"SELECT * FROM {REBIND_TABLE} WHERE chat_id = ? AND status = 'pending' ORDER BY id DESC LIMIT 1",
+            (str(cid),),
+        ).fetchone()
+        if dup:
+            conn.rollback()
+            return _say(bot, cid, _rebind_pending_notice(dup), platform, _start_kb(cid))
+        cur = conn.execute(
+            f"INSERT INTO {REBIND_TABLE} "
+            f"(chat_id, old_user_id, old_username, new_user_id, new_username, reason, status, created_at) "
+            f"VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)",
+            (str(cid), str(old["user_id"]), old["username"] or "", uid, real_name, "", now),
+        )
+        rid = cur.lastrowid
+        conn.commit()
+    except sqlite3.IntegrityError:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        dup = _pending_rebind(cid)
+        if dup:
+            return _say(bot, cid, _rebind_pending_notice(dup), platform, _start_kb(cid))
+        return _say(bot, cid, "⚠️ 你已有待审批的换绑申请，请等待管理员处理。", platform, _start_kb(cid))
+    except Exception as e:
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        logger.error(f"[换绑] 提交换绑申请失败: {e}")
+        return _say(bot, cid, "❌ 提交换绑申请失败，请稍后重试或联系管理员。\n当前绑定保持不变。", platform, _start_kb(cid))
+    finally:
+        if conn:
+            conn.close()
+    if not rid:
+        return _say(bot, cid, "❌ 提交换绑申请失败：未生成申请编号。", platform, _start_kb(cid))
 
     kb = {"inline_keyboard": [[
-        {"text": "✅ 同意换绑", "callback_data": f"rb_ok_{rid}"},
-        {"text": "❌ 拒绝", "callback_data": f"rb_no_{rid}"},
+        _btn(f"✅ 同意换绑 #{rid}", f"rb_ok_{rid}"),
+        _btn(f"❌ 拒绝 #{rid}", f"rb_no_{rid}"),
     ]]}
-    n = _notify_admins(
-        bot,
+    admin_text = (
         f"🔁 <b>换绑申请</b> #{rid}\n"
         f"━━━━━━━━━━━━━━\n"
-        f"用户：<b>{_e(b['username'])}</b>\n"
-        f"TG ID：<code>{_e(str(cid))}</code>\n"
-        f"时间：{_now()}\n\n"
-        f"同意后：该 TG 与这个 Emby 账号解绑，用户可重新绑定其它账号；\n"
-        f"Emby 账号本身、到期时间都不受影响。",
-        kb,
+        f"用户 TG：<code>{_e(str(cid))}</code>\n"
+        f"原账号：<b>{_e(old['username'])}</b>\n"
+        f"新账号：<b>{_e(real_name)}</b>\n"
+        f"提交时间：{now}\n\n"
+        f"✅ 同意：立即把该 TG 改绑为新账号并解绑原账号；Emby 账号本身与到期时间不受影响。\n"
+        f"❌ 拒绝：原绑定保持不变。"
     )
-    if n == 0:
+    sent = 0
+    try:
+        sent = _notify_admins(bot, admin_text, kb)
+    except Exception as e:
+        logger.warning(f"[换绑] 通知管理员失败: {e}")
+    if sent == 0:
         logger.warning("[换绑] 没有可用管理员，申请已入库但无人收到通知")
 
     _say(
         bot, cid,
         f"📨 <b>换绑申请已提交</b>\n\n"
-        f"原账号：<b>{_e(b['username'])}</b>\n"
-        f"状态：等待管理员审批\n\n"
-        f"{'已通知管理员。' if n else '⚠️ 当前没有配置管理员，请联系服主处理。'}\n"
-        f"审批通过后我会通知你，届时发 <code>/bind 用户名 密码</code> 绑定新账号。",
-        platform,
+        f"申请编号：<b>#{rid}</b>\n"
+        f"原账号：<b>{_e(old['username'])}</b>（待审期间保持有效）\n"
+        f"目标账号：<b>{_e(real_name)}</b>\n"
+        f"状态：⏳ 等待管理员审批\n\n"
+        f"{'已通知管理员。' if sent else '⚠️ 当前没有配置管理员，请联系服主处理。'}\n"
+        f"审批通过后会自动切换到新账号并通知你；拒绝则原绑定保持不变。",
+        platform, _start_kb(cid),
     )
+
+
+def _flow_rebind(bot, cid, platform, text):
+    """换绑输入流程：验证新账号后提交申请，不直接修改原绑定。"""
+    b = get_binding(cid)
+    if not b:
+        return _bind_help(bot, cid, platform)
+    pending = _pending_rebind(cid)
+    if pending:
+        return _say(bot, cid, _rebind_pending_notice(pending), platform, _start_kb(cid))
+    parts = (text or "").split()
+    if len(parts) < 2:
+        return _ask_rebind(bot, cid, platform, "请回一句话：<code>新用户名 新密码</code>。")
+    username, password = parts[0], " ".join(parts[1:])
+    user = _emby_auth(username, password)
+    if not user:
+        return _ask_rebind(
+            bot, cid, platform,
+            "❌ 新账号用户名或密码验证失败（原绑定保持不变）。\n请重新发送：<code>新用户名 新密码</code>",
+        )
+    return _submit_rebind_with_user(bot, cid, platform, b, user, username)
+
+
+def _apply_rebind_decision(rid, approve, operator_cid):
+    """原子处理换绑审批（通知/回调/命令共用）。
+
+    通过：同一事务内改绑并标记 approved；拒绝：只标记 rejected，原绑定不动。
+    """
+    ensure_bind_schema()
+    ensure_rebind_schema()
+    conn = None
+    try:
+        conn = sqlite3.connect(DB_PATH, timeout=15)
+        conn.row_factory = sqlite3.Row
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(f"SELECT * FROM {REBIND_TABLE} WHERE id = ?", (int(rid),)).fetchone()
+        if not row:
+            conn.rollback()
+            return {"ok": False, "code": "missing", "request": {}}
+        rowd = dict(row)
+        if rowd.get("status") != "pending":
+            conn.rollback()
+            return {"ok": False, "code": "already", "request": rowd}
+
+        now = _now()
+        if not approve:
+            cur = conn.execute(
+                f"UPDATE {REBIND_TABLE} SET status = 'rejected', handled_at = ?, handled_by = ? "
+                f"WHERE id = ? AND status = 'pending'",
+                (now, str(operator_cid), int(rid)),
+            )
+            if cur.rowcount != 1:
+                conn.rollback()
+                return {"ok": False, "code": "already", "request": rowd}
+            conn.commit()
+            return {"ok": True, "code": "rejected", "request": rowd}
+
+        new_uid = rowd.get("new_user_id")
+        new_uname = rowd.get("new_username")
+        if not new_uid or not new_uname:
+            conn.rollback()
+            return {"ok": False, "code": "legacy", "request": rowd}
+        target_cid = str(rowd.get("chat_id") or "")
+        cur_bind = conn.execute(
+            f"SELECT * FROM {BIND_TABLE} WHERE chat_id = ?", (target_cid,),
+        ).fetchone()
+        if cur_bind and rowd.get("old_user_id") and str(cur_bind["user_id"]) != str(rowd["old_user_id"]):
+            conn.rollback()
+            return {"ok": False, "code": "changed", "request": rowd}
+        holder = conn.execute(
+            f"SELECT chat_id FROM {BIND_TABLE} WHERE user_id = ? AND chat_id != ?",
+            (str(new_uid), target_cid),
+        ).fetchone()
+        if holder:
+            conn.rollback()
+            return {"ok": False, "code": "target_taken", "request": rowd, "holder": str(holder["chat_id"])}
+
+        if cur_bind:
+            conn.execute(
+                f"UPDATE {BIND_TABLE} SET user_id = ?, username = ?, bound_at = ?, last_seen = ? "
+                f"WHERE chat_id = ?",
+                (str(new_uid), str(new_uname), now, now, target_cid),
+            )
+        else:
+            conn.execute(
+                f"INSERT INTO {BIND_TABLE} (chat_id, user_id, username, bound_at, last_seen) "
+                f"VALUES (?, ?, ?, ?, ?)",
+                (target_cid, str(new_uid), str(new_uname), now, now),
+            )
+        cur = conn.execute(
+            f"UPDATE {REBIND_TABLE} SET status = 'approved', handled_at = ?, handled_by = ? "
+            f"WHERE id = ? AND status = 'pending'",
+            (now, str(operator_cid), int(rid)),
+        )
+        if cur.rowcount != 1:
+            conn.rollback()
+            return {"ok": False, "code": "already", "request": rowd}
+        conn.commit()
+        return {"ok": True, "code": "approved", "request": rowd}
+    except Exception as e:
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        logger.error(f"[换绑] 处理申请 #{rid} 失败: {e}")
+        return {"ok": False, "code": "error", "error": str(e)}
+    finally:
+        if conn:
+            conn.close()
+
+
+def _apply_rebind(bot, cid, platform="tg", reason=""):
+    """兼容旧调用：进入换绑输入流程（提交新账号后等待审批）。"""
+    return _rebind(bot, cid, platform)
 
 
 def _handle_rebind_callback(cq, bot) -> bool:
@@ -3941,8 +4255,9 @@ def _handle_rebind_callback(cq, bot) -> bool:
 
     cid = str(cq["message"]["chat"]["id"])
     mid = cq["message"].get("message_id")
-    orig = cq["message"].get("text", "换绑申请")
     token = cfg.get("tg_bot_token")
+    frm = cq.get("from") or {}
+    operator = frm.get("first_name") or frm.get("username") or cid
 
     try:
         requests.post(f"https://api.telegram.org/bot{token}/answerCallbackQuery",
@@ -3951,60 +4266,91 @@ def _handle_rebind_callback(cq, bot) -> bool:
         pass
 
     if not _is_admin(cid):
-        logger.warning(f"[换绑] 非管理员 {cid} 试图审批")
+        logger.warning(f"[换绑] 非管理员 {cid} 试图审批 #{rid}")
         return True
 
-    ensure_rebind_schema()
-    row = query_db(f"SELECT * FROM {REBIND_TABLE} WHERE id = ?", (rid,), one=True)
-    if not row:
-        _edit_msg(cid, mid, f"{orig}\n\n━━━━━━━━━━━━━━\n⚠️ 申请 #{rid} 不存在")
+    res = _apply_rebind_decision(rid, approve, cid)
+    code = res.get("code")
+    row = res.get("request") or {}
+    old_name = _row_val(row, "old_username", "") or "—"
+    new_name = _row_val(row, "new_username", "") or "—"
+    target_cid = str(_row_val(row, "chat_id", "") or "")
+
+    if code == "missing":
+        _edit_msg(
+            cid, mid,
+            f"🔁 <b>换绑申请</b> #{rid}\n━━━━━━━━━━━━━━\n⚠️ 申请不存在或已被删除。",
+        )
         return True
-    if row["status"] != "pending":
-        _edit_msg(cid, mid, f"{orig}\n\n━━━━━━━━━━━━━━\nℹ️ 该申请已处理（{row['status']}）")
+    if code == "already":
+        st = _row_val(row, "status", "")
+        _edit_msg(
+            cid, mid,
+            f"🔁 <b>换绑申请</b> #{rid}（{_e(st)}）\n"
+            f"━━━━━━━━━━━━━━\n"
+            f"ℹ️ 该申请已处理，本次不会重复生效。\n"
+            f"原账号：<b>{_e(old_name)}</b> → 新账号：<b>{_e(new_name)}</b>",
+        )
+        return True
+    if code in ("legacy", "changed", "target_taken", "error"):
+        reason_txt = _rebind_failure_text(res)
+        _edit_msg(
+            cid, mid,
+            f"🔁 <b>换绑申请</b> #{rid} · 未能处理\n"
+            f"━━━━━━━━━━━━━━\n"
+            f"TG：<code>{_e(target_cid)}</code>\n"
+            f"原账号：<b>{_e(old_name)}</b> → 新账号：<b>{_e(new_name)}</b>\n\n"
+            f"❌ {_e(reason_txt)}",
+            clear_buttons=False,
+        )
         return True
 
-    operator = cq.get("from", {}).get("first_name", "Admin")
-    target_cid = row["chat_id"]
-    old_name = row["old_username"] or ""
+    approved = (code == "approved")
+    notified = _send_rebind_result(bot, target_cid, approved, old_name, new_name)
+    try:
+        from app.services import admin_ops
+        admin_ops.audit(
+            "换绑审批", f"request={rid} chat={target_cid}",
+            f"{'同意' if approved else '拒绝'} {old_name} -> {new_name}", source="bot",
+        )
+    except Exception:
+        pass
 
-    if approve:
-        _drop_binding(target_cid)
-        new_status = "approved"
-        tail = f"✅ 已同意换绑，账号 <b>{_e(old_name)}</b> 已与该 TG 解绑\n(操作人: {_e(operator)})"
-        user_msg = (
-            f"✅ <b>换绑申请已通过</b>\n\n"
-            f"原账号 <b>{_e(old_name)}</b> 已与你的 Telegram 解绑。\n\n"
-            f"现在可以发：<code>/bind 新用户名 密码</code> 绑定其它账号。\n"
-            f"你的 Emby 账号与到期时间不受影响。"
+    if approved:
+        tail = (
+            f"✅ <b>已同意换绑</b>\n"
+            f"已自动改绑为新账号 <b>{_e(new_name)}</b>，原账号 <b>{_e(old_name)}</b> 已解绑。"
         )
     else:
-        new_status = "rejected"
-        tail = f"❌ 已拒绝换绑，原绑定保持不变\n(操作人: {_e(operator)})"
-        user_msg = (
-            f"❌ <b>换绑申请未通过</b>\n\n"
-            f"你与 <b>{_e(old_name)}</b> 的绑定保持不变。\n"
-            f"如有疑问请直接联系管理员。"
+        tail = (
+            f"❌ <b>已拒绝换绑</b>\n"
+            f"原绑定 <b>{_e(old_name)}</b> 保持不变。"
         )
-
-    conn = sqlite3.connect(DB_PATH, timeout=15)
-    conn.execute(
-        f"UPDATE {REBIND_TABLE} SET status = ?, handled_at = ?, handled_by = ? WHERE id = ?",
-        (new_status, _now(), str(cid), rid),
+    tail += (
+        f"\n操作人：{_e(str(operator))}\n"
+        f"用户通知：{'已发送' if notified else '⚠️ 发送失败，请手动联系'}"
     )
-    conn.commit()
-    conn.close()
-
-    _edit_msg(cid, mid, f"{orig}\n\n━━━━━━━━━━━━━━\n{tail}")
-    try:
-        bot.send_message(target_cid, user_msg, platform="tg")
-    except Exception as e:
-        logger.warning(f"[换绑] 通知用户 {target_cid} 失败: {e}")
+    _edit_msg(
+        cid, mid,
+        f"🔁 <b>换绑申请</b> #{rid}（已处理）\n"
+        f"━━━━━━━━━━━━━━\n"
+        f"TG：<code>{_e(target_cid)}</code>\n"
+        f"原账号：<b>{_e(old_name)}</b>\n"
+        f"新账号：<b>{_e(new_name)}</b>\n\n"
+        f"{tail}",
+    )
     return True
 
 
 def _rebind(bot, cid, platform="tg"):
-    """「换绑TG」：提交换绑申请，由管理员审批。"""
-    _apply_rebind(bot, cid, platform)
+    """「换绑TG」：先询问新账号，验证后提交申请，等待管理员审批。"""
+    b = get_binding(cid)
+    if not b:
+        return _bind_help(bot, cid, platform)
+    pending = _pending_rebind(cid)
+    if pending:
+        return _say(bot, cid, _rebind_pending_notice(pending), platform, _start_kb(cid))
+    return _ask_rebind(bot, cid, platform)
 
 
 # ==============================================================
@@ -4162,6 +4508,7 @@ def _member_panel(cid) -> tuple:
         [("🔐 安全码", "p_safe"), ("🆘 忘记密码", "p_forgot")],
         [("🔑 改密码", "p_pass"), ("💠 我的设备", "u_devices")],
         [("📊 我的配额", "u_quota"), ("👁 显示/隐藏账号", "p_toggle")],
+        [("🔁 换绑 Emby 账号", "u_rebind")],
         [("♻️ 回主界面", "p_home")],
     ]
     return text, {"inline_keyboard": [[_btn(t, d) for t, d in r] for r in rows]}
@@ -4230,6 +4577,14 @@ def _admin_panel(cid) -> tuple:
         req_t = int((taken_req["n"] if taken_req and "n" in taken_req.keys() else 0) or 0)
     except Exception:
         req_n, req_t = 0, 0
+    try:
+        ensure_rebind_schema()
+        pending_rb = query_db(
+            f"SELECT COUNT(*) AS n FROM {REBIND_TABLE} WHERE status = 'pending'", one=True
+        )
+        rebind_n = int((pending_rb["n"] if pending_rb and "n" in pending_rb.keys() else 0) or 0)
+    except Exception:
+        rebind_n = 0
 
     timing_txt = (
         f"🟢 剩 {_fmt_left(timing_left)}（上限 {_timing_total() or '不限'}）"
@@ -4244,15 +4599,17 @@ def _admin_panel(cid) -> tuple:
         f"⭕ 注册限制 | {'不限' if limit <= 0 else limit}\n"
         f"🎟 空闲席位 | {seats}\n"
         f"👥 现有用户 | {total}\n"
-        f"🎬 求片 | 待审 {req_n} / 待上片 {req_t}"
+        f"🎬 求片 | 待审 {req_n} / 待上片 {req_t}\n"
+        f"🔁 换绑申请 | 待审 {rebind_n}"
     )
     rows = [
         [("⭕ 注册状态", "p_a_open"), ("🎟 生成注册码", "p_a_gen")],
         [("💊 查询注册码", "p_a_codes"), ("👥 用户列表", "p_a_users:0")],
         [("🏬 兑换设置", "p_a_price"), ("📜 审计日志", "p_a_audit")],
         [("▶️ 正在观看", "p_a_now"), ("🎯 求片审核", "p_a_req")],
-        [("👑 白名单", "p_a_wl"), ("💠 设备概览", "p_a_dev")],
-        [("🌐 服务器状态", "u_status"), ("🕹️ 主界面", "p_home")],
+        [("🔁 换绑审批", "p_a_rebind"), ("👑 白名单", "p_a_wl")],
+        [("💠 设备概览", "p_a_dev"), ("🌐 服务器状态", "u_status")],
+        [("🕹️ 主界面", "p_home")],
     ]
     return text, {"inline_keyboard": [[_btn(t, d) for t, d in r] for r in rows]}
 
@@ -5438,6 +5795,8 @@ def handle_pending(text, cid, platform, bot) -> bool:
             _flow_passwd(bot, cid, platform, text)
         elif action == "create":
             _flow_create(bot, cid, platform, text)
+        elif action == "rebind":
+            _flow_rebind(bot, cid, platform, text)
         elif action == "request":
             _flow_request(bot, cid, platform, text)
         elif action == "req_season":
@@ -5678,6 +6037,20 @@ def _admin_cb(sub: str, cid, bot, platform="tg"):
         _admin_wl_remove(bot, cid, platform, sub.split(":", 1)[1])
     elif sub == "dev":
         _panel_send(bot, cid, platform, _admin_devices_panel())
+    elif sub == "rebind":
+        _pending_clear(cid)
+        ensure_rebind_schema()
+        rows = query_db(
+            f"SELECT * FROM {REBIND_TABLE} WHERE status = 'pending' ORDER BY id DESC LIMIT 10"
+        ) or []
+        if not rows:
+            _say(bot, cid, "✅ 当前没有待审批的换绑申请。", platform, _admin_panel(cid)[1])
+        else:
+            kb = {"inline_keyboard": [[
+                _btn("🔄 刷新", "p_a_rebind"),
+                _btn("♻️ 返回管理菜单", "p_admin"),
+            ]]}
+            _say(bot, cid, _format_rebind_list(rows), platform, kb)
     elif sub == "req":
         _pending_clear(cid)
         _panel_send(bot, cid, platform, _admin_req_panel())
