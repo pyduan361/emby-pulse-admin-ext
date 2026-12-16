@@ -37,6 +37,12 @@ import requests
 from app.core.config import cfg
 from app.core.database import DB_PATH, query_db
 from app.core.password_policy import check_password, describe_rules
+from app.services.request_policy import (
+    REQUEST_POLICY_REJECT_REASON,
+    block_message as _req_policy_block_message,
+    check_request_policy,
+    policy_text as _req_policy_text,
+)
 
 logger = logging.getLogger("uvicorn")
 
@@ -2373,6 +2379,17 @@ def change_request_status(tid, season, new_status, reason=None, source="", bot=N
         if not row:
             return {"ok": False, "error": "工单不存在"}
         old_status = int(row["status"] or 0)
+        if new_status in (1, 2, 4):
+            vres = check_request_policy(row["title"] or "")
+            if vres.get("blocked"):
+                return {
+                    "ok": False,
+                    "error": (
+                        f"该工单命中求片内容限制（{vres.get('category')}），不能通过/接单/入库；"
+                        f"请使用拒绝理由「{REQUEST_POLICY_REJECT_REASON}」处理"
+                    ),
+                    "policy_blocked": True,
+                }
         # 兼容历史通知卡片：旧卡片曾同时展示「接单/完成」，因此允许 0 直接确认完成；
         # 新版面板不会展示这条捷径，但状态服务仍需安全、幂等地处理旧按钮。
         allowed = {0: {0, 1, 2, 3, 4}, 1: {1, 2, 3, 4}, 4: {2, 3, 4}, 2: {2}, 3: {3}}
@@ -2705,6 +2722,13 @@ _REQ_NOTICE = {
 def _req_kb(cid) -> dict:
     return {"inline_keyboard": [
         [_btn("➕ 我要求片", "p_req_new"), _btn("🔄 刷新进度", "u_requests")],
+        [_btn("📜 求片规则", "u_reqrules"), _btn("♻️ 回主界面", "p_home")],
+    ]}
+
+
+def _req_block_kb() -> dict:
+    return {"inline_keyboard": [
+        [_btn("📜 求片规则", "u_reqrules"), _btn("🔁 换个片名", "p_req_new")],
         [_btn("♻️ 回主界面", "p_home")],
     ]}
 
@@ -2751,6 +2775,8 @@ def _req_panel(cid) -> tuple:
     if _b:
         lines.append(f"🎟 我的求片额度：<b>{_req_quota_txt(_req_quota(_b['user_id']))}</b>")
         lines.append("")
+    lines.append("📜 内容限制：不受理 18+、三级片、肉番、里番及其他成人色情向资源。")
+    lines.append("")
     if not rows:
         lines.append("还没有求片记录。")
         lines.append("")
@@ -3039,6 +3065,12 @@ def _submit_request(bot, cid, platform, title, kind="movie"):
             "🎯 片名至少两个字，再发一次。\n可带年份，如 <code>沙丘2 2024</code>。",
         )
 
+    # 求片内容限制：搜索词与片名先过合规规则，命中直接拦截（不搜、不建单、不扣额度）。
+    vres = check_request_policy(title)
+    if vres.get("blocked"):
+        logger.warning(f"[求片] 拦截违规搜索词 category={vres.get('category')} user={b['user_id']}")
+        return _say(bot, cid, _req_policy_block_message(), platform, _req_block_kb())
+
     # 「片名 2024」这种写法，把年份拆出来当排序权重
     want_year = ""
     m = re.search(r"\s((?:19|20)\d{2})$", title)
@@ -3046,8 +3078,19 @@ def _submit_request(bot, cid, platform, title, kind="movie"):
         want_year = m.group(1)
         title = title[:m.start()].strip() or title
 
-    items = _tmdb_search(title, year=want_year)
+    raw_items = _tmdb_search(title, year=want_year)
+    items = []
+    filtered_n = 0
+    for it in raw_items:
+        v = check_request_policy(it.get("title"), it.get("overview"))
+        if v.get("blocked"):
+            filtered_n += 1
+            logger.info(f"[求片] 过滤违规候选 category={v.get('category')} tmdb={it.get('tmdb')}")
+            continue
+        items.append(it)
     if not items:
+        if filtered_n:
+            return _say(bot, cid, _req_policy_block_message(), platform, _req_block_kb())
         return _say(
             bot, cid,
             f"🔎 <b>TMDB 没搜到</b>《{_e(title)}》\n\n"
@@ -3058,16 +3101,18 @@ def _submit_request(bot, cid, platform, title, kind="movie"):
         )
 
     _REQ_CAND[str(cid)] = {"at": time.time(), "items": items}
-    _panel_send(bot, cid, platform, _req_candidates(title, items))
+    _panel_send(bot, cid, platform, _req_candidates(title, items, filtered_n))
 
 
-def _req_candidates(name, items) -> tuple:
+def _req_candidates(name, items, filtered_n: int = 0) -> tuple:
     lines = [
         f"🔎 <b>TMDB 搜索：{_e(name)}</b>",
         "━━━━━━━━━━━━━━",
         "点一个提交（条目来自 TMDB，不是随便敲个名字）：",
         "",
     ]
+    if filtered_n:
+        lines.insert(2, f"⚠️ 已过滤 {filtered_n} 条不符合求片内容规则的结果。")
     rows = []
     for i, x in enumerate(items):
         icon = "📺" if x.get("kind") == "tv" else "🎬"
@@ -3142,6 +3187,11 @@ def _submit_tmdb(bot, cid, platform, item, season: int = 0):
     season = int(season or 0)
     if not tid.isdigit() or not title:
         return _say(bot, cid, "❌ 这个条目没有 TMDB 信息，重新搜一次。", platform, _req_kb(cid))
+
+    vres = check_request_policy(title, item.get("overview"))
+    if vres.get("blocked"):
+        logger.warning(f"[求片] 拦截违规建单 category={vres.get('category')} user={b['user_id']} tmdb={tid}")
+        return _say(bot, cid, _req_policy_block_message(), platform, _req_block_kb())
 
     # ① 库里已有 → 直接回绝（先按 TMDB id 精确查，再按片名兜底）
     lib = _lib_has_tmdb(tid) or _lib_has_title(title, year)
@@ -3250,6 +3300,11 @@ def cmd_requests(bot, cid, args, platform="tg"):
     if not _require_bind(bot, cid, platform):
         return
     _panel_send(bot, cid, platform, _req_panel(cid))
+
+
+def cmd_reqrules(bot, cid, args, platform="tg"):
+    """求片内容限制、常见示例与合规引导。"""
+    _say(bot, cid, _req_policy_text(), platform, _req_kb(cid))
 
 
 # ==============================================================
@@ -5164,7 +5219,10 @@ def _admin_now_panel() -> tuple:
 #   status 0=待审 1=已通过 2=已入库 3=已拒绝 4=手动接单
 # 所以 Bot 这边点通过/拒绝，网页刷新就能看到；网页那边操作，Bot 面板也是同一份数据。
 
-_REQ_REJECT_REASONS = ["影片未上映", "剧集未开播", "未找到可用资源", "质量太差等待洗版"]
+_REQ_REJECT_REASONS = [
+    "影片未上映", "剧集未开播", "未找到可用资源", "质量太差等待洗版",
+    REQUEST_POLICY_REJECT_REASON,
+]
 
 
 def _admin_web_url() -> str:
@@ -5332,6 +5390,18 @@ def _admin_req_do(bot, cid, platform, mode: str, tmdb_id, season, reason=None):
     name = str(row["title"] or "")
     if sea:
         name += f" 第{sea}季"
+
+    # 审核动作同样按求片内容规则判定：违规工单只能拒绝，不能推 MP/接单/入库。
+    if mode in ("approve", "take", "done"):
+        vres = check_request_policy(row["title"] or "")
+        if vres.get("blocked"):
+            return _say(
+                bot, cid,
+                f"✖️ <b>该工单不能通过/接单</b>\n\n"
+                f"《{_e(name)}》命中求片内容限制（{_e(vres.get('category') or '成人色情向')}）。\n"
+                f"请使用拒绝按钮，选择理由「{_e(REQUEST_POLICY_REJECT_REASON)}」。",
+                platform, _admin_req_panel()[1],
+            )
 
     mp_on = bool(str(cfg.get("moviepilot_url") or "").strip() and str(cfg.get("moviepilot_token") or "").strip())
     if mode == "approve" and not mp_on:
@@ -5884,6 +5954,7 @@ _HANDLERS = {
     "help": cmd_help,
     "bind": cmd_bind,
     "unbind": cmd_unbind,
+    "reqrules": cmd_reqrules,
     "register": cmd_register,
     "resetpw": cmd_resetpw,
     "resetpwd": cmd_resetpw,
@@ -5903,7 +5974,7 @@ _GONE_CMDS = {
 }
 
 # 这些命令是所有会员都能用的（不需要绑定）
-PUBLIC_CMDS = {"start", "help", "bind", "register", "status", "latest", "hot", "unbind", "count", "cancel", "whoami", "resetpw", "resetpwd"}
+PUBLIC_CMDS = {"start", "help", "bind", "reqrules", "register", "status", "latest", "hot", "unbind", "count", "cancel", "whoami", "resetpw", "resetpwd"}
 
 
 def handle_command(text: str, cid, platform: str, bot) -> bool:
@@ -6107,7 +6178,9 @@ def _handle_panel_cb(action: str, cid, bot, platform="tg"):
              "🎬 <b>我要求片</b>\n\n"
              "先把片名发给我（电影或剧集都行），我会去 TMDB 搜出真实条目，\n"
              "你点一下再确认提交。\n"
-             "例：<code>沙丘2 2024</code>　<code>漫长的季节</code>")
+             "例：<code>沙丘2 2024</code>　<code>漫长的季节</code>\n\n"
+             "⚠️ 仅受理正常影视作品，不受理 18+、三级片、肉番、里番及其他成人色情向资源；\n"
+             f"命中会直接拦截（不建单、不扣额度）。完整规则：<code>/reqrules</code>")
     elif action.startswith("req_pick:"):
         _pending_clear(cid)
         try:
@@ -6239,6 +6312,8 @@ def handle_callback(cq, bot) -> bool:
         cmd_rank(bot, cid, [], "tg")
     elif action == "requests":
         cmd_requests(bot, cid, [], "tg")
+    elif action == "reqrules":
+        cmd_reqrules(bot, cid, [], "tg")
     elif action == "help":
         cmd_help(bot, cid, [], "tg")
     elif action == "bind_help":

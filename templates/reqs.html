@@ -38,6 +38,11 @@
                 </button>
             </form>
             <div id="req-hint" class="text-[11px] p-muted mt-2.5">输入片名开始，结果里点一张海报即可提交求片心愿。</div>
+            <div class="mt-3 rounded-lg border border-amber-200/70 dark:border-amber-500/20 bg-amber-50/60 dark:bg-amber-500/10 px-3 py-2.5 text-[11px] text-gray-700 dark:text-gray-300 leading-relaxed">
+                <b>📜 求片内容限制：</b>仅受理正常影视作品，不受理 18+、三级片、肉番、里番、无码/AV、JAV 及其他成人色情向资源。
+                命中会直接拦截，不建单、不扣求片额度/茉莉币。<br>
+                <span class="p-muted">常见示例：18+ / R18 / 成人片 / 三级片 / 三级电影 / 肉番 / 里番 / 无修正 / 成人动漫 / 女优 / 无码 / 步兵版 / JAV / 色情片 / 裸戏 / OnlyFans 等。请改求正常电影、电视剧、纪录片或动画剧集；不确定先联系管理员。</span>
+            </div>
         </div>
     </div>
 
@@ -125,6 +130,7 @@ const STATUS_TXT = { 0: '待处理', 1: '已通过', 2: '已入库', 3: '已拒�
 const STATUS_CLS = { 0: 'warn', 1: 'info', 2: 'ok', 3: 'danger', 4: 'brand' };
 let SEARCH = [];
 let PICKED = null;
+let FILTERED = 0;
 
 function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({
@@ -183,7 +189,8 @@ async function doSearch(ev) {
         return;
     }
     SEARCH = d.data || [];
-    hint.textContent = '搜到 ' + SEARCH.length + ' 条结果。点一张海报进入确认。';
+    FILTERED = Number(d.filtered || 0);
+    hint.textContent = '搜到 ' + SEARCH.length + ' 条结果' + (FILTERED ? '（已过滤 ' + FILTERED + ' 条不符合求片规则的结果）' : '') + '。点一张海报进入确认。';
     renderResults();
 }
 
@@ -192,7 +199,9 @@ function renderResults() {
     const grid = document.getElementById('req-results');
     if (!SEARCH.length) {
         card.classList.remove('hidden');
-        grid.innerHTML = '<div class="p-empty col-span-full"><i class="fa-solid fa-film"></i><span>没搜到，换个名字试试</span></div>';
+        grid.innerHTML = FILTERED
+            ? '<div class="p-empty col-span-full"><i class="fa-solid fa-triangle-exclamation"></i><span>搜索结果均命中求片内容限制（18+、三级片、肉番、里番及成人色情向资源），已过滤。请改求正常影视作品。</span></div>'
+            : '<div class="p-empty col-span-full"><i class="fa-solid fa-film"></i><span>没搜到，换个名字试试</span></div>';
         return;
     }
     card.classList.remove('hidden');
@@ -211,6 +220,7 @@ function renderResults() {
 
 function clearSearch() {
     SEARCH = [];
+    FILTERED = 0;
     document.getElementById('req-results-card').classList.add('hidden');
     document.getElementById('req-q').value = '';
     document.getElementById('req-hint').textContent = '输入片名开始，结果里点一张海报即可提交求片心愿。';

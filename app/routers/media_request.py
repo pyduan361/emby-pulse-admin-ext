@@ -15,6 +15,11 @@ from app.core import guard
 from app.schemas.models import MediaRequestSubmitModel as BaseSubmitModel
 from app.services.bot_service import bot
 from app.services import bot_user
+from app.services.request_policy import (
+    REQUEST_POLICY_REJECT_REASON,
+    block_message as _req_policy_block_message,
+    check_request_policy,
+)
 
 logger = logging.getLogger("uvicorn")
 
@@ -301,14 +306,24 @@ def get_hub_data(request: Request):
 @router.get("/api/requests/search")
 def search_tmdb(query: str, request: Request):
     if not request.session.get("req_user"): return {"status": "error", "message": "未登录"}
+    vres = check_request_policy(query)
+    if vres.get("blocked"):
+        logger.warning(f"[求片] 网页搜索被拦截 category={vres.get('category')}")
+        return {"status": "error", "message": _req_policy_block_message(False)}
     tmdb_key = cfg.get("tmdb_api_key"); proxy = cfg.get("proxy_url"); proxies = {"https": proxy} if proxy else None
     try:
         res = requests.get(f"https://api.themoviedb.org/3/search/multi?api_key={tmdb_key}&language=zh-CN&query={query}", proxies=proxies, timeout=10).json()
         results = []
+        filtered = 0
         for i in res.get("results", []):
             if i.get("media_type") in ["movie", "tv"]:
-                results.append({"tmdb_id": i['id'], "media_type": i['media_type'], "title": i.get('title') or i.get('name'), "year": (i.get('release_date') or i.get('first_air_date') or "")[:4], "poster_path": f"https://image.tmdb.org/t/p/w500{i['poster_path']}" if i.get('poster_path') else "", "overview": i.get('overview', ''), "vote_average": round(i.get('vote_average', 0), 1), "local_status": -1})
-        return {"status": "success", "data": results}
+                title = i.get('title') or i.get('name') or ""
+                overview = i.get('overview', '') or ""
+                if check_request_policy(title, overview).get("blocked"):
+                    filtered += 1
+                    continue
+                results.append({"tmdb_id": i['id'], "media_type": i['media_type'], "title": title, "year": (i.get('release_date') or i.get('first_air_date') or "")[:4], "poster_path": f"https://image.tmdb.org/t/p/w500{i['poster_path']}" if i.get('poster_path') else "", "overview": overview, "vote_average": round(i.get('vote_average', 0), 1), "local_status": -1})
+        return {"status": "success", "data": results, "filtered": filtered}
     except Exception as e: return {"status": "error", "message": str(e)}
 
 @router.get("/api/requests/trending")
@@ -322,6 +337,8 @@ def get_tmdb_trending(request: Request):
             res = requests.get(f"https://api.themoviedb.org/3/trending/all/week?api_key={tmdb_key}&language=zh-CN&page={page}", proxies=proxies, timeout=10).json()
             for i in res.get("results", []):
                 if i.get("media_type") in ["movie", "tv"] and i.get("poster_path"):
+                    if check_request_policy(i.get('title') or i.get('name') or "", i.get('overview') or "").get("blocked"):
+                        continue
                     results.append({
                         "tmdb_id": i['id'], 
                         "media_type": i['media_type'], 
@@ -392,6 +409,13 @@ async def submit_media_request(request: Request):
         title = data.get("title")
         year = data.get("year")
         poster_path = data.get("poster_path")
+        overview = data.get("overview") or ""
+
+        # 求片内容限制：先于扣币/额度/建单校验，命中直接拦截，不产生任何副作用。
+        vres = check_request_policy(title, overview)
+        if vres.get("blocked"):
+            logger.warning(f"[求片] 网页提交被拦截 category={vres.get('category')} user={uid} tmdb={tmdb_id}")
+            return {"status": "error", "message": _req_policy_block_message(False)}
 
         conn = sqlite3.connect(DB_PATH)
         c = conn.cursor()
@@ -502,6 +526,17 @@ def batch_manage_action(data: BulkAdminActionModel, request: Request):
     results = []
     for item in data.items:
         tid = int(item['tmdb_id']); sn = int(item.get('season') or 0)
+        if data.action in ("approve", "manual", "finish"):
+            row = query_db("SELECT title FROM media_requests WHERE tmdb_id = ? AND season = ?", (tid, sn), one=True)
+            if row:
+                vres = check_request_policy(row["title"] or "")
+                if vres.get("blocked"):
+                    results.append({
+                        "tmdb_id": tid, "season": sn, "ok": False,
+                        "error": f"命中求片内容限制（{vres.get('category')}），只能拒绝，不能通过/接单/入库",
+                        "policy_blocked": True,
+                    })
+                    continue
         if data.action == "approve":
             row = query_db("SELECT * FROM media_requests WHERE tmdb_id = ? AND season = ?", (tid, sn), one=True)
             if not row:
