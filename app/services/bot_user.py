@@ -3643,6 +3643,15 @@ def _emby_user_total() -> int:
     if _t.time() - _stats_cache["at"] < 120 and _stats_cache["users"]:
         return _stats_cache["users"]
     try:
+        from app.core.users_cache import get_users as _get_cached_users
+        users, _err = _get_cached_users()
+        if users is not None:
+            _stats_cache["users"] = len(users)
+            _stats_cache["at"] = _t.time()
+            return _stats_cache["users"]
+    except Exception:
+        pass
+    try:
         r = requests.get(f"{_emby_base()}/emby/Users", headers=_emby_headers(), timeout=12)
         if r.status_code == 200:
             _stats_cache["users"] = len(r.json() or [])

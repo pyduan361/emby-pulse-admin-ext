@@ -90,6 +90,7 @@ def _prewarm_users():
         from app.services import bot_user as _bu
         _bu._emby_devices_items()
         _bu._route_speed_cached(_bu._emby_routes())
+        _bu._status_snapshot()
     except Exception:
         pass
     try:
