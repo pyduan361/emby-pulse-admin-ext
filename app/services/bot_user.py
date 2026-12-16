@@ -1079,10 +1079,26 @@ def _watch_stats(uid, with_idle: bool = False) -> dict:
     if hit and now_ts - hit[0] < 30:
         return hit[1]
 
-    rows = _usage_query(
+    from concurrent.futures import ThreadPoolExecutor
+    cutoff = (datetime.datetime.now() - datetime.timedelta(days=30)).strftime("%Y-%m-%d %H:%M:%S")
+    last_sql = (
         "SELECT DateCreated, ItemName, ClientName, DeviceName FROM PlaybackActivity "
         f"WHERE UserId='{uid}' ORDER BY DateCreated DESC LIMIT 1"
     )
+    grouped_sql = (
+        "SELECT DeviceName, ClientName, COUNT(*) as c, SUM(PlayDuration) as dur, "
+        "MAX(DateCreated) as last, "
+        f"SUM(CASE WHEN DateCreated >= '{cutoff}' THEN 1 ELSE 0 END) as p30, "
+        f"SUM(CASE WHEN DateCreated >= '{cutoff}' THEN PlayDuration ELSE 0 END) as d30 "
+        f"FROM PlaybackActivity WHERE UserId='{uid}' "
+        "GROUP BY DeviceName, ClientName ORDER BY c DESC LIMIT 12"
+    )
+    with ThreadPoolExecutor(max_workers=2) as _ex:
+        _f1 = _ex.submit(_usage_query, last_sql)
+        _f2 = _ex.submit(_usage_query, grouped_sql)
+        rows = _f1.result()
+        grouped = _f2.result() or []
+
     if rows is None:
         info["devices"] = _devices_from_api(uid)
         _WATCH_CACHE[cache_key] = (now_ts, info)
@@ -1095,16 +1111,6 @@ def _watch_stats(uid, with_idle: bool = False) -> dict:
         info["last_item"] = r[1] or ""
         dev, cli = (_device_ident(r[3], r[2])[1] if r[3] else ""), (r[2] or "")
         info["last_client"] = f"{dev}（{cli}）" if dev and cli else (dev or cli)
-
-    cutoff = (datetime.datetime.now() - datetime.timedelta(days=30)).strftime("%Y-%m-%d %H:%M:%S")
-    grouped = _usage_query(
-        "SELECT DeviceName, ClientName, COUNT(*) as c, SUM(PlayDuration) as dur, "
-        "MAX(DateCreated) as last, "
-        f"SUM(CASE WHEN DateCreated >= '{cutoff}' THEN 1 ELSE 0 END) as p30, "
-        f"SUM(CASE WHEN DateCreated >= '{cutoff}' THEN PlayDuration ELSE 0 END) as d30 "
-        f"FROM PlaybackActivity WHERE UserId='{uid}' "
-        "GROUP BY DeviceName, ClientName ORDER BY c DESC LIMIT 12"
-    ) or []
 
     agg = {}
     for d in grouped:
