@@ -11,7 +11,7 @@
     <link rel="apple-touch-icon" href="/apple-touch-icon.png">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-    <meta name="apple-mobile-web-app-title" content="茉莉 Emby">
+    <meta name="apple-mobile-web-app-title" content="{% if active_page == 'about' %}EmbyPulse{% else %}茉莉 Emby{% endif %}">
     <script src="/static/vendor/tailwind.min.js"></script>
     <link rel="stylesheet" href="/static/css/pulse.css?v=8">
     <link rel="stylesheet" href="/static/vendor/fa/all.min.css">
@@ -293,7 +293,7 @@ function URLSearchParams(input) {
             {% set _pt = page_title | default('') %}
             {% set _crumb = _crumb_map.get(active_page) or (_pt if _pt and _pt != '控制台' else '控制台') %}
             <div class="p-crumb hidden md:flex">
-                <span class="p-crumb-root">茉莉 Emby</span>
+                <span class="p-crumb-root">{% if active_page == 'about' %}EmbyPulse{% else %}茉莉 Emby{% endif %}</span>
                 <i class="fa-solid fa-chevron-right p-crumb-sep"></i>
                 <span class="p-crumb-cur">{{ _crumb }}</span>
             </div>
