@@ -14,6 +14,7 @@
     <meta name="apple-mobile-web-app-title" content="{% if active_page == 'about' %}EmbyPulse{% else %}茉莉 Emby{% endif %}">
     <script src="/static/vendor/tailwind.min.js"></script>
     <link rel="stylesheet" href="/static/css/pulse.css?v=8">
+    <link rel="stylesheet" href="/static/css/mobile-dock.css?v=1">
     <link rel="stylesheet" href="/static/vendor/fa/all.min.css">
     <script src="/static/vendor/chart.umd.min.js"></script>
     <script src="/static/vendor/html2canvas.min.js"></script>
@@ -179,7 +180,7 @@ function URLSearchParams(input) {
     {% block head %}{% endblock %}
 </head>
 
-<body class="bg-apple-bgLight dark:bg-apple-bgDark text-gray-900 dark:text-gray-100 min-h-screen flex overflow-hidden transition-colors duration-300">
+<body class="has-mobile-dock bg-apple-bgLight dark:bg-apple-bgDark text-gray-900 dark:text-gray-100 min-h-screen flex overflow-hidden transition-colors duration-300">
 
     <aside class="p-side hidden md:flex">
         <div class="p-side-brand">
@@ -406,18 +407,16 @@ function URLSearchParams(input) {
         </main>
     </div>
 
-    <div class="md:hidden fixed bottom-6 left-1/2 -translate-x-1/2 w-[90%] z-50">
-        <div class="bg-white/70 dark:bg-apple-hoverDark/70 apple-blur border border-white/40 dark:border-white/10 rounded-full shadow-[0_8px_30px_rgba(0,0,0,0.1)] px-2 py-1.5 flex justify-between items-center">
-            {% if is_admin %}
-            <a href="/" class="flex flex-col items-center justify-center flex-1 py-1.5 transition-colors {% if active_page == 'dashboard' %}text-brand-500{% else %}text-gray-500 dark:text-gray-400{% endif %}"><i class="fa-solid fa-chart-line text-[17px] mb-0.5"></i><span class="text-[10px] font-medium">数据</span></a>
-            {% else %}
-            <a href="/me" class="flex flex-col items-center justify-center flex-1 py-1.5 transition-colors {% if active_page == 'me' %}text-brand-500{% else %}text-gray-500 dark:text-gray-400{% endif %}"><i class="fa-solid fa-house-user text-[17px] mb-0.5"></i><span class="text-[10px] font-medium">我的</span></a>
-            {% endif %}
-            <div id="mobile-dynamic-nav-container" class="flex flex-2 w-1/2 justify-around"></div>
-            <button onclick="toggleBottomSheet()" class="flex flex-col items-center justify-center flex-1 py-1.5 text-gray-500 dark:text-gray-400 transition-colors"><i class="fa-solid fa-bars text-[17px] mb-0.5"></i><span class="text-[10px] font-medium">菜单</span></button>
+    <div id="ep-mobile-dock">
+        <div class="ep-dock-inner">
+            <div id="mobile-dynamic-nav-container" class="ep-dock-items"></div>
+            <button type="button" id="ep-dock-menu-btn" class="ep-dock-item ep-dock-menu" aria-label="菜单">
+                <span class="ep-dock-icon"><i class="fa-solid fa-bars"></i></span>
+                <span class="ep-dock-text">菜单</span>
+            </button>
         </div>
     </div>
-    
+
     <div id="bottom-sheet-overlay" onclick="toggleBottomSheet()" class="fixed inset-0 bg-black/40 z-[60] hidden backdrop-blur-sm transition-opacity opacity-0 md:hidden"></div>
     <div id="bottom-sheet" class="fixed inset-x-0 bottom-0 z-[70] bg-apple-bgLight/80 dark:bg-apple-bgDark/80 apple-blur rounded-t-[32px] shadow-[0_-10px_40px_rgba(0,0,0,0.15)] transform translate-y-full transition-transform duration-400 ease-out border-t border-white/50 dark:border-white/10 md:hidden pb-10 flex flex-col max-h-[85vh]">
         <div class="flex justify-center pt-4 pb-3 shrink-0"><div class="w-10 h-1.5 bg-gray-400/50 dark:bg-gray-600/50 rounded-full"></div></div><div class="px-5 py-2 overflow-y-auto mac-scrollbar space-y-5 flex-1" id="sheet-scroll-content">
@@ -835,41 +834,8 @@ function URLSearchParams(input) {
         }
 
         const EP_IS_ADMEN = {% if is_admin %}true{% else %}false{% endif %};
-        const NAV_MAP = { 'requests_admin': { icon: 'fa-clapperboard', text: '工单', url: '/requests_admin' }, 'users': { icon: 'fa-users-gear', text: '用户', url: '/users_manage' }, 'details': { icon: 'fa-magnifying-glass-chart', text: '洞察', url: '/details' }, 'insight': { icon: 'fa-chart-pie', text: '全景', url: '/insight' }, 'gaps': { icon: 'fa-puzzle-piece', text: '缺集', url: '/gaps' }, 'dedupe': { icon: 'fa-clone', text: '去重', url: '/dedupe' }, 'content': { icon: 'fa-film', text: '排行', url: '/content' }, 'history': { icon: 'fa-clock-rotate-left', text: '历史', url: '/history' }, 'calendar': { icon: 'fa-calendar-days', text: '日历', url: '/calendar' }, 'bot': { icon: 'fa-robot', text: '机器', url: '/bot' }, 'clients': { icon: 'fa-desktop', text: '管控', url: '/clients' }, 'risk': { icon: 'fa-shield-halved', text: '风控', url: '/risk' }, 'cards': { icon: 'fa-ticket', text: '卡密', url: '/cards' }, 'announce': { icon: 'fa-bullhorn', text: '公告', url: '/announce' }, 'report': { icon: 'fa-wand-magic-sparkles', text: '工坊', url: '/report' }, 'tasks': { icon: 'fa-bolt', text: '任务', url: '/tasks' }, 'settings': { icon: 'fa-gear', text: '设置', url: '/settings' }, 'about': { icon: 'fa-circle-info', text: '关于', url: '/about' }, 'me': { icon: 'fa-house-user', text: '我的', url: '/me' }, 'reqs': { icon: 'fa-clapperboard', text: '求片', url: '/reqs' }, 'myfreq': { icon: 'fa-wave-square', text: '频率', url: '/myfreq' } };
-        const NAV_MEMBER_KEYS = ['me', 'reqs', 'myfreq'];
-        function mobileNavDefault() { return EP_IS_ADMEN ? ['requests_admin', 'users'] : ['me', 'reqs']; }
-        function readMobileNav() {
-            let arr = null;
-            try { arr = JSON.parse(localStorage.getItem('ep_mobile_nav') || 'null'); } catch (e) { arr = null; }
-            if (!Array.isArray(arr) || !arr.length) arr = mobileNavDefault();
-            if (!EP_IS_ADMEN) {
-                arr = arr.filter(k => NAV_MEMBER_KEYS.includes(k));
-                if (arr.length < 2) arr = mobileNavDefault();
-            }
-            return arr;
-        }
-        function renderMobileDynamicNav() {
-            if(window.innerWidth > 768) return;
-            const savedNavs = readMobileNav();
-            const container = document.getElementById('mobile-dynamic-nav-container');
-            if(!container) return;
-            const activePath = window.location.pathname; let html = '';
-            savedNavs.forEach(key => { const item = NAV_MAP[key] || NAV_MAP[EP_IS_ADMEN ? 'requests_admin' : 'me']; const isActive = activePath.includes(item.url) ? 'text-brand-500' : 'text-gray-500 dark:text-gray-400'; const badgeHtml = key === 'requests_admin' ? `<span id="notify-badge-mobile" class="hidden absolute top-1 right-1/4 h-2 w-2 bg-red-500 rounded-full border border-white dark:border-apple-cardDark animate-pulse"></span>` : ''; html += `<a href="${item.url}" class="flex flex-col items-center justify-center flex-1 py-1.5 transition-colors relative ${isActive}"><i class="fa-solid ${item.icon} text-[17px] mb-0.5"></i><span class="text-[10px] font-medium">${item.text}</span>${badgeHtml}</a>`; });
-            container.innerHTML = html;
-            if(savedNavs.includes('requests_admin') && typeof fetchNotifications === 'function') fetchNotifications();
-        }
 
-        document.addEventListener('DOMContentLoaded', () => {
-            renderMobileDynamicNav(); 
-            const sheetContent = document.querySelector('#bottom-sheet #sheet-scroll-content');
-            if(sheetContent) { 
-                const configBtnHtml = `<button onclick="openNavConfigModal()" class="w-full flex items-center justify-center gap-2 py-3 bg-white/60 dark:bg-apple-cardDark/60 backdrop-blur-md text-gray-600 dark:text-gray-300 rounded-2xl font-bold text-[13px] shadow-sm mt-4 mb-2 border border-white/50 dark:border-white/10 active:scale-95 transition-transform"><i class="fa-solid fa-pen-to-square"></i> 自定义底部导航</button>`; 
-                const logoutBtn = document.getElementById('mobile-logout-btn'); 
-                if(logoutBtn) logoutBtn.insertAdjacentHTML('beforebegin', configBtnHtml); else sheetContent.insertAdjacentHTML('beforeend', configBtnHtml); 
-            }
-            const modalHtml = `<div id="nav-config-modal" class="fixed inset-0 z-[100] hidden items-center justify-center bg-black/40 backdrop-blur-sm opacity-0 transition-opacity duration-300 px-4"><div class="bg-apple-bgLight dark:bg-apple-cardDark w-full max-w-sm rounded-[28px] shadow-2xl p-6 transform scale-95 transition-transform duration-300 border border-white/50 dark:border-white/5"><div class="text-center mb-6"><h3 class="text-lg font-bold text-gray-900 dark:text-white">自定义底部导航</h3><p class="text-xs text-gray-500 mt-1">请选择 2 个最常用的功能</p></div><div class="space-y-4"><div><label class="text-[11px] font-bold text-gray-500 ml-1">左侧快捷按键</label><select id="nav-select-1" class="w-full mt-1.5 bg-white dark:bg-apple-hoverDark text-gray-800 dark:text-gray-200 p-3 rounded-xl border-none focus:ring-2 focus:ring-brand-500 text-[13px] font-medium outline-none shadow-sm"></select></div><div><label class="text-[11px] font-bold text-gray-500 ml-1">右侧快捷按键</label><select id="nav-select-2" class="w-full mt-1.5 bg-white dark:bg-apple-hoverDark text-gray-800 dark:text-gray-200 p-3 rounded-xl border-none focus:ring-2 focus:ring-brand-500 text-[13px] font-medium outline-none shadow-sm"></select></div></div><div class="flex gap-3 mt-8"><button onclick="closeNavConfigModal()" class="flex-1 py-3 bg-white dark:bg-apple-hoverDark text-gray-600 dark:text-gray-300 rounded-[14px] font-bold text-[13px] transition-colors shadow-sm">取消</button><button onclick="saveNavConfig()" class="flex-1 py-3 bg-brand-500 text-white rounded-[14px] font-bold text-[13px] shadow-md transition-colors active:scale-95">保存配置</button></div></div></div>`;
-            document.body.insertAdjacentHTML('beforeend', modalHtml);
-            
+        document.addEventListener('DOMContentLoaded', function () {
             const sidebarNav = document.getElementById('sidebar-nav');
             if (sidebarNav) {
                 const activeLink = sidebarNav.querySelector('.text-brand-500');
@@ -879,19 +845,6 @@ function URLSearchParams(input) {
                 }
             }
         });
-
-        function openNavConfigModal() {
-            toggleBottomSheet(); const modal = document.getElementById('nav-config-modal'); const s1 = document.getElementById('nav-select-1'); const s2 = document.getElementById('nav-select-2');
-            let options = '';
-            for(let key in NAV_MAP) { if (!EP_IS_ADMEN && !NAV_MEMBER_KEYS.includes(key)) continue; options += `<option value="${key}">${NAV_MAP[key].text}</option>`; }
-            s1.innerHTML = options; s2.innerHTML = options;
-            const savedNavs = readMobileNav();
-            s1.value = savedNavs[0] || (EP_IS_ADMEN ? 'requests_admin' : 'me');
-            s2.value = savedNavs[1] || (EP_IS_ADMEN ? 'users' : 'reqs');
-            modal.classList.remove('hidden'); void modal.offsetWidth; modal.classList.remove('opacity-0'); modal.querySelector('div').classList.remove('scale-95');
-        }
-        function closeNavConfigModal() { const modal = document.getElementById('nav-config-modal'); modal.classList.add('opacity-0'); modal.querySelector('div').classList.add('scale-95'); setTimeout(() => modal.classList.add('hidden'), 300); }
-        function saveNavConfig() { localStorage.setItem('ep_mobile_nav', JSON.stringify([document.getElementById('nav-select-1').value, document.getElementById('nav-select-2').value])); renderMobileDynamicNav(); closeNavConfigModal(); }
 
         // ==========================================
         // 🔥 控制中心附属功能 (降噪、诊断、日志)
@@ -1054,5 +1007,6 @@ function URLSearchParams(input) {
             }
         }, true); // 设置为 true 表示在捕获阶段最高优先级拦截
     </script>
+<script src="/static/js/mobile-dock.js?v=1"></script>
 </body>
 </html>

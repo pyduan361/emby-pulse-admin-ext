@@ -21,6 +21,23 @@ except ImportError:
 
 router = APIRouter()
 
+def _normalize_push_hhmm(raw):
+    """校验 HH:MM 并补零；空值返回 ""，非法返回 None（不提供默认时间）。"""
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    if not re.match(r"^\d{1,2}:\d{2}$", text):
+        return None
+    try:
+        hh, mm = text.split(":")
+        hh, mm = int(hh), int(mm)
+    except Exception:
+        return None
+    if hh < 0 or hh > 23 or mm < 0 or mm > 59:
+        return None
+    return "%02d:%02d" % (hh, mm)
+
+
 @router.get("/api/bot/settings")
 def api_get_bot_settings(request: Request):
     if not (request.session.get("user") or {}).get("is_admin"): return {"status": "error", "message": "管理员权限不足"}
@@ -29,6 +46,34 @@ def api_get_bot_settings(request: Request):
 @router.post("/api/bot/settings")
 def api_save_bot_settings(data: BotSettingsModel, request: Request):
     if not (request.session.get("user") or {}).get("is_admin"): return {"status": "error", "message": "管理员权限不足"}
+    # 播放榜单推送时间：严格读取用户设定值；校验通过前不做其它保存，避免半截配置
+    day_val = _normalize_push_hhmm(data.stats_push_day) if data.stats_push_day is not None else str(cfg.get("stats_push_day") or "")
+    week_val = _normalize_push_hhmm(data.stats_push_week_time) if data.stats_push_week_time is not None else str(cfg.get("stats_push_week_time") or "")
+    if day_val is None:
+        return {"status": "error", "message": "日榜推送时间格式无效，请填写 HH:MM（00:00–23:59）"}
+    if week_val is None:
+        return {"status": "error", "message": "周榜推送时间格式无效，请填写 HH:MM（00:00–23:59）"}
+    if data.stats_push_weekday is not None:
+        try:
+            wd_val = int(data.stats_push_weekday or 0)
+        except Exception:
+            return {"status": "error", "message": "周榜推送星期必须是 0–7"}
+        if wd_val < 0 or wd_val > 7:
+            return {"status": "error", "message": "周榜推送星期必须是 0–7"}
+    else:
+        try:
+            wd_val = int(cfg.get("stats_push_weekday") or 0)
+        except Exception:
+            wd_val = 0
+    en_val = bool(data.stats_push_enable) if data.stats_push_enable is not None else bool(cfg.get("stats_push_enable"))
+    daily_val = bool(data.stats_push_daily) if data.stats_push_daily is not None else bool(cfg.get("stats_push_daily"))
+    weekly_val = bool(data.stats_push_weekly) if data.stats_push_weekly is not None else bool(cfg.get("stats_push_weekly"))
+    if en_val and daily_val and not day_val:
+        return {"status": "error", "message": "已开启定时推送：请先设置日榜推送时间"}
+    if en_val and weekly_val and not week_val:
+        return {"status": "error", "message": "已开启定时推送：请先设置周榜推送时间"}
+    if en_val and weekly_val and not (1 <= wd_val <= 7):
+        return {"status": "error", "message": "已开启定时推送：请先选择周榜推送的星期"}
     cfg.set("tg_bot_token", data.tg_bot_token); cfg.set("tg_chat_id", data.tg_chat_id)
     cfg.set("enable_bot", data.enable_bot)
     cfg.set("enable_notify", data.enable_notify)
@@ -44,21 +89,13 @@ def api_save_bot_settings(data: BotSettingsModel, request: Request):
         cfg.set("library_scan_enable", data.library_scan_enable)
     if data.library_scan_interval is not None:
         cfg.set("library_scan_interval", max(1, int(data.library_scan_interval)))
-    # 播放榜单定时推送
-    if data.stats_push_enable is not None:
-        cfg.set("stats_push_enable", bool(data.stats_push_enable))
-    if data.stats_push_daily is not None:
-        cfg.set("stats_push_daily", bool(data.stats_push_daily))
-    if data.stats_push_weekly is not None:
-        cfg.set("stats_push_weekly", bool(data.stats_push_weekly))
-    if data.stats_push_day and re.match(r"^\d{1,2}:\d{2}$", data.stats_push_day.strip()):
-        hh, mm = data.stats_push_day.strip().split(":")
-        cfg.set("stats_push_day", "%02d:%02d" % (int(hh), int(mm)))
-    if data.stats_push_week_time and re.match(r"^\d{1,2}:\d{2}$", data.stats_push_week_time.strip()):
-        hh, mm = data.stats_push_week_time.strip().split(":")
-        cfg.set("stats_push_week_time", "%02d:%02d" % (int(hh), int(mm)))
-    if data.stats_push_weekday is not None:
-        cfg.set("stats_push_weekday", min(7, max(1, int(data.stats_push_weekday))))
+    # 播放榜单定时推送（时间/星期已在入口处校验）
+    cfg.set("stats_push_enable", en_val)
+    cfg.set("stats_push_daily", daily_val)
+    cfg.set("stats_push_day", day_val)
+    cfg.set("stats_push_weekly", weekly_val)
+    cfg.set("stats_push_weekday", wd_val)
+    cfg.set("stats_push_week_time", week_val)
     if data.stats_push_channels is not None:
         cfg.set("stats_push_channels", data.stats_push_channels)
     

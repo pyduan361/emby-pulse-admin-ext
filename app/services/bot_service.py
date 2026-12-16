@@ -258,18 +258,28 @@ class SystemDaemon:
                 time.sleep(5)
 
     def _stats_push_loop(self):
-        """榜单定时线程：每分钟问一次通知器要不要发（逻辑在 NotificationBot 里）。"""
+        """榜单定时线程：对齐设定时刻触发；没有设定时间就不推送，不用默认时间。"""
         logger.info("[榜单推送] 定时线程已启动")
         while self.running:
             try:
+                wait = 5.0
                 if self.notifier is not None:
-                    self.notifier._stats_push_once()
+                    nxt = self.notifier._stats_next_wait()
+                    if nxt is None:
+                        wait = 5.0
+                    elif nxt <= 0:
+                        self.notifier._stats_push_once()
+                        wait = 1.0
+                    else:
+                        # 分段睡：改配置能较快生效，最后一段精确睡到目标时刻
+                        wait = nxt if nxt <= 15 else 15.0
+                time.sleep(max(0.05, wait))
             except Exception as e:
                 logger.warning(f"[榜单推送] 循环异常: {type(e).__name__}: {e}")
-            for _ in range(12):
-                if not self.running:
-                    break
-                time.sleep(5)
+                for _ in range(12):
+                    if not self.running:
+                        break
+                    time.sleep(5)
 
     def _tg_sync_loop(self):
         """TG 资料回填线程：每小时一次，补「很久没说话」用户的 @username / 昵称。
@@ -2774,7 +2784,7 @@ class NotificationBot:
 
     @classmethod
     def _rank_key(cls, det, series_det=None):
-        """归到「电影 / 电视剧 / 综艺」，返回 (kind, key, 显示名)。
+        """归到「电影 / 剧集 / 综艺」，返回 (kind, key, 显示名)。
 
         播放记录里的 ItemName 是「剧名 - s01e01 - 集名」这种单集名，
         直接按它分组会把一部剧拆成一堆单集，封面还会变成单集截图。
@@ -2795,7 +2805,7 @@ class NotificationBot:
         return "movie", "m:" + str(d.get("Id") or ""), name
 
     def _rank_entries(self, where, params, want=10, pool=60):
-        """按「电影 / 电视剧 / 综艺」聚合，按播放次数降序。
+        """按「电影 / 剧集 / 综艺」聚合，按播放次数降序。
 
         每一项：{kind, name, plays, secs, item_id, series_id}
         """
@@ -2885,7 +2895,7 @@ class NotificationBot:
             out[k] = out[k][:want]
         return out
 
-    _STATS_SECTIONS = (("▎电影:", "movie"), ("▎电视剧:", "series"), ("▎综艺:", "variety"))
+    _STATS_SECTIONS = (("▎电影:", "movie"), ("▎剧集:", "series"), ("▎综艺:", "variety"))
 
     def build_stats_report(self, period="day"):
         """算出榜单文案 + 海报，返回 (caption, BytesIO|None)。
@@ -3010,7 +3020,7 @@ class NotificationBot:
             return text[:8] + ("…" if len(text) > 8 else "")
 
     def _render_stats_poster(self, period, plays, hours, users, ranks, span):
-        """画榜单海报：模糊封面打底 + 数据卡 + 电影/电视剧/综艺 三栏封面墙。"""
+        """画榜单海报：模糊封面打底 + 数据卡 + 电影/剧集/综艺 三栏封面墙。"""
         if not HAS_PIL:
             return None
         try:
@@ -3143,22 +3153,89 @@ class NotificationBot:
         out.seek(0)
         return out
 
+    @staticmethod
+    def _parse_stats_hhmm(raw):
+        """解析 HH:MM；空值/非法值都返回 None（绝不补默认时间）。"""
+        text = str(raw or "").strip()
+        parts = text.split(":")
+        if len(parts) != 2 or not parts[0].isdigit() or not parts[1].isdigit():
+            return None
+        if len(parts[0]) > 2 or len(parts[1]) != 2:
+            return None
+        hh, mm = int(parts[0]), int(parts[1])
+        if not (0 <= hh <= 23 and 0 <= mm <= 59):
+            return None
+        return hh, mm
+
+    def _stats_next_wait(self, now=None):
+        """返回距离下一个由用户设定时刻的秒数；未启用或未设定时间返回 None。"""
+        if not cfg.get("stats_push_enable"):
+            return None
+        now = now or datetime.datetime.now()
+        now_ts = now.timestamp()
+        due_ts = []
+
+        if cfg.get("stats_push_daily"):
+            tm = self._parse_stats_hhmm(cfg.get("stats_push_day"))
+            if tm is not None:
+                target = now.replace(hour=tm[0], minute=tm[1], second=0, microsecond=0)
+                ts = target.timestamp()
+                if ts + 15 < now_ts:
+                    target = target + datetime.timedelta(days=1)
+                    ts = target.timestamp()
+                due_ts.append(ts)
+
+        if cfg.get("stats_push_weekly"):
+            tm = self._parse_stats_hhmm(cfg.get("stats_push_week_time"))
+            try:
+                wd = int(cfg.get("stats_push_weekday") or 0)
+            except Exception:
+                wd = 0
+            if tm is not None and 1 <= wd <= 7:
+                target = now.replace(hour=tm[0], minute=tm[1], second=0, microsecond=0)
+                delta = (wd - now.isoweekday()) % 7
+                if delta == 0 and target.timestamp() + 15 < now_ts:
+                    delta = 7
+                if delta:
+                    target = target + datetime.timedelta(days=delta)
+                due_ts.append(target.timestamp())
+
+        if not due_ts:
+            return None
+        return min(due_ts) - now_ts
+
     def _stats_push_once(self):
-        """检查一次：命中设定时刻、且当天没发过就推。由 daemon 的线程每 60 秒调一次。"""
+        """只在设定时刻（允许 15 秒内的调度抖动）推送；不提前、不延后重试、不用默认值。"""
         if not cfg.get("stats_push_enable"):
             return
         now = datetime.datetime.now()
-        hhmm, today = now.strftime("%H:%M"), now.strftime("%Y-%m-%d")
-        if (cfg.get("stats_push_daily") and str(cfg.get("stats_push_day") or "") == hhmm
-                and self._lib_state("stats_day_done") != today):
-            self._lib_set_state("stats_day_done", today)
-            self.push_stats("day")
-        if (cfg.get("stats_push_weekly")
-                and int(cfg.get("stats_push_weekday") or 1) == now.isoweekday()
-                and str(cfg.get("stats_push_week_time") or "") == hhmm
-                and self._lib_state("stats_week_done") != today):
-            self._lib_set_state("stats_week_done", today)
-            self.push_stats("week")
+        now_ts = now.timestamp()
+        today = now.strftime("%Y-%m-%d")
+
+        def _due(time_raw, weekday=None):
+            tm = self._parse_stats_hhmm(time_raw)
+            if tm is None:
+                return False
+            if weekday is not None and now.isoweekday() != weekday:
+                return False
+            target = now.replace(hour=tm[0], minute=tm[1], second=0, microsecond=0)
+            delta = now_ts - target.timestamp()
+            return 0 <= delta <= 15
+
+        if cfg.get("stats_push_daily") and _due(cfg.get("stats_push_day")):
+            if self._lib_state("stats_day_done") != today:
+                self._lib_set_state("stats_day_done", today)
+                self.push_stats("day")
+
+        if cfg.get("stats_push_weekly"):
+            try:
+                wd = int(cfg.get("stats_push_weekday") or 0)
+            except Exception:
+                wd = 0
+            if 1 <= wd <= 7 and _due(cfg.get("stats_push_week_time"), wd):
+                if self._lib_state("stats_week_done") != today:
+                    self._lib_set_state("stats_week_done", today)
+                    self.push_stats("week")
 
     def _cmd_now(self, cid, platform):
         key = cfg.get("emby_api_key"); host = cfg.get("emby_host")

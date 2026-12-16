@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>我的请求频率 - 茉莉 Emby</title>
+<link rel="stylesheet" href="/static/css/mobile-dock.css?v=1">
 <meta name="theme-color" content="#2563eb">
 <link rel="icon" href="/static/img/favicon-moli.png?v=3" type="image/png">
 <script src="/static/vendor/chart.umd.min.js"></script>
@@ -43,6 +44,9 @@ a { color: inherit; text-decoration: none; }
        border-bottom: 1px solid var(--border); }
 .top-in { max-width: 1120px; margin: 0 auto; padding: 12px 16px; display: flex;
           align-items: center; gap: 12px; flex-wrap: wrap; }
+@media (max-width: 767px) {
+    .wrap { padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
+}
 @media (max-width: 560px) {
     .top-in { padding: 10px 12px; gap: 8px; }
     .hd { order: 3; flex-basis: 100%; }
@@ -123,7 +127,7 @@ th.num { text-align: right; }
 .err { padding: 12px 16px; color: var(--bad); font-size: 12.5px; }
 </style>
 </head>
-<body>
+<body class="has-mobile-dock">
 <div class="top">
     <div class="top-in">
         <a class="back" href="/me">
@@ -235,6 +239,19 @@ th.num { text-align: right; }
         真正需要留意的是「峰值突然翻几倍」或「大量 5xx」。
     </div>
 </div>
+
+<div id="ep-mobile-dock">
+    <div class="ep-dock-inner">
+        <div id="mobile-dynamic-nav-container" class="ep-dock-items"></div>
+        <button type="button" id="ep-dock-menu-btn" class="ep-dock-item ep-dock-menu" aria-label="菜单">
+            <span class="ep-dock-icon"><i class="fa-solid fa-bars"></i></span>
+            <span class="ep-dock-text">菜单</span>
+        </button>
+    </div>
+</div>
+
+<script>const EP_IS_ADMEN = {% if is_admin %}true{% else %}false{% endif %};</script>
+<script src="/static/js/mobile-dock.js?v=1"></script>
 
 <script>
 (function () {
