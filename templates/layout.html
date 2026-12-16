@@ -266,10 +266,7 @@ function URLSearchParams(input) {
                     </div>
                 </div>
                 {% else %}
-                <div class="p-side-group" data-group="me">
-                    <button type="button" class="p-side-group-btn" onclick="toggleSideGroup('me')">
-                        <span>我的</span><i class="fa-solid fa-chevron-down chev"></i>
-                    </button>
+                <div class="p-side-group" data-group="member">
                     <div class="p-side-items">
                     <a href="/me" class="p-side-link{% if active_page == 'me' %} active{% endif %}"><i class="fa-solid fa-house-user"></i><span>个人中心</span></a>
                     <a href="/reqs" class="p-side-link{% if active_page == 'reqs' %} active{% endif %}"><i class="fa-solid fa-clapperboard"></i><span>求片</span></a>
