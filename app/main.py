@@ -91,6 +91,8 @@ def _prewarm_users():
         _bu._emby_devices_items()
         _bu._route_speed_cached(_bu._emby_routes())
         _bu._status_snapshot()
+        from app.services import admin_ops as _aops
+        _aops.playing_sessions()
     except Exception:
         pass
     try:

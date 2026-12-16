@@ -418,27 +418,45 @@ def list_sessions() -> list:
     return res.json() or []
 
 
-_PLAY_CACHE = {"data": [], "at": 0.0}
-_PLAY_TTL = 8.0
+_PLAY_CACHE = {"data": None, "at": 0.0, "refreshing": False}
+_PLAY_TTL = 15.0
+_PLAY_STALE = 300.0
+_PLAY_LOCK = threading.Lock()
+
+
+def _refresh_playing_sessions():
+    global _PLAY_CACHE
+    try:
+        _require_media_server()
+        res = media_api.get("/Sessions?ActiveWithinSeconds=3600", timeout=6)
+        if res.status_code == 200:
+            data = [s for s in (res.json() or []) if s.get("NowPlayingItem")]
+            with _PLAY_LOCK:
+                _PLAY_CACHE["data"] = data
+                _PLAY_CACHE["at"] = time.time()
+                _PLAY_CACHE["refreshing"] = False
+            return
+    except Exception as e:
+        logger.warning(f"[管理] 读取正在播放失败: {e}")
+    with _PLAY_LOCK:
+        _PLAY_CACHE["refreshing"] = False
 
 
 def playing_sessions() -> list:
-    """正在播放的会话：只看近一小时有活动的（响应小一个数量级）并短缓存。"""
+    """正在播放会话：TTL 15s，过期后用旧值并在后台刷新（不会让按钮卡住）。"""
     now = time.time()
     cached = _PLAY_CACHE.get("data")
     if cached is not None and now - _PLAY_CACHE.get("at", 0.0) < _PLAY_TTL:
         return cached
-    _require_media_server()
-    try:
-        res = media_api.get("/Sessions?ActiveWithinSeconds=3600", timeout=6)
-        if res.status_code == 200:
-            data = [s for s in (res.json() or []) if s.get("NowPlayingItem")]
-            _PLAY_CACHE["data"] = data
-            _PLAY_CACHE["at"] = now
-            return data
-    except Exception as e:
-        logger.warning(f"[管理] 读取正在播放失败: {e}")
-    return cached or []
+    if cached is not None and now - _PLAY_CACHE.get("at", 0.0) < _PLAY_STALE:
+        with _PLAY_LOCK:
+            if _PLAY_CACHE["refreshing"]:
+                return cached
+            _PLAY_CACHE["refreshing"] = True
+        threading.Thread(target=_refresh_playing_sessions, daemon=True, name="playing-refresh").start()
+        return cached
+    _refresh_playing_sessions()
+    return _PLAY_CACHE.get("data") or []
 
 
 def kick_session(session_id: str, reason: str = "管理员强制中止播放") -> bool:
