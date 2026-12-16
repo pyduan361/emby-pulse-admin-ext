@@ -39,11 +39,7 @@ init_db()
 # 🔥 定制化纯中文启动面板 (一口气输出完毕防插队)
 # ==============================================================================
 def _prewarm_users():
-    """启动后台预热：/Users 共享缓存 + 播放报表默认视图。
-
-    两件事都不影响服务启动（异常全部吞掉），但能把「重启后第一次打开
-    用户页 / 播放报表」的 2~4 秒等待挪到启动阶段。
-    """
+    """启动后台预热：用户缓存、报表、求片与运维页面常用数据。"""
     try:
         from app.core.users_cache import get_users
         get_users()
@@ -51,17 +47,38 @@ def _prewarm_users():
         pass
     try:
         from app.routers import analytics as _an
+        class _WarmReq:
+            pass
+        wr = _WarmReq()
+        wr.session = {"user": {"is_admin": True}, "req_user": {"Id": "", "Name": ""}}
         _an.api_top_content(range="7d")
-        _an.api_user_rank(range="7d")
+        try:
+            rank = _an.api_user_rank(wr, range="7d", limit=50)
+            ulist = ((rank or {}).get("data") or {}).get("users") or []
+            if ulist and ulist[0].get("id"):
+                _an.api_user_report(wr, str(ulist[0].get("id")), range="30d")
+        except Exception:
+            pass
     except Exception:
         pass
     try:
         from app.routers import stats as _stats
+        class _WarmReq2:
+            pass
+        wr2 = _WarmReq2()
+        wr2.session = {"user": {"is_admin": True}, "req_user": {"Id": "", "Name": ""}}
         _stats.api_dashboard()
         _stats.api_poster_data()
         _stats.api_badges()
         _stats.api_recent_activity()
         _stats.api_user_details()
+        _stats.api_latest_media(24)
+        _stats.api_top_movies(wr2, user_id="all", category="all", sort_by="count")
+    except Exception:
+        pass
+    try:
+        from app.routers import history as _hist
+        _hist.api_get_history(page=1, limit=20, user_id="", keyword="")
     except Exception:
         pass
     try:
@@ -76,7 +93,7 @@ def _prewarm_users():
     except Exception:
         pass
     try:
-        time.sleep(3)
+        time.sleep(5)
         from app.routers import insight as _ins
         _ins.prewarm_quality()
     except Exception:

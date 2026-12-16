@@ -5,8 +5,26 @@ from app.core.config import cfg
 # 🔥 引入核心适配器
 from app.core.media_adapter import media_api
 import math
+import time
+import threading
 
 router = APIRouter()
+
+_HIST_CACHE = {}
+_HIST_LOCK = threading.Lock()
+
+def _hist_cached(key, ttl, fn):
+    now = time.time()
+    with _HIST_LOCK:
+        hit = _HIST_CACHE.get(key)
+    if hit and now - hit[0] <= ttl:
+        return hit[1]
+    val = fn()
+    with _HIST_LOCK:
+        if len(_HIST_CACHE) > 48:
+            _HIST_CACHE.clear()
+        _HIST_CACHE[key] = (now, val)
+    return val
 
 # --- 内部工具：获取用户映射 ---
 def get_user_map_local():
@@ -25,8 +43,7 @@ def get_user_map_local():
         pass
     return user_map
 
-@router.get("/api/history/list")
-def api_get_history(
+def _api_get_history_calc(
     page: int = 1, 
     limit: int = 20, 
     user_id: Optional[str] = None, 
@@ -102,3 +119,9 @@ def api_get_history(
         }
     except Exception as e:
         return {"status": "error", "message": str(e), "data": []}
+
+
+@router.get("/api/history/list")
+def api_get_history(page: int = 1, limit: int = 20, user_id: Optional[str] = None, keyword: Optional[str] = None):
+    return _hist_cached(("hist", str(page), str(limit), str(user_id), str(keyword)), 60,
+                        lambda: _api_get_history_calc(page=page, limit=limit, user_id=user_id, keyword=keyword))
