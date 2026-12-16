@@ -7,6 +7,7 @@ import os
 from app.core.media_adapter import media_api
 from app.core.users_cache import get_users, invalidate as invalidate_users
 import requests
+import re
 import datetime
 import secrets
 import base64
@@ -284,7 +285,7 @@ def get_user_avatar(user_id: str, v: str = None):
     # 头像列表/个人中心最大只显示 64px：向 Emby 申请 160px 缩略图，并把结果按
     # PrimaryImageTag(v) 缓存到 data/avatar_cache，避免大动图/原图拖慢甚至超时导致空白。
     cache_dir = os.path.join(os.path.dirname(DB_PATH), "avatar_cache")
-    safe_v = "".join(c for c in str(v or "") if c in "a-zA-Z0-9_-")[:80]
+    safe_v = re.sub(r"[^a-zA-Z0-9_-]", "", str(v or ""))[:80]
     cache_path = os.path.join(cache_dir, f"av_{user_id}_{safe_v}.bin") if safe_v else None
     if cache_path:
         try:
