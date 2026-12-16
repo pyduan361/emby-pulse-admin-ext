@@ -2531,6 +2531,11 @@ class NotificationBot:
         elif text.startswith("/recent"): self._cmd_recent(cid, platform)
         elif text.startswith("/check"): self._cmd_check(cid, platform)
         elif text.startswith("/help"): self._cmd_help(cid, platform)
+        else:
+            # 自然语言求片意图：不要求 /命令，支持「求完片 xxx」「求片 xxx」「有没有 xxx」
+            # 以及已绑定用户直接发片名/关键词。
+            if bot_user.handle_request_intent(text, cid, platform, self):
+                return
 
     def _cmd_latest(self, cid, platform):
         key = cfg.get("emby_api_key"); host = cfg.get("emby_host")

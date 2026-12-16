@@ -71,6 +71,12 @@ DEFAULT_CONFIG = {
     "stats_push_week_time": "",
     # 榜单走哪些渠道（JSON 字符串）：["tg_bot","tg_channel","wecom"]
     "stats_push_channels": '["tg_channel"]',
+    # ===== 求片自然语言识别 / 多数据源匹配 =====
+    "request_intent_enabled": True,          # 自然语言求片总开关
+    "request_intent_plain_text": True,       # 允许绑定用户直接发片名（无需「求片」前缀）
+    "request_search_sources": '["library", "tmdb"]',  # 数据源顺序，可扩展注册新源
+    "request_search_limit": 5,               # 最多返回条数
+    "request_search_fuzzy_min": 0.20,          # 模糊匹配最低分（0-1）
     "notify_user_login": False,   
     "notify_item_deleted": False, 
     "webhook_token": "embypulse",

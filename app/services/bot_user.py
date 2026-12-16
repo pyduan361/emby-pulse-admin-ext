@@ -43,6 +43,7 @@ from app.services.request_policy import (
     check_request_policy,
     policy_text as _req_policy_text,
 )
+from app.services import request_search
 
 logger = logging.getLogger("uvicorn")
 
@@ -2930,6 +2931,277 @@ def _tmdb_search(name: str, limit: int = 5, year: str = "") -> list:
         seen.add(x["tmdb"])
         uniq.append(x)
     return uniq[:limit]
+
+
+# ==============================================================
+# 求片自然语言意图 / 多数据源匹配
+# ==============================================================
+
+_REQUEST_PROVIDERS_READY = False
+_REQ_SOURCE_LABEL = {"library": "Emby 库内", "tmdb": "Emby / TMDB"}
+
+
+def _ensure_request_search_providers():
+    """注册内置数据源；后续新增源只需 register_provider + 改配置顺序。"""
+    global _REQUEST_PROVIDERS_READY
+    if _REQUEST_PROVIDERS_READY:
+        return
+    request_search.register_provider("library", _prov_library, terminal=True)
+    request_search.register_provider("tmdb", _prov_tmdb)
+    _REQUEST_PROVIDERS_READY = True
+
+
+def _prov_library(query, year, limit, ctx):
+    """Emby 库内精确命中：先于求片，直接告诉用户库里已有。"""
+    hit = _lib_has_title(query, year)
+    if not hit:
+        return {"status": "empty", "items": []}
+    return {
+        "status": "hit",
+        "items": [{
+            "title": hit.get("name") or query,
+            "year": hit.get("year") or "",
+            "kind": hit.get("kind") or "movie",
+            "terminal": "in_library",
+        }],
+    }
+
+
+def _prov_tmdb(query, year, limit, ctx):
+    """TMDB 元数据搜索；候选按现有求片合规规则过滤。"""
+    raw = _tmdb_search(query, limit=max(int(limit or 5), 5), year=year)
+    items = []
+    filtered = 0
+    for it in raw:
+        v = check_request_policy(it.get("title"), it.get("overview"))
+        if v.get("blocked"):
+            filtered += 1
+            logger.info(f"[求片意图] 过滤违规候选 category={v.get('category')} tmdb={it.get('tmdb')}")
+            continue
+        items.append({
+            "tmdb": it.get("tmdb") or "",
+            "id": it.get("tmdb") or "",
+            "title": it.get("title") or "",
+            "year": it.get("year") or "",
+            "kind": it.get("kind") or "movie",
+            "overview": it.get("overview") or "",
+            "image": it.get("image") or "",
+        })
+    return {"status": "hit" if items else "empty", "items": items, "filtered": filtered}
+
+
+def _req_existing_info(user_id, item) -> dict:
+    """查该 TMDB 是否已有求片工单，以及用户是否已经登记。"""
+    tid = str(item.get("tmdb") or "").strip()
+    if not tid.isdigit():
+        return None
+    try:
+        rows = query_db(
+            "SELECT season, status FROM media_requests WHERE tmdb_id = ? ORDER BY season",
+            (int(tid),),
+        ) or []
+        if not rows:
+            return None
+        joined = query_db(
+            "SELECT m.season FROM media_requests m "
+            "JOIN request_users u ON u.tmdb_id = m.tmdb_id AND u.season = m.season "
+            "WHERE m.tmdb_id = ? AND u.user_id = ?",
+            (int(tid), str(user_id)),
+        ) or []
+        jseasons = set()
+        for r in joined:
+            jseasons.add(int((r["season"] if "season" in r.keys() else 0) or 0))
+        parsed = []
+        for r in rows:
+            sea = int((r["season"] if "season" in r.keys() else 0) or 0)
+            st = int((r["status"] if "status" in r.keys() else 0) or 0)
+            parsed.append({"season": sea, "status": st, "joined": sea in jseasons})
+        return {"rows": parsed, "joined": any(x["joined"] for x in parsed)}
+    except Exception as e:
+        logger.warning(f"[求片意图] 查重复工单失败: {e}")
+        return None
+
+
+def _req_duplicate_summary(info: dict) -> str:
+    parts = []
+    for r in (info or {}).get("rows") or []:
+        sea = f"第{r['season']}季 " if r.get("season") else ""
+        st = _REQ_STATUS.get(int(r.get("status") or 0), "处理中")
+        mark = "你已登记" if r.get("joined") else "已有求片"
+        parts.append(f"{mark} {sea}{st}")
+    return "；".join(parts)
+
+
+def _request_intent_library_text(res) -> str:
+    it = (res.get("items") or [{}])[0]
+    icon = "📺" if it.get("kind") == "tv" else "🎬"
+    year = f"（{it['year']}）" if it.get("year") else ""
+    return (
+        "🚫 <b>库里已经有了，不需要求片</b>\n"
+        "━━━━━━━━━━━━━━\n"
+        f"🎬 意图：求片识别\n"
+        f"🔎 关键词：<b>{_e(res.get('query'))}</b>\n"
+        f"🖔 数据源：Emby 库内\n"
+        f"📊 结果：\n\n"
+        f"{icon} <b>{_e(it.get('title'))}</b>{year}\n"
+        "状态：✅ 已在库中\n\n"
+        "在 Emby 里搜索片名就可以看，不用求片。"
+    )
+
+
+def _request_intent_not_found_text(parsed, res) -> str:
+    lines = [
+        "🔎 <b>未找到匹配结果</b>",
+        "━━━━━━━━━━━━━━",
+        "🎬 意图：求片识别",
+        f"🔎 关键词：<b>{_e(res.get('query'))}</b>"
+        + (f"（年份 {_e(str(res.get('year')))}）" if res.get("year") else ""),
+        f"🖔 已查数据源：{_e('、'.join(_REQ_SOURCE_LABEL.get(x, x) for x in (res.get('sources') or [])) or '无')}",
+    ]
+    if res.get("filtered"):
+        lines.append(f"⚠️ 已按内容规则过滤 {res['filtered']} 条候选结果。")
+    lines += [
+        "",
+        "没有找到完全同名或足够相关的条目。可以这样调整：",
+        "• 检查片名是否写错，去掉副标题、季数或多余符号",
+        "• 试试原名、英文名或常见译名",
+        "• 加上年份提高准确度，如 <code>沙丘2 2024</code>",
+        "• 不要用「好看」「最新」这类过于宽泛的词",
+    ]
+    return "\n".join(lines)
+
+
+def _request_intent_duplicate_text(item, info) -> str:
+    icon = "📺" if item.get("kind") == "tv" else "🎬"
+    year = f"（{item['year']}）" if item.get("year") else ""
+    summary = _req_duplicate_summary(info)
+    return (
+        "ℹ️ <b>你之前已经求过这部，不重复建单</b>\n"
+        "━━━━━━━━━━━━━━\n"
+        f"{icon} <b>{_e(item.get('title'))}</b>{year}\n"
+        f"TMDB ID：<code>{_e(str(item.get('tmdb') or ''))}</code>\n"
+        f"当前状态：{summary or '处理中'}\n\n"
+        "不用重复提交；状态变化会通知你。\n"
+        "可以在「我的求片」里看进度。"
+    )
+
+
+def _request_intent_result_text(parsed, res, dup_map):
+    items = res.get("items") or []
+    sources = "、".join(_REQ_SOURCE_LABEL.get(x, x) for x in (res.get("sources") or [])) or "—"
+    fuzzy = bool(res.get("fuzzy"))
+    lines = [
+        "🎯 <b>求片识别结果</b>",
+        "━━━━━━━━━━━━━━",
+        f"🎬 意图：{_e(parsed.get('trigger') or '求片')}",
+        f"🔎 关键词：<b>{_e(res.get('query'))}</b>"
+        + (f"（年份 {_e(str(res.get('year')))}）" if res.get("year") else ""),
+        f"🖔 数据源：{_e(sources)}",
+        f"📊 匹配：{len(items)} 条" + ("（未完全匹配，以下为可能相关结果）" if fuzzy else "（含精确匹配）"),
+    ]
+    if res.get("filtered"):
+        lines.append(f"⚠️ 已过滤 {res['filtered']} 条不符合求片内容规则的结果。")
+    rows = []
+    for i, x in enumerate(items):
+        icon = "📺" if x.get("kind") == "tv" else "🎬"
+        year = f"（{x['year']}）" if x.get("year") else ""
+        score = int(round(float(x.get("score") or 0) * 100))
+        match = {"exact": "精确匹配", "close": "接近匹配"}.get(x.get("match"), "可能相关")
+        lines.append("")
+        lines.append(f"{i + 1}. {icon} <b>{_e(x.get('title'))}</b>{year}")
+        lines.append(f"　　{match} · 匹配度 {score}% · TMDB <code>{_e(str(x.get('tmdb') or '—'))}</code>")
+        if x.get("overview"):
+            lines.append(f"　　<i>{_e(x.get('overview', '')[:60])}</i>")
+        dup = dup_map.get(str(x.get("tmdb") or ""))
+        if dup:
+            lines.append(f"　　ℹ️ {_e(_req_duplicate_summary(dup))}")
+        rows.append([_btn(f"{i + 1}. {icon} {x['title']}{year}"[:56], f"p_req_pick:{i}")])
+    rows.append([_btn("🔁 换个关键词", "p_req_new"), _btn("♻️ 回主界面", "p_home")])
+    lines += ["", "点下方条目确认提交；剧集下一步会让你选季。"]
+    return "\n".join(lines), {"inline_keyboard": rows}
+
+
+def handle_request_intent(text: str, cid, platform, bot) -> bool:
+    """识别自然语言求片意图并给出结构化匹配结果。
+
+    输入参数：
+    - text      用户原始消息（如「求完片 沙丘2 2024」「有没有 沙丘2」「沙丘2」）
+    - cid       会话/chat id
+    - platform  tg / wecom 等
+    - bot       发送消息的 Bot 实例
+    返回值 True 表示此消息已被该功能消费。
+    """
+    try:
+        if not bool(cfg.get("request_intent_enabled", True)):
+            return False
+        allow_plain = bool(cfg.get("request_intent_plain_text", True))
+        parsed = request_search.parse_intent(text, allow_plain=allow_plain)
+        if not parsed:
+            return False
+        if parsed.get("invalid"):
+            if parsed.get("reason") == "need_query":
+                _say(bot, cid,
+                     "🔁 <b>要查什么片？</b>\n把片名或关键词跟在后面，例：<code>求完片 沙丘2 2024</code>\n也可以直接发片名，如 <code>沙丘2</code>。",
+                     platform, _req_block_kb())
+            else:
+                _say(bot, cid, "🔁 <b>片名太短</b>\n请至少输入两个字，例：<code>求片 沙丘2 2024</code>", platform, _req_block_kb())
+            return True
+        query = parsed.get("query") or ""
+        year = parsed.get("year") or ""
+        b = get_binding(cid)
+        if not b:
+            if parsed.get("plain"):
+                return False
+            _require_bind(bot, cid, platform)
+            return True
+
+        vres = check_request_policy(query)
+        if vres.get("blocked"):
+            logger.warning(f"[求片意图] 拦截违规搜索词 category={vres.get('category')} user={b['user_id']}")
+            _say(bot, cid, _req_policy_block_message(), platform, _req_block_kb())
+            return True
+
+        _ensure_request_search_providers()
+        res = request_search.search_request(query, year=year)
+        status = res.get("status")
+        if status == "terminal":
+            _say(bot, cid, _request_intent_library_text(res), platform, _req_kb(cid))
+            return True
+        if status == "invalid":
+            _say(bot, cid, "🔁 片名太短，请至少两个字。", platform, _req_block_kb())
+            return True
+        if status == "error":
+            logger.warning(f"[求片意图] 数据源异常: {res.get('errors')}")
+            _say(bot, cid, "🔴 <b>数据源暂时不可用</b>\n请稍后再试，或联系管理员。", platform, _req_kb(cid))
+            return True
+        if status == "not_found":
+            _say(bot, cid, _request_intent_not_found_text(parsed, res), platform,
+                 {"inline_keyboard": [[_btn("🔁 换个关键词", "p_req_new"), _btn("♻️ 回主界面", "p_home")]]})
+            return True
+
+        items = res.get("items") or []
+        dup_map = {}
+        for it in items:
+            inf = _req_existing_info(b["user_id"], it)
+            if inf and it.get("tmdb"):
+                dup_map[str(it["tmdb"])] = inf
+
+        # 重复请求：单一精确电影且本人已登记 → 直接提示，不再给出提交按钮
+        if len(items) == 1:
+            it0 = items[0]
+            inf0 = dup_map.get(str(it0.get("tmdb") or ""))
+            if (it0.get("match") == "exact" and it0.get("kind") == "movie"
+                    and inf0 and inf0.get("joined")):
+                _say(bot, cid, _request_intent_duplicate_text(it0, inf0), platform, _req_kb(cid))
+                return True
+
+        _REQ_CAND[str(cid)] = {"at": time.time(), "items": items}
+        payload = _request_intent_result_text(parsed, res, dup_map)
+        _say(bot, cid, payload[0], platform, payload[1])
+        return True
+    except Exception as e:
+        logger.error(f"[求片意图] 处理异常: {e}\n{traceback.format_exc()}")
+        return False
 
 
 def _notify_new_request(tid, season, title, username, kind="movie"):
