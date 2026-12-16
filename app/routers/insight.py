@@ -6,6 +6,7 @@ import requests
 import sqlite3
 import logging
 import time
+import threading
 from datetime import datetime
 
 logger = logging.getLogger("uvicorn")
@@ -75,47 +76,27 @@ def get_ignored_items(request: Request):
     rows = query_db("SELECT * FROM insight_ignores ORDER BY ignored_at DESC")
     return {"status": "success", "data": [dict(r) for r in rows] if rows else []}
 
-@router.get("/api/insight/quality")
-def scan_library_quality(request: Request):
-    """ 质量盘点核心引擎（支持毫秒级缓存读取与动态过滤） """
-    user = request.session.get("user")
-    if not user: return {"status": "error", "message": "Unauthorized"}
-    
-    force_refresh = request.query_params.get("force_refresh") == "true"
-    current_time = time.time()
-    
-    # 核心提速逻辑：动态剔除忽略名单
-    def get_filtered_stats(stats):
-        ignore_rows = query_db("SELECT item_id FROM insight_ignores")
-        ignore_set = {r['item_id'] for r in ignore_rows} if ignore_rows else set()
-        
-        if not ignore_set: return stats
-        
-        new_stats = {
-            "total_count": stats["total_count"], 
-            "scan_time_str": stats["scan_time_str"],
-            "movies": {}
-        }
-        for k, v in stats["movies"].items():
-            new_stats["movies"][k] = [m for m in v if m["Id"] not in ignore_set]
-        return new_stats
+_SCAN_LOCK = threading.Lock()
+_SCANNING = False
+_SCAN_ERR = ""
+_SCAN_STARTED = 0.0
 
-    if not force_refresh and GLOBAL_CACHE["quality_stats"] and (current_time - GLOBAL_CACHE["last_scan_time"] < CACHE_EXPIRE_SECONDS):
-        return {"status": "success", "data": get_filtered_stats(GLOBAL_CACHE["quality_stats"])}
 
-    host, key = get_emby_auth()
-    if not host or not key: return {"status": "error", "message": "Emby 未配置"}
-
+def _do_quality_scan():
+    global _SCANNING, _SCAN_ERR
     try:
+        host, key = get_emby_auth()
+        if not host or not key:
+            _SCAN_ERR = "Emby 未配置"
+            return
         headers = {"X-Emby-Token": key, "Accept": "application/json"}
-        query_params = "Recursive=true&IncludeItemTypes=Movie&Fields=MediaSources,Path,MediaStreams,ProviderIds,DateCreated"
+        query_params = "Recursive=true&IncludeItemTypes=Movie&Fields=MediaSources,Path,Name,ProductionYear"
         url = f"{host}/emby/Items?{query_params}"
-        
-        response = requests.get(url, headers=headers, timeout=60)
-        if response.status_code != 200: return {"status": "error"}
-            
+        response = requests.get(url, headers=headers, timeout=100)
+        if response.status_code != 200:
+            _SCAN_ERR = f"Emby HTTP {response.status_code}"
+            return
         items = response.json().get("Items", [])
-        
         stats = {
             "total_count": len(items),
             "scan_time_str": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
@@ -125,20 +106,15 @@ def scan_library_quality(request: Request):
                 "dolby_vision": [], "hdr10": [], "sdr": []
             }
         }
-
         for item in items:
             item_id = item.get("Id")
             media_sources = item.get("MediaSources")
             if not media_sources or not isinstance(media_sources, list): continue
-            
             video_stream = next((s for s in media_sources[0].get("MediaStreams", []) if s.get("Type") == "Video"), None)
             if not video_stream: continue
-
             width = video_stream.get('Width', 0)
             height = video_stream.get('Height', 0)
-            
             if width == 0 or height == 0: continue
-
             movie_obj = {
                 "Id": item_id,
                 "Name": item.get("Name"),
@@ -146,7 +122,6 @@ def scan_library_quality(request: Request):
                 "Resolution": f"{width}x{height}",
                 "Path": item.get("Path", "未知路径")
             }
-
             if width >= 3800: stats["movies"]["4k"].append(movie_obj)
             elif width >= 1900: stats["movies"]["1080p"].append(movie_obj)
             elif width >= 1200: stats["movies"]["720p"].append(movie_obj)
@@ -160,15 +135,87 @@ def scan_library_quality(request: Request):
 
             video_range = video_stream.get("VideoRange", "").lower()
             display_title = video_stream.get("DisplayTitle", "").lower()
-            
             if "dolby" in display_title or "dv" in display_title or "dolby" in video_range: stats["movies"]["dolby_vision"].append(movie_obj)
             elif "hdr" in video_range or "hdr" in display_title or "pq" in video_range: stats["movies"]["hdr10"].append(movie_obj)
             else: stats["movies"]["sdr"].append(movie_obj)
 
         GLOBAL_CACHE["quality_stats"] = stats
-        GLOBAL_CACHE["last_scan_time"] = current_time
-        
-        return {"status": "success", "data": get_filtered_stats(stats)}
+        GLOBAL_CACHE["last_scan_time"] = time.time()
+        _SCAN_ERR = ""
     except Exception as e:
+        _SCAN_ERR = str(e)[:160]
         logger.error(f"质量盘点错误: {str(e)}")
-        return {"status": "error"}
+    finally:
+        with _SCAN_LOCK:
+            _SCANNING = False
+
+
+def _kick_quality_scan():
+    global _SCANNING, _SCAN_STARTED
+    with _SCAN_LOCK:
+        if _SCANNING:
+            return
+        if time.time() - _SCAN_STARTED < 5:
+            return
+        _SCANNING = True
+        _SCAN_STARTED = time.time()
+    threading.Thread(target=_do_quality_scan, daemon=True, name="insight-scan").start()
+
+
+def prewarm_quality():
+    """启动后台预热质量快照（重接口，不阻塞任何页面）。"""
+    try:
+        if GLOBAL_CACHE.get("quality_stats") is None:
+            _kick_quality_scan()
+    except Exception:
+        pass
+
+
+@router.get("/api/insight/quality")
+def scan_library_quality(request: Request):
+    """质量盘点：缓存 24h；首次/强刷走后台扫描并立即返回，页面轮询结果。"""
+    user = request.session.get("user")
+    if not user: return {"status": "error", "message": "Unauthorized"}
+
+    force_refresh = request.query_params.get("force_refresh") == "true"
+    current_time = time.time()
+
+    def get_filtered_stats(stats):
+        ignore_rows = query_db("SELECT item_id FROM insight_ignores")
+        ignore_set = {r['item_id'] for r in ignore_rows} if ignore_rows else set()
+        if not ignore_set: return stats
+        new_stats = {
+            "total_count": stats["total_count"],
+            "scan_time_str": stats["scan_time_str"],
+            "movies": {}
+        }
+        for k, v in stats["movies"].items():
+            new_stats["movies"][k] = [m for m in v if m["Id"] not in ignore_set]
+        return new_stats
+
+    cached = GLOBAL_CACHE.get("quality_stats")
+    fresh = cached is not None and (current_time - GLOBAL_CACHE["last_scan_time"] < CACHE_EXPIRE_SECONDS)
+
+    if force_refresh:
+        _kick_quality_scan()
+        if _SCANNING:
+            return {"status": "success", "scanning": True, "message": "正在重新扫描片库，请稍候..."}
+        if GLOBAL_CACHE.get("quality_stats") is not None:
+            return {"status": "success", "data": get_filtered_stats(GLOBAL_CACHE["quality_stats"])}
+        return {"status": "success", "scanning": True, "message": "正在扫描片库，请稍候..."}
+
+    if fresh:
+        return {"status": "success", "data": get_filtered_stats(cached)}
+
+    if cached is not None:
+        # 有旧快照：先给旧数据，后台刷新
+        _kick_quality_scan()
+        return {"status": "success", "data": get_filtered_stats(cached)}
+
+    host, key = get_emby_auth()
+    if not host or not key: return {"status": "error", "message": "Emby 未配置"}
+    _kick_quality_scan()
+    out = {"status": "success", "scanning": True, "message": "正在首次扫描片库，请稍候..."}
+    if _SCAN_ERR:
+        out["error"] = _SCAN_ERR
+    return out

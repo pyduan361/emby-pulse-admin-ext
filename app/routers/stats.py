@@ -7,9 +7,51 @@ from app.core.media_adapter import media_api
 import requests
 import re
 import datetime
+import time
+import threading
 from collections import defaultdict
+from app.core.users_cache import get_users, get_name_map, get_admin_id
 
 router = APIRouter()
+
+_STATS_CACHE = {}
+_STATS_CACHE_LOCK = threading.Lock()
+_STATS_REFRESHING = set()
+
+
+def _stats_cached(key, ttl, fn):
+    now = time.time()
+    with _STATS_CACHE_LOCK:
+        hit = _STATS_CACHE.get(key)
+    if hit:
+        if now - hit[0] <= ttl:
+            return hit[1]
+        # 过期了先回旧值，后台单飞刷新；报表不再为上游慢查询卡住
+        with _STATS_CACHE_LOCK:
+            if key in _STATS_REFRESHING:
+                return hit[1]
+            _STATS_REFRESHING.add(key)
+        def _bg():
+            try:
+                val = fn()
+                with _STATS_CACHE_LOCK:
+                    if len(_STATS_CACHE) > 96:
+                        _STATS_CACHE.clear()
+                    _STATS_CACHE[key] = (time.time(), val)
+            except Exception:
+                pass
+            finally:
+                with _STATS_CACHE_LOCK:
+                    _STATS_REFRESHING.discard(key)
+        threading.Thread(target=_bg, daemon=True, name="stats-refresh").start()
+        return hit[1]
+    val = fn()
+    with _STATS_CACHE_LOCK:
+        if len(_STATS_CACHE) > 96:
+            _STATS_CACHE.clear()
+        _STATS_CACHE[key] = (now, val)
+    return val
+
 
 # --- 🧹 智能清洗引擎 ---
 def get_clean_name(item_name, item_type):
@@ -64,28 +106,35 @@ def resolve_poster_ids(items_list):
 
 def get_admin_user_id():
     try:
-        # 🚀 替换为 media_api
+        return get_admin_id()
+    except Exception:
+        pass
+    try:
         res = media_api.get("/Users", timeout=5)
         if res.status_code == 200:
             users = res.json()
             for u in users:
                 if u.get("Policy", {}).get("IsAdministrator"): return u['Id']
             if users: return users[0]['Id']
-    except: pass
+    except Exception:
+        pass
     return None
 
 def get_user_map_local():
+    try:
+        return get_name_map()
+    except Exception:
+        pass
     user_map = {}
     try:
-        # 🚀 替换为 media_api
         res = media_api.get("/Users", timeout=2)
         if res.status_code == 200:
             for u in res.json(): user_map[u['Id']] = u['Name']
-    except: pass
+    except Exception:
+        pass
     return user_map
 
-@router.get("/api/stats/dashboard")
-def api_dashboard(user_id: Optional[str] = None):
+def _api_dashboard_calc(user_id: Optional[str] = None):
     try:
         where, params = get_base_filter(user_id)
         plays = query_db(f"SELECT COUNT(*) as c FROM PlaybackActivity {where}", params)[0]['c']
@@ -105,44 +154,61 @@ def api_dashboard(user_id: Optional[str] = None):
         return {"status": "success", "data": {**base, "library": lib}}
     except: return {"status": "error", "data": {"total_plays":0, "library": {}}}
 
+@router.get("/api/stats/dashboard")
+def api_dashboard(user_id: Optional[str] = None):
+    return _stats_cached(("dashboard", str(user_id)), 180, lambda: _api_dashboard_calc(user_id))
+
+
 @router.get("/api/stats/libraries")
 def api_get_libraries():
     try:
         user_id = get_admin_user_id()
         if not user_id: return {"status": "error", "data": []}
-        # 🚀 替换为 media_api
-        res = media_api.get(f"/Users/{user_id}/Views", timeout=10)
-        if res.status_code == 200:
-            return {"status": "success", "data": [{"Id": i.get("Id"), "Name": i.get("Name"), "CollectionType": i.get("CollectionType", "unknown"), "Type": i.get("Type")} for i in res.json().get("Items", [])]}
-    except: pass
+
+        def _work():
+            res = media_api.get(f"/Users/{user_id}/Views", timeout=8)
+            if res.status_code == 200:
+                return {"status": "success", "data": [{"Id": i.get("Id"), "Name": i.get("Name"), "CollectionType": i.get("CollectionType", "unknown"), "Type": i.get("Type")} for i in res.json().get("Items", [])]}
+            return {"status": "error", "data": []}
+
+        return _stats_cached(("libs", str(user_id)), 600, _work)
+    except Exception:
+        pass
     return {"status": "error", "data": []}
+
 
 @router.get("/api/stats/recent")
 def api_recent_activity(user_id: Optional[str] = None, limit: int = 24):
-    """最近播放：同一条内容（同一 ItemId）只保留最近一次，避免同一集反复播放刷屏。"""
-    try:
-        where, params = get_base_filter(user_id)
-        # 多取一些再按 ItemId 去重，保证去重后仍有足够卡片
-        results = query_db(f"SELECT DateCreated, UserId, ItemId, ItemName, ItemType FROM PlaybackActivity {where} ORDER BY DateCreated DESC LIMIT 400", params)
-        if not results: return {"status": "success", "data": []}
-        user_map = get_user_map_local()
-        data, seen = [], set()
-        for row in results:
-            item = dict(row)
-            key = str(item.get('ItemId') or item.get('ItemName') or '')
-            if key in seen:
-                continue
-            seen.add(key)
-            item['UserName'] = user_map.get(item['UserId'], "User")
-            item['DisplayName'] = item.get('ItemName') or '未知记录'
-            data.append(item)
-            if len(data) >= max(1, limit):
-                break
-        return {"status": "success", "data": data}
-    except: return {"status": "error", "data": []}
+    """最近播放：同一条内容只保留最近一次。少量行 + 短缓存，避免整表搬运。"""
+    def _work():
+        try:
+            where, params = get_base_filter(user_id)
+            fetch_n = max(60, min(240, int(limit or 24) * 4))
+            results = query_db(
+                f"SELECT DateCreated, UserId, ItemId, ItemName, ItemType FROM PlaybackActivity {where} ORDER BY DateCreated DESC LIMIT ?",
+                params + [fetch_n],
+            )
+            if not results: return {"status": "success", "data": []}
+            user_map = get_user_map_local()
+            data, seen = [], set()
+            for row in results:
+                item = dict(row)
+                key = str(item.get('ItemId') or item.get('ItemName') or '')
+                if key in seen:
+                    continue
+                seen.add(key)
+                item['UserName'] = user_map.get(item['UserId'], "User")
+                item['DisplayName'] = item.get('ItemName') or '未知记录'
+                data.append(item)
+                if len(data) >= max(1, int(limit or 24)):
+                    break
+            return {"status": "success", "data": data}
+        except Exception:
+            return {"status": "error", "data": []}
+    return _stats_cached(("recent", str(user_id), int(limit or 24)), 180, _work)
 
-@router.get("/api/stats/latest")
-def api_latest_media(limit: int = 10):
+
+def _api_latest_media_calc(limit: int = 10):
     """最近入库：按「剧」聚合，同一部剧只占一格。
 
     Emby /Items 按 DateCreated 倒序返回的是**单集**，新入库一整季时
@@ -233,6 +299,15 @@ def api_latest_media(limit: int = 10):
     except Exception:
         return {"status": "error", "data": []}
 
+@router.get("/api/stats/latest")
+def api_latest_media(limit: int = 10):
+    try:
+        lim = max(1, min(int(limit), 40))
+    except Exception:
+        lim = 10
+    return _stats_cached(("latest", lim), 180, lambda: _api_latest_media_calc(lim))
+
+
 @router.get("/api/stats/live")
 def api_live_sessions():
     try:
@@ -249,129 +324,182 @@ def api_live_sessions_legacy():
 @router.get("/api/stats/top_movies")
 def api_top_movies(request: Request, user_id: Optional[str] = None, category: str = 'all', sort_by: str = 'count'):
     try:
-        if not (request.session.get('user') or {}).get('is_admin'):
+        is_admin = bool((request.session.get('user') or {}).get('is_admin')) if request is not None else False
+        if not is_admin:
             uid = str((request.session.get('req_user') or {}).get('Id') or '')
             if not uid: raise HTTPException(status_code=401, detail='请先登录')
             user_id = uid
         where, params = get_base_filter(user_id)
         if category == 'Movie': where += " AND ItemType = 'Movie'"
         elif category == 'Episode': where += " AND ItemType = 'Episode'"
-            
-        sql = f"SELECT ItemName, ItemId, ItemType, PlayDuration FROM PlaybackActivity {where} LIMIT 5000"
-        rows = query_db(sql, params)
-        aggregated = {}
-        if rows:
+
+        def _work():
+            top_sql = (
+                "SELECT ItemName, ItemId, ItemType, COUNT(*) as PlayCount, SUM(PlayDuration) as TotalTime "
+                f"FROM PlaybackActivity {where} GROUP BY ItemName, ItemId, ItemType "
+                f"ORDER BY {'TotalTime' if sort_by == 'time' else 'PlayCount'} DESC LIMIT 350"
+            )
+            rows = query_db(top_sql, params) or []
+            aggregated = {}
             for row in rows:
                 row_dict = dict(row)
                 clean = get_clean_name(row_dict.get('ItemName'), row_dict.get('ItemType', ''))
-                if clean not in aggregated: aggregated[clean] = {'ItemName': clean, 'ItemId': row_dict['ItemId'], 'PlayCount': 0, 'TotalTime': 0}
-                aggregated[clean]['PlayCount'] += 1; aggregated[clean]['TotalTime'] += (row_dict['PlayDuration'] or 0)
-            
-        res = list(aggregated.values())
-        res.sort(key=lambda x: x['TotalTime'] if sort_by == 'time' else x['PlayCount'], reverse=True)
-        top_50 = res[:50]
-        resolve_poster_ids(top_50) 
-        return {"status": "success", "data": top_50}
-    except: return {"status": "error", "data": []}
+                slot = aggregated.setdefault(clean, {'ItemName': clean, 'ItemId': row_dict.get('ItemId'), 'PlayCount': 0, 'TotalTime': 0})
+                slot['PlayCount'] = int(slot['PlayCount'] or 0) + int(row_dict.get('PlayCount') or 0)
+                slot['TotalTime'] = int(slot['TotalTime'] or 0) + int(row_dict.get('TotalTime') or 0)
+                if not slot.get('ItemId') and row_dict.get('ItemId'):
+                    slot['ItemId'] = row_dict.get('ItemId')
+
+            res = list(aggregated.values())
+            res.sort(key=lambda x: x['TotalTime'] if sort_by == 'time' else x['PlayCount'], reverse=True)
+            top_50 = res[:50]
+            resolve_poster_ids(top_50)
+            return {"status": "success", "data": top_50}
+
+        return _stats_cached(("top_movies", str(user_id), category, sort_by), 300, _work)
+    except Exception:
+        return {"status": "error", "data": []}
+
 
 @router.get("/api/stats/user_details")
 def api_user_details(user_id: Optional[str] = None):
-    try:
-        where, params = get_base_filter(user_id)
-        
-        h_data = {str(i).zfill(2): 0 for i in range(24)}
-        raw_logs = query_db(f"SELECT DateCreated FROM PlaybackActivity {where}", params)
-        if raw_logs:
-            for row in raw_logs:
-                r = dict(row)
-                dc = r.get('DateCreated')
-                if dc:
-                    m = re.search(r'(\d{4})-(\d{2})-(\d{2})[T\s](\d{2}):(\d{2}):(\d{2})', str(dc))
-                    if m:
-                        dt = datetime.datetime(int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4)), int(m.group(5)), int(m.group(6)))
-                        h_data[str(dt.hour).zfill(2)] += 1
-            
-        c_res = query_db(f"SELECT COALESCE(ClientName, 'Unknown') as Client, COUNT(*) as Plays FROM PlaybackActivity {where} GROUP BY ClientName ORDER BY Plays DESC LIMIT 10", params)
-        if c_res is None:
-            c_res = query_db(f"SELECT COALESCE(Client, 'Unknown') as Client, COUNT(*) as Plays FROM PlaybackActivity {where} GROUP BY Client ORDER BY Plays DESC LIMIT 10", params)
-
-        d_res = query_db(f"SELECT COALESCE(DeviceName, 'Unknown') as Device, COUNT(*) as Plays FROM PlaybackActivity {where} GROUP BY DeviceName ORDER BY Plays DESC LIMIT 10", params)
-        
-        l_res = query_db(f"SELECT DateCreated, ItemName, ItemId, ItemType, PlayDuration, COALESCE(ClientName, DeviceName) as Device, UserId FROM PlaybackActivity {where} ORDER BY DateCreated DESC LIMIT 100", params)
-        if l_res is None:
-            l_res = query_db(f"SELECT DateCreated, ItemName, ItemId, ItemType, PlayDuration, COALESCE(Client, DeviceName) as Device, UserId FROM PlaybackActivity {where} ORDER BY DateCreated DESC LIMIT 100", params)
-
-        u_map = get_user_map_local()
-        logs = []
-        if l_res:
-            for r in l_res: 
-                l = dict(r)
-                l['UserName'] = u_map.get(l['UserId'], "User")
-                l['smart_poster'] = f"/api/proxy/smart_image?item_id={l['ItemId']}&type=Primary"
-                logs.append(l)
-            resolve_poster_ids(logs)
-
-        overview = {"total_plays": 0, "total_duration": 0, "avg_duration": 0, "account_age_days": 1}
-        pref = {"movie_plays": 0, "episode_plays": 0}
-        top_fav = None
-
-        ov_res = query_db(f"SELECT COUNT(*) as Plays, SUM(PlayDuration) as Dur FROM PlaybackActivity {where}", params)
-        if ov_res and ov_res[0]['Plays'] and ov_res[0]['Plays'] > 0:
-            overview['total_plays'] = ov_res[0]['Plays']
-            overview['total_duration'] = ov_res[0]['Dur'] or 0
-            overview['avg_duration'] = round(overview['total_duration'] / overview['total_plays'])
-            
+    def _work():
         try:
-            if user_id and user_id != 'all':
-                u_res = media_api.get(f"/Users/{user_id}", timeout=5)
-                if u_res.status_code == 200:
-                    dc = u_res.json().get("DateCreated")
-                    if dc:
+            where, params = get_base_filter(user_id)
+            h_data = {("%02d" % i): 0 for i in range(24)}
+            total_plays = 0
+            total_duration = 0
+            hr = query_db(
+                "SELECT substr(DateCreated,12,2) as h, COUNT(*) as c, SUM(PlayDuration) as dur "
+                f"FROM PlaybackActivity {where} GROUP BY h ORDER BY h",
+                params,
+            ) or []
+            for r in hr:
+                c_n = int(r.get("c") or 0)
+                dur = int(r.get("dur") or 0)
+                total_plays += c_n
+                total_duration += dur
+                try:
+                    hh = "%02d" % int(str(r.get("h") or "0"))
+                except Exception:
+                    hh = ""
+                if hh in h_data:
+                    h_data[hh] += c_n
+
+            c_res = query_db(
+                "SELECT COALESCE(ClientName, 'Unknown') as Client, COUNT(*) as Plays "
+                f"FROM PlaybackActivity {where} GROUP BY ClientName ORDER BY Plays DESC LIMIT 10",
+                params,
+            )
+            if c_res is None:
+                c_res = query_db(
+                    "SELECT COALESCE(Client, 'Unknown') as Client, COUNT(*) as Plays "
+                    f"FROM PlaybackActivity {where} GROUP BY Client ORDER BY Plays DESC LIMIT 10",
+                    params,
+                )
+            d_res = query_db(
+                "SELECT COALESCE(DeviceName, 'Unknown') as Device, COUNT(*) as Plays "
+                f"FROM PlaybackActivity {where} GROUP BY DeviceName ORDER BY Plays DESC LIMIT 10",
+                params,
+            )
+            l_res = query_db(
+                "SELECT DateCreated, ItemName, ItemId, ItemType, PlayDuration, COALESCE(ClientName, DeviceName) as Device, UserId "
+                f"FROM PlaybackActivity {where} ORDER BY DateCreated DESC LIMIT 60",
+                params,
+            )
+            if l_res is None:
+                l_res = query_db(
+                    "SELECT DateCreated, ItemName, ItemId, ItemType, PlayDuration, COALESCE(Client, DeviceName) as Device, UserId "
+                    f"FROM PlaybackActivity {where} ORDER BY DateCreated DESC LIMIT 60",
+                    params,
+                )
+
+            u_map = get_user_map_local()
+            logs = []
+            if l_res:
+                for r in l_res:
+                    l = dict(r)
+                    l['UserName'] = u_map.get(l['UserId'], "User")
+                    l['smart_poster'] = f"/api/proxy/smart_image?item_id={l['ItemId']}&type=Primary"
+                    logs.append(l)
+                resolve_poster_ids(logs)
+
+            overview = {
+                "total_plays": total_plays,
+                "total_duration": total_duration,
+                "avg_duration": round(total_duration / total_plays) if total_plays else 0,
+                "account_age_days": 1,
+            }
+            pref = {"movie_plays": 0, "episode_plays": 0}
+            top_fav = None
+
+            try:
+                m_res = query_db(
+                    "SELECT ItemType, COUNT(*) as c FROM PlaybackActivity "
+                    f"{where} GROUP BY ItemType",
+                    params,
+                )
+                if m_res:
+                    for m in m_res:
+                        if m.get('ItemType') == 'Movie': pref['movie_plays'] = int(m.get('c') or 0)
+                        elif m.get('ItemType') == 'Episode': pref['episode_plays'] = int(m.get('c') or 0)
+            except Exception:
+                pass
+
+            try:
+                users, _err = get_users()
+                earliest_dt = None
+                target_uid = "" if (not user_id or user_id == 'all') else str(user_id)
+                if users:
+                    for u in users:
+                        if target_uid and str(u.get("Id") or "") != target_uid:
+                            continue
+                        dc = u.get("DateCreated")
+                        if not dc:
+                            continue
                         m = re.search(r'(\d{4})-(\d{2})-(\d{2})', str(dc))
                         if m:
-                            fd = datetime.datetime(int(m.group(1)), int(m.group(2)), int(m.group(3)))
-                            overview['account_age_days'] = max(1, (datetime.datetime.now() - fd).days)
-            else:
-                u_res = media_api.get("/Users", timeout=5)
-                if u_res.status_code == 200:
-                    earliest_dt = None
-                    for u in u_res.json():
-                        dc = u.get("DateCreated")
-                        if dc:
-                            m = re.search(r'(\d{4})-(\d{2})-(\d{2})', str(dc))
-                            if m:
-                                dt = datetime.datetime(int(m.group(1)), int(m.group(2)), int(m.group(3)))
-                                if not earliest_dt or dt < earliest_dt: earliest_dt = dt
-                    if earliest_dt:
+                            dt = datetime.datetime(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+                            if earliest_dt is None or dt < earliest_dt:
+                                earliest_dt = dt
+                    if earliest_dt is not None:
                         overview['account_age_days'] = max(1, (datetime.datetime.now() - earliest_dt).days)
-        except Exception as e: pass
+            except Exception:
+                pass
 
-        try:
-            m_res = query_db(f"SELECT ItemType, COUNT(*) as c FROM PlaybackActivity {where} GROUP BY ItemType", params)
-            if m_res:
-                for m in m_res:
-                    if m['ItemType'] == 'Movie': pref['movie_plays'] = m['c']
-                    elif m['ItemType'] == 'Episode': pref['episode_plays'] = m['c']
-        except: pass
+            try:
+                raw_fav = query_db(
+                    "SELECT ItemName, ItemId, ItemType, COUNT(*) as c, SUM(PlayDuration) as d "
+                    f"FROM PlaybackActivity {where} GROUP BY ItemName, ItemId, ItemType ORDER BY d DESC LIMIT 80",
+                    params,
+                ) or []
+                agg_fav = {}
+                for r in raw_fav:
+                    row_dict = dict(r)
+                    clean = get_clean_name(row_dict.get('ItemName'), row_dict.get('ItemType', ''))
+                    if clean not in agg_fav:
+                        agg_fav[clean] = {"ItemName": clean, "ItemId": row_dict.get("ItemId"), "c": 0, "d": 0}
+                    agg_fav[clean]["c"] += int(row_dict.get("c") or 0)
+                    agg_fav[clean]["d"] += int(row_dict.get("d") or 0)
+                top_fav = max(agg_fav.values(), key=lambda x: x['d']) if agg_fav else None
+                if top_fav:
+                    resolve_poster_ids([top_fav])
+            except Exception:
+                pass
 
-        try:
-            raw_fav = query_db(f"SELECT ItemName, ItemId, ItemType, PlayDuration FROM PlaybackActivity {where}", params)
-            agg_fav = {}
-            for r in raw_fav:
-                row_dict = dict(r)
-                clean = get_clean_name(row_dict.get('ItemName'), row_dict.get('ItemType', ''))
-                if clean not in agg_fav: agg_fav[clean] = {"ItemName": clean, "ItemId": row_dict["ItemId"], "c": 0, "d": 0}
-                agg_fav[clean]["c"] += 1; agg_fav[clean]["d"] += (row_dict["PlayDuration"] or 0)
-            
-            top_fav = max(agg_fav.values(), key=lambda x: x['d']) if agg_fav else None
-            if top_fav: resolve_poster_ids([top_fav]) 
-        except: pass
-                
-        return {"status": "success", "data": {
-            "hourly": h_data, "devices": [dict(r) for r in d_res] if d_res else [], "clients": [dict(r) for r in c_res] if c_res else [], 
-            "logs": logs, "overview": overview, "preference": pref, "top_fav": top_fav
-        }}
-    except: return {"status": "error", "data": {"hourly": {}, "devices": [], "clients": [], "logs": []}}
+            return {"status": "success", "data": {
+                "hourly": h_data,
+                "devices": [dict(r) for r in d_res] if d_res else [],
+                "clients": [dict(r) for r in c_res] if c_res else [],
+                "logs": logs,
+                "overview": overview,
+                "preference": pref,
+                "top_fav": top_fav,
+            }}
+        except Exception:
+            return {"status": "error", "data": {"hourly": {}, "devices": [], "clients": [], "logs": []}}
+    return _stats_cached(("user_details", str(user_id)), 300, _work)
+
 
 @router.get("/api/stats/chart")
 @router.get("/api/stats/trend")
@@ -395,89 +523,119 @@ def api_chart_stats(user_id: Optional[str] = None, dimension: str = 'day'):
 
 @router.get("/api/stats/poster_data")
 def api_poster_data(user_id: Optional[str] = None, period: str = 'all'):
-    try:
-        where_base, params = get_base_filter(user_id)
-        date_filter = ""
-        # 🔥 时区修复
-        if period == 'week': date_filter = " AND DateCreated > date('now', 'localtime', '-7 days')"
-        elif period == 'month': date_filter = " AND DateCreated > date('now', 'localtime', '-30 days')"
-            
-        server_res = query_db(f"SELECT COUNT(*) as Plays FROM PlaybackActivity {get_base_filter('all')[0]} {date_filter}", get_base_filter('all')[1])
-        server_plays = server_res[0]['Plays'] if server_res else 0
-
-        raw_sql = f"SELECT DateCreated, ItemName, ItemId, ItemType, PlayDuration FROM PlaybackActivity {where_base + date_filter}"
-        rows = query_db(raw_sql, params)
-        
-        total_plays = 0; total_duration = 0; aggregated = {}
-        daily_duration = defaultdict(int)
-        late_night_record = None
-        late_night_hour = -1
-
-        if rows:
-            for row in rows:
-                row_dict = dict(row)
-                total_plays += 1; dur = row_dict['PlayDuration'] or 0; total_duration += dur
-                
-                dc = row_dict.get('DateCreated', '')
-                if dc:
-                    day_str = dc[:10]
-                    daily_duration[day_str] += dur
-                    
-                    m = re.search(r'T(\d{2}):(\d{2}):(\d{2})', dc)
-                    if m:
-                        hour = int(m.group(1))
-                        if 1 <= hour <= 5:
-                            if hour > late_night_hour:
-                                late_night_hour = hour
-                                late_night_record = {
-                                    "time": f"{hour:02d}:{m.group(2)}",
-                                    "date": day_str[5:].replace('-', '月') + '日',
-                                    "name": get_clean_name(row_dict.get('ItemName'), row_dict.get('ItemType', ''))
-                                }
-
-                clean = get_clean_name(row_dict.get('ItemName'), row_dict.get('ItemType', ''))
-                if clean not in aggregated: aggregated[clean] = {'ItemName': clean, 'ItemId': row_dict['ItemId'], 'Count': 0, 'Duration': 0}
-                aggregated[clean]['Count'] += 1; aggregated[clean]['Duration'] += dur
-                
-        binge_day = None
-        if daily_duration:
-            max_day = max(daily_duration, key=daily_duration.get)
-            max_dur = daily_duration[max_day]
-            if max_dur > 3600:
-                binge_day = {"date": max_day[5:].replace('-', '月') + '日', "hours": round(max_dur / 3600, 1)}
-                
-        genres = []
+    def _work():
         try:
-            if user_id and user_id != 'all':
-                # 🚀 替换为 media_api
-                g_res = media_api.get(f"/Users/{user_id}/Items", params={"IncludeItemTypes":"Movie,Series","Recursive":"true","SortBy":"DateCreated","SortOrder":"Descending","Limit":100,"Fields":"Genres"}, timeout=3).json()
-                genre_counts = defaultdict(int)
-                for i in g_res.get("Items", []):
-                    for g in i.get("Genres", []): genre_counts[g] += 1
-                if genre_counts:
-                    sorted_genres = sorted(genre_counts.items(), key=lambda x: x[1], reverse=True)[:3]
-                    genres = [k for k, v in sorted_genres]
-        except: pass
+            where_base, params = get_base_filter(user_id)
+            date_filter = ""
+            if period == 'week': date_filter = " AND DateCreated > date('now', 'localtime', '-7 days')"
+            elif period == 'month': date_filter = " AND DateCreated > date('now', 'localtime', '-30 days')"
+            scope_sql = where_base + date_filter
+            all_where, all_params = get_base_filter('all')
 
-        top_list = list(aggregated.values()); top_list.sort(key=lambda x: x['Count'], reverse=True)
-        top_10 = top_list[:10]
-        resolve_poster_ids(top_10)
-        
-        return {
-            "status": "success", 
-            "data": {
-                "plays": total_plays, 
-                "hours": round(total_duration / 3600), 
-                "server_plays": server_plays, 
-                "top_list": top_10,
-                "mood_data": {
-                    "late_night": late_night_record,
-                    "binge_day": binge_day,
-                    "genres": genres
-                }
+            server_res = query_db(
+                f"SELECT COUNT(*) as Plays FROM PlaybackActivity {all_where} {date_filter}",
+                all_params,
+            )
+            server_plays = int(server_res[0]['Plays'] or 0) if server_res else 0
+
+            summary = query_db(
+                f"SELECT COUNT(*) as plays, SUM(PlayDuration) as dur FROM PlaybackActivity {scope_sql}",
+                params,
+            )
+            total_plays = int(summary[0]["plays"] or 0) if summary else 0
+            total_duration = int(summary[0]["dur"] or 0) if summary else 0
+
+            daily_duration = defaultdict(int)
+            day_rows = query_db(
+                "SELECT substr(replace(DateCreated,'T',' '),1,10) as d, SUM(PlayDuration) as dur "
+                f"FROM PlaybackActivity {scope_sql} GROUP BY d ORDER BY d",
+                params,
+            ) or []
+            for r in day_rows:
+                dkey = str(r.get("d") or "")
+                if dkey:
+                    daily_duration[dkey] += int(r.get("dur") or 0)
+
+            late_night_record = None
+            late_row = query_db(
+                "SELECT DateCreated, ItemName, ItemType FROM PlaybackActivity "
+                f"{scope_sql} AND substr(DateCreated,12,2) BETWEEN '02' AND '05' "
+                "ORDER BY DateCreated DESC LIMIT 1",
+                params,
+            )
+            if late_row:
+                lr = dict(late_row[0])
+                dc = str(lr.get("DateCreated") or "")
+                m = re.search(r'[T\s](\d{2}):(\d{2})', dc)
+                if m and dc[:10]:
+                    late_night_record = {
+                        "time": f"{m.group(1)}:{m.group(2)}",
+                        "date": dc[:10][5:].replace('-', '月') + '日',
+                        "name": get_clean_name(lr.get('ItemName'), lr.get('ItemType', '')),
+                    }
+
+            binge_day = None
+            if daily_duration:
+                max_day = max(daily_duration, key=daily_duration.get)
+                max_dur = daily_duration[max_day]
+                if max_dur > 3600:
+                    binge_day = {"date": max_day[5:].replace('-', '月') + '日', "hours": round(max_dur / 3600, 1)}
+
+            genres = []
+            try:
+                if user_id and user_id != 'all':
+                    g_res = media_api.get(
+                        f"/Users/{user_id}/Items",
+                        params={"IncludeItemTypes": "Movie,Series", "Recursive": "true",
+                                "SortBy": "DateCreated", "SortOrder": "Descending",
+                                "Limit": 100, "Fields": "Genres"},
+                        timeout=3,
+                    ).json()
+                    genre_counts = defaultdict(int)
+                    for i in g_res.get("Items", []):
+                        for g in i.get("Genres", []):
+                            genre_counts[g] += 1
+                    if genre_counts:
+                        sorted_genres = sorted(genre_counts.items(), key=lambda x: x[1], reverse=True)[:3]
+                        genres = [k for k, v in sorted_genres]
+            except Exception:
+                pass
+
+            top_raw = query_db(
+                "SELECT ItemName, ItemId, ItemType, COUNT(*) as c, SUM(PlayDuration) as dur "
+                f"FROM PlaybackActivity {scope_sql} GROUP BY ItemName, ItemId, ItemType "
+                "ORDER BY c DESC LIMIT 500",
+                params,
+            ) or []
+            aggregated = {}
+            for r in top_raw:
+                rd = dict(r)
+                clean = get_clean_name(rd.get('ItemName'), rd.get('ItemType', ''))
+                slot = aggregated.setdefault(clean, {'ItemName': clean, 'ItemId': rd.get('ItemId'), 'Count': 0, 'Duration': 0})
+                slot['Count'] += int(rd.get('c') or 0)
+                slot['Duration'] += int(rd.get('dur') or 0)
+            top_list = sorted(aggregated.values(), key=lambda x: x['Count'], reverse=True)
+            top_10 = top_list[:10]
+            resolve_poster_ids(top_10)
+
+            return {
+                "status": "success",
+                "data": {
+                    "plays": total_plays,
+                    "hours": round(total_duration / 3600),
+                    "server_plays": server_plays,
+                    "top_list": top_10,
+                    "mood_data": {
+                        "late_night": late_night_record,
+                        "binge_day": binge_day,
+                        "genres": genres,
+                    },
+                },
             }
-        }
-    except: return {"status": "error", "data": {"plays": 0, "hours": 0}}
+        except Exception:
+            return {"status": "error", "data": {"plays": 0, "hours": 0}}
+    return _stats_cached(("poster", str(user_id), period), 300, _work)
+
 
 @router.get("/api/stats/top_users_list")
 def api_top_users_list(period: str = 'all'):
@@ -505,73 +663,64 @@ def api_top_users_list(period: str = 'all'):
 
 @router.get("/api/stats/badges")
 def api_badges(user_id: Optional[str] = None):
-    try:
-        where, params = get_base_filter(user_id)
-        
-        raw_data = query_db(f"SELECT DateCreated, PlayDuration, COALESCE(ClientName, DeviceName) as Client, ItemId, ItemName, ItemType FROM PlaybackActivity {where}", params)
-        if raw_data is None: 
-            raw_data = query_db(f"SELECT DateCreated, PlayDuration, COALESCE(Client, DeviceName) as Client, ItemId, ItemName, ItemType FROM PlaybackActivity {where}", params)
-        if not raw_data: raw_data = []
+    def _work():
+        try:
+            where, params = get_base_filter(user_id)
+            agg = query_db(
+                "SELECT COUNT(*) as total, SUM(PlayDuration) as dur, "
+                "SUM(CASE WHEN substr(DateCreated,12,2) BETWEEN '02' AND '05' THEN 1 ELSE 0 END) as night_c, "
+                "SUM(CASE WHEN strftime('%w', replace(DateCreated,'T',' ')) IN ('0','6') THEN 1 ELSE 0 END) as weekd_c, "
+                "SUM(CASE WHEN strftime('%w', replace(DateCreated,'T',' ')) IN ('1','2','3','4','5') "
+                "AND substr(DateCreated,12,2) BETWEEN '09' AND '17' THEN 1 ELSE 0 END) as fish_c, "
+                "SUM(CASE WHEN substr(DateCreated,12,2) BETWEEN '05' AND '08' THEN 1 ELSE 0 END) as morn_c, "
+                "COUNT(DISTINCT ClientName) as clients_c, "
+                "SUM(CASE WHEN ItemType='Movie' THEN 1 ELSE 0 END) as movies_c, "
+                "SUM(CASE WHEN ItemType='Episode' THEN 1 ELSE 0 END) as eps_c "
+                f"FROM PlaybackActivity {where}",
+                params,
+            )
+            if not agg:
+                return {"status": "success", "data": []}
+            row = dict(agg[0])
+            night_c = int(row.get("night_c") or 0)
+            weekend_c = int(row.get("weekd_c") or 0)
+            fish_c = int(row.get("fish_c") or 0)
+            morning_c = int(row.get("morn_c") or 0)
+            dur_total = int(row.get("dur") or 0)
+            devices_n = int(row.get("clients_c") or 0)
+            movies = int(row.get("movies_c") or 0)
+            eps = int(row.get("eps_c") or 0)
 
-        night_c, weekend_c, fish_c, morning_c = 0, 0, 0, 0
-        dur_total = 0
-        devices = set()
-        items = {}
-        movies, eps = 0, 0
-        
-        for row in raw_data:
-            r = dict(row)
-            dur = r.get('PlayDuration') or 0
-            dur_total += dur
-            
-            client = r.get('Client')
-            if client: devices.add(client)
-            
-            item_id = r.get('ItemId')
-            if item_id:
-                if item_id not in items: items[item_id] = {'name': r.get('ItemName'), 'c': 0}
-                items[item_id]['c'] += 1
-                
-            it = r.get('ItemType')
-            if it == 'Movie': movies += 1
-            elif it == 'Episode': eps += 1
-            
-            dc = r.get('DateCreated')
-            if dc:
-                m = re.search(r'(\d{4})-(\d{2})-(\d{2})[T\s](\d{2}):(\d{2}):(\d{2})', str(dc))
-                if m:
-                    dt = datetime.datetime(int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4)), int(m.group(5)), int(m.group(6)))
-                        
-                    hour = dt.hour
-                    weekday = dt.weekday()
-                    
-                    if 2 <= hour <= 5: night_c += 1
-                    if weekday in (5, 6): weekend_c += 1
-                    if 0 <= weekday <= 4 and 9 <= hour <= 17: fish_c += 1
-                    if 5 <= hour <= 8: morning_c += 1
+            loyal = query_db(
+                "SELECT ItemId, ItemName, COUNT(*) as c FROM PlaybackActivity "
+                f"{where} GROUP BY ItemId, ItemName ORDER BY c DESC LIMIT 1",
+                params,
+            )
 
-        badges = []
-        if night_c >= 2: badges.append({"id": "night", "name": "深夜修仙", "icon": "fa-moon", "color": "text-indigo-500", "bg": "bg-indigo-100", "desc": "深夜是灵魂最自由的时刻"})
-        if weekend_c >= 5: badges.append({"id": "weekend", "name": "周末狂欢", "icon": "fa-champagne-glasses", "color": "text-pink-500", "bg": "bg-pink-100", "desc": "工作日唯唯诺诺，周末重拳出击"})
-        if dur_total > 180000: badges.append({"id": "liver", "name": "核心肝帝", "icon": "fa-fire", "color": "text-red-500", "bg": "bg-red-100", "desc": "阅片无数，肝度爆表"})
-        if fish_c >= 5: badges.append({"id": "fish", "name": "带薪观影", "icon": "fa-fish", "color": "text-cyan-500", "bg": "bg-cyan-100", "desc": "工作是老板的，快乐是自己的"})
-        if morning_c >= 2: badges.append({"id": "morning", "name": "晨练追剧", "icon": "fa-sun", "color": "text-amber-500", "bg": "bg-amber-100", "desc": "比你优秀的人，连看片都比你早"})
-        if len(devices) >= 2: badges.append({"id": "device", "name": "全平台制霸", "icon": "fa-gamepad", "color": "text-emerald-500", "bg": "bg-emerald-100", "desc": "手机、平板、电视，哪里都能看"})
-        
-        if items:
-            loyal = max(items.values(), key=lambda x: x['c'])
-            if loyal['c'] >= 3:
-                safe_name = str(loyal.get('name') or '未知').split(' - ')[0][:10]
-                badges.append({"id": "loyal", "name": "N刷狂魔", "icon": "fa-repeat", "color": "text-teal-500", "bg": "bg-teal-100", "desc": f"对《{safe_name}》爱得深沉"})
-                
-        total = movies + eps
-        if total > 10:
-            if movies / total > 0.6: badges.append({"id": "movie_lover", "name": "电影鉴赏家", "icon": "fa-film", "color": "text-blue-500", "bg": "bg-blue-100", "desc": "沉浸在两小时的艺术光影世界"})
-            elif eps / total > 0.6: badges.append({"id": "tv_lover", "name": "追剧狂魔", "icon": "fa-tv", "color": "text-purple-500", "bg": "bg-purple-100", "desc": "一集接一集，根本停不下来"})
-            
-        return {"status": "success", "data": badges}
-    except Exception as e: 
-        return {"status": "success", "data": []}
+            badges = []
+            if night_c >= 2: badges.append({"id": "night", "name": "深夜修仙", "icon": "fa-moon", "color": "text-indigo-500", "bg": "bg-indigo-100", "desc": "深夜是灵魂最自由的时刻"})
+            if weekend_c >= 5: badges.append({"id": "weekend", "name": "周末狂欢", "icon": "fa-champagne-glasses", "color": "text-pink-500", "bg": "bg-pink-100", "desc": "工作日唯唯诺诺，周末重拳出击"})
+            if dur_total > 180000: badges.append({"id": "liver", "name": "核心肝帝", "icon": "fa-fire", "color": "text-red-500", "bg": "bg-red-100", "desc": "阅片无数，肝度爆表"})
+            if fish_c >= 5: badges.append({"id": "fish", "name": "带薪观影", "icon": "fa-fish", "color": "text-cyan-500", "bg": "bg-cyan-100", "desc": "工作是老板的，快乐是自己的"})
+            if morning_c >= 2: badges.append({"id": "morning", "name": "晨练追剧", "icon": "fa-sun", "color": "text-amber-500", "bg": "bg-amber-100", "desc": "比你优秀的人，连看片都比你早"})
+            if devices_n >= 2: badges.append({"id": "device", "name": "全平台制霸", "icon": "fa-gamepad", "color": "text-emerald-500", "bg": "bg-emerald-100", "desc": "手机、平板、电视，哪里都能看"})
+
+            if loyal:
+                lr = dict(loyal[0])
+                if int(lr.get("c") or 0) >= 3:
+                    safe_name = str(lr.get('ItemName') or '未知').split(' - ')[0][:10]
+                    badges.append({"id": "loyal", "name": "N刷狂魔", "icon": "fa-repeat", "color": "text-teal-500", "bg": "bg-teal-100", "desc": f"对《{safe_name}》爱得深沉"})
+
+            total = movies + eps
+            if total > 10:
+                if movies / total > 0.6: badges.append({"id": "movie_lover", "name": "电影鉴赏家", "icon": "fa-film", "color": "text-blue-500", "bg": "bg-blue-100", "desc": "沉浸在两小时的艺术光影世界"})
+                elif eps / total > 0.6: badges.append({"id": "tv_lover", "name": "追剧狂魔", "icon": "fa-tv", "color": "text-purple-500", "bg": "bg-purple-100", "desc": "一集接一集，根本停不下来"})
+
+            return {"status": "success", "data": badges}
+        except Exception:
+            return {"status": "success", "data": []}
+    return _stats_cached(("badges", str(user_id)), 300, _work)
+
 
 @router.get("/api/stats/monthly_stats")
 def api_monthly_stats(user_id: Optional[str] = None):

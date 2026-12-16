@@ -185,7 +185,7 @@
         const listC = document.getElementById('list-container');
         const btn = document.getElementById('refresh-btn');
         const icon = document.getElementById('refresh-icon');
-        
+
         if(force) {
             loading.classList.remove('hidden'); dash.classList.add('hidden'); listC.classList.add('hidden');
             btn.disabled = true; icon.classList.add('fa-spin');
@@ -194,18 +194,27 @@
         try {
             const res = await fetch(`/api/insight/quality${force ? '?force_refresh=true' : ''}`);
             const json = await res.json();
-            
-            if (json.status === 'success') {
+
+            if (json.status === 'success' && json.scanning) {
+                // 首次扫描/强刷是在后台跑的：不卡页，显示进度并每 2.5 秒再取一次结果
+                loading.classList.remove('hidden');
+                dash.classList.add('hidden');
+                listC.classList.add('hidden');
+                await new Promise((resolve) => { setTimeout(resolve, 2500); });
+                return await loadQualityData(false);
+            }
+
+            if (json.status === 'success' && json.data) {
                 const d = json.data;
                 globalMoviesData = d.movies;
-                
+
                 document.getElementById('total-count-badge').innerText = `已排查: ${d.total_count} 部真实数据`;
                 if(d.scan_time_str) document.getElementById('scan-time').innerText = `系统已准备完毕，最后快照: ${d.scan_time_str}`;
-                
+
                 updateStatCounts();
 
                 loading.classList.add('hidden'); dash.classList.remove('hidden'); listC.classList.remove('hidden');
-                
+
                 // 重新渲染列表，不强制清空选中项
                 renderListView(currentView);
             }

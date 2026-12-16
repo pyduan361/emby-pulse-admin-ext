@@ -85,11 +85,21 @@ def audit(action: str, target: str, detail: str = "", source: str = "bot"):
 # ==============================================================
 
 def list_emby_users(force: bool = False) -> list:
-    """带短时缓存的用户列表，避免连续命令把 Emby 打满。"""
+    """用户列表：复用全局 users_cache，避免每个命令都拉 1.7MB 的 /Users。"""
     global _user_cache, _user_cache_at
     now = time.time()
-    if not force and _user_cache and (now - _user_cache_at) < _USER_CACHE_TTL:
+    if not force and _user_cache and (now - _user_cache_at) < 300:
         return _user_cache
+    if not force:
+        try:
+            from app.core.users_cache import get_users as _get_cached_users
+            data, _err = _get_cached_users()
+            if data is not None:
+                _user_cache = data
+                _user_cache_at = now
+                return _user_cache
+        except Exception:
+            pass
 
     _require_media_server()
     try:
@@ -408,8 +418,27 @@ def list_sessions() -> list:
     return res.json() or []
 
 
+_PLAY_CACHE = {"data": [], "at": 0.0}
+_PLAY_TTL = 8.0
+
+
 def playing_sessions() -> list:
-    return [s for s in list_sessions() if s.get("NowPlayingItem")]
+    """正在播放的会话：只看近一小时有活动的（响应小一个数量级）并短缓存。"""
+    now = time.time()
+    cached = _PLAY_CACHE.get("data")
+    if cached is not None and now - _PLAY_CACHE.get("at", 0.0) < _PLAY_TTL:
+        return cached
+    _require_media_server()
+    try:
+        res = media_api.get("/Sessions?ActiveWithinSeconds=3600", timeout=6)
+        if res.status_code == 200:
+            data = [s for s in (res.json() or []) if s.get("NowPlayingItem")]
+            _PLAY_CACHE["data"] = data
+            _PLAY_CACHE["at"] = now
+            return data
+    except Exception as e:
+        logger.warning(f"[管理] 读取正在播放失败: {e}")
+    return cached or []
 
 
 def kick_session(session_id: str, reason: str = "管理员强制中止播放") -> bool:

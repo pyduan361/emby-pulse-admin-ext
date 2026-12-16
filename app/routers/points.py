@@ -89,7 +89,13 @@ async def save_points_config(request: Request):
 def get_users_points(request: Request):
     if not request.session.get("user"): return {"status": "error"}
     try:
-        emby_users = media_api.get("/Users", timeout=5).json()
+        from app.core.users_cache import get_users as _get_cached_users
+        try:
+            emby_users, _err = _get_cached_users()
+        except Exception:
+            emby_users = None
+        if not emby_users:
+            emby_users = media_api.get("/Users", timeout=5).json()
         meta_rows = query_db("SELECT user_id, points FROM users_meta")
         points_map = {r['user_id']: (r['points'] or 0) for r in meta_rows} if meta_rows else {}
         results = [{"id": u['Id'], "name": u['Name'], "points": points_map.get(u['Id'], 0), "last_active": u.get("LastActivityDate", "从未活跃")} for u in emby_users]

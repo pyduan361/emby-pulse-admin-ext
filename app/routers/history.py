@@ -10,14 +10,18 @@ router = APIRouter()
 
 # --- 内部工具：获取用户映射 ---
 def get_user_map_local():
+    try:
+        from app.core.users_cache import get_name_map
+        return get_name_map()
+    except Exception:
+        pass
     user_map = {}
     try:
-        # 🚀 替换为 media_api
         res = media_api.get("/Users", timeout=2)
         if res.status_code == 200:
-            for u in res.json(): 
+            for u in res.json():
                 user_map[u['Id']] = u['Name']
-    except: 
+    except Exception:
         pass
     return user_map
 

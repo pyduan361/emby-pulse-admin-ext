@@ -2312,8 +2312,15 @@ class NotificationBot:
         mid = cq["message"]["message_id"]; cq_id = cq["id"]; token = cfg.get("tg_bot_token")
         proxies = self._get_proxies() 
         
-        try: requests.post(f"https://api.telegram.org/bot{token}/answerCallbackQuery", json={"callback_query_id": cq_id}, proxies=proxies, timeout=5)
-        except: pass
+        try:
+            def _ack_cb(_cid=cq_id, _token=token, _proxy=proxies):
+                try:
+                    requests.post(f"https://api.telegram.org/bot{_token}/answerCallbackQuery", json={"callback_query_id": _cid}, proxies=_proxy, timeout=2.5)
+                except Exception:
+                    pass
+            threading.Thread(target=_ack_cb, daemon=True, name="cb-ack").start()
+        except Exception:
+            pass
 
         if data.startswith("risk_ban_"):
             uid = data.replace("risk_ban_", "")

@@ -982,14 +982,33 @@ def _device_os(device: str, client: str = "") -> str:
     return "other"
 
 
-def _devices_from_api(uid) -> list:
-    """插件不可用时的兜底：/emby/Devices 按 LastUserId 过滤。"""
+_DEVICES_CACHE = {"items": None, "at": 0.0}
+_DEVICES_TTL = 120.0
+_DEVICES_LOCK = threading.Lock()
+
+
+def _emby_devices_items(force: bool = False) -> list:
+    """Emby /emby/Devices 全量（2193 台，约 3.4s）：TTL 缓存，失败时回旧值。"""
+    now = time.time()
+    cached = _DEVICES_CACHE.get("items")
+    if not force and cached is not None and now - _DEVICES_CACHE.get("at", 0.0) < _DEVICES_TTL:
+        return cached
     try:
         res = requests.get(f"{_emby_base()}/emby/Devices", headers=_emby_headers(), timeout=15)
         items = (res.json() or {}).get("Items") or []
+        if items:
+            with _DEVICES_LOCK:
+                _DEVICES_CACHE["items"] = items
+                _DEVICES_CACHE["at"] = now
+            return items
     except Exception as e:
-        logger.warning(f"[用户命令] 设备列表获取失败: {e}")
-        return []
+        logger.warning(f"[用户命令] 设备表获取失败: {e}")
+    return cached or []
+
+
+def _devices_from_api(uid) -> list:
+    """插件不可用时的兜底：/emby/Devices 按 LastUserId 过滤。"""
+    items = _emby_devices_items()
     mine = [i for i in items if (i.get("LastUserId") or "") == uid]
     mine.sort(key=lambda x: x.get("DateLastActivity") or "", reverse=True)
     out, agg = [], {}
@@ -1020,12 +1039,7 @@ def _registered_devices(uid) -> list:
     有些播放器只调用接口浏览/取流却不回报播放，设备表里能看到它登过录，
     播放记录里却一条都没有——两者对照才能自证"没记录"不是漏记。
     """
-    try:
-        res = requests.get(f"{_emby_base()}/emby/Devices", headers=_emby_headers(), timeout=15)
-        items = (res.json() or {}).get("Items") or []
-    except Exception as e:
-        logger.warning(f"[用户命令] 设备表获取失败: {e}")
-        return []
+    items = _emby_devices_items()
     agg = {}
     for i in items:
         if (i.get("LastUserId") or "") != uid:
@@ -1048,22 +1062,30 @@ def _registered_devices(uid) -> list:
     return sorted(agg.values(), key=lambda x: x["last"], reverse=True)
 
 
+_WATCH_CACHE = {}
+
+
 def _watch_stats(uid, with_idle: bool = False) -> dict:
-    """最后观看 / 常用设备 / 近 30 天统计。任何一步失败都不抛异常。"""
+    """最后观看 / 常用设备 / 近 30 天统计。SQL 聚合 + 30s 缓存，不再拖 4000 行。"""
     info = {
         "ok": False, "last_rel": "", "last_item": "", "last_client": "",
         "devices": [], "idle": [], "plays30": 0, "dur30": 0,
     }
     if not _safe_uid(uid):
         return info
+    now_ts = time.time()
+    cache_key = (str(uid), bool(with_idle))
+    hit = _WATCH_CACHE.get(cache_key)
+    if hit and now_ts - hit[0] < 30:
+        return hit[1]
 
     rows = _usage_query(
         "SELECT DateCreated, ItemName, ClientName, DeviceName FROM PlaybackActivity "
         f"WHERE UserId='{uid}' ORDER BY DateCreated DESC LIMIT 1"
     )
     if rows is None:
-        # 插件没装/被禁用，退回设备接口，至少能给"最后活跃"
         info["devices"] = _devices_from_api(uid)
+        _WATCH_CACHE[cache_key] = (now_ts, info)
         return info
 
     info["ok"] = True
@@ -1074,59 +1096,47 @@ def _watch_stats(uid, with_idle: bool = False) -> dict:
         dev, cli = (_device_ident(r[3], r[2])[1] if r[3] else ""), (r[2] or "")
         info["last_client"] = f"{dev}（{cli}）" if dev and cli else (dev or cli)
 
-    # 拉明细自己算：播放器断点续播、拖进度都会重新上报一条，
-    # 直接 COUNT(*) 会把「一晚上看 3 集」算成「124 次」。
-    # 同设备 + 同内容 + 间隔 30 分钟内 = 同一次观看。
-    devs = _usage_query(
-        "SELECT DeviceName, ClientName, ItemId, DateCreated, PlayDuration FROM PlaybackActivity "
-        f"WHERE UserId='{uid}' ORDER BY DateCreated DESC LIMIT 4000"
+    cutoff = (datetime.datetime.now() - datetime.timedelta(days=30)).strftime("%Y-%m-%d %H:%M:%S")
+    grouped = _usage_query(
+        "SELECT DeviceName, ClientName, COUNT(*) as c, SUM(PlayDuration) as dur, "
+        "MAX(DateCreated) as last, "
+        f"SUM(CASE WHEN DateCreated >= '{cutoff}' THEN 1 ELSE 0 END) as p30, "
+        f"SUM(CASE WHEN DateCreated >= '{cutoff}' THEN PlayDuration ELSE 0 END) as d30 "
+        f"FROM PlaybackActivity WHERE UserId='{uid}' "
+        "GROUP BY DeviceName, ClientName ORDER BY c DESC LIMIT 12"
     ) or []
-    cutoff_ts = datetime.datetime.now() - datetime.timedelta(days=30)
+
     agg = {}
-    for d in reversed(devs):            # 旧 → 新，才能按时间切会话
+    for d in grouped:
         key, label = _device_ident(d[0], d[1])
-        a = agg.setdefault(key, {"plays": 0, "plays30": 0, "dur30": 0, "items": set(),
-                                 "last": "", "clients": {}, "label": label,
-                                 "os": _device_os(d[0], d[1]),
-                                 "_prev_ts": None, "_prev_item": None})
+        a = agg.setdefault(key, {"count": 0, "p30": 0, "d30": 0, "last": "",
+                                 "clients": {}, "label": label,
+                                 "os": _device_os(d[0], d[1])})
         if len(label) > len(a["label"]):
             a["label"] = label
-        item = str(d[2] or "")
-        ts = _parse_ts(d[3])
-        gap = 10 ** 9
-        if ts and a["_prev_ts"]:
-            gap = (ts - a["_prev_ts"]).total_seconds()
-        fresh = (item != a["_prev_item"] or gap > 1800)
-        if fresh:
-            a["plays"] += 1
-            if ts and ts >= cutoff_ts:
-                a["plays30"] += 1
-        a["_prev_item"] = item
-        if ts:
-            a["_prev_ts"] = ts
-        if item:
-            a["items"].add(item)
-        if ts and ts >= cutoff_ts:
-            a["dur30"] += int(d[4] or 0)
-        if str(d[3] or "") > str(a["last"] or ""):
-            a["last"] = d[3]
+        c_n = int(d[2] or 0)
+        a["count"] += c_n
+        a["p30"] += int(d[5] or 0)
+        a["d30"] += int(d[6] or 0)
         if d[1]:
-            a["clients"][d[1]] = a["clients"].get(d[1], 0) + 1
+            a["clients"][d[1]] = a["clients"].get(d[1], 0) + c_n
+        if str(d[4] or "") > str(a["last"] or ""):
+            a["last"] = d[4]
+
     for _key, a in sorted(agg.items(), key=lambda kv: (_OS_RANK.get(kv[1]["os"], 9),
-                                                       -kv[1]["plays"], kv[1]["label"]))[:8]:
+                                                       -kv[1]["count"], kv[1]["label"]))[:8]:
         top_clients = [k for k, _ in sorted(a["clients"].items(), key=lambda kv: -kv[1])[:3]]
         info["devices"].append({
             "name": a["label"],
             "client": "、".join(top_clients),
-            "count": a["plays"],
-            "items": len(a["items"]),
+            "count": a["count"],
+            "items": 0,
             "os": a["os"],
             "last": _rel(a["last"]),
         })
-    info["plays30"] = sum(a["plays30"] for a in agg.values())
-    info["dur30"] = sum(a["dur30"] for a in agg.values())
+    info["plays30"] = sum(int(a.get("p30") or 0) for a in agg.values())
+    info["dur30"] = sum(int(a.get("d30") or 0) for a in agg.values())
 
-    # 设备表里有、播放统计里没有的：登过录但没上报播放，单独列出来
     if with_idle:
         used = set(agg.keys())
         for d in _registered_devices(uid):
@@ -1141,6 +1151,9 @@ def _watch_stats(uid, with_idle: bool = False) -> dict:
             if len(info["idle"]) >= 4:
                 break
 
+    _WATCH_CACHE[cache_key] = (now_ts, info)
+    if len(_WATCH_CACHE) > 128:
+        _WATCH_CACHE.clear()
     return info
 
 
@@ -1992,6 +2005,21 @@ def _route_ping(url, timeout=2.5):
         return None
 
 
+_SPEED_CACHE = {"key": "", "data": [], "at": 0.0}
+
+
+def _route_speed_cached(routes) -> list:
+    key = ",".join(r["url"] for r in routes)
+    now = time.time()
+    if key == _SPEED_CACHE["key"] and now - _SPEED_CACHE["at"] < 90:
+        return _SPEED_CACHE["data"]
+    data = _route_speed(routes)
+    _SPEED_CACHE["key"] = key
+    _SPEED_CACHE["data"] = data
+    _SPEED_CACHE["at"] = now
+    return data
+
+
 def _route_speed(routes):
     """并发测速，避免几条线路串行把整条消息拖到十几秒。"""
     if not routes:
@@ -2032,7 +2060,7 @@ def cmd_status(bot, cid, args, platform="tg"):
 
     # Emby 线路：和网页面板同一份配置，未绑定的人进不来（函数入口已拦）
     try:
-        speeds = _route_speed(_emby_routes())
+        speeds = _route_speed_cached(_emby_routes())
     except Exception as exc:
         logger.warning(f"[服务器状态] 线路测速失败: {exc}")
         speeds = []
@@ -4609,11 +4637,7 @@ def _handle_rebind_callback(cq, bot) -> bool:
     frm = cq.get("from") or {}
     operator = frm.get("first_name") or frm.get("username") or cid
 
-    try:
-        requests.post(f"https://api.telegram.org/bot{token}/answerCallbackQuery",
-                      json={"callback_query_id": cq.get("id")}, timeout=5)
-    except Exception:
-        pass
+    _answer_cb_query_async(cq.get("id"))
 
     if not _is_admin(cid):
         logger.warning(f"[换绑] 非管理员 {cid} 试图审批 #{rid}")
@@ -5781,12 +5805,7 @@ def _admin_wl_remove(bot, cid, platform, uid):
 # -------- 设备概览 --------
 
 def _admin_devices_panel() -> tuple:
-    try:
-        res = requests.get(f"{_emby_base()}/emby/Devices", headers=_emby_headers(), timeout=20)
-        items = (res.json() or {}).get("Items") or []
-    except Exception as e:
-        logger.warning(f"[管理] 设备概览获取失败: {e}")
-        items = []
+    items = _emby_devices_items()
 
     cnt, latest = {}, {}
     for i in items:
@@ -6551,6 +6570,22 @@ def _handle_panel_cb(action: str, cid, bot, platform="tg"):
         _say(bot, cid, "该按钮已失效，发 /start 刷新面板。", platform, _cancel_kb())
 
 
+def _answer_cb_query_async(cq_id) -> None:
+    """及时应答按钮回执，但不让 Telegram 网络耗时阻塞后面的页面处理。"""
+    def _work():
+        try:
+            requests.post(
+                f"https://api.telegram.org/bot{cfg.get('tg_bot_token')}/answerCallbackQuery",
+                json={"callback_query_id": cq_id}, timeout=2.5,
+            )
+        except Exception:
+            pass
+    try:
+        threading.Thread(target=_work, daemon=True, name="cb-ack").start()
+    except Exception:
+        pass
+
+
 def handle_callback(cq, bot) -> bool:
     """处理菜单按钮回调。返回 True 表示已消费。"""
     data = (cq.get("data") or "")
@@ -6565,13 +6600,7 @@ def handle_callback(cq, bot) -> bool:
         return False
 
     cid = str(cq["message"]["chat"]["id"])
-    try:
-        requests.post(
-            f"https://api.telegram.org/bot{cfg.get('tg_bot_token')}/answerCallbackQuery",
-            json={"callback_query_id": cq.get("id")}, timeout=5,
-        )
-    except Exception:
-        pass
+    _answer_cb_query_async(cq.get("id"))
 
     if data.startswith("p_") or data.startswith("a_"):
         # p_xxx -> "xxx"；a_xxx 保持原样（_handle_panel_cb 里自己判 a_ 转 _admin_cb）

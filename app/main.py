@@ -55,6 +55,32 @@ def _prewarm_users():
         _an.api_user_rank(range="7d")
     except Exception:
         pass
+    try:
+        from app.routers import stats as _stats
+        _stats.api_dashboard()
+        _stats.api_poster_data()
+        _stats.api_badges()
+        _stats.api_recent_activity()
+        _stats.api_user_details()
+    except Exception:
+        pass
+    try:
+        from app.routers import views as _views
+        _views.prewarm_server_id()
+    except Exception:
+        pass
+    try:
+        from app.services import bot_user as _bu
+        _bu._emby_devices_items()
+        _bu._route_speed_cached(_bu._emby_routes())
+    except Exception:
+        pass
+    try:
+        time.sleep(3)
+        from app.routers import insight as _ins
+        _ins.prewarm_quality()
+    except Exception:
+        pass
 
 
 @asynccontextmanager

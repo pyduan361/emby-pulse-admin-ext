@@ -469,7 +469,7 @@ def parse_emby_utc(date_str):
 _CC_LOCK = threading.Lock()
 _CC_CACHE: Dict[str, tuple] = {}
 
-_DEV_TTL = 45.0       # 设备列表变化慢（2192 台），45s 内复用
+_DEV_TTL = 300.0      # 设备列表变化慢（2192 台），5 分钟内复用
 _SESS_TTL = 8.0       # 在线状态要跟手，只挡同屏多请求
 _DIST_TTL = 60.0      # 历史分布
 
@@ -493,10 +493,18 @@ def _cc_set(key, val):
 
 
 def _fetch_devices():
-    """返回 (items, err)。设备列表 617KB，失败才回 error。"""
+    """返回 (items, err)。复用 bot 已缓存的 Emby 设备表，避免两边各拉一次。"""
     cached = _cc_get("devices", _DEV_TTL)
     if cached is not None:
         return cached, None
+    try:
+        from app.services import bot_user as _bu
+        shared = _bu._emby_devices_items()
+        if shared:
+            _cc_set("devices", shared)
+            return shared, None
+    except Exception:
+        pass
     try:
         res = media_api.get("/Devices", timeout=_CC_UPSTREAM_TIMEOUT)
         items = res.json().get("Items", []) or []

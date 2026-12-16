@@ -2,6 +2,7 @@ import os
 import requests
 import json
 import time
+import threading
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, FileResponse, JSONResponse, Response
 from fastapi.templating import Jinja2Templates
@@ -24,6 +25,41 @@ def check_login(request: Request):
 
 # ServerId 缓存：{值, 取到时间}。见 get_common_vars 里的说明。
 _SID = {"v": "", "at": 0.0}
+_SID_LOCK = threading.Lock()
+_SID_FETCHING = False
+
+
+def _fetch_server_id(timeout=1.2):
+    global _SID_FETCHING
+    try:
+        internal_url = (cfg.get("emby_host") or "").strip().rstrip("/")
+        if not internal_url:
+            return
+        res = requests.get(
+            f"{internal_url}/emby/System/Info?api_key={cfg.get('emby_api_key')}",
+            timeout=timeout,
+        )
+        if res.status_code == 200:
+            raw_id = str(res.json().get("Id", "") or "").replace("\r", "").replace("\n", "").strip()
+            if raw_id:
+                _SID["v"], _SID["at"] = raw_id, time.time()
+    except Exception:
+        pass
+    finally:
+        _SID_FETCHING = False
+
+
+def _kick_sid_refresh():
+    global _SID_FETCHING
+    with _SID_LOCK:
+        if _SID_FETCHING:
+            return
+        _SID_FETCHING = True
+    threading.Thread(target=_fetch_server_id, args=(1.5,), daemon=True, name="sid-warm").start()
+
+
+def prewarm_server_id():
+    _kick_sid_refresh()
 
 PAGE_TITLES = {
     "dashboard": "仪表盘",
@@ -99,26 +135,19 @@ def get_common_vars(request: Request, active_page: str, extra_vars: dict = None)
     emby_url = internal_url if is_internal else external_url
     
     server_id = ""
-    # ServerId 在渲染每个页面时都要用（前端拼 Emby 地址），但它不会变。
-    # 原来每次渲染都同步请求一次 /emby/System/Info：正常 ~420ms，Emby 忙时
-    # 吃满 timeout=2s，用户看到的就是「点一下就转圈」。缓存 30 分钟，
-    # 取不到就先用空串，后台下次渲染再试，绝不阻塞页面。
-    if _SID["v"] and time.time() - _SID["at"] < 1800:
+    # ServerId 缓存 30 分钟；过期先用旧值并在后台刷新，不让页面为上游 1.5s 买单。
+    now_ts = time.time()
+    if _SID["v"] and now_ts - _SID["at"] < 1800:
         server_id = _SID["v"]
+    elif _SID["v"]:
+        server_id = _SID["v"]
+        _kick_sid_refresh()
     else:
-        try:
-            sys_res = requests.get(
-                f"{internal_url}/emby/System/Info?api_key={cfg.get('emby_api_key')}",
-                timeout=1.5)
-            if sys_res.status_code == 200:
-                raw_id = sys_res.json().get("Id", "")
-                if raw_id:
-                    server_id = str(raw_id).replace('\r', '').replace('\n', '').strip()
-                    _SID["v"], _SID["at"] = server_id, time.time()
-        except Exception:
-            pass
+        # 冷启动且预热还没完成：最多等 0.5s，拿不到就先空串，后台继续取
+        _fetch_server_id(timeout=0.5)
+        server_id = _SID["v"]
         if not server_id:
-            server_id = _SID["v"]
+            _kick_sid_refresh()
 
     # ================= 🔥 保留：查询 Pro 状态 =================
     is_pro = False

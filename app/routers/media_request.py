@@ -25,6 +25,20 @@ logger = logging.getLogger("uvicorn")
 
 router = APIRouter()
 
+_API_CACHE = {}
+
+def _cached_call(key, ttl, fn):
+    now = time.time()
+    hit = _API_CACHE.get(key)
+    if hit and now - hit[0] <= ttl:
+        return hit[1]
+    val = fn()
+    if len(_API_CACHE) > 64:
+        _API_CACHE.clear()
+    _API_CACHE[key] = (now, val)
+    return val
+
+
 def ensure_db_schema():
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
@@ -299,43 +313,46 @@ def get_hub_data(request: Request):
     if not user: return {"status": "error"}
     key = cfg.get("emby_api_key"); host = cfg.get("emby_host")
     uid = user['Id']
-    
-    top_rated = []; genres_data = []
-    try:
-        import random 
-        tr_url = f"{host}/emby/Users/{uid}/Items?IncludeItemTypes=Movie,Series&Recursive=true&SortBy=CommunityRating&SortOrder=Descending&Limit=100&Fields=CommunityRating&api_key={key}"
-        tr_res = requests.get(tr_url, timeout=5).json()
-        
-        valid_items = []
-        for i in tr_res.get("Items", []):
-            rating = i.get("CommunityRating", 0)
-            if 8.0 <= rating <= 9.8:
-                valid_items.append({
-                    "Id": i.get("Id"), "Name": i.get("Name"), "Type": i.get("Type"),
-                    "CommunityRating": rating
-                })
-                
-        random.shuffle(valid_items)
-        top_rated = valid_items[:10]
-                
-        g_url = f"{host}/emby/Users/{uid}/Items?IncludeItemTypes=Movie,Series&Recursive=true&SortBy=DateCreated&SortOrder=Descending&Limit=200&Fields=Genres&api_key={key}"
-        g_res = requests.get(g_url, timeout=5).json()
-        genre_counts = {}
-        total_items = 0
-        for i in g_res.get("Items", []):
-            gs = i.get("Genres", [])
-            if gs:
-                total_items += 1
-                for g in gs: genre_counts[g] = genre_counts.get(g, 0) + 1
-        
-        if total_items > 0:
-            sorted_genres = sorted(genre_counts.items(), key=lambda x: x[1], reverse=True)[:6] 
-            for k, v in sorted_genres:
-                genres_data.append({"name": k, "count": v, "pct": round(v / total_items * 100)})
-    except Exception as e: 
-        pass
-        
-    return {"status": "success", "data": {"top_rated": top_rated, "genres": genres_data}}
+
+    def _work():
+        top_rated = []; genres_data = []
+        try:
+            import random
+            tr_url = f"{host}/emby/Users/{uid}/Items?IncludeItemTypes=Movie,Series&Recursive=true&SortBy=CommunityRating&SortOrder=Descending&Limit=100&Fields=CommunityRating&api_key={key}"
+            tr_res = requests.get(tr_url, timeout=5).json()
+
+            valid_items = []
+            for i in tr_res.get("Items", []):
+                rating = i.get("CommunityRating", 0)
+                if 8.0 <= rating <= 9.8:
+                    valid_items.append({
+                        "Id": i.get("Id"), "Name": i.get("Name"), "Type": i.get("Type"),
+                        "CommunityRating": rating
+                    })
+
+            random.shuffle(valid_items)
+            top_rated = valid_items[:10]
+
+            g_url = f"{host}/emby/Users/{uid}/Items?IncludeItemTypes=Movie,Series&Recursive=true&SortBy=DateCreated&SortOrder=Descending&Limit=200&Fields=Genres&api_key={key}"
+            g_res = requests.get(g_url, timeout=5).json()
+            genre_counts = {}
+            total_items = 0
+            for i in g_res.get("Items", []):
+                gs = i.get("Genres", [])
+                if gs:
+                    total_items += 1
+                    for g in gs: genre_counts[g] = genre_counts.get(g, 0) + 1
+
+            if total_items > 0:
+                sorted_genres = sorted(genre_counts.items(), key=lambda x: x[1], reverse=True)[:6]
+                for k, v in sorted_genres:
+                    genres_data.append({"name": k, "count": v, "pct": round(v / total_items * 100)})
+        except Exception:
+            pass
+        return {"status": "success", "data": {"top_rated": top_rated, "genres": genres_data}}
+
+    return _cached_call(("hub", str(uid)), 120, _work)
+
 
 @router.get("/api/requests/search")
 def search_tmdb(query: str, request: Request):
@@ -802,32 +819,34 @@ def get_safe_latest(limit: int = 15, request: Request = None):
     user = request.session.get("req_user")
     if not user: return {"status": "error", "message": "未登录"}
     uid = user['Id']
-    
-    try:
-        from app.routers.stats import api_latest_media
-        global_res = api_latest_media(limit=40)
-        global_items = global_res.get("data", [])
-        
-        if not global_items:
-            return {"status": "success", "data": []}
-            
-        item_ids = ",".join([str(i.get("Id") or i.get("ItemId")) for i in global_items])
-        
-        host = (cfg.get("emby_host") or "").rstrip('/')
-        key = cfg.get("emby_api_key")
-        
-        emby_url = f"{host}/emby/Users/{uid}/Items?Ids={item_ids}&Recursive=true&api_key={key}"
-        emby_res = requests.get(emby_url, timeout=5).json()
-        
-        allowed_ids = {str(item["Id"]) for item in emby_res.get("Items", [])}
-        
-        safe_items = []
-        for i in global_items:
-            i_id = str(i.get("Id") or i.get("ItemId"))
-            if i_id in allowed_ids:
-                safe_items.append(i)
-                
-        return {"status": "success", "data": safe_items[:limit]}
-    except Exception as e:
-        print(f"安全最新入库生成失败: {e}")
-        return {"status": "error", "data": []}
+
+    def _work():
+        try:
+            from app.routers.stats import api_latest_media
+            global_res = api_latest_media(limit=24)
+            global_items = global_res.get("data", [])
+
+            if not global_items:
+                return {"status": "success", "data": []}
+
+            item_ids = ",".join([str(i.get("Id") or i.get("ItemId")) for i in global_items])
+
+            host = (cfg.get("emby_host") or "").rstrip('/')
+            key = cfg.get("emby_api_key")
+
+            emby_url = f"{host}/emby/Users/{uid}/Items?Ids={item_ids}&Recursive=true&api_key={key}"
+            emby_res = requests.get(emby_url, timeout=5).json()
+
+            allowed_ids = {str(item["Id"]) for item in emby_res.get("Items", [])}
+
+            safe_items = []
+            for i in global_items:
+                i_id = str(i.get("Id") or i.get("ItemId"))
+                if i_id in allowed_ids:
+                    safe_items.append(i)
+
+            return {"status": "success", "data": safe_items[:limit]}
+        except Exception as e:
+            return {"status": "error", "data": []}
+
+    return _cached_call(("safe_latest", str(uid), int(limit)), 60, _work)
