@@ -1,4 +1,4 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Request, HTTPException
 from typing import Optional
 from app.core.config import cfg
 from app.core.database import query_db, get_base_filter
@@ -247,8 +247,12 @@ def api_live_sessions_legacy():
     return api_live_sessions()
 
 @router.get("/api/stats/top_movies")
-def api_top_movies(user_id: Optional[str] = None, category: str = 'all', sort_by: str = 'count'):
+def api_top_movies(request: Request, user_id: Optional[str] = None, category: str = 'all', sort_by: str = 'count'):
     try:
+        if not (request.session.get('user') or {}).get('is_admin'):
+            uid = str((request.session.get('req_user') or {}).get('Id') or '')
+            if not uid: raise HTTPException(status_code=401, detail='请先登录')
+            user_id = uid
         where, params = get_base_filter(user_id)
         if category == 'Movie': where += " AND ItemType = 'Movie'"
         elif category == 'Episode': where += " AND ItemType = 'Episode'"

@@ -104,14 +104,22 @@ def _path_in(path: str, prefixes) -> bool:
     return False
 
 
-# 普通会员能碰的路径：主面板里的「个人中心 / 求片」及其接口
+# 普通会员可访问路径：个人功能与非敏感只读页面；其接口仍需自行校验身份并按会话隔离数据。
 _MEMBER_PATHS = (
     "/me",
     "/reqs",
-    # 会员自己的请求频率页及其接口：接口内只按会话里的 uid 取数，
-    # 拿不到任何别人的数据，所以可以放进会员白名单。
+    # 会员个人功能：请求频率接口只按会话里的 uid 取数。
+    # 普通只读页面：页面路由无管理写操作，页面所用数据接口仍需接口层独立授权。
     "/myfreq",
+    "/playreport",
+    "/content",
+    "/api/stats/user_rank",
+    "/api/stats/user_report",
+    "/api/stats/top_movies",
     "/api/load/myfreq",
+    "/calendar",
+    "/api/calendar/weekly",
+    "/about",
     "/api/requests",
     "/api/proxy/user_image",
     # 求片页「最近入库」海报、个人中心茉莉币/额度/签到/流水
@@ -163,7 +171,7 @@ class RoleGate(BaseHTTPMiddleware):
         if request.session.get("user"):
             return await call_next(request)
 
-        # 2) 会员：只放行主面板里的个人中心 / 求片，越界就送回 /me
+        # 2) 会员：放行个人功能及白名单内的普通只读页面，越界就送回 /me
         if request.session.get("req_user"):
             if path == "/":
                 return RedirectResponse("/me", status_code=302)

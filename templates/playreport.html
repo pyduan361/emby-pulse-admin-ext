@@ -160,10 +160,10 @@
 
     <!-- ============ 用户排行 + 时段矩阵 ============ -->
     <div class="p-grid p-grid-12 mb-4">
-        <div class="p-card p-col-8">
+        <div class="p-card p-col-8" {% if not is_admin %}style="display:none"{% endif %}>
             <div class="p-card-head">
                 <div>
-                    <div class="p-card-title"><i class="fa-solid fa-ranking-star"></i> 用户播放排行</div>
+                    <div class="p-card-title"><i class="fa-solid fa-ranking-star"></i> {% if is_admin %}用户播放排行{% else %}我的播放统计{% endif %}</div>
                     <div class="p-card-sub">点任意一行看这个人的播放画像</div>
                 </div>
                 <div class="p-seg" id="rank-sort">
@@ -193,10 +193,10 @@
             </div>
         </div>
 
-        <div class="p-card p-col-4">
+        <div class="p-card p-col-4" {% if not is_admin %}style="display:none"{% endif %}>
             <div class="p-card-head">
                 <div>
-                    <div class="p-card-title"><i class="fa-solid fa-grip"></i> 各用户时段偏好</div>
+                    <div class="p-card-title"><i class="fa-solid fa-grip"></i> {% if is_admin %}各用户时段偏好{% else %}我的时段偏好{% endif %}</div>
                     <div class="p-card-sub">颜色越深 = 这个时段播放越多</div>
                 </div>
             </div>

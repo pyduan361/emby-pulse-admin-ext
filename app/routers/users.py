@@ -617,7 +617,10 @@ def api_manage_users_export(request: Request):
 
 
 @router.get("/api/users")
-def api_get_users():
+def api_get_users(request: Request):
+    if not (request.session.get("user") or {}).get("is_admin"):
+        from fastapi import HTTPException
+        raise HTTPException(status_code=403, detail="管理员权限不足")
     try:
         res = media_api.get("/Users", timeout=5)
         if res.status_code == 200:

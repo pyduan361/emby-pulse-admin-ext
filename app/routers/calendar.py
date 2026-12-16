@@ -18,7 +18,7 @@ async def calendar_page(request: Request):
     """
     返回日历的前端页面 HTML
     """
-    if not request.session.get("user"):
+    if not (request.session.get("user") or request.session.get("req_user")):
         return templates.TemplateResponse("login.html", {"request": request})
         
     # 获取公网地址，如果没有则使用内网地址作为回退
@@ -27,25 +27,32 @@ async def calendar_page(request: Request):
 
     return templates.TemplateResponse("calendar.html", {
         "request": request, 
-        "user": request.session.get("user"), 
+        "user": request.session.get("user") or request.session.get("req_user"),
+        "is_admin": bool((request.session.get("user") or {}).get("is_admin")),
         "active_page": "calendar",
         "emby_public_url": public_url,
         "version": APP_VERSION  # 🔥 核心修复：把版本号变量注入到模板中
     })
 
 @router.get("/api/calendar/weekly")
-def get_weekly_calendar(refresh: bool = False, offset: int = 0): 
+def get_weekly_calendar(request: Request, refresh: bool = False, offset: int = 0):
     """
     API: 获取本周数据 (JSON)
     refresh: 是否强制刷新缓存
     offset: 周偏移 (0=本周, 1=下周, -1=上周)
     """
+    if not (request.session.get("user") or request.session.get("req_user")):
+        from fastapi import HTTPException
+        raise HTTPException(status_code=401, detail="请先登录")
     return calendar_service.get_weekly_calendar(force_refresh=refresh, week_offset=offset)
 
 @router.post("/api/calendar/config")
-async def update_calendar_config(config: CalendarConfigReq):
+async def update_calendar_config(config: CalendarConfigReq, request: Request):
     """
     API: 更新日历配置
     """
-    cfg.set("calendar_cache_ttl", config.ttl)
+    if not (request.session.get("user") or {}).get("is_admin"):
+        from fastapi import HTTPException
+        raise HTTPException(status_code=403, detail="管理员权限不足")
+    cfg.set("calendar_cache_ttl", min(86400, max(300, int(config.ttl))))
     return {"status": "success"}

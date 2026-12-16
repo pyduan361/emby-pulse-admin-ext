@@ -43,9 +43,9 @@
             
             <div class="h-4 w-px bg-gray-200 dark:bg-gray-700 mx-1 hidden sm:block"></div>
             
-            <select id="user-select" onchange="changeUser()" class="bg-transparent text-xs font-bold text-gray-600 dark:text-gray-300 focus:outline-none cursor-pointer max-w-[100px] truncate px-1">
+            {% if is_admin %}<select id="user-select" onchange="changeUser()" class="bg-transparent text-xs font-bold text-gray-600 dark:text-gray-300 focus:outline-none cursor-pointer max-w-[100px] truncate px-1">
                 <option value="all">🌏 全服</option>
-            </select>
+            </select>{% endif %}
         </div>
     </div>
 

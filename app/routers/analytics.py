@@ -806,11 +806,17 @@ def _build_top_content(ck, range, start, end, user_id, limit, category):
 # 单用户分析
 # --------------------------------------------------------------------------
 @router.get("/api/stats/user_report")
-def api_user_report(user_id: str,
+def api_user_report(request: Request, user_id: str,
                     range: str = "30d",
                     start: Optional[str] = None,
                     end: Optional[str] = None):
     """某个用户的个人报表：KPI、趋势、偏好、设备、时段。"""
+    is_admin, uid, _uname = _viewer(request)
+    if not is_admin:
+        if not uid:
+            from fastapi import HTTPException
+            raise HTTPException(status_code=401, detail="请先登录")
+        user_id = uid
     ck = "ur:%s:%s:%s:%s" % (user_id, range, start, end)
     data = _swr(ck, lambda: _build_user_report(ck, user_id, range, start, end))
     return {"status": "success", "data": data}
@@ -1031,7 +1037,7 @@ def _rank_profile(uids, where, params):
 
 
 @router.get("/api/stats/user_rank")
-def api_user_rank(range: str = "7d",
+def api_user_rank(request: Request, range: str = "7d",
                   start: Optional[str] = None,
                   end: Optional[str] = None,
                   limit: int = 30):
@@ -1040,15 +1046,19 @@ def api_user_rank(range: str = "7d",
     仪表盘回答「全站现在什么样」，这个接口回答「具体是谁在看」——
     播放报表页整个主体都建在它上面，和仪表盘刻意不重叠。
     """
+    is_admin, uid, _uname = _viewer(request)
+    if not is_admin and not uid:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=401, detail="请先登录")
     limit = max(1, min(200, int(limit or 30)))
-    ck = "urank:%s:%s:%s:%s" % (range, start, end, limit)
-    data = _swr(ck, lambda: _build_user_rank(ck, range, start, end, limit))
+    ck = "urank:%s:%s:%s:%s:%s" % (range, start, end, limit, "all" if is_admin else uid)
+    data = _swr(ck, lambda: _build_user_rank(ck, range, start, end, limit, None if is_admin else uid, _uname))
     return {"status": "success", "data": data}
 
 
-def _build_user_rank(ck, range, start, end, limit):
+def _build_user_rank(ck, range, start, end, limit, user_id=None, user_name=""):
     s, e, _ps, label, bucket = resolve_range(range, start, end)
-    w, p = _where(None, s, e)
+    w, p = _where(user_id, s, e)
     params = tuple(p)
 
     rows = _rows(
@@ -1068,7 +1078,7 @@ def _build_user_rank(ck, range, start, end, limit):
     uids = [str(r.get("uid") or "") for r in rows if r.get("uid")]
     cli, dev, hours = _rank_profile(uids, w, params)
 
-    names = _user_name_map()
+    names = _user_name_map() if user_id is None else {str(user_id): (user_name or str(user_id))}
     users = []
     for r in rows:
         u = str(r.get("uid") or "")
