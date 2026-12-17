@@ -1287,3 +1287,33 @@ class LibraryNotifyTimelinessSizeTest(unittest.TestCase):
         self.assertIn("📦", text)
         self.assertIn("共 2.0 GB", text)
 
+
+class MobileDockVisualTest(unittest.TestCase):
+    """移动底栏：指示条居中 + 独立页图标字体样式表齐全。"""
+
+    def _read(self, *parts):
+        return open(os.path.join(*parts), encoding="utf-8").read()
+
+    def test_active_indicator_centered_without_broken_transform(self):
+        css = self._read(APP_ROOT, "static", "css", "mobile-dock.css")
+        self.assertNotIn("translate-x", css)        # 旧值不是合法 CSS transform 函数
+        idx = css.find(".ep-dock-item.is-active::after")
+        self.assertGreater(idx, -1)
+        block = css[idx:idx + 260]
+        self.assertIn("left: 0", block)
+        self.assertIn("right: 0", block)
+        self.assertIn("margin: 0 auto", block)
+        self.assertNotIn("transform", block)
+        self.assertNotIn("left: 50%", block)
+
+    def test_myfreq_includes_fontawesome_and_bumped_dock_css(self):
+        tpl = self._read(TEMPLATES_DIR, "myfreq.html")
+        self.assertIn("fa-solid", tpl)               # 页面底栏确实用图标字体
+        self.assertIn("/static/vendor/fa/all.min.css", tpl)
+        self.assertIn("/static/css/mobile-dock.css?v=3", tpl)
+
+    def test_layout_includes_fontawesome_and_bumped_dock_css(self):
+        tpl = self._read(TEMPLATES_DIR, "layout.html")
+        self.assertIn("/static/vendor/fa/all.min.css", tpl)
+        self.assertIn("/static/css/mobile-dock.css?v=3", tpl)
+

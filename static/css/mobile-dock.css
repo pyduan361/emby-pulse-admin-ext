@@ -119,13 +119,14 @@ button.ep-dock-item {
 .ep-dock-item.is-active::after {
     content: "";
     position: absolute;
-    left: 50%;
+    left: 0;
+    right: 0;
     bottom: 1px;
     width: 14px;
     height: 2px;
+    margin: 0 auto;
     border-radius: 999px;
     background: var(--ep-dock-active);
-    transform: translate-x(-50%);
 }
 
 .ep-dock-item:active {
