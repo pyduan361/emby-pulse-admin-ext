@@ -159,16 +159,15 @@ th.num { text-align: center; }
 #bottom-sheet-overlay.is-show { display: block; }
 #bottom-sheet {
     position: fixed; left: 0; right: 0; bottom: 0; z-index: 70;
+    display: none;
     max-height: 78vh; overflow-y: auto;
     padding: 8px 14px calc(18px + env(safe-area-inset-bottom, 0px));
     background: var(--card); color: var(--text);
     border-top: 1px solid var(--border);
     border-top-left-radius: 22px; border-top-right-radius: 22px;
     box-shadow: 0 -12px 40px rgba(0, 0, 0, .22);
-    transform: translate-y(100%);
-    transition: transform .3s ease;
 }
-#bottom-sheet.is-open { transform: translate-y(0); }
+#bottom-sheet.is-open { display: flex; flex-direction: column; }
 .sheet-grip { width: 40px; height: 5px; border-radius: 99px;
               background: var(--border); margin: 4px auto 12px; }
 .sheet-list { display: flex; flex-direction: column; gap: 8px; }

@@ -1461,6 +1461,12 @@ class MyFreqUiApiTest(unittest.TestCase):
         # /myfreq 是独立页：必须自带 bottom-sheet 与 toggleBottomSheet，
         # 否则 mobile-dock.js 的 openMenu() 找不到菜单，只能回退打开自定义弹窗。
         tpl = self._read(TEMPLATES_DIR, "myfreq.html")
+        # 抽屉默认必须隐藏，点菜单才显示；否则会常驻盖住页脚和底栏
+        seg = tpl[tpl.find("#bottom-sheet {"):tpl.find("#bottom-sheet.is-open")]
+        self.assertIn("display: none", seg)
+        self.assertNotIn("translate-y(100%)", seg)
+        self.assertIn("#bottom-sheet.is-open", tpl)
+        self.assertIn("display: flex", tpl)
         self.assertIn('id="bottom-sheet"', tpl)
         self.assertIn('id="bottom-sheet-overlay"', tpl)
         self.assertIn('id="sheet-scroll-content"', tpl)
