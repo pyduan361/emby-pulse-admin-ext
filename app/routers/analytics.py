@@ -2894,9 +2894,10 @@ def api_my_freq(request: Request, range: str = "24h",
               "FROM req_min WHERE minute >= ? AND minute <= ?", (s_str, e_str))
 
     labels, idx_of = [], {}
+    lbl_fmt = "%m-%d %H:%M" if total_min > 720 else "%H:%M"
     for i in _RANGE(total_min):
         m = (st + datetime.timedelta(minutes=i))
-        labels.append(m.strftime("%H:%M"))
+        labels.append(m.strftime(lbl_fmt))
         idx_of[m.strftime("%Y-%m-%d %H:%M")] = i
     ser = [0] * total_min
     slow_ser = [0] * total_min
@@ -2905,6 +2906,8 @@ def api_my_freq(request: Request, range: str = "24h",
     cls_cnt: Dict[str, int] = {}
     cli: Dict[str, Dict[str, Any]] = {}
     per_min: Dict[str, int] = {}
+    per_min_cli: Dict[str, Dict[str, Dict[str, Any]]] = {}
+    per_min_cls: Dict[str, Dict[str, int]] = {}
 
     for r in rows:
         m = str(r["minute"])[:16]
@@ -2934,10 +2937,20 @@ def api_my_freq(request: Request, range: str = "24h",
         cls_cnt[cls] = cls_cnt.get(cls, 0) + cnt
         per_min[m] = per_min.get(m, 0) + cnt
         ua = str(r["ua"] or "")
-        k = ua + "\x00" + str(r["ver"] or "")
+        ver = str(r["ver"] or "")
+        k = ua + "\x00" + ver
+        # 按分钟保留播放器明细，供「峰值/峰值分钟」定位是谁触发的
+        pm_cli = per_min_cli.setdefault(m, {})
+        pd = pm_cli.get(k)
+        if not pd:
+            pd = pm_cli[k] = {"ua": ua or "未记录 UA", "ver": ver, "cnt": 0}
+        pd["cnt"] += cnt
+        # 同一分钟里各类请求的构成（进度上报/条目详情/拉流/封面图…）
+        pm_cls = per_min_cls.setdefault(m, {})
+        pm_cls[cls] = pm_cls.get(cls, 0) + cnt
         d = cli.get(k)
         if not d:
-            d = {"ua": ua or "未记录 UA", "ver": str(r["ver"] or ""),
+            d = {"ua": ua or "未记录 UA", "ver": ver,
                  "reqs": 0, "peak": 0}
             cli[k] = d
         d["reqs"] += cnt
@@ -2946,8 +2959,44 @@ def api_my_freq(request: Request, range: str = "24h",
 
     active_min = sum(1 for v in ser if v > 0)
     peak_i = max(_RANGE(total_min), key=lambda i: ser[i]) if total_min else 0
-    top_minutes = sorted([{"minute": k, "cnt": v} for k, v in per_min.items()],
-                         key=lambda x: -x["cnt"])[:10]
+
+    def _minute_players(min_key):
+        pm = per_min_cli.get(min_key) or {}
+        mtotal = per_min.get(min_key, 0)
+        out = []
+        for dd in sorted(pm.values(), key=lambda x: -x["cnt"]):
+            out.append({
+                "ua": dd["ua"], "ver": dd["ver"], "cnt": dd["cnt"],
+                "share": round(dd["cnt"] * 100.0 / mtotal, 1) if mtotal else 0.0,
+            })
+        return out
+
+    def _minute_classes(min_key):
+        pcm = per_min_cls.get(min_key) or {}
+        return [{"name": kk, "cnt": vv}
+                for kk, vv in sorted(pcm.items(), key=lambda kv: -kv[1])]
+
+    # TOP10 的占比按「我的总请求数」算，而不是按 TOP10 自身之和
+    top_minutes = []
+    for x in sorted([{"minute": k, "cnt": v} for k, v in per_min.items()],
+                    key=lambda x: -x["cnt"])[:10]:
+        mk = str(x["minute"])
+        top_minutes.append({
+            "minute": mk,
+            "cnt": x["cnt"],
+            "share": round(x["cnt"] * 100.0 / total, 1) if total else 0.0,
+            "players": _minute_players(mk),
+            "classes": _minute_classes(mk),
+        })
+
+    if total_min:
+        peak_dt = st + datetime.timedelta(minutes=peak_i)
+        peak_key = peak_dt.strftime("%Y-%m-%d %H:%M")
+        peak_at = peak_dt.strftime("%m-%d %H:%M")
+        peak_players = _minute_players(peak_key)
+        peak_classes = _minute_classes(peak_key)
+    else:
+        peak_at, peak_players, peak_classes = "", [], []
 
     clients = []
     for d in sorted(cli.values(), key=lambda x: -x["reqs"]):
@@ -2997,7 +3046,9 @@ def api_my_freq(request: Request, range: str = "24h",
             "reqs": total, "amin": active_min,
             "avg": round(total * 1.0 / active_min, 1) if active_min else 0.0,
             "peak": ser[peak_i] if total_min else 0,
-            "peak_at": labels[peak_i] if total_min else "",
+            "peak_at": peak_at,
+            "peak_players": peak_players,
+            "peak_classes": peak_classes,
             "slow": slow, "err": err, "err_real": real_err, "ms_max": max_ms,
         },
         "series": {"labels": labels, "me": ser, "slow": slow_ser},

@@ -190,9 +190,9 @@ th.num { text-align: right; }
             </div>
             <div class="tb-wrap">
                 <table>
-                    <thead><tr><th>播放器 / 客户端</th>
-                        <th class="num">请求</th><th class="num">占比</th>
-                        <th class="num">分钟峰值</th></tr></thead>
+                    <thead><tr><th>播放器 / 版本</th>
+                        <th class="num">请求总数</th><th class="num">请求占比</th>
+                        <th class="num">单分钟峰值（次/分）</th></tr></thead>
                     <tbody id="t-cli"><tr><td colspan="4" class="empty">加载中…</td></tr></tbody>
                 </table>
             </div>
@@ -214,8 +214,8 @@ th.num { text-align: right; }
             </div>
             <div class="tb-wrap">
                 <table>
-                    <thead><tr><th>分钟</th><th class="num">请求</th><th class="num">占我总量</th></tr></thead>
-                    <tbody id="t-top"><tr><td colspan="3" class="empty">加载中…</td></tr></tbody>
+                    <thead><tr><th>时间（月-日 时:分）</th><th class="num">请求数（次/分）</th><th class="num">占我总量</th><th>主要播放器</th></tr></thead>
+                    <tbody id="t-top"><tr><td colspan="4" class="empty">加载中…</td></tr></tbody>
                 </table>
             </div>
         </div>
@@ -226,8 +226,8 @@ th.num { text-align: right; }
             </div>
             <div class="tb-wrap">
                 <table>
-                    <thead><tr><th>时间</th><th>接口 / 内容</th>
-                        <th class="num">耗时</th><th class="num">状态</th></tr></thead>
+                    <thead><tr><th>发生时间（月-日 时:分:秒）</th><th>请求类型 / 路径</th>
+                        <th class="num">耗时（ms）</th><th class="num">HTTP 状态</th></tr></thead>
                     <tbody id="t-evt"><tr><td colspan="4" class="empty">加载中…</td></tr></tbody>
                 </table>
             </div>
@@ -276,7 +276,15 @@ th.num { text-align: right; }
         $('k-avg-s').textContent = '有请求 ' + (k.amin || 0) + ' 分钟 / 共 ' +
             (w.minutes || 0) + ' 分钟';
         $('k-peak').textContent = fmt(k.peak);
-        $('k-peak-s').textContent = k.peak_at ? ('出现在 ' + k.peak_at) : '—';
+        var peakTxt = k.peak_at ? ('出现于 ' + k.peak_at) : '—';
+        var pks = k.peak_players || [];
+        if (k.peak_at && pks.length) {
+            var pk0 = pks[0];
+            var pkName = (pk0.ua || '未记录播放器') + (pk0.ver ? ' ' + pk0.ver : '');
+            peakTxt += ' · 主要播放器：' + pkName + '（' + fmt(pk0.cnt) + ' 次，' + pk0.share + '%）';
+            if (pks.length > 1) peakTxt += ' 等 ' + pks.length + ' 个';
+        }
+        $('k-peak-s').textContent = peakTxt;
         var el = $('k-slow');
         el.textContent = fmt(k.slow);
         el.className = 'kpi-n' + (k.slow > 20 ? ' bad' : (k.slow > 0 ? ' warn' : ''));
@@ -323,17 +331,46 @@ th.num { text-align: right; }
 
     function paintTop(list) {
         if (!list || !list.length) {
-            $('t-top').innerHTML = '<tr><td colspan="3" class="empty">暂无数据</td></tr>';
+            $('t-top').innerHTML = '<tr><td colspan="4" class="empty">暂无数据</td></tr>';
             return;
         }
         var total = 0;
         list.forEach(function (x) { total += x.cnt; });
         $('t-top').innerHTML = list.map(function (x) {
-            return '<tr><td style="font-variant-numeric:tabular-nums;color:var(--text-2)">' +
+            var share = (x.share == null)
+                ? (total ? (x.cnt * 100 / total).toFixed(1) : 0)
+                : Number(x.share).toFixed(1);
+            var pls = x.players || [];
+            var playerHtml = '';
+            if (pls.length) {
+                var p0 = pls[0];
+                var nm0 = (p0.ua || '未记录播放器') + (p0.ver ? ' ' + p0.ver : '');
+                playerHtml += '<div class="text-[12px] font-medium">' + esc(nm0) +
+                    ' · ' + fmt(p0.cnt) + ' 次（' + p0.share + '%）</div>';
+                if (pls.length > 1) {
+                    var rest = pls.slice(1, 3).map(function (p) {
+                        return esc((p.ua || '未记录播放器') + (p.ver ? ' ' + p.ver : '')) +
+                            ' ' + fmt(p.cnt) + ' 次';
+                    }).join('；');
+                    playerHtml += '<div class="text-[10px] p-muted mt-0.5">另有 ' + rest +
+                        (pls.length > 3 ? ' 等 ' + pls.length + ' 个' : '') + '</div>';
+                }
+                var clsList = x.classes || [];
+                if (clsList.length) {
+                    playerHtml += '<div class="text-[10px] p-muted mt-0.5">' +
+                        clsList.slice(0, 3).map(function (c) {
+                            return esc(c.name) + ' ' + fmt(c.cnt);
+                        }).join(' · ') + '</div>';
+                }
+            } else {
+                playerHtml = '<span class="p-muted">未记录播放器</span>';
+            }
+            return '<tr><td style="font-variant-numeric:tabular-nums;color:var(--text-2);white-space:nowrap">' +
                 esc((x.minute || '').slice(5)) + '</td>' +
                 '<td class="num">' + fmt(x.cnt) + '</td>' +
                 '<td class="num" style="color:var(--text-3)">' +
-                (total ? (x.cnt * 100 / total).toFixed(1) : 0) + '%</td></tr>';
+                share + '%</td>' +
+                '<td>' + playerHtml + '</td></tr>';
         }).join('');
     }
 
@@ -353,13 +390,13 @@ th.num { text-align: right; }
             var mc = e.ms >= 10000 ? 'var(--bad)' : (e.ms >= 3000 ? 'var(--warn)' : 'inherit');
             var sc = e.code >= 500 ? 'var(--bad)' : (e.code >= 400 ? 'var(--warn)' : 'var(--text-3)');
             return '<tr' + (e.noise ? ' style="opacity:.6"' : '') + '>' +
-                '<td style="color:var(--text-3);font-variant-numeric:tabular-nums">' +
-                esc((e.ts || '').slice(11, 19)) + '</td>' +
+                '<td style="color:var(--text-3);font-variant-numeric:tabular-nums;white-space:nowrap">' +
+                esc((e.ts || '').slice(5, 19)) + '</td>' +
                 '<td><span style="color:var(--text-2)">' + esc(e.cls) + '</span>' +
                 (e.note ? '<span class="sub">' + esc(e.note) + '</span>' : '') +
                 '<span class="sub" style="word-break:break-all" title="' + esc(e.path) + '">' +
                 esc(shortPath(e.path)) + '</span></td>' +
-                '<td class="num" style="color:' + mc + '">' + fmt(e.ms) + ' ms</td>' +
+                '<td class="num" style="color:' + mc + '">' + fmt(e.ms) + '</td>' +
                 '<td class="num" style="color:' + sc + '">' + e.code + '</td></tr>';
         }).join('');
     }

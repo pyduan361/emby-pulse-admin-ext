@@ -1317,3 +1317,80 @@ class MobileDockVisualTest(unittest.TestCase):
         self.assertIn("/static/vendor/fa/all.min.css", tpl)
         self.assertIn("/static/css/mobile-dock.css?v=3", tpl)
 
+
+class MyFreqUiApiTest(unittest.TestCase):
+    """个人中心求片入口文案 + 我的请求频率表头/峰值播放器归因。"""
+
+    def _read(self, *parts):
+        with open(os.path.join(*parts), encoding="utf-8") as f:
+            return f.read()
+
+    def test_me_page_has_no_old_go_request_wording(self):
+        tpl = self._read(TEMPLATES_DIR, "me.html")
+        self.assertNotIn("去求片", tpl)
+        self.assertNotIn("求片心愿", tpl)
+        self.assertIn("还没提交过求片，点右上角「求片」开始", tpl)
+        self.assertIn('href="/reqs"', tpl)
+
+    def test_myfreq_headers_and_rendering_match_columns(self):
+        tpl = self._read(TEMPLATES_DIR, "myfreq.html")
+        for text in (
+            "时间（月-日 时:分）", "请求数（次/分）", "占我总量", "主要播放器",
+            "播放器 / 版本", "请求总数", "请求占比", "单分钟峰值（次/分）",
+            "发生时间（月-日 时:分:秒）", "请求类型 / 路径",
+            "耗时（ms）", "HTTP 状态",
+        ):
+            self.assertIn(text, tpl)
+        self.assertNotIn("<th>分钟</th>", tpl)
+        self.assertIn("x.share == null", tpl)       # 占比优先用后端按总量算的 share
+        self.assertIn("x.players", tpl)            # 峰值分钟展示播放器
+        self.assertIn("slice(5, 19)", tpl)          # 异常记录时间带月-日
+        self.assertIn("k.peak_players", tpl)        # KPI 峰值副文案带主要播放器
+
+    def test_myfreq_api_returns_player_breakdown_and_true_share(self):
+        from app.routers import analytics as A
+        st = A.datetime.datetime.now() - A.datetime.timedelta(hours=24)
+        ed = st + A.datetime.timedelta(minutes=3)
+        m0 = st.strftime("%Y-%m-%d %H:%M")
+        m1 = (st + A.datetime.timedelta(minutes=1)).strftime("%Y-%m-%d %H:%M")
+        base = {"actor": "x:none", "ms_sum": 0, "ms_max": 0,
+                "slow_cnt": 0, "err_cnt": 0, "un": ""}
+        rows = [
+            dict(base, minute=m0, ua="Hills Windows", ver="1.7.2", cls="进度上报", cnt=10),
+            dict(base, minute=m0, ua="Hills Windows", ver="1.7.2", cls="条目详情", cnt=2),
+            dict(base, minute=m0, ua="Rex-Standard", ver="1.3", cls="进度上报", cnt=3),
+            dict(base, minute=m1, ua="Hills Windows", ver="1.7.2", cls="进度上报", cnt=1),
+        ]
+
+        def fake_q(sql, args=()):
+            if "FROM req_min" in sql:
+                return rows
+            return []
+
+        with mock.patch.object(A, "_viewer", return_value=(False, "u1", "alice")), \
+                mock.patch.object(A, "_cache_get", return_value=None), \
+                mock.patch.object(A, "_cache_set", return_value=None), \
+                mock.patch.object(A, "_req2_window", return_value=(st, ed, None)), \
+                mock.patch.object(A, "_req2_init", return_value=None), \
+                mock.patch.object(A, "_actor_owns_user", return_value=True), \
+                mock.patch.object(A, "query_db", side_effect=fake_q):
+            res = A.api_my_freq(None, range="24h")
+        self.assertEqual(res.get("status"), "success")
+        d = res.get("data") or {}
+        kpi = d.get("kpi") or {}
+        self.assertEqual(kpi.get("peak_at"), m0[5:16])
+        pks = kpi.get("peak_players") or []
+        self.assertTrue(pks)
+        self.assertEqual(pks[0].get("ua"), "Hills Windows")
+        self.assertEqual(pks[0].get("cnt"), 12)
+        self.assertEqual(pks[0].get("share"), 80.0)
+        self.assertEqual(pks[1].get("ua"), "Rex-Standard")
+        self.assertEqual(pks[1].get("share"), 20.0)
+        top = d.get("top_minutes") or []
+        self.assertTrue(top)
+        self.assertEqual(top[0].get("cnt"), 15)
+        self.assertEqual(top[0].get("share"), 93.8)   # 15 / 用户总量 16
+        self.assertEqual(len(top[0].get("players") or []), 2)
+        self.assertEqual(len(top[0].get("classes") or []), 2)
+        self.assertIn("<th>", "<th>")
+
