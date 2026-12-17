@@ -98,14 +98,25 @@ a { color: inherit; text-decoration: none; }
 @media (max-width: 900px) { .grid2 { grid-template-columns: 1fr; } }
 
 table { width: 100%; border-collapse: collapse; }
-th { text-align: left; font-size: 11.5px; font-weight: 600; color: var(--text-3);
-     padding: 8px 12px; border-bottom: 1px solid var(--border); white-space: nowrap; }
-td { padding: 9px 12px; border-bottom: 1px solid var(--border); font-size: 12.5px;
+th { text-align: center; font-size: 11.5px; font-weight: 600; color: var(--text-3);
+     padding: 8px 12px; border-bottom: 1px solid var(--border); white-space: nowrap;
      vertical-align: middle; }
+td { padding: 9px 12px; border-bottom: 1px solid var(--border); font-size: 12.5px;
+     vertical-align: middle; text-align: center; }
 tr:last-child td { border-bottom: 0; }
-.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-th.num { text-align: right; }
+.num { text-align: center; font-variant-numeric: tabular-nums; white-space: nowrap; }
+th.num { text-align: center; }
+.pl-main { font-size: 12px; font-weight: 500; word-break: break-word; }
+.pl-sub { display: block; font-size: 10px; color: var(--text-3); margin-top: 2px;
+          word-break: break-word; }
+.pl-muted { color: var(--text-3); }
+#k-peak-s { word-break: break-word; }
 .tb-wrap { overflow-x: auto; }
+@media (max-width: 767px) {
+    .tb-wrap { -webkit-overflow-scrolling: touch; }
+    th { white-space: normal; padding: 8px 8px; }
+    td { padding: 9px 8px; }
+}
 .sub { display: block; font-size: 11px; color: var(--text-3); margin-top: 1px; }
 .ua { font-weight: 600; }
 .ver { color: var(--text-3); font-size: 11px; margin-left: 4px; font-weight: 400; }
@@ -329,41 +340,42 @@ th.num { text-align: right; }
         }).join('');
     }
 
-    function paintTop(list) {
+    function paintTop(list, overallTotal) {
         if (!list || !list.length) {
             $('t-top').innerHTML = '<tr><td colspan="4" class="empty">暂无数据</td></tr>';
             return;
         }
         var total = 0;
         list.forEach(function (x) { total += x.cnt; });
+        var denom = (overallTotal && overallTotal > 0) ? overallTotal : total;
         $('t-top').innerHTML = list.map(function (x) {
             var share = (x.share == null)
-                ? (total ? (x.cnt * 100 / total).toFixed(1) : 0)
+                ? (denom ? (x.cnt * 100 / denom).toFixed(1) : 0)
                 : Number(x.share).toFixed(1);
             var pls = x.players || [];
             var playerHtml = '';
             if (pls.length) {
                 var p0 = pls[0];
                 var nm0 = (p0.ua || '未记录播放器') + (p0.ver ? ' ' + p0.ver : '');
-                playerHtml += '<div class="text-[12px] font-medium">' + esc(nm0) +
+                playerHtml += '<div class="pl-main">' + esc(nm0) +
                     ' · ' + fmt(p0.cnt) + ' 次（' + p0.share + '%）</div>';
                 if (pls.length > 1) {
                     var rest = pls.slice(1, 3).map(function (p) {
                         return esc((p.ua || '未记录播放器') + (p.ver ? ' ' + p.ver : '')) +
                             ' ' + fmt(p.cnt) + ' 次';
                     }).join('；');
-                    playerHtml += '<div class="text-[10px] p-muted mt-0.5">另有 ' + rest +
-                        (pls.length > 3 ? ' 等 ' + pls.length + ' 个' : '') + '</div>';
+                    playerHtml += '<div class="pl-sub">另有 ' + rest +
+                        (pls.length > 3 ? ' 等（共 ' + pls.length + ' 个）' : '') + '</div>';
                 }
                 var clsList = x.classes || [];
                 if (clsList.length) {
-                    playerHtml += '<div class="text-[10px] p-muted mt-0.5">' +
+                    playerHtml += '<div class="pl-sub">' +
                         clsList.slice(0, 3).map(function (c) {
                             return esc(c.name) + ' ' + fmt(c.cnt);
                         }).join(' · ') + '</div>';
                 }
             } else {
-                playerHtml = '<span class="p-muted">未记录播放器</span>';
+                playerHtml = '<span class="pl-muted">未记录播放器</span>';
             }
             return '<tr><td style="font-variant-numeric:tabular-nums;color:var(--text-2);white-space:nowrap">' +
                 esc((x.minute || '').slice(5)) + '</td>' +
@@ -381,6 +393,13 @@ th.num { text-align: right; }
         return s;
     }
 
+    function evtTs(ts) {
+        var s = String(ts || '');
+        if (s.length >= 19) return s.slice(5, 19).replace('T', ' ');
+        if (s.length >= 16) return s.slice(5, 16).replace('T', ' ');
+        return s;
+    }
+
     function paintEvents(list) {
         if (!list || !list.length) {
             $('t-evt').innerHTML = '<tr><td colspan="4" class="empty">没有异常记录，一切正常</td></tr>';
@@ -391,7 +410,7 @@ th.num { text-align: right; }
             var sc = e.code >= 500 ? 'var(--bad)' : (e.code >= 400 ? 'var(--warn)' : 'var(--text-3)');
             return '<tr' + (e.noise ? ' style="opacity:.6"' : '') + '>' +
                 '<td style="color:var(--text-3);font-variant-numeric:tabular-nums;white-space:nowrap">' +
-                esc((e.ts || '').slice(5, 19)) + '</td>' +
+                esc(evtTs(e.ts)) + '</td>' +
                 '<td><span style="color:var(--text-2)">' + esc(e.cls) + '</span>' +
                 (e.note ? '<span class="sub">' + esc(e.note) + '</span>' : '') +
                 '<span class="sub" style="word-break:break-all" title="' + esc(e.path) + '">' +
@@ -464,7 +483,7 @@ th.num { text-align: right; }
             paintKpi(d.kpi || {}, d.window || {}, d.me || {});
             paintClients(d.clients);
             paintClasses(d.classes);
-            paintTop(d.top_minutes);
+            paintTop(d.top_minutes, (d.kpi || {}).reqs);
             paintEvents(d.events);
             draw(d.series || {});
             if (d.note) $('foot').textContent = d.note;

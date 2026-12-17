@@ -1394,3 +1394,42 @@ class MyFreqUiApiTest(unittest.TestCase):
         self.assertEqual(len(top[0].get("classes") or []), 2)
         self.assertIn("<th>", "<th>")
 
+    def test_myfreq_table_alignment_and_local_style_classes(self):
+        tpl = self._read(TEMPLATES_DIR, "myfreq.html")
+        style = tpl[tpl.find("<style>"):tpl.find("</style>")]
+        self.assertIn("th { text-align: center", style)
+        self.assertIn("th.num { text-align: center", style)
+        self.assertIn(".num { text-align: center", style)
+        self.assertIn("vertical-align: middle", style)
+        self.assertIn("text-align: center", style)
+        self.assertNotIn("th.num { text-align: right", style)
+        self.assertNotIn(".num { text-align: right", style)
+        self.assertIn(".pl-main", style)
+        self.assertIn(".pl-sub", style)
+        self.assertIn("#k-peak-s { word-break: break-word; }", style)
+        self.assertNotIn('text-[12px] font-medium', tpl)
+        self.assertNotIn('text-[10px] p-muted', tpl)
+
+    def test_myfreq_api_zero_total_has_no_peak_time(self):
+        from app.routers import analytics as A
+        st = A.datetime.datetime.now() - A.datetime.timedelta(hours=24)
+        ed = st + A.datetime.timedelta(minutes=2)
+        base = {"actor": "x:none", "ms_sum": 0, "ms_max": 0,
+                "slow_cnt": 0, "err_cnt": 0, "un": ""}
+
+        def fake_q(sql, args=()):
+            return []
+
+        with mock.patch.object(A, "_viewer", return_value=(False, "u1", "alice")), \
+                mock.patch.object(A, "_cache_get", return_value=None), \
+                mock.patch.object(A, "_cache_set", return_value=None), \
+                mock.patch.object(A, "_req2_window", return_value=(st, ed, None)), \
+                mock.patch.object(A, "_req2_init", return_value=None), \
+                mock.patch.object(A, "_actor_owns_user", return_value=True), \
+                mock.patch.object(A, "query_db", side_effect=fake_q):
+            res = A.api_my_freq(None, range="24h")
+        kpi = (res.get("data") or {}).get("kpi") or {}
+        self.assertEqual(kpi.get("peak"), 0)
+        self.assertEqual(kpi.get("peak_at"), "")
+        self.assertEqual(kpi.get("peak_players"), [])
+

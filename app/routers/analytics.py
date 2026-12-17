@@ -2894,7 +2894,7 @@ def api_my_freq(request: Request, range: str = "24h",
               "FROM req_min WHERE minute >= ? AND minute <= ?", (s_str, e_str))
 
     labels, idx_of = [], {}
-    lbl_fmt = "%m-%d %H:%M" if total_min > 720 else "%H:%M"
+    lbl_fmt = "%m-%d %H:%M" if total_min > 1500 else "%H:%M"
     for i in _RANGE(total_min):
         m = (st + datetime.timedelta(minutes=i))
         labels.append(m.strftime(lbl_fmt))
@@ -2989,7 +2989,7 @@ def api_my_freq(request: Request, range: str = "24h",
             "classes": _minute_classes(mk),
         })
 
-    if total_min:
+    if total_min and total:
         peak_dt = st + datetime.timedelta(minutes=peak_i)
         peak_key = peak_dt.strftime("%Y-%m-%d %H:%M")
         peak_at = peak_dt.strftime("%m-%d %H:%M")

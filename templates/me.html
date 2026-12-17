@@ -149,7 +149,7 @@
                 <div class="p-card-sub">状态变化会在 Telegram 里同步通知，不用守着刷新</div>
             </div>
             <div class="flex items-center gap-2">
-                <button onclick="loadReqs(true)" class="p-btn p-btn-ghost p-btn-sm">
+                <button onclick="refreshReqs()" class="p-btn p-btn-ghost p-btn-sm">
                     <i class="fa-solid fa-rotate"></i> 刷新
                 </button>
                 <a href="/reqs" class="p-btn p-btn-soft p-btn-sm">求片 <i class="fa-solid fa-arrow-right text-[11px]"></i></a>
@@ -257,8 +257,7 @@ async function loadPoints() {
     document.getElementById('me-points').textContent = String(info.points == null ? 0 : info.points);
     const q = info.req_quota;
     _meQuotaZero = (q != null && q === 0);
-    document.getElementById('me-quota').textContent = (q == null || q < 0) ? '不限' : String(q);
-    document.getElementById('me-quota-sub').textContent = (q == null || q < 0) ? '随便求，不限额' : (q === 0 ? '已用完，可找管理员追加' : '还能提交 ' + q + ' 次');
+    document.getElementById('me-quota').textContent = (q == null || q < 0) ? '不限' : String(q);    document.getElementById('me-quota-sub').textContent = (q == null || q < 0) ? '随便求，不限额' : (q === 0 ? '已用完，可找管理员追加' : '还能提交 ' + q + ' 次');
 
     const done = !!info.has_checked_in;
     document.getElementById('me-checkin-state').textContent = done ? '已签到' : '未签到';
@@ -371,6 +370,11 @@ async function pingLine(i) {
 }
 
 /* ---------- 我的求片 ---------- */
+async function refreshReqs() {
+    await loadPoints();
+    await loadReqs(true);
+}
+
 async function loadReqs(force) {
     const el = document.getElementById('my-reqs');
     if (force) el.innerHTML = '<div class="p-empty"><i class="fa-solid fa-rotate fa-spin"></i><span>加载中…</span></div>';
@@ -466,7 +470,7 @@ async function savePassword() {
 function loadMe(force) {
     const ic = document.getElementById('me-refresh-icon');
     if (ic) ic.classList.add('fa-spin');
-    Promise.all([loadProfile(), loadPoints(), loadLogs(), loadReqs(force), loadLines(true)]).then(() => {
+    Promise.all([loadProfile(), loadPoints().then(() => loadReqs(force)), loadLogs(), loadLines(true)]).then(() => {
         if (ic) ic.classList.remove('fa-spin');
     });
 }
