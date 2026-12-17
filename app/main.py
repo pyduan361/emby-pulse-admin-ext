@@ -172,6 +172,7 @@ _MEMBER_PATHS = (
     "/api/proxy/user_image",
     # 求片页「最近入库」海报、个人中心茉莉币/额度/签到/流水
     "/api/proxy/smart_image",
+    "/api/proxy/tmdb_image",
     "/api/user/points",
     # 个人中心：自助改头像 / 改密 / 原图头像（含动图）
     "/api/user/avatar",

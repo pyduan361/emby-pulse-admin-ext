@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Response
-from app.core.config import cfg
+from app.core.config import cfg, DB_PATH
+import os
 from app.core.media_adapter import media_api  # 🔥 引入核心适配器
 import requests
 import urllib.parse
@@ -20,6 +21,44 @@ ext_session.mount('https://', HTTPAdapter(max_retries=retries, pool_connections=
 
 # 图片 ID 映射缓存
 smart_image_cache = {}
+
+_dn = os.path.dirname(DB_PATH)
+
+def _img_media_type(data: bytes) -> str:
+    try:
+        if data[:3] == b"GIF": return "image/gif"
+        if data[:3] == b"\xff\xd8\xff": return "image/jpeg"
+        if data[:8] == b"\x89PNG\r\n\x1a\n": return "image/png"
+    except Exception:
+        pass
+    return "image/jpeg"
+
+def _poster_cache_path(key: str):
+    safe = re.sub(r"[^a-zA-Z0-9_.-]", "_", str(key or ""))[-160:]
+    return os.path.join(_dn, "poster_cache", safe + ".bin")
+
+def _poster_cache_get(key: str):
+    try:
+        fp = _poster_cache_path(key)
+        if fp and os.path.exists(fp):
+            data = open(fp, "rb").read()
+            return data or None
+    except Exception:
+        pass
+    return None
+
+def _poster_cache_put(key: str, data: bytes):
+    if not data:
+        return
+    try:
+        fp = _poster_cache_path(key)
+        os.makedirs(os.path.dirname(fp), exist_ok=True)
+        f = open(fp, "wb")
+        f.write(data)
+        f.close()
+    except Exception:
+        pass
+
 
 def extract_season_number(name: str):
     """从名称中提取季号，例如 '唐朝诡事录 - 第 2 季' -> 2"""
@@ -86,6 +125,52 @@ def proxy_image(item_id: str, img_type: str):
 
 @router.get("/api/proxy/smart_image")
 def proxy_smart_image(item_id: str, name: str = "", year: str = "", type: str = "Primary"):
+    """带磁盘缓存的智能封面代理：常看的封面取一次后不再反复打上游。"""
+    key = "sm_%s_%s" % (item_id, str(type or "Primary").lower())
+    hit = _poster_cache_get(key)
+    if hit:
+        return Response(content=hit, media_type=_img_media_type(hit),
+                        headers={"Cache-Control": "public, max-age=604800"})
+    resp = _proxy_smart_image_inner(item_id, name, year, type)
+    try:
+        if resp.status_code == 200 and resp.content:
+            _poster_cache_put(key, resp.content)
+    except Exception:
+        pass
+    return resp
+
+
+@router.get("/api/proxy/tmdb_image")
+def proxy_tmdb_image(u: str = "", w: int = 200):
+    """TMDB 海报代理：磁盘缓存 + 长缓存头，替代浏览器直连 image.tmdb.org。"""
+    try:
+        raw = str(u or "").strip()
+        if not raw:
+            return Response(status_code=404)
+        if raw.startswith("http"):
+            url = raw
+            if not ("image.tmdb.org" in url or "themoviedb.org" in url):
+                return Response(status_code=404)
+        elif raw.startswith("/t/") or raw.startswith("/p/"):
+            url = "https://image.tmdb.org" + raw
+        else:
+            url = "https://image.tmdb.org/t/p/w" + str(int(w or 200)) + raw
+        key = "tm_" + url
+        hit = _poster_cache_get(key)
+        if hit:
+            return Response(content=hit, media_type=_img_media_type(hit),
+                            headers={"Cache-Control": "public, max-age=604800"})
+        r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=12)
+        if r.status_code == 200 and r.content:
+            _poster_cache_put(key, r.content)
+            return Response(content=r.content, media_type=r.headers.get("Content-Type", _img_media_type(r.content)),
+                            headers={"Cache-Control": "public, max-age=604800"})
+    except Exception as e:
+        logger.warning(f"[海报代理] {type(e).__name__}: {e}")
+    return Response(status_code=404)
+
+
+def _proxy_smart_image_inner(item_id: str, name: str = "", year: str = "", type: str = "Primary"):
     # 1. 缓存拦截 (外部链接仍使用 ext_session)
     cached_result = smart_image_cache.get(item_id)
     if cached_result and str(cached_result).startswith('http'):

@@ -170,10 +170,15 @@ async function postJSON(url, body) {
     } catch (e) { console.warn('[求片]', url, e.message); return null; }
 }
 
-function posterUrl(p) {
+function posterUrl(p, w) {
     const s = String(p || '');
     if (!s) return '';
-    return s.startsWith('http') ? s : ('https://image.tmdb.org/t/p/w500' + s);
+    if (s.startsWith('/api/') || s.startsWith('/static/')) return s;
+    if (s.startsWith('http')) {
+        return s.indexOf('tmdb.org') >= 0
+            ? ('/api/proxy/tmdb_image?u=' + encodeURIComponent(s)) : s;
+    }
+    return '/api/proxy/tmdb_image?u=' + encodeURIComponent(s) + '&w=' + (w || 500);
 }
 
 /* ---------- 搜索 ---------- */

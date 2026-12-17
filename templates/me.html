@@ -17,6 +17,11 @@
         border-left: 1px solid var(--p-border-soft);
     }
     .me-checkin-value { font-size: 24px; }
+    .me-more-links { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+    .me-more-links .p-btn { max-width: 100%; }
+    @media (max-width: 420px) {
+        .me-more-links .p-btn { flex: 1 1 46%; min-width: 0; }
+    }
     @media (max-width: 520px) {
         .me-wallet-grid { grid-template-columns: 1fr; gap: 14px; }
         .me-checkin-col {
@@ -195,7 +200,7 @@
         <div class="p-card-head">
             <div class="p-card-title"><i class="fa-solid fa-compass"></i> 更多</div>
         </div>
-        <div class="p-card-body flex items-center gap-2.5 flex-wrap">
+        <div class="p-card-body me-more-links">
             <a href="/reqs" class="p-btn p-btn-soft p-btn-sm"><i class="fa-solid fa-clapperboard"></i> 求片</a>
             <a href="/myfreq" class="p-btn p-btn-soft p-btn-sm"><i class="fa-solid fa-wave-square"></i> 我的请求频率</a>
             <a href="/logout" class="p-btn p-btn-danger p-btn-sm"><i class="fa-solid fa-arrow-right-from-bracket"></i> 退出登录</a>
@@ -400,6 +405,17 @@ async function pingLine(i) {
     }
 }
 
+function posterSrc(p, w) {
+    const s = String(p || '');
+    if (!s) return '';
+    if (s.startsWith('/api/') || s.startsWith('/static/')) return s;
+    if (s.startsWith('http')) {
+        if (s.indexOf('tmdb.org') >= 0) return '/api/proxy/tmdb_image?u=' + encodeURIComponent(s);
+        return s;
+    }
+    return '/api/proxy/tmdb_image?u=' + encodeURIComponent(s) + '&w=' + (w || 200);
+}
+
 /* ---------- 我的求片 ---------- */
 async function refreshReqs() {
     await loadPoints();
@@ -421,7 +437,7 @@ async function loadReqs(force) {
         const txt = STATUS_TXT[st] || '处理中';
         const cls = STATUS_CLS[st] || 'mute';
         const img = r.poster_path
-            ? '<img src="' + esc(String(r.poster_path).startsWith('http') ? r.poster_path : ('https://image.tmdb.org/t/p/w200' + r.poster_path)) + '" loading="lazy" class="w-10 h-14 rounded object-cover shrink-0" onerror="this.style.display=\'none\'">'
+            ? '<img src="' + esc(posterSrc(r.poster_path, 200)) + '" loading="lazy" class="w-10 h-14 rounded object-cover shrink-0" onerror="this.style.display=\'none\'">'
             : '';
         const reason = (st === 3 && r.reject_reason)
             ? '<div class="text-[11px] text-red-500 mt-1">拒绝原因：' + esc(r.reject_reason) + '</div>' : '';
