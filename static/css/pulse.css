@@ -628,6 +628,8 @@ html.dark {
 .p-page { padding: 20px 24px 40px; max-width: 1560px; margin: 0 auto; }
 @media (max-width: 767px) { .p-page { padding: 14px 12px 96px; } }
 
+.p-page-head > div { min-width: 0; }
+.p-page-head > div:first-child { flex: 1 1 auto; }
 .p-page-head {
     display: flex;
     align-items: flex-start;
@@ -792,13 +794,25 @@ html.dark {
     justify-content: space-between;
     gap: 16px;
     padding: 0 24px;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
     background: var(--p-surface);
     border-bottom: 1px solid var(--p-border);
     position: sticky;
     top: 0;
     z-index: 40;
 }
-@media (max-width: 767px) { .p-topbar { padding: 0 12px; height: 54px; } }
+@media (max-width: 767px) {
+    .p-topbar { padding: 0 10px; height: 54px; gap: 8px; }
+    .p-topbar > div { min-width: 0; }
+    .p-top-actions { gap: 2px; }
+    .p-icon-btn { width: 32px; height: 32px; }
+}
+@media (max-width: 420px) {
+    .p-topbar { padding: 0 8px; gap: 6px; }
+    .p-icon-btn { width: 30px; height: 30px; }
+}
 
 .p-crumb { display: flex; align-items: center; gap: 8px; font-size: 13px; min-width: 0; }
 .p-crumb-root { color: var(--p-text-4); font-weight: 500; white-space: nowrap; }
@@ -811,7 +825,7 @@ html.dark {
     white-space: nowrap;
 }
 
-.p-top-actions { display: flex; align-items: center; gap: 6px; position: relative; }
+.p-top-actions { display: flex; align-items: center; gap: 6px; position: relative; min-width: 0; flex-shrink: 0; max-width: 100%; }
 .p-icon-btn {
     width: 36px;
     height: 36px;
