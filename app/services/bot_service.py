@@ -502,11 +502,21 @@ class SystemDaemon:
 
     def _push_single_item(self, item):
         key = cfg.get("emby_api_key"); host = cfg.get("emby_host")
+        admin_id = get_admin_id()
         try:
-            url = f"{host}/emby/Items/{item['Id']}?api_key={key}"
+            # 必须走 /Users/{admin}/Items/{id}；旧的 /emby/Items/{id} 是 404，
+            # 之前一直靠 except 吞掉，等于永远拿不到详情（Size/简介/画质全缺）。
+            if admin_id:
+                url = f"{host}/emby/Users/{admin_id}/Items/{item['Id']}?api_key={key}"
+            else:
+                url = f"{host}/emby/Items/{item['Id']}?api_key={key}"
             res = requests.get(url, timeout=10)
-            if res.status_code == 200: item = res.json()
-        except: pass
+            if res.status_code == 200:
+                item = res.json()
+            else:
+                logger.warning(f"[入库通知] 取单条详情失败 {item.get('Id')} HTTP {res.status_code}")
+        except Exception as e:
+            logger.warning(f"[入库通知] 取单条详情失败 {item.get('Id')}: {type(e).__name__}")
         tmdb_id = item.get("ProviderIds", {}).get("Tmdb")
         if tmdb_id: self._auto_finish_request(tmdb_id)
         bus.publish("notify.library.new_item", item)
@@ -933,8 +943,7 @@ class NotificationBot:
         size_s = self._fmt_size(size_raw)
         lines = [f"🎉 <b>残卷补全成功！</b>", "",
                  f"📺 剧集已入库：<b>《{series_name}》 S{str(s_idx).zfill(2)}E{str(e_idx).zfill(2)}</b>"]
-        if size_s:
-            lines.append(f"📦 {size_s}")
+        lines.append(f"📦 {size_s}" if size_s else "📦 大小未提供")
         lines += ["✅ 状态：缺集工单已自动核销闭环",
                   "<i>拼图已圆满，强迫症得到治愈。</i>"]
         self.send_library("\n".join(lines), kind="episode")
@@ -1056,9 +1065,16 @@ class NotificationBot:
 
     def _lib_book(self, it, source="scan"):
         """把一条 Emby 条目连同指纹一起记账。"""
+        size = it.get("Size")
+        if not size:
+            # 列表/webhook 没带 Size 时用详情兜底，别把「记了几次都没有大小」写进表
+            try:
+                size = self._item_size(it) or None
+            except Exception:
+                size = None
         self._lib_mark(
             it.get("Id"), it.get("Type", ""), it.get("Name", ""), it.get("DateCreated", ""),
-            source, size=it.get("Size"), path=it.get("Path"),
+            source, size=size, path=it.get("Path"),
             series_id=it.get("SeriesId"), series_name=it.get("SeriesName"),
             season=it.get("ParentIndexNumber"), episode=it.get("IndexNumber"),
         )
@@ -1163,11 +1179,15 @@ class NotificationBot:
             n /= 1024
         return f"{n:.1f} TB"
 
-    def _item_size(self, it) -> int:
+    def _item_size(self, it, retry=1) -> int:
         """统一取条目文件大小：条目自带 Size 缺失时按 id 详情兜底。
 
         Webhook 的事件体和剧集分页接口不一定都带 Size，分场景各自判会导致
         同一套通知模板有的有 📦、有的没有。所有场景都走这一个入口。
+
+        刚入库那一两秒，Emby 的列表/详情里 Size 可能还没落库（同一批里常
+        出现「这条有大小、那条空」）；空值做一次短重试，避免通知因为瞬时
+        没拿到 Size 就整行缺少 📦。
         """
         if not it:
             return 0
@@ -1180,11 +1200,35 @@ class NotificationBot:
         iid = it.get("Id")
         if not iid:
             return 0
-        try:
-            det = self._lib_detail(iid) or {}
-            return int(float(det.get("Size") or 0))
-        except Exception:
-            return 0
+        tries = max(0, int(retry or 0))
+        for attempt in range(tries + 1):
+            try:
+                if attempt:
+                    # 重试要绕过缓存，否则还是拿到上一次的空结果
+                    cache = getattr(self, "_lib_detail_cache", None)
+                    if cache:
+                        try: cache.pop(str(iid), None)
+                        except Exception: pass
+                det = self._lib_detail(iid) or {}
+                got = int(float(det.get("Size") or 0))
+            except Exception:
+                got = 0
+            if got > 0:
+                return got
+            if attempt < tries:
+                time.sleep(0.6)
+        return 0
+
+    @staticmethod
+    def _size_line(size_s, old_s="", mode="new") -> str:
+        """大小展示行：有数据就显示数值，没数据也留占位，不静默省掉。"""
+        if size_s:
+            if mode == "update" and old_s:
+                return f"📦 {old_s} → <b>{size_s}</b>"
+            return f"📦 {size_s}"
+        if mode == "update" and old_s:
+            return f"📦 {old_s} → 新大小待回填"
+        return "📦 大小未提供"
 
     def _lib_title(self, it) -> str:
         """日志用的短标题：《剧名》S01E21 集名 / 《电影名》。"""
@@ -1377,9 +1421,10 @@ class NotificationBot:
             meta.append(f"🎬 {codec}")
         if meta:
             lines.append(" | ".join(meta))
-        if size_s:
-            lines.append(f"📦 {old_s} → <b>{size_s}</b>"
-                         if (mode == "update" and old_s) else f"📦 {size_s}")
+        if it.get("Type") in ("Series", "Season") and not size_s:
+            lines.append("📦 剧集条目：大小按单集统计")
+        else:
+            lines.append(self._size_line(size_s, old_s, mode))
         if overview:
             lines.append(f"📖 {overview}")
         lines += ["", done,
@@ -1430,8 +1475,8 @@ class NotificationBot:
             row2.append(f"🎬 {codec}")
         if row2:
             lines.append(" | ".join(row2))
-        if total:
-            lines.append(f"📦 共 {self._fmt_size(total)}")
+        total_s = self._fmt_size(total)
+        lines.append(f"📦 共 {total_s}" if total_s else "📦 大小未提供")
         if overview:
             lines += ["📖 世界观情报：", f"> {overview}"]
         lines += ["", "📡 入库档案生成中...", "",

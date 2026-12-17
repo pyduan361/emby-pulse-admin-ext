@@ -1288,6 +1288,128 @@ class LibraryNotifyTimelinessSizeTest(unittest.TestCase):
         self.assertIn("共 2.0 GB", text)
 
 
+    def test_missing_size_shows_placeholder_not_omitted(self):
+        BS = self.BS
+        b = BS.NotificationBot()
+        with mock.patch.object(b, "_lib_detail", return_value={}), \
+                mock.patch.object(BS.time, "sleep", side_effect=lambda s: None):
+            single = {"Id": "m2", "Type": "Movie", "Name": "无大小影片",
+                      "Path": "/x/1080p.WEB-DL.H.264.mkv"}
+            cap1 = b._lib_caption_single(single, "new")
+            self.assertIn("📦 大小未提供", cap1)
+
+            eps = [
+                {"Id": "e1", "Type": "Episode", "SeriesId": "s1", "SeriesName": "剧",
+                 "Name": "Episode 1", "ParentIndexNumber": 1, "IndexNumber": 1},
+                {"Id": "e2", "Type": "Episode", "SeriesId": "s1", "SeriesName": "剧",
+                 "Name": "Episode 2", "ParentIndexNumber": 1, "IndexNumber": 2},
+            ]
+            cap2 = b._lib_caption_group(eps)
+            self.assertIn("📦 大小未提供", cap2)
+
+            # 剧集条目本身没有文件大小：给专用占位，不要当电影却说无大小
+            ser = {"Id": "s9", "Type": "Series", "Name": "某剧"}
+            cap3 = b._lib_caption_single(ser, "new")
+            self.assertIn("📦 剧集条目：大小按单集统计", cap3)
+
+            # update：新大小拿不到但旧大小在 → 旧值 → 待回填
+            upd = {"Id": "m3", "Type": "Movie", "Name": "换源片", "Path": "/x/a.mkv"}
+            cap4 = b._lib_caption_single(upd, "update", old_size=1024 ** 3)
+            self.assertIn("📦 1.0 GB → 新大小待回填", cap4)
+
+    def test_item_size_retries_detail_for_fresh_items(self):
+        BS = self.BS
+        b = BS.NotificationBot()
+        calls = []
+
+        def fake_detail(iid):
+            calls.append(str(iid))
+            if len(calls) < 2:
+                return {"Size": 0}
+            return {"Size": 2 * 1024 ** 3}
+
+        with mock.patch.object(b, "_lib_detail", side_effect=fake_detail), \
+                mock.patch.object(BS.time, "sleep", side_effect=lambda s: None):
+            n = b._item_size({"Id": "e9", "Type": "Episode"})
+        self.assertEqual(n, 2 * 1024 ** 3)
+        self.assertEqual(calls, ["e9", "e9"])   # 首次空结果后必须再取一次详情
+
+    def test_single_item_detail_uses_users_items_endpoint(self):
+        BS = self.BS
+        d = BS.SystemDaemon()
+        seen = {}
+
+        class Resp:
+            status_code = 200
+
+            def json(self_inner):
+                return {"Id": "m1", "Type": "Movie", "Name": "片", "Size": 1024 ** 3}
+
+        def fake_get(url, timeout=None):
+            seen["url"] = url
+            return Resp()
+
+        def fake_cfg(k, default=None):
+            return {"emby_host": "http://emby.test", "emby_api_key": "k"}.get(k, default)
+
+        with mock.patch.object(BS, "get_admin_id", return_value="admin1"), \
+                mock.patch.object(BS.cfg, "get", side_effect=fake_cfg), \
+                mock.patch.object(BS.requests, "get", side_effect=fake_get), \
+                mock.patch.object(BS.bus, "publish", side_effect=lambda *a, **kw: None):
+            d._push_single_item({"Id": "m1", "Type": "Movie"})
+        self.assertIn("/emby/Users/admin1/Items/m1", seen.get("url") or "")
+
+    def test_gap_cleared_missing_size_shows_placeholder(self):
+        BS = self.BS
+        b = BS.NotificationBot()
+        box = {}
+
+        def fake_send(caption, *a, **kw):
+            box["caption"] = caption
+            return (True, (1, []))
+
+        with mock.patch.object(BS.cfg, "get",
+                               side_effect=lambda k, default=None: True if k == "enable_library_notify" else default), \
+                mock.patch.object(b, "_lib_detail", return_value={}), \
+                mock.patch.object(b, "send_library", side_effect=fake_send):
+            b.on_gap_cleared({"s_idx": 1, "e_idx": 2, "series_name": "剧"})
+        self.assertIn("📦 大小未提供", box.get("caption") or "")
+
+    def test_watch_private_missing_size_shows_placeholder(self):
+        W = self.W
+        sent = []
+
+        class FakeBot:
+            def send_private(self_inner, chat_id, text):
+                sent.append(text)
+                return True
+
+            def _item_size(self_inner, it):
+                return 0
+
+        def fake_q(sql, params=()):
+            if "SELECT user_id, chat_id" in sql:
+                return [{"user_id": "u1", "chat_id": "c1",
+                         "series_name": "剧", "last_notice": ""}]
+            return []
+
+        cfgmap = {"watch_sub_enable": True, "emby_public_url": ""}
+
+        def fake_cfg(k, default=None):
+            return cfgmap.get(k, default)
+
+        eps = [
+            {"Id": "e1", "Type": "Episode", "SeriesId": "s1", "SeriesName": "剧",
+             "Name": "Episode 1", "ParentIndexNumber": 1, "IndexNumber": 1,
+             "Path": "/x/1080p.REMUX.H.264.mkv"},
+        ]
+        with mock.patch.object(W, "query_db", side_effect=fake_q), \
+                mock.patch.object(W.cfg, "get", side_effect=fake_cfg):
+            n = W.notify_watchers(eps, "new", bot=FakeBot())
+        self.assertEqual(n, 1)
+        self.assertIn("大小未提供", sent[0])
+
+
 class MobileDockVisualTest(unittest.TestCase):
     """移动底栏：指示条居中 + 独立页图标字体样式表齐全。"""
 

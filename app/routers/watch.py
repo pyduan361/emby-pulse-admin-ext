@@ -222,8 +222,12 @@ def notify_watchers(items, mode="new", bot=None) -> int:
             except Exception:
                 total_size = 0
         size = _fmt_size(total_size)
-        if size and len(eps) > 1:
-            size = f"共 {size}"
+        if size:
+            if len(eps) > 1:
+                size = f"共 {size}"
+        else:
+            # 拿不到大小也要给占位，不能把 📦 这一行静默省掉
+            size = "大小未提供"
         when = datetime.datetime.now().strftime("%m-%d %H:%M")
         public = (cfg.get("emby_public_url") or "").strip()
 
