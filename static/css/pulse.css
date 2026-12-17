@@ -795,7 +795,8 @@ html.dark {
     gap: 16px;
     padding: 0 24px;
     width: 100%;
-    max-width: 100%;
+    max-width: 1560px;
+    margin: 0 auto;
     min-width: 0;
     background: var(--p-surface);
     border-bottom: 1px solid var(--p-border);
