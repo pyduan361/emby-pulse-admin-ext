@@ -324,10 +324,14 @@ function URLSearchParams(input) {
                         这里先做兜底再取首字母：直接 (user.name ...)[0] 在 name 缺失时抛
                         UndefinedError，会让整页 500（/history /calendar /points /cards /announce）。 -#}
                     {%- set _uname = ((user.name if user and user.name else '') | string | trim) -%}
-                    <div class="p-user flex" onclick="window.location.href='/me'" title="{{ _uname or '个人中心' }} · 点击进入个人中心">
-                        <div class="p-avatar">{% if is_admin %}<img src="/static/img/logo-moli.gif" alt="{{ _uname or '个人中心' }}">{% else %}{{ (_uname or 'A')[0] | upper }}{% endif %}</div>
-                        <span class="p-user-name hidden sm:inline-block">{{ _uname or '个人中心' }}</span>
-                    </div>
+                    {%- set _udisplay = _uname or '个人中心' -%}
+                    <a class="p-user flex{% if active_page == 'me' %} is-current{% endif %}" href="/me" title="{{ _udisplay }} · 点击进入个人中心" aria-label="{{ _udisplay }} 个人中心">
+                        <span id="p-user-avatar" class="p-avatar" aria-hidden="true">
+                            <span id="p-user-avatar-fallback" class="p-avatar-fallback">{{ (_udisplay)[0] | upper }}</span>
+                            {% if user and user.id and user.avatar_tag %}<img id="p-user-avatar-img" src="/api/user/image/{{ user.id }}?v={{ user.avatar_tag }}" alt="" loading="lazy" onerror="this.style.display='none'">{% endif %}
+                        </span>
+                        <span class="p-user-name hidden sm:inline-block">{{ _udisplay }}</span>
+                    </a>
                     
                     <div id="global-live-panel" class="absolute top-[110%] right-0 md:right-16 mt-2 w-[280px] sm:w-[340px] bg-white/70 dark:bg-apple-cardDark/70 apple-blur rounded-2xl shadow-[0_16px_40px_rgba(0,0,0,0.12)] dark:shadow-[0_16px_40px_rgba(0,0,0,0.6)] border border-white/60 dark:border-white/10 overflow-hidden z-[100] transform scale-95 opacity-0 hidden transition-all duration-200 origin-top-right">
                         <div class="px-4 py-3 border-b border-gray-100/50 dark:border-white/5 flex justify-between items-center bg-white/40 dark:bg-black/10">
@@ -796,6 +800,23 @@ function URLSearchParams(input) {
         }
 
         document.addEventListener('DOMContentLoaded', () => { setTimeout(fetchNotifications, 1000); setInterval(fetchNotifications, 30000); setTimeout(fetchGlobalLive, 2000); setInterval(fetchGlobalLive, 10000); });
+
+        function refreshTopbarAvatar(uid, tag) {
+            const box = document.getElementById('p-user-avatar');
+            if (!box || !uid) return;
+            let img = document.getElementById('p-user-avatar-img');
+            if (!img) {
+                img = document.createElement('img');
+                img.id = 'p-user-avatar-img';
+                img.classList.add('p-avatar-img');
+                img.setAttribute('alt', '');
+                img.setAttribute('loading', 'lazy');
+                box.appendChild(img);
+            }
+            img.onerror = () => { img.style.display = 'none'; };
+            img.style.display = '';
+            img.src = '/api/user/image/' + encodeURIComponent(String(uid)) + '?v=' + encodeURIComponent(String(tag || Date.now()));
+        }
         
         // ==========================================
         // 全局检索

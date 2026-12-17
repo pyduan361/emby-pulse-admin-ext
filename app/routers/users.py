@@ -711,7 +711,32 @@ async def api_user_change_avatar(request: Request, url: str = Form(None), file: 
         r = media_api.post(f"/Users/{uid}/Images/Primary", data=b64, headers={"Content-Type": c_type})
         if r.status_code not in (200, 201, 204):
             return {"status": "error", "message": f"保存头像失败（HTTP {r.status_code}）"}
-        return {"status": "success", "message": "头像已更新"}
+        new_tag = ""
+        try:
+            from app.core import users_cache as _uc
+            _uc.invalidate()
+        except Exception:
+            pass
+        try:
+            host = str(cfg.get("emby_host") or "").rstrip("/")
+            key = cfg.get("emby_api_key")
+            if host and key:
+                u_res = requests.get(f"{host}/emby/Users/{uid}", params={"api_key": key}, timeout=5)
+                if u_res.status_code == 200:
+                    new_tag = str((u_res.json() or {}).get("PrimaryImageTag") or "")
+        except Exception:
+            pass
+        if new_tag:
+            try:
+                request.session["req_user"]["PrimaryImageTag"] = new_tag
+            except Exception:
+                pass
+            try:
+                if request.session.get("user"):
+                    request.session["user"]["PrimaryImageTag"] = new_tag
+            except Exception:
+                pass
+        return {"status": "success", "message": "头像已更新", "PrimaryImageTag": new_tag}
     except Exception as e:
         return {"status": "error", "message": str(e)}
 

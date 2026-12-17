@@ -93,11 +93,30 @@ def _ctx_user(request: Request) -> dict:
     """模板里的 user：管理员用 session.user，会员用 req_user 拼一份同形格。"""
     u = request.session.get("user")
     if u:
-        return u
-    r = request.session.get("req_user") or {}
-    if r:
-        return {"id": r.get("Id"), "name": r.get("Name"), "is_admin": False}
-    return {}
+        out = dict(u)
+    else:
+        r = request.session.get("req_user") or {}
+        if not r:
+            return {}
+        out = {"id": r.get("Id"), "name": r.get("Name"), "is_admin": False,
+               "PrimaryImageTag": r.get("PrimaryImageTag") or ""}
+    uid = str(out.get("id") or out.get("Id") or "")
+    tag = str(out.get("PrimaryImageTag") or out.get("avatar_tag") or "")
+    if uid:
+        try:
+            from app.core.users_cache import peeking_user
+            cu = peeking_user(uid)
+            if cu is not None:
+                if cu.get("PrimaryImageTag"):
+                    tag = str(cu.get("PrimaryImageTag") or "")
+                if not out.get("name"):
+                    out["name"] = cu.get("Name") or ""
+        except Exception:
+            pass
+    if uid:
+        out["id"] = uid
+    out["avatar_tag"] = tag
+    return out
 
 
 def get_common_vars(request: Request, active_page: str, extra_vars: dict = None):

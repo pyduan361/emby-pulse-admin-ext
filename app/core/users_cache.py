@@ -155,6 +155,25 @@ def get_admin_id():
     return first
 
 
+def peeking_user(uid):
+    """非阻塞读当前缓存里的单条用户记录；没有缓存返回 None。"""
+    try:
+        uid = str(uid or "")
+    except Exception:
+        return None
+    if not uid:
+        return None
+    with _LOCK:
+        data = _DATA
+    for u in data or []:
+        try:
+            if str(u.get("Id") or "") == uid:
+                return u
+        except Exception:
+            continue
+    return None
+
+
 def invalidate():
     """用户增删改后调用：让下一次读取拿到新数据。
 

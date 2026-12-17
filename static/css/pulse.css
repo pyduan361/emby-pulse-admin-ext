@@ -847,10 +847,17 @@ html.dark {
     border: 1px solid var(--p-border-soft);
     background: var(--p-surface-2);
     cursor: pointer;
+    text-decoration: none;
+    color: inherit;
+    min-width: 0;
+    max-width: 100%;
     transition: border-color .14s ease, background .14s ease;
 }
 .p-user:hover { border-color: var(--p-border); background: var(--p-surface-3); }
+.p-user:focus-visible { outline: 2px solid var(--p-brand); outline-offset: 2px; }
+.p-user.is-current { border-color: var(--p-brand); background: var(--p-surface-3); }
 .p-avatar {
+    position: relative;
     width: 28px;
     height: 28px;
     border-radius: 50%;
@@ -864,8 +871,23 @@ html.dark {
     flex-shrink: 0;
     overflow: hidden;
 }
-.p-avatar img { width: 100%; height: 100%; object-fit: cover; }
-.p-user-name { font-size: 13px; font-weight: 600; color: var(--p-text-2); max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.p-avatar-fallback {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #fff;
+    text-transform: uppercase;
+    line-height: 1;
+}
+.p-avatar img { position: relative; z-index: 1; display: block; width: 100%; height: 100%; object-fit: cover; background: var(--p-surface-2); }
+.p-user-name { font-size: 13px; font-weight: 600; color: var(--p-text-2); min-width: 0; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 640px) {
+    .p-user { padding: 4px; gap: 0; }
+}
 
 /* 下拉面板 */
 .p-pop {

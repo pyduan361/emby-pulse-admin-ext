@@ -3,19 +3,19 @@
 {% block head %}
 <style>
     /* === 🔥 Apple 级极简卡片质感 === */
-    .apple-card { 
-        background-color: rgba(255, 255, 255, 0.95); 
+    .apple-card {
+        background-color: rgba(255, 255, 255, 0.95);
         backdrop-filter: blur(20px);
         -webkit-backdrop-filter: blur(20px);
-        border-radius: 24px; 
-        padding: 24px; 
+        border-radius: 24px;
+        padding: 24px;
         box-shadow: 0 4px 24px -8px rgba(0,0,0,0.04);
         border: 1px solid rgba(0,0,0,0.02);
         transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
     }
-    
+
     html.dark .apple-card {
-        background-color: rgba(28, 28, 30, 0.85); 
+        background-color: rgba(28, 28, 30, 0.85);
         box-shadow: 0 4px 24px -8px rgba(0, 0, 0, 0.4);
         border: 1px solid rgba(255,255,255,0.04);
     }
@@ -32,7 +32,7 @@
 
 {% block content %}
 <div class="w-full max-w-[1600px] mx-auto px-4 sm:px-6 md:px-8 pt-5 pb-40 space-y-6 md:space-y-8">
-    
+
     <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 w-full">
         <div class="flex items-center gap-4 shrink-0">
             <div class="w-12 h-12 rounded-[14px] bg-gradient-to-br from-indigo-500 to-purple-600 text-white flex items-center justify-center text-xl shadow-lg shadow-indigo-500/30 shrink-0">
@@ -45,7 +45,7 @@
                 </div>
             </div>
         </div>
-        
+
         <div class="flex gap-2 flex-wrap items-center">
             <button onclick="syncFromEmby(this)" class="md:flex-none flex items-center justify-center gap-2 whitespace-nowrap bg-sky-50 hover:bg-sky-100 dark:bg-sky-500/10 dark:hover:bg-sky-500/20 text-sky-600 dark:text-sky-400 px-3 py-2 rounded-xl transition-colors shadow-sm font-semibold text-[13px] border border-sky-200/50 dark:border-sky-500/20">
                 <i class="fa-solid fa-cloud-arrow-down"></i>
@@ -312,7 +312,8 @@
             <div id="edit-tab-basic" class="block space-y-6">
                 <div class="flex flex-col items-center pb-6 border-b border-gray-100 dark:border-white/5">
                     <div class="relative group mb-4">
-                        <img id="edit-avatar-preview" src="" class="w-24 h-24 rounded-full border-4 border-white dark:border-apple-hoverDark shadow-xl object-cover bg-gray-100 dark:bg-gray-800">
+                        <div id="edit-avatar-fallback" class="w-24 h-24 rounded-full border-4 border-white dark:border-apple-hoverDark shadow-xl bg-brand-500 text-white flex items-center justify-center text-[28px] font-bold uppercase overflow-hidden">?</div>
+                        <img id="edit-avatar-preview" src="" style="display:none" class="absolute inset-0 w-24 h-24 rounded-full border-4 border-white dark:border-apple-hoverDark shadow-xl object-cover bg-gray-100 dark:bg-gray-800" onerror="this.style.display='none'">
                         <input type="file" id="edit-avatar-file" accept="image/*" class="hidden" onchange="previewFileAvatar()">
                     </div>
                     <div class="flex gap-2 mb-4">
@@ -375,7 +376,7 @@
                         <label class="flex items-center gap-1.5 text-[11px] font-bold text-brand-600 dark:text-brand-400 cursor-pointer"><input type="checkbox" id="apply-opt-par" checked class="w-4 h-4 rounded text-brand-600 focus:ring-brand-500"> 年龄分级</label>
                     </div>
                 </div>
-                
+
                 <label class="flex items-center justify-between p-4 border border-gray-200/80 dark:border-white/10 bg-white dark:bg-apple-cardDark rounded-xl cursor-pointer hover:bg-gray-50 dark:hover:bg-apple-hoverDark transition-all shadow-sm">
                     <div>
                         <div class="text-[13px] font-bold text-gray-800 dark:text-gray-100">开通所有媒体库访问权</div>
@@ -400,7 +401,7 @@
                     <div><div class="text-[13px] font-bold text-gray-800 dark:text-gray-100">允许下载媒体</div><div class="text-[11px] text-gray-500 mt-1">允许拉取原文件，耗宽带</div></div>
                     <div class="relative"><input type="checkbox" id="edit-enable-downloading" class="sr-only peer"><div class="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-brand-500"></div></div>
                 </label>
-                
+
                 <label class="flex items-center justify-between p-4 border border-gray-200/80 dark:border-white/10 bg-white dark:bg-apple-cardDark rounded-xl cursor-pointer hover:bg-gray-50 dark:hover:bg-apple-hoverDark transition-all shadow-sm">
                     <div><div class="text-[13px] font-bold text-gray-800 dark:text-gray-100">允许视频转码</div><div class="text-[11px] text-gray-500 mt-1">关闭防止服务器 CPU 爆炸</div></div>
                     <div class="relative"><input type="checkbox" id="edit-enable-video-transcode" class="sr-only peer"><div class="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-brand-500"></div></div>
@@ -499,26 +500,26 @@
             <i class="fa-solid fa-wand-magic-sparkles text-purple-500"></i> 批量全量克隆模板
         </h3>
         <p class="text-[13px] text-gray-500 mb-5">将指定用户的全部策略，瞬间同步到已选的 <span id="batch-template-count" class="font-bold text-purple-500"></span> 个账号。</p>
-        
+
         <div class="space-y-5">
             <div>
                 <label class="block text-[11px] font-bold text-gray-500 mb-2 uppercase">选择模板来源</label>
                 <select id="batch-template-select" class="w-full px-4 py-3 rounded-xl border border-gray-200/80 dark:border-white/10 bg-gray-50 dark:bg-black/20 focus:ring-2 focus:ring-purple-500 outline-none appearance-none cursor-pointer text-[13px] shadow-sm"></select>
             </div>
-            
+
             <div class="p-4 bg-purple-50/50 dark:bg-purple-500/5 rounded-xl border border-purple-100 dark:border-purple-500/10">
                 <label class="block text-[11px] font-bold text-purple-600 dark:text-purple-400 mb-3 uppercase tracking-wide">请勾选需要克隆的模块</label>
                 <div class="flex flex-col gap-y-3 px-1">
                     <label class="flex items-center gap-2 text-[13px] font-bold text-purple-700 dark:text-purple-300 cursor-pointer">
-                        <input type="checkbox" id="batch-opt-lib" checked class="w-4 h-4 rounded text-purple-600 focus:ring-purple-500"> 
+                        <input type="checkbox" id="batch-opt-lib" checked class="w-4 h-4 rounded text-purple-600 focus:ring-purple-500">
                         媒体库访问 <span class="text-[11px] text-gray-400 font-normal ml-auto">同步可见库</span>
                     </label>
                     <label class="flex items-center gap-2 text-[13px] font-bold text-purple-700 dark:text-purple-300 cursor-pointer">
-                        <input type="checkbox" id="batch-opt-pol" checked class="w-4 h-4 rounded text-purple-600 focus:ring-purple-500"> 
+                        <input type="checkbox" id="batch-opt-pol" checked class="w-4 h-4 rounded text-purple-600 focus:ring-purple-500">
                         全部底层策略 <span class="text-[11px] text-gray-400 font-normal ml-auto">转码/投屏等所有设置</span>
                     </label>
                     <label class="flex items-center gap-2 text-[13px] font-bold text-purple-700 dark:text-purple-300 cursor-pointer">
-                        <input type="checkbox" id="batch-opt-par" checked class="w-4 h-4 rounded text-purple-600 focus:ring-purple-500"> 
+                        <input type="checkbox" id="batch-opt-par" checked class="w-4 h-4 rounded text-purple-600 focus:ring-purple-500">
                         家长控制 <span class="text-[11px] text-gray-400 font-normal ml-auto">同步年龄与标签</span>
                     </label>
                 </div>
@@ -536,11 +537,11 @@
 
 <script>
 let users = [];
-let allLibraries = []; 
-let selectedDuration = 30; 
+let allLibraries = [];
+let selectedDuration = 30;
 let currentAvatarUrl = "";
 let currentAvatarFile = null;
-let currentExcludedSubFolders = []; 
+let currentExcludedSubFolders = [];
 let selectedUsers = new Set();
 let currentFilter = 'all';
 let invitesList = [];
@@ -548,49 +549,49 @@ let selectedInvites = new Set();
 
 let currentApplyTemplate = null;
 
-document.addEventListener('DOMContentLoaded', function() { 
-    loadLibraries(); 
-    loadUsers(); 
+document.addEventListener('DOMContentLoaded', function() {
+    loadLibraries();
+    loadUsers();
 });
 
 async function openInviteManageModal() {
     const modal = document.getElementById('invite-manage-modal');
-    modal.classList.remove('hidden'); 
+    modal.classList.remove('hidden');
     modal.classList.add('flex');
     await loadInvites();
 }
 
 function closeInviteManageModal() {
     const modal = document.getElementById('invite-manage-modal');
-    modal.classList.add('hidden'); 
-    modal.classList.remove('flex'); 
+    modal.classList.add('hidden');
+    modal.classList.remove('flex');
     selectedInvites.clear();
 }
 
 async function loadInvites() {
-    try { 
-        const res = await fetch('/api/manage/invites'); 
-        const json = await res.json(); 
-        if (json.status === 'success') { 
-            invitesList = json.data; 
-            renderInvites(); 
-        } 
+    try {
+        const res = await fetch('/api/manage/invites');
+        const json = await res.json();
+        if (json.status === 'success') {
+            invitesList = json.data;
+            renderInvites();
+        }
     } catch(err) {}
 }
 
 function renderInvites() {
     const container = document.getElementById('invite-list-tbody');
     if (invitesList.length === 0) {
-        container.innerHTML = '<tr><td colspan="5" class="text-center py-10 text-gray-500">无邀请码记录</td></tr>'; 
-        updateInviteBatchBtn(); 
+        container.innerHTML = '<tr><td colspan="5" class="text-center py-10 text-gray-500">无邀请码记录</td></tr>';
+        updateInviteBatchBtn();
         return;
     }
-    
+
     let html = '';
     invitesList.forEach(inv => {
         const isChecked = selectedInvites.has(inv.code) ? 'checked' : '';
         const isUsed = inv.used_count > 0 || inv.used_by || inv.is_used || inv.used_at;
-        
+
         let statusBadge = '';
         if (isUsed) {
             const userText = inv.used_by ? `<span class="text-[11px] font-bold text-gray-400 ml-1.5 truncate max-w-[100px] inline-block align-bottom"><i class="fa-solid fa-user-check text-[10px] mr-0.5"></i>${inv.used_by}</span>` : '';
@@ -598,7 +599,7 @@ function renderInvites() {
         } else {
             statusBadge = `<span class="px-2 py-1 text-[11px] font-bold rounded bg-green-50 text-green-600 dark:bg-green-900/30 dark:text-green-400">空闲</span>`;
         }
-        
+
         const daysText = inv.days == -1 ? '永久' : `${inv.days} 天`;
         const dateStr = inv.created_at ? new Date(inv.created_at).toLocaleString('zh-CN', {month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit'}) : '未知';
         const fullLink = window.location.origin + '/invite/' + inv.code;
@@ -617,81 +618,81 @@ function renderInvites() {
                 <td class="px-4 py-3 text-[11px] text-gray-500 font-mono whitespace-nowrap">${dateStr}</td>
             </tr>`;
     });
-    container.innerHTML = html; 
+    container.innerHTML = html;
     updateInviteBatchBtn();
 }
 
-function toggleSelectInvite(code, isChecked) { 
-    if (isChecked) selectedInvites.add(code); 
-    else selectedInvites.delete(code); 
-    updateInviteBatchBtn(); 
+function toggleSelectInvite(code, isChecked) {
+    if (isChecked) selectedInvites.add(code);
+    else selectedInvites.delete(code);
+    updateInviteBatchBtn();
 }
 
-function toggleSelectAllInvites(checkbox) { 
-    document.querySelectorAll('.invite-checkbox').forEach(b => { 
-        b.checked = checkbox.checked; 
-        if (checkbox.checked) selectedInvites.add(b.value); 
-        else selectedInvites.delete(b.value); 
-    }); 
-    updateInviteBatchBtn(); 
+function toggleSelectAllInvites(checkbox) {
+    document.querySelectorAll('.invite-checkbox').forEach(b => {
+        b.checked = checkbox.checked;
+        if (checkbox.checked) selectedInvites.add(b.value);
+        else selectedInvites.delete(b.value);
+    });
+    updateInviteBatchBtn();
 }
 
 function updateInviteBatchBtn() {
     const btn = document.getElementById('btn-batch-del-invite');
-    if (selectedInvites.size > 0) { 
-        btn.classList.remove('opacity-50', 'cursor-not-allowed'); 
-        btn.disabled = false; 
-        btn.innerHTML = `<i class="fa-solid fa-trash mr-1"></i>删除已选 (${selectedInvites.size})`; 
-    } else { 
-        btn.classList.add('opacity-50', 'cursor-not-allowed'); 
-        btn.disabled = true; 
-        btn.innerHTML = `<i class="fa-solid fa-trash mr-1"></i>批量删除`; 
+    if (selectedInvites.size > 0) {
+        btn.classList.remove('opacity-50', 'cursor-not-allowed');
+        btn.disabled = false;
+        btn.innerHTML = `<i class="fa-solid fa-trash mr-1"></i>删除已选 (${selectedInvites.size})`;
+    } else {
+        btn.classList.add('opacity-50', 'cursor-not-allowed');
+        btn.disabled = true;
+        btn.innerHTML = `<i class="fa-solid fa-trash mr-1"></i>批量删除`;
     }
 }
 
 async function batchDeleteInvites() {
-    if (selectedInvites.size === 0) return; 
+    if (selectedInvites.size === 0) return;
     if (!confirm(`确认删除 ${selectedInvites.size} 个邀请码？不可逆！`)) return;
     try {
-        const res = await fetch('/api/manage/invites/batch', { 
-            method: 'POST', 
-            headers: {'Content-Type': 'application/json'}, 
-            body: JSON.stringify({ codes: Array.from(selectedInvites), action: 'delete' }) 
+        const res = await fetch('/api/manage/invites/batch', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({ codes: Array.from(selectedInvites), action: 'delete' })
         });
-        const json = await res.json(); 
-        if (json.status === 'success') { 
-            selectedInvites.clear(); 
-            loadInvites(); 
+        const json = await res.json();
+        if (json.status === 'success') {
+            selectedInvites.clear();
+            loadInvites();
         } else {
             alert("删除失败");
         }
     } catch(e) {}
 }
 
-async function loadLibraries() { 
-    try { 
-        const response = await fetch('/api/manage/libraries'); 
-        const json = await response.json(); 
-        if (json.status === 'success') allLibraries = json.data; 
-    } catch (err) {} 
+async function loadLibraries() {
+    try {
+        const response = await fetch('/api/manage/libraries');
+        const json = await response.json();
+        if (json.status === 'success') allLibraries = json.data;
+    } catch (err) {}
 }
 
 async function loadUsers() {
     try {
-        const response = await fetch('/api/manage/users'); 
+        const response = await fetch('/api/manage/users');
         const json = await response.json();
         if (json.status === 'success') {
-            users = json.data; 
-            const today = new Date(); 
+            users = json.data;
+            const today = new Date();
             today.setHours(0,0,0,0);
             users.forEach(u => {
-                let diffDays = Infinity; 
-                if (u.ExpireDate) { 
-                    diffDays = (new Date(u.ExpireDate) - today) / 86400000; 
+                let diffDays = Infinity;
+                if (u.ExpireDate) {
+                    diffDays = (new Date(u.ExpireDate) - today) / 86400000;
                 }
-                if (u.IsDisabled) u.StatusCat = 'disabled'; 
-                else if (diffDays < 0) u.StatusCat = 'expired'; 
-                else if (diffDays <= 7) u.StatusCat = 'expiring'; 
+                if (u.IsDisabled) u.StatusCat = 'disabled';
+                else if (diffDays < 0) u.StatusCat = 'expired';
+                else if (diffDays <= 7) u.StatusCat = 'expiring';
                 else u.StatusCat = 'normal';
                 u.DiffDays = diffDays;
             });
@@ -706,11 +707,11 @@ async function loadUsers() {
     } catch (err) {}
 }
 
-function setFilter(filter) { 
-    currentFilter = filter; 
-    selectedUsers.clear(); 
-    renderUsers(); 
-    updateStickyBar(); 
+function setFilter(filter) {
+    currentFilter = filter;
+    selectedUsers.clear();
+    renderUsers();
+    updateStickyBar();
 }
 
 function syncChips() {
@@ -728,11 +729,11 @@ function escHtml(v) {
 }
 
 function renderUsers() {
-    const desktopBody = document.getElementById('user-list-body-desktop'); 
+    const desktopBody = document.getElementById('user-list-body-desktop');
     const mobileBody = document.getElementById('user-list-body-mobile');
-    const searchQ = document.getElementById('search-input').value.toLowerCase().trim(); 
+    const searchQ = document.getElementById('search-input').value.toLowerCase().trim();
     const sortOpt = document.getElementById('sort-select').value;
-    
+
     const nValid = users.filter(u => u.StatusCat === 'normal' || u.StatusCat === 'expiring').length;
     const nExpiring = users.filter(u => u.StatusCat === 'expiring').length;
     const nExpired = users.filter(u => u.StatusCat === 'expired').length;
@@ -805,15 +806,18 @@ function renderUsers() {
         filtered.sort((a,b) => new Date(a.ExpireDate||'2099-12-31') - new Date(b.ExpireDate||'2099-12-31'));
     }
 
-    let desktopHtml = ""; 
+    let desktopHtml = "";
     let mobileHtml = "";
-    
+
     filtered.forEach(u => {
-        const avatarUrl = "/api/user/image/" + u.Id + "?v=" + (u.PrimaryImageTag || Date.now());
-        const avatarTag = u.PrimaryImageTag 
-            ? `<div class="relative w-10 h-10 shrink-0"><img src="${avatarUrl}" loading="lazy" class="w-full h-full rounded-full object-cover absolute inset-0 shadow-sm" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex'"><div class="w-full h-full rounded-full bg-brand-50 flex items-center justify-center text-brand-500 font-bold hidden uppercase text-sm">${u.Name[0]}</div></div>` 
-            : `<div class="w-10 h-10 rounded-full bg-brand-50 dark:bg-apple-hoverDark flex items-center justify-center text-brand-500 font-bold uppercase text-[15px] shadow-sm shrink-0 border border-gray-100 dark:border-white/5">${u.Name[0]}</div>`;
-        
+        const avatarField = String(u.PrimaryImageTag || '');
+        const avatarInitial = String(u.Name || '?').slice(0, 1);
+        const avatarUrl = "/api/user/image/" + u.Id + "?v=" + encodeURIComponent(avatarField);
+        const avatarTag = `<div class="relative w-10 h-10 shrink-0 rounded-full overflow-hidden flex items-center justify-center bg-brand-50 dark:bg-apple-hoverDark text-brand-500 font-bold uppercase text-[15px] shadow-sm border border-gray-100 dark:border-white/5">`
+            + `<span class="absolute inset-0 flex items-center justify-center">${avatarInitial}</span>`
+            + (avatarField ? `<img src="${avatarUrl}" loading="lazy" class="relative z-1 w-full h-full object-cover" onerror="this.style.display='none'">` : '')
+            + `</div>`;
+
         let badge = "";
         if (u.StatusCat === 'disabled') badge = '<span class="px-2 py-1 rounded bg-red-50 text-red-500 dark:bg-red-500/10 dark:text-red-400 text-[11px] font-bold">已禁用</span>';
         else if (u.StatusCat === 'expired') badge = '<span class="px-2 py-1 rounded bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400 text-[11px] font-bold">已过期</span>';
@@ -930,76 +934,76 @@ function renderUsers() {
                 </div>
             </div>`;
     });
-    
+
     desktopBody.innerHTML = desktopHtml || '<tr><td colspan="7" class="text-center py-8 text-gray-400 text-[13px]">无符合条件的用户</td></tr>';
     mobileBody.innerHTML = mobileHtml || '<div class="text-center py-8 text-gray-400 text-[13px]">无符合条件的用户</div>';
-    
-    const allBoxD = document.getElementById('selectAll-desktop'); 
+
+    const allBoxD = document.getElementById('selectAll-desktop');
     const allBoxM = document.getElementById('selectAll-mobile');
-    const renderedIds = filtered.map(u => u.Id); 
+    const renderedIds = filtered.map(u => u.Id);
     const allSelected = renderedIds.length > 0 && renderedIds.every(id => selectedUsers.has(id));
-    
-    if(allBoxD) allBoxD.checked = allSelected; 
+
+    if(allBoxD) allBoxD.checked = allSelected;
     if(allBoxM) allBoxM.checked = allSelected;
-    
+
     updateStickyBar();
 }
 
-function toggleSelectUser(uid, isChecked) { 
-    if (isChecked) selectedUsers.add(uid); 
-    else selectedUsers.delete(uid); 
-    updateStickyBar(); 
+function toggleSelectUser(uid, isChecked) {
+    if (isChecked) selectedUsers.add(uid);
+    else selectedUsers.delete(uid);
+    updateStickyBar();
 }
 
-function toggleSelectAll(checkbox) { 
-    document.querySelectorAll('.user-checkbox').forEach(b => { 
-        b.checked = checkbox.checked; 
-        if (checkbox.checked) selectedUsers.add(b.value); 
-        else selectedUsers.delete(b.value); 
-    }); 
-    updateStickyBar(); 
+function toggleSelectAll(checkbox) {
+    document.querySelectorAll('.user-checkbox').forEach(b => {
+        b.checked = checkbox.checked;
+        if (checkbox.checked) selectedUsers.add(b.value);
+        else selectedUsers.delete(b.value);
+    });
+    updateStickyBar();
 }
 
 function updateStickyBar() {
-    const bar = document.getElementById('batch-action-bar'); 
+    const bar = document.getElementById('batch-action-bar');
     const countSpan = document.getElementById('batch-count');
-    if (selectedUsers.size > 0) { 
-        countSpan.innerText = selectedUsers.size; 
-        bar.classList.remove('translate-y-24', 'opacity-0'); 
-        bar.classList.add('translate-y-0', 'opacity-100'); 
-    } else { 
-        bar.classList.remove('translate-y-0', 'opacity-100'); 
-        bar.classList.add('translate-y-24', 'opacity-0'); 
+    if (selectedUsers.size > 0) {
+        countSpan.innerText = selectedUsers.size;
+        bar.classList.remove('translate-y-24', 'opacity-0');
+        bar.classList.add('translate-y-0', 'opacity-100');
+    } else {
+        bar.classList.remove('translate-y-0', 'opacity-100');
+        bar.classList.add('translate-y-24', 'opacity-0');
     }
 }
 
 async function deleteUser(uid) {
     if (!confirm('物理删除，确认注销？')) return;
-    try { 
-        const res = await fetch("/api/manage/user/" + uid, { method: 'DELETE' }); 
-        const json = await res.json(); 
-        if (json.status === 'success') { 
-            selectedUsers.delete(uid); 
-            loadUsers(); 
+    try {
+        const res = await fetch("/api/manage/user/" + uid, { method: 'DELETE' });
+        const json = await res.json();
+        if (json.status === 'success') {
+            selectedUsers.delete(uid);
+            loadUsers();
         } else {
-            alert('失败'); 
+            alert('失败');
         }
     } catch(e) {}
 }
 
 async function batchAction(actionName) {
-    if (selectedUsers.size === 0) return; 
+    if (selectedUsers.size === 0) return;
     if (actionName === 'delete' && !confirm(`彻底删除 ${selectedUsers.size} 个账号？`)) return;
-    try { 
-        const res = await fetch('/api/manage/users/batch', { 
-            method: 'POST', 
-            headers: {'Content-Type': 'application/json'}, 
-            body: JSON.stringify({ user_ids: Array.from(selectedUsers), action: actionName }) 
+    try {
+        const res = await fetch('/api/manage/users/batch', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({ user_ids: Array.from(selectedUsers), action: actionName })
         });
         const json = await res.json();
-        if (json.status === 'success') { 
-            selectedUsers.clear(); 
-            loadUsers(); 
+        if (json.status === 'success') {
+            selectedUsers.clear();
+            loadUsers();
         } else {
             alert(json.message || '操作失败');
         }
@@ -1132,163 +1136,167 @@ async function syncFromEmby(btn) {
     if (btn) { btn.disabled = false; btn.innerHTML = old; }
 }
 
-function openBatchRenewModal() { 
-    document.getElementById('renew-count-text').innerText = selectedUsers.size; 
-    const modal = document.getElementById('batch-renew-modal'); 
-    modal.classList.remove('hidden'); 
-    modal.classList.add('flex'); 
+function openBatchRenewModal() {
+    document.getElementById('renew-count-text').innerText = selectedUsers.size;
+    const modal = document.getElementById('batch-renew-modal');
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
 }
 
-function closeBatchRenewModal() { 
-    const modal = document.getElementById('batch-renew-modal'); 
-    modal.classList.add('hidden'); 
-    modal.classList.remove('flex'); 
+function closeBatchRenewModal() {
+    const modal = document.getElementById('batch-renew-modal');
+    modal.classList.add('hidden');
+    modal.classList.remove('flex');
 }
 
 async function submitBatchRenew(val) {
-    if (selectedUsers.size === 0) return; 
+    if (selectedUsers.size === 0) return;
     let finalValue = val;
-    if (val === 'date') { 
-        finalValue = document.getElementById('batch-date-picker').value; 
-        if (!finalValue) return alert('选日期'); 
+    if (val === 'date') {
+        finalValue = document.getElementById('batch-date-picker').value;
+        if (!finalValue) return alert('选日期');
     }
-    try { 
-        const res = await fetch('/api/manage/users/batch', { 
-            method: 'POST', 
-            headers: {'Content-Type': 'application/json'}, 
-            body: JSON.stringify({ user_ids: Array.from(selectedUsers), action: 'renew', value: finalValue }) 
+    try {
+        const res = await fetch('/api/manage/users/batch', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({ user_ids: Array.from(selectedUsers), action: 'renew', value: finalValue })
         });
-        if ((await res.json()).status === 'success') { 
-            closeBatchRenewModal(); 
-            selectedUsers.clear(); 
-            loadUsers(); 
-        } 
+        if ((await res.json()).status === 'success') {
+            closeBatchRenewModal();
+            selectedUsers.clear();
+            loadUsers();
+        }
     } catch(e) {}
 }
 
 function populateTemplates(selectId, excludeUserId = null) {
-    const sel = document.getElementById(selectId); 
+    const sel = document.getElementById(selectId);
     sel.innerHTML = '<option value="">默认模板 (全库)</option>';
-    users.forEach(user => { 
-        if (excludeUserId && user.Id === excludeUserId) return; 
-        const option = document.createElement('option'); 
-        option.value = user.Id; 
-        option.textContent = user.Name; 
-        sel.appendChild(option); 
+    users.forEach(user => {
+        if (excludeUserId && user.Id === excludeUserId) return;
+        const option = document.createElement('option');
+        option.value = user.Id;
+        option.textContent = user.Name;
+        sel.appendChild(option);
     });
     if (selectId === 'new-template') toggleNewTemplateOpts();
 }
 
-function toggleNewTemplateOpts() { 
-    const val = document.getElementById('new-template').value; 
-    const opts = document.getElementById('new-template-opts'); 
-    if (val) opts.classList.remove('hidden'); 
-    else opts.classList.add('hidden'); 
+function toggleNewTemplateOpts() {
+    const val = document.getElementById('new-template').value;
+    const opts = document.getElementById('new-template-opts');
+    if (val) opts.classList.remove('hidden');
+    else opts.classList.add('hidden');
 }
 
 function selectDuration(days) {
-    selectedDuration = parseInt(days); 
+    selectedDuration = parseInt(days);
     const buttons = document.querySelectorAll('.dur-btn');
     buttons.forEach(b => b.className = "dur-btn px-2 py-2.5 border border-gray-200 dark:border-white/10 rounded-xl text-xs hover:bg-emerald-50 dark:hover:bg-emerald-500/10 transition-all font-medium");
     const target = Array.from(buttons).find(btn => btn.getAttribute('onclick').includes("(" + days + ")"));
     if (target) target.className = "dur-btn px-2 py-2.5 border border-emerald-500 bg-emerald-50 dark:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-bold rounded-xl text-xs shadow-sm transition-all";
 }
 
-function setCustomDuration() { 
-    const val = document.getElementById('custom-duration').value; 
-    if (val && parseInt(val) > 0) { 
-        selectedDuration = parseInt(val); 
-        document.querySelectorAll('.dur-btn').forEach(b => b.className = "dur-btn px-2 py-2.5 border border-gray-200 dark:border-white/10 rounded-xl text-xs hover:bg-emerald-50 dark:hover:bg-emerald-500/10 transition-all font-medium"); 
+function setCustomDuration() {
+    const val = document.getElementById('custom-duration').value;
+    if (val && parseInt(val) > 0) {
+        selectedDuration = parseInt(val);
+        document.querySelectorAll('.dur-btn').forEach(b => b.className = "dur-btn px-2 py-2.5 border border-gray-200 dark:border-white/10 rounded-xl text-xs hover:bg-emerald-50 dark:hover:bg-emerald-500/10 transition-all font-medium");
     } else {
-        selectDuration(30); 
+        selectDuration(30);
     }
 }
 
 async function generateInvite(e) {
-    const count = parseInt(document.getElementById('invite-count').value) || 1; 
+    const count = parseInt(document.getElementById('invite-count').value) || 1;
     const templateId = document.getElementById('invite-template').value;
-    const submitBtn = e.target; 
-    submitBtn.disabled = true; 
+    const submitBtn = e.target;
+    submitBtn.disabled = true;
     submitBtn.innerHTML = '生成中...';
     try {
-        const response = await fetch('/api/manage/invite/gen', { 
-            method: 'POST', 
-            headers: {'Content-Type': 'application/json'}, 
-            body: JSON.stringify({ days: selectedDuration, count: count, template_user_id: templateId || null }) 
+        const response = await fetch('/api/manage/invite/gen', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({ days: selectedDuration, count: count, template_user_id: templateId || null })
         });
         const json = await response.json();
         if (json.status === 'success') {
-            const container = document.getElementById('invite-links-container'); 
-            container.innerHTML = ""; 
-            json.codes.forEach(c => { 
-                const link = window.location.origin + '/invite/' + c; 
+            const container = document.getElementById('invite-links-container');
+            container.innerHTML = "";
+            json.codes.forEach(c => {
+                const link = window.location.origin + '/invite/' + c;
                 container.innerHTML += `
                     <div class="flex items-center gap-2 bg-white dark:bg-apple-hoverDark p-2.5 rounded-xl border border-gray-100 dark:border-white/5 shadow-sm">
                         <span class="flex-1 truncate font-mono text-[11px] select-all">${link}</span>
                         <button onclick="copyToClipboard('${link}')" class="text-emerald-500 font-bold px-3 py-1 text-xs border-l border-gray-100 dark:border-white/10 hover:text-emerald-600">复制</button>
-                    </div>`; 
+                    </div>`;
             });
-            document.getElementById('invite-form-step').classList.add('hidden'); 
+            document.getElementById('invite-form-step').classList.add('hidden');
             document.getElementById('invite-result-step').classList.remove('hidden');
         }
-    } catch (e) {} finally { 
-        submitBtn.disabled = false; 
-        submitBtn.textContent = "生成链接"; 
+    } catch (e) {} finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = "生成链接";
     }
 }
 
-function copyAllInvites() { 
-    let allLinks = ""; 
-    document.querySelectorAll('#invite-links-container span').forEach(s => allLinks += s.textContent + "\n"); 
-    copyToClipboard(allLinks.trim()); 
+function copyAllInvites() {
+    let allLinks = "";
+    document.querySelectorAll('#invite-links-container span').forEach(s => allLinks += s.textContent + "\n");
+    copyToClipboard(allLinks.trim());
 }
 
-function copyToClipboard(text) { 
-    navigator.clipboard.writeText(text).then(() => alert('已复制')); 
+function copyToClipboard(text) {
+    navigator.clipboard.writeText(text).then(() => alert('已复制'));
 }
 
 function switchEditTab(tabName) {
     ['basic', 'library', 'policy'].forEach(t => {
         document.getElementById(`edit-tab-${t}`).style.display = (t === tabName) ? 'block' : 'none';
-        document.getElementById(`tab-btn-${t}`).className = (t === tabName) 
-            ? "pb-3 text-[13px] font-bold text-brand-500 border-b-2 border-brand-500 transition-all" 
+        document.getElementById(`tab-btn-${t}`).className = (t === tabName)
+            ? "pb-3 text-[13px] font-bold text-brand-500 border-b-2 border-brand-500 transition-all"
             : "pb-3 text-[13px] font-medium text-gray-500 border-b-2 border-transparent hover:text-gray-700 dark:text-gray-300 transition-all";
     });
 }
 
 async function openEditUserModal(uid) {
-    const user = users.find(u => u.Id === uid); 
-    if (!user) return; 
+    const user = users.find(u => u.Id === uid);
+    if (!user) return;
     switchEditTab('basic');
-    
+
     currentApplyTemplate = null;
 
-    document.getElementById('edit-userid').value = uid; 
-    document.getElementById('edit-username').value = user.Name; 
-    document.getElementById('edit-disabled').value = String(user.IsDisabled); 
-    document.getElementById('edit-expire').value = user.ExpireDate || ''; 
+    document.getElementById('edit-userid').value = uid;
+    document.getElementById('edit-username').value = user.Name;
+    document.getElementById('edit-disabled').value = String(user.IsDisabled);
+    document.getElementById('edit-expire').value = user.ExpireDate || '';
     document.getElementById('edit-password').value = '';
-    
+
     const preview = document.getElementById('edit-avatar-preview');
+    const avatarFb = document.getElementById('edit-avatar-fallback');
+    if (avatarFb) avatarFb.innerText = String(user.Name || '?').slice(0, 1);
     if (user.PrimaryImageTag) {
-        preview.src = "/api/user/image/" + uid + "?t=" + Date.now(); 
+        preview.src = "/api/user/image/" + encodeURIComponent(String(uid)) + "?v=" + encodeURIComponent(String(user.PrimaryImageTag));
+        preview.style.display = '';
     } else {
-        preview.src = "https://api.dicebear.com/9.x/notionists/png?seed=" + user.Name;
+        preview.src = '';
+        preview.style.display = 'none';
     }
-    
-    const modal = document.getElementById('edit-user-modal'); 
-    modal.classList.remove('hidden'); 
+
+    const modal = document.getElementById('edit-user-modal');
+    modal.classList.remove('hidden');
     setTimeout(() => { modal.classList.add('flex'); }, 10);
-    
+
     try {
-        const res = await fetch("/api/manage/user/" + uid); 
+        const res = await fetch("/api/manage/user/" + uid);
         const json = await res.json();
         if (json.status === 'success') {
-            user.EnableAllFolders = json.data.EnableAllFolders; 
-            user.EnabledFolders = json.data.EnabledFolders; 
+            user.EnableAllFolders = json.data.EnableAllFolders;
+            user.EnabledFolders = json.data.EnabledFolders;
             currentExcludedSubFolders = json.data.ExcludedSubFolders || [];
-            document.getElementById('edit-enable-downloading').checked = json.data.EnableDownloading !== false; 
-            document.getElementById('edit-enable-video-transcode').checked = json.data.EnableVideoTranscoding !== false; 
+            document.getElementById('edit-enable-downloading').checked = json.data.EnableDownloading !== false;
+            document.getElementById('edit-enable-video-transcode').checked = json.data.EnableVideoTranscoding !== false;
             document.getElementById('edit-enable-audio-transcode').checked = json.data.EnableAudioTranscoding !== false;
             document.getElementById('edit-max-parental-rating').value = (json.data.MaxParentalRating !== null && json.data.MaxParentalRating !== undefined) ? json.data.MaxParentalRating : "-1";
             document.getElementById('edit-max-concurrent').value = (json.data.MaxConcurrent !== null && json.data.MaxConcurrent !== undefined) ? json.data.MaxConcurrent : "";
@@ -1296,12 +1304,12 @@ async function openEditUserModal(uid) {
             document.getElementById('edit-remark').value = json.data.Remark || json.data.remark || "";
         }
     } catch(err) {}
-    renderLibraryCheckboxes(user); 
+    renderLibraryCheckboxes(user);
     populateTemplates('edit-template-select', uid);
 }
 
 function renderLibraryCheckboxes(user) {
-    const container = document.getElementById('edit-library-list'); 
+    const container = document.getElementById('edit-library-list');
     container.innerHTML = "";
     if (allLibraries.length === 0) {
         container.innerHTML = '<div class="p-4 text-center text-gray-400 text-xs italic col-span-2">未获取到数据</div>';
@@ -1315,279 +1323,283 @@ function renderLibraryCheckboxes(user) {
                 </label>`;
         });
     }
-    document.getElementById('edit-enable-all').checked = user.EnableAllFolders; 
+    document.getElementById('edit-enable-all').checked = user.EnableAllFolders;
     toggleLibraryCheckboxes();
 }
 
-function toggleLibraryCheckboxes() { 
-    const isAll = document.getElementById('edit-enable-all').checked; 
-    const list = document.getElementById('edit-library-list'); 
-    document.querySelectorAll('.lib-checkbox').forEach(b => b.disabled = isAll); 
-    list.style.opacity = isAll ? '0.3' : '1'; 
-    list.style.pointerEvents = isAll ? 'none' : 'auto'; 
+function toggleLibraryCheckboxes() {
+    const isAll = document.getElementById('edit-enable-all').checked;
+    const list = document.getElementById('edit-library-list');
+    document.querySelectorAll('.lib-checkbox').forEach(b => b.disabled = isAll);
+    list.style.opacity = isAll ? '0.3' : '1';
+    list.style.pointerEvents = isAll ? 'none' : 'auto';
 }
 
-function clearSubFolders() { 
-    if (confirm('确认重置限制？')) { 
-        currentExcludedSubFolders = []; 
-        alert("已重置"); 
-    } 
+function clearSubFolders() {
+    if (confirm('确认重置限制？')) {
+        currentExcludedSubFolders = [];
+        alert("已重置");
+    }
 }
 
 async function applyEditTemplate() {
-    const tid = document.getElementById('edit-template-select').value; 
+    const tid = document.getElementById('edit-template-select').value;
     if (!tid) return;
     try {
-        const res = await fetch("/api/manage/user/" + tid); 
+        const res = await fetch("/api/manage/user/" + tid);
         const json = await res.json();
         if (json.status === 'success') {
             const tData = json.data;
-            if (document.getElementById('apply-opt-lib').checked) { 
-                document.getElementById('edit-enable-all').checked = tData.EnableAllFolders; 
-                document.querySelectorAll('.lib-checkbox').forEach(b => b.checked = tData.EnabledFolders.includes(b.value)); 
-                currentExcludedSubFolders = tData.ExcludedSubFolders || []; 
-                toggleLibraryCheckboxes(); 
+            if (document.getElementById('apply-opt-lib').checked) {
+                document.getElementById('edit-enable-all').checked = tData.EnableAllFolders;
+                document.querySelectorAll('.lib-checkbox').forEach(b => b.checked = tData.EnabledFolders.includes(b.value));
+                currentExcludedSubFolders = tData.ExcludedSubFolders || [];
+                toggleLibraryCheckboxes();
             }
-            if (document.getElementById('apply-opt-pol').checked) { 
-                document.getElementById('edit-enable-downloading').checked = tData.EnableDownloading !== false; 
-                document.getElementById('edit-enable-video-transcode').checked = tData.EnableVideoTranscoding !== false; 
-                document.getElementById('edit-enable-audio-transcode').checked = tData.EnableAudioTranscoding !== false; 
+            if (document.getElementById('apply-opt-pol').checked) {
+                document.getElementById('edit-enable-downloading').checked = tData.EnableDownloading !== false;
+                document.getElementById('edit-enable-video-transcode').checked = tData.EnableVideoTranscoding !== false;
+                document.getElementById('edit-enable-audio-transcode').checked = tData.EnableAudioTranscoding !== false;
                 document.getElementById('edit-max-concurrent').value = (tData.MaxConcurrent !== null && tData.MaxConcurrent !== undefined) ? tData.MaxConcurrent : "";
             }
-            if (document.getElementById('apply-opt-par').checked) { 
-                document.getElementById('edit-max-parental-rating').value = (tData.MaxParentalRating !== null && tData.MaxParentalRating !== undefined) ? tData.MaxParentalRating : "-1"; 
+            if (document.getElementById('apply-opt-par').checked) {
+                document.getElementById('edit-max-parental-rating').value = (tData.MaxParentalRating !== null && tData.MaxParentalRating !== undefined) ? tData.MaxParentalRating : "-1";
             }
-            
+
             currentApplyTemplate = {
                 id: tid,
                 lib: document.getElementById('apply-opt-lib').checked,
                 pol: document.getElementById('apply-opt-pol').checked,
                 par: document.getElementById('apply-opt-par').checked
             };
-            
+
             alert("✅ 已获得模板参数！请点击底部保存生效");
         }
     } catch(err) {}
 }
 
 async function submitEditUser() {
-    const saveBtn = document.getElementById('save-user-btn'); 
-    const labelSpan = document.getElementById('save-user-text'); 
+    const saveBtn = document.getElementById('save-user-btn');
+    const labelSpan = document.getElementById('save-user-text');
     const uid = document.getElementById('edit-userid').value;
-    const isEnableAll = document.getElementById('edit-enable-all').checked; 
-    
-    let guids = []; 
-    if (!isEnableAll) { 
-        document.querySelectorAll('.lib-checkbox:checked').forEach(b => guids.push(b.value)); 
+    const isEnableAll = document.getElementById('edit-enable-all').checked;
+
+    let guids = [];
+    if (!isEnableAll) {
+        document.querySelectorAll('.lib-checkbox:checked').forEach(b => guids.push(b.value));
     }
-    
-    saveBtn.disabled = true; 
+
+    saveBtn.disabled = true;
     labelSpan.textContent = "保存中...";
-    
-    if (currentAvatarUrl || currentAvatarFile) { 
-        const formData = new FormData(); 
-        formData.append('user_id', uid); 
-        if (currentAvatarFile) formData.append('file', currentAvatarFile); 
-        else formData.append('url', currentAvatarUrl); 
-        try { 
-            await fetch('/api/manage/user/image', { method: 'POST', body: formData }); 
-        } catch (e) {} 
+
+    if (currentAvatarUrl || currentAvatarFile) {
+        const formData = new FormData();
+        formData.append('user_id', uid);
+        if (currentAvatarFile) formData.append('file', currentAvatarFile);
+        else formData.append('url', currentAvatarUrl);
+        try {
+            await fetch('/api/manage/user/image', { method: 'POST', body: formData });
+        } catch (e) {}
     }
-    
+
     try {
-        const payload = { 
-            user_id: uid, 
-            is_disabled: (document.getElementById('edit-disabled').value === "true"), 
-            expire_date: document.getElementById('edit-expire').value || "", 
-            password: document.getElementById('edit-password').value || null, 
-            enable_all_folders: isEnableAll, 
-            enabled_folders: guids, 
-            excluded_sub_folders: currentExcludedSubFolders, 
-            enable_downloading: document.getElementById('edit-enable-downloading').checked, 
-            enable_video_transcoding: document.getElementById('edit-enable-video-transcode').checked, 
-            enable_audio_transcoding: document.getElementById('edit-enable-audio-transcode').checked, 
+        const payload = {
+            user_id: uid,
+            is_disabled: (document.getElementById('edit-disabled').value === "true"),
+            expire_date: document.getElementById('edit-expire').value || "",
+            password: document.getElementById('edit-password').value || null,
+            enable_all_folders: isEnableAll,
+            enabled_folders: guids,
+            excluded_sub_folders: currentExcludedSubFolders,
+            enable_downloading: document.getElementById('edit-enable-downloading').checked,
+            enable_video_transcoding: document.getElementById('edit-enable-video-transcode').checked,
+            enable_audio_transcoding: document.getElementById('edit-enable-audio-transcode').checked,
             max_parental_rating: parseInt(document.getElementById('edit-max-parental-rating').value),
             max_concurrent: document.getElementById('edit-max-concurrent').value ? parseInt(document.getElementById('edit-max-concurrent').value) : null,
             is_vip: document.getElementById('edit-is-vip').checked,
             remark: document.getElementById('edit-remark').value.trim(),
-            
+
             apply_template_id: currentApplyTemplate ? currentApplyTemplate.id : null,
             copy_library: currentApplyTemplate ? currentApplyTemplate.lib : true,
             copy_policy: currentApplyTemplate ? currentApplyTemplate.pol : true,
             copy_parental: currentApplyTemplate ? currentApplyTemplate.par : true
         };
-        
-        const res = await fetch('/api/manage/user/update', { 
-            method: 'POST', 
-            headers: {'Content-Type': 'application/json'}, 
-            body: JSON.stringify(payload) 
-        }); 
+
+        const res = await fetch('/api/manage/user/update', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(payload)
+        });
         const json = await res.json();
-        if (json.status === 'success') { 
-            closeEditUserModal(); 
-            loadUsers(); 
+        if (json.status === 'success') {
+            closeEditUserModal();
+            loadUsers();
         } else {
             alert("失败: " + json.message);
         }
-    } catch (err) {} 
-    finally { 
-        saveBtn.disabled = false; 
-        labelSpan.textContent = "保存配置"; 
+    } catch (err) {}
+    finally {
+        saveBtn.disabled = false;
+        labelSpan.textContent = "保存配置";
     }
 }
 
-function openNewUserModal() { 
-    const modal = document.getElementById('new-user-modal'); 
-    modal.classList.remove('hidden'); 
-    document.getElementById('new-username').value = ""; 
-    document.getElementById('new-password').value = ""; 
-    document.getElementById('new-expire').value = ""; 
-    document.getElementById('new-max-concurrent').value = ""; 
+function openNewUserModal() {
+    const modal = document.getElementById('new-user-modal');
+    modal.classList.remove('hidden');
+    document.getElementById('new-username').value = "";
+    document.getElementById('new-password').value = "";
+    document.getElementById('new-expire').value = "";
+    document.getElementById('new-max-concurrent').value = "";
     document.getElementById('new-is-vip').checked = false;
     document.getElementById('new-remark').value = "";
-    populateTemplates('new-template'); 
-    setTimeout(() => { modal.classList.add('flex'); }, 10); 
+    populateTemplates('new-template');
+    setTimeout(() => { modal.classList.add('flex'); }, 10);
 }
 
-function closeNewUserModal() { 
-    document.getElementById('new-user-modal').classList.remove('flex'); 
-    document.getElementById('new-user-modal').classList.add('hidden'); 
+function closeNewUserModal() {
+    document.getElementById('new-user-modal').classList.remove('flex');
+    document.getElementById('new-user-modal').classList.add('hidden');
 }
 
 async function submitNewUser() {
-    const btn = document.getElementById('new-user-btn'); 
-    const name = document.getElementById('new-username').value; 
+    const btn = document.getElementById('new-user-btn');
+    const name = document.getElementById('new-username').value;
     if (!name) return alert("填用户名");
-    btn.disabled = true; 
+    btn.disabled = true;
     btn.textContent = "处理中...";
     try {
-        const res = await fetch('/api/manage/user/new', { 
-            method: 'POST', 
-            headers: {'Content-Type': 'application/json'}, 
-            body: JSON.stringify({ 
-                name: name, 
-                password: document.getElementById('new-password').value, 
-                expire_date: document.getElementById('new-expire').value || null, 
-                template_user_id: document.getElementById('new-template').value || null, 
-                copy_library: document.getElementById('new-opt-lib').checked, 
-                copy_policy: document.getElementById('new-opt-pol').checked, 
+        const res = await fetch('/api/manage/user/new', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({
+                name: name,
+                password: document.getElementById('new-password').value,
+                expire_date: document.getElementById('new-expire').value || null,
+                template_user_id: document.getElementById('new-template').value || null,
+                copy_library: document.getElementById('new-opt-lib').checked,
+                copy_policy: document.getElementById('new-opt-pol').checked,
                 copy_parental: document.getElementById('new-opt-par').checked,
                 max_concurrent: document.getElementById('new-max-concurrent').value ? parseInt(document.getElementById('new-max-concurrent').value) : null,
                 is_vip: document.getElementById('new-is-vip').checked,
                 remark: document.getElementById('new-remark').value.trim()
-            }) 
+            })
         });
-        if ((await res.json()).status === 'success') { 
-            closeNewUserModal(); 
-            loadUsers(); 
+        if ((await res.json()).status === 'success') {
+            closeNewUserModal();
+            loadUsers();
         }
-    } catch(e) {} 
-    btn.disabled = false; 
+    } catch(e) {}
+    btn.disabled = false;
     btn.textContent = "立即创建";
 }
 
-function openInviteModal() { 
-    const modal = document.getElementById('invite-modal'); 
-    modal.classList.remove('hidden'); 
-    document.getElementById('invite-form-step').classList.remove('hidden'); 
-    document.getElementById('invite-result-step').classList.add('hidden'); 
-    document.getElementById('custom-duration').value = ''; 
-    selectDuration(30); 
-    populateTemplates('invite-template'); 
-    setTimeout(() => { modal.classList.add('flex'); }, 10); 
+function openInviteModal() {
+    const modal = document.getElementById('invite-modal');
+    modal.classList.remove('hidden');
+    document.getElementById('invite-form-step').classList.remove('hidden');
+    document.getElementById('invite-result-step').classList.add('hidden');
+    document.getElementById('custom-duration').value = '';
+    selectDuration(30);
+    populateTemplates('invite-template');
+    setTimeout(() => { modal.classList.add('flex'); }, 10);
 }
 
-function closeInviteModal() { 
-    document.getElementById('invite-modal').classList.remove('flex'); 
-    document.getElementById('invite-modal').classList.add('hidden'); 
+function closeInviteModal() {
+    document.getElementById('invite-modal').classList.remove('flex');
+    document.getElementById('invite-modal').classList.add('hidden');
 }
 
-function generateRandomAvatar() { 
-    const seed = Math.random().toString(36).substring(7); 
-    currentAvatarUrl = "https://api.dicebear.com/9.x/notionists/png?seed=" + seed; 
-    currentAvatarFile = null; 
-    document.getElementById('edit-avatar-preview').src = currentAvatarUrl; 
+function generateRandomAvatar() {
+    const seed = Math.random().toString(36).substring(7);
+    currentAvatarUrl = "https://api.dicebear.com/9.x/notionists/png?seed=" + seed;
+    currentAvatarFile = null;
+    const _pv = document.getElementById('edit-avatar-preview');
+    _pv.style.display = '';
+    _pv.src = currentAvatarUrl;
 }
 
-function setAvatarPreset(style) { 
-    const seed = Math.random().toString(36).substring(7); 
-    currentAvatarUrl = "https://api.dicebear.com/9.x/" + style + "/png?seed=" + seed; 
-    currentAvatarFile = null; 
-    document.getElementById('edit-avatar-preview').src = currentAvatarUrl; 
+function setAvatarPreset(style) {
+    const seed = Math.random().toString(36).substring(7);
+    currentAvatarUrl = "https://api.dicebear.com/9.x/" + style + "/png?seed=" + seed;
+    currentAvatarFile = null;
+    const _pv = document.getElementById('edit-avatar-preview');
+    _pv.style.display = '';
+    _pv.src = currentAvatarUrl;
 }
 
-function previewFileAvatar() { 
-    const input = document.getElementById('edit-avatar-file'); 
-    if (input.files && input.files[0]) { 
-        currentAvatarFile = input.files[0]; 
-        currentAvatarUrl = ""; 
-        const reader = new FileReader(); 
-        reader.onload = e => document.getElementById('edit-avatar-preview').src = e.target.result; 
-        reader.readAsDataURL(input.files[0]); 
-    } 
+function previewFileAvatar() {
+    const input = document.getElementById('edit-avatar-file');
+    if (input.files && input.files[0]) {
+        currentAvatarFile = input.files[0];
+        currentAvatarUrl = "";
+        const reader = new FileReader();
+        reader.onload = e => { const _pv = document.getElementById('edit-avatar-preview'); _pv.style.display = ''; _pv.src = e.target.result; };
+        reader.readAsDataURL(input.files[0]);
+    }
 }
 
-function closeEditUserModal() { 
-    document.getElementById('edit-user-modal').classList.remove('flex'); 
-    document.getElementById('edit-user-modal').classList.add('hidden'); 
+function closeEditUserModal() {
+    document.getElementById('edit-user-modal').classList.remove('flex');
+    document.getElementById('edit-user-modal').classList.add('hidden');
 }
 
-function openBatchTemplateModal() { 
-    document.getElementById('batch-template-count').innerText = selectedUsers.size; 
-    populateTemplates('batch-template-select'); 
-    const sel = document.getElementById('batch-template-select'); 
-    if (sel.options.length > 0 && sel.options[0].value === "") sel.remove(0); 
-    const modal = document.getElementById('batch-template-modal'); 
-    modal.classList.remove('hidden'); 
-    setTimeout(() => modal.classList.add('flex'), 10); 
+function openBatchTemplateModal() {
+    document.getElementById('batch-template-count').innerText = selectedUsers.size;
+    populateTemplates('batch-template-select');
+    const sel = document.getElementById('batch-template-select');
+    if (sel.options.length > 0 && sel.options[0].value === "") sel.remove(0);
+    const modal = document.getElementById('batch-template-modal');
+    modal.classList.remove('hidden');
+    setTimeout(() => modal.classList.add('flex'), 10);
 }
 
-function closeBatchTemplateModal() { 
-    document.getElementById('batch-template-modal').classList.remove('flex'); 
-    document.getElementById('batch-template-modal').classList.add('hidden'); 
+function closeBatchTemplateModal() {
+    document.getElementById('batch-template-modal').classList.remove('flex');
+    document.getElementById('batch-template-modal').classList.add('hidden');
 }
 
 async function submitBatchTemplate() {
-    if (selectedUsers.size === 0) return; 
-    const tid = document.getElementById('batch-template-select').value; 
+    if (selectedUsers.size === 0) return;
+    const tid = document.getElementById('batch-template-select').value;
     if (!tid) return alert('选模板');
-    const cLib = document.getElementById('batch-opt-lib').checked; 
-    const cPol = document.getElementById('batch-opt-pol').checked; 
+    const cLib = document.getElementById('batch-opt-lib').checked;
+    const cPol = document.getElementById('batch-opt-pol').checked;
     const cPar = document.getElementById('batch-opt-par').checked;
-    
+
     if (!cLib && !cPol && !cPar) return alert('至少勾一项');
-    const btn = document.getElementById('batch-template-btn'); 
-    btn.disabled = true; 
+    const btn = document.getElementById('batch-template-btn');
+    btn.disabled = true;
     btn.innerHTML = '执行中...';
-    
+
     try {
-        const res = await fetch('/api/manage/users/batch', { 
-            method: 'POST', 
-            headers: {'Content-Type': 'application/json'}, 
-            body: JSON.stringify({ 
-                user_ids: Array.from(selectedUsers), 
-                action: 'apply_template', 
-                value: tid, 
-                copy_library: cLib, 
-                copy_policy: cPol, 
-                copy_parental: cPar 
-            }) 
+        const res = await fetch('/api/manage/users/batch', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({
+                user_ids: Array.from(selectedUsers),
+                action: 'apply_template',
+                value: tid,
+                copy_library: cLib,
+                copy_policy: cPol,
+                copy_parental: cPar
+            })
         });
-        const json = await res.json(); 
-        if (json.status === 'success') { 
-            const processedCount = selectedUsers.size; 
-            closeBatchTemplateModal(); 
-            selectedUsers.clear(); 
-            loadUsers(); 
-            alert(`✅ 成功套用给 ${processedCount} 个用户！`); 
+        const json = await res.json();
+        if (json.status === 'success') {
+            const processedCount = selectedUsers.size;
+            closeBatchTemplateModal();
+            selectedUsers.clear();
+            loadUsers();
+            alert(`✅ 成功套用给 ${processedCount} 个用户！`);
         } else {
             alert('失败: ' + json.message);
         }
     } catch(e) {
         alert('网络异常');
-    } finally { 
-        btn.disabled = false; 
-        btn.innerHTML = '执行套用'; 
+    } finally {
+        btn.disabled = false;
+        btn.innerHTML = '执行套用';
     }
 }
 </script>

@@ -186,6 +186,7 @@ def request_system_login(data: RequestLoginModel, request: Request):
                 "Id": user_info.get("Id"),
                 "Name": user_info.get("Name"),
                 "date_created": user_info.get("DateCreated") or "",
+                "PrimaryImageTag": user_info.get("PrimaryImageTag") or "",
             }
             # 同一个入口：管理员从用户中心登录，也直接拿到后台权限
             if user_info.get("Policy", {}).get("IsAdministrator"):
@@ -194,6 +195,7 @@ def request_system_login(data: RequestLoginModel, request: Request):
                     "name": user_info.get("Name"),
                     "is_admin": True,
                     "server_id": res.json().get("ServerId"),
+                    "PrimaryImageTag": user_info.get("PrimaryImageTag") or "",
                 }
             guard.record_success(request, data.username)
             return {"status": "success"}
@@ -266,10 +268,25 @@ def check_auth(request: Request):
                     age_days = 0
             except Exception:
                 age_days = None
+        img_tag = str(user.get("PrimaryImageTag") or "")
+        if not img_tag and user_id:
+            try:
+                from app.core.users_cache import peeking_user
+                cu = peeking_user(user_id)
+                if cu is not None:
+                    img_tag = str(cu.get("PrimaryImageTag") or "")
+            except Exception:
+                pass
+        if img_tag:
+            try:
+                request.session["req_user"]["PrimaryImageTag"] = img_tag
+            except Exception:
+                pass
         emby_url = cfg.get("emby_public_url") or cfg.get("emby_external_url") or cfg.get("emby_host") or ""
         return {
             "status": "success",
             "user": {**user, "expire_date": expire_date, "created_at": created_at,
+                     "PrimaryImageTag": img_tag,
                      "account_age_days": age_days, "points": points, "req_quota": req_quota},
             "server_url": emby_url.rstrip('/')
         }

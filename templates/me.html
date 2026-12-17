@@ -28,7 +28,7 @@
         <div class="p-card p-col-4">
             <div class="p-card-body">
                 <div class="flex items-center gap-4">
-                    <div id="me-avatar-box" class="w-16 h-16 rounded-full overflow-hidden border border-gray-200/60 dark:border-white/10 shrink-0"></div>
+                    <div id="me-avatar-box" class="relative w-16 h-16 rounded-full overflow-hidden border border-gray-200/60 dark:border-white/10 shrink-0"></div>
                     <div class="min-w-0">
                         <div id="me-name" class="text-[18px] font-black truncate">—</div>
                         <div id="me-uid" class="text-[11px] p-muted font-mono truncate">—</div>
@@ -232,8 +232,14 @@ async function loadProfile() {
         return;
     }
     const u = d.user;
-    document.getElementById('me-avatar-box').innerHTML =
-        '<img src="/api/user/image/' + encodeURIComponent(String(u.Id || '0')) + '?t=' + Math.random() + '" alt="头像" class="w-full h-full object-cover" onerror="this.style.display=\'none\'">';
+    _meUid = String(u.Id || '');
+    const initial = String(u.Name || '?').slice(0, 1);
+    const avatarTag = String(u.PrimaryImageTag || '');
+    let avatarHtml = '<div class="absolute inset-0 flex items-center justify-center bg-brand-500 dark:bg-apple-hoverDark text-white font-bold text-[18px] uppercase">' + esc(initial) + '</div>';
+    if (u.Id && avatarTag) {
+        avatarHtml += '<img src="/api/user/image/' + encodeURIComponent(String(u.Id)) + '?v=' + encodeURIComponent(avatarTag) + '" alt="头像" class="relative z-1 w-full h-full object-cover" onerror="this.style.display=\'none\'">';
+    }
+    document.getElementById('me-avatar-box').innerHTML = avatarHtml;
     document.getElementById('me-name').textContent = u.Name || '—';
     document.getElementById('me-uid').textContent = '用户 ID ' + (u.Id || '—');
     const exp = String(u.expire_date || '');
@@ -392,6 +398,7 @@ async function loadReqs(force) {
 
 /* ---------- 修改头像 ---------- */
 let _avatarFile = null;
+let _meUid = '';
 
 function pickAvatar() {
     const inp = document.getElementById('me-avatar-file');
@@ -422,6 +429,9 @@ async function saveAvatar() {
             document.getElementById('me-avatar-file').value = '';
             document.getElementById('me-avatar-save').classList.add('hidden');
             document.getElementById('me-avatar-tip').textContent = '支持 JPG / Png / GIF';
+            if (typeof refreshTopbarAvatar === 'function' && _meUid) {
+                refreshTopbarAvatar(_meUid, (d && d.PrimaryImageTag) || '');
+            }
             loadProfile();
         } else {
             meToast((d && d.message) || '头像上传失败', false);

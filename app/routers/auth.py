@@ -146,6 +146,7 @@ async def api_login(data: LoginModel, request: Request):
             user_info = j.get("User", {})
             uid = user_info.get("Id")
             uname = user_info.get("Name")
+            img_tag = user_info.get("PrimaryImageTag") or ""
             is_admin = bool(user_info.get("Policy", {}).get("IsAdministrator", False))
 
             # 同一个入口：管理员进后台，普通会员进主面板的个人中心。
@@ -156,11 +157,12 @@ async def api_login(data: LoginModel, request: Request):
                     "name": uname,
                     "is_admin": True,
                     "server_id": j.get("ServerId"),
+                    "PrimaryImageTag": img_tag,
                 }
-                request.session["req_user"] = {"Id": uid, "Name": uname}
+                request.session["req_user"] = {"Id": uid, "Name": uname, "PrimaryImageTag": img_tag}
             else:
                 request.session.pop("user", None)
-                request.session["req_user"] = {"Id": uid, "Name": uname}
+                request.session["req_user"] = {"Id": uid, "Name": uname, "PrimaryImageTag": img_tag}
 
             guard.record_success(request, data.username)
             return JSONResponse(content={
