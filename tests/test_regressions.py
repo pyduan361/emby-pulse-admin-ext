@@ -1356,6 +1356,15 @@ class MyFreqUiApiTest(unittest.TestCase):
         self.assertIn('<table class="tb-top">', tpl)
         self.assertIn('<table class="tb-evt">', tpl)
 
+    def test_myfreq_headers_wrap_inside_cells(self):
+        # 表头 .num 曾继承 .num 的 nowrap，导致「单分钟峰值（次/分）」等表头
+        # 溢出单元格、压到相邻列/卡片外；必须允许换行，并避免 break-word 卡住中文。
+        tpl = self._read(TEMPLATES_DIR, "myfreq.html")
+        style = tpl[tpl.find("<style>"):tpl.find("</style>")]
+        self.assertIn("th.num { text-align: center; white-space: normal; }", style)
+        self.assertNotIn("word-break: break-word", style)
+        self.assertIn("word-break: break-all", style)
+
     def test_myfreq_headers_and_rendering_match_columns(self):
         tpl = self._read(TEMPLATES_DIR, "myfreq.html")
         for text in (
@@ -1430,7 +1439,7 @@ class MyFreqUiApiTest(unittest.TestCase):
         self.assertNotIn(".num { text-align: right", style)
         self.assertIn(".pl-main", style)
         self.assertIn(".pl-sub", style)
-        self.assertIn("#k-peak-s { word-break: break-word; }", style)
+        self.assertIn("#k-peak-s { word-break: break-all; }", style)
         self.assertNotIn('text-[12px] font-medium', tpl)
         self.assertNotIn('text-[10px] p-muted', tpl)
 
