@@ -1356,6 +1356,18 @@ class MyFreqUiApiTest(unittest.TestCase):
         self.assertIn('<table class="tb-top">', tpl)
         self.assertIn('<table class="tb-evt">', tpl)
 
+    def test_myfreq_bar_values_stacked_right(self):
+        # 「我的请求类型」右侧的数字与百分比必须分成上下两行，右对齐，不能再挤成一行外溢
+        tpl = self._read(TEMPLATES_DIR, "myfreq.html")
+        style = tpl[tpl.find("<style>"):tpl.find("</style>")]
+        self.assertIn(".bar-v { flex: 0 0 auto; min-width: 56px; display: flex; flex-direction: column;", style)
+        self.assertIn("align-items: flex-end", style)
+        self.assertIn(".bar-num {", style)
+        self.assertIn(".bar-pct {", style)
+        self.assertIn('class="bar-num"', tpl)
+        self.assertIn('class="bar-pct"', tpl)
+        self.assertNotIn("' · ' + r.share", tpl)
+
     def test_myfreq_headers_wrap_inside_cells(self):
         # 表头 .num 曾继承 .num 的 nowrap，导致「单分钟峰值（次/分）」等表头
         # 溢出单元格、压到相邻列/卡片外；必须允许换行，并避免 break-word 卡住中文。
