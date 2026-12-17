@@ -1500,3 +1500,78 @@ class MyFreqUiApiTest(unittest.TestCase):
         self.assertIn('href="/reqs"', tpl)
         self.assertIn('href="/myfreq"', tpl)
 
+
+
+class StatsPushRetryTest(unittest.TestCase):
+    """榜单定时推送：发送成功才记「已推」，失败在窗口内重试；无频道时返回失败。"""
+
+    def _notifier(self):
+        from app.services import bot_service as BS
+        return BS, BS.NotificationBot()
+
+    def _cfg_map(self, **kw):
+        base = {
+            "stats_push_enable": True,
+            "stats_push_daily": True,
+            "stats_push_day": "18:30",
+            "stats_push_weekly": True,
+            "stats_push_weekday": 7,
+            "stats_push_week_time": "20:00",
+            "stats_push_channels": '["tg_channel"]',
+            "wecom_corpid": "",
+        }
+        base.update(kw)
+        return base
+
+    def test_push_stats_fails_when_no_channel_target(self):
+        BS, nb = self._notifier()
+        cm = self._cfg_map()
+        with mock.patch.object(nb, "build_stats_report", return_value=("【榜】", None)), \
+                mock.patch.object(nb, "channel_targets", return_value=[]), \
+                mock.patch.object(nb, "_cfg_json_list", return_value=["tg_channel"]), \
+                mock.patch.object(BS.cfg, "get", side_effect=lambda k, default=None: cm.get(k, default)):
+            ok, msg = nb.push_stats("day")
+        self.assertEqual(ok, False)
+        self.assertIn("频道", msg)
+
+    def test_push_stats_ok_when_channel_succeeds(self):
+        BS, nb = self._notifier()
+        cm = self._cfg_map()
+        calls = []
+        def fake_send(cid, cap, img=None, mark=None, _retry=0):
+            calls.append(cid)
+            return True, ""
+        with mock.patch.object(nb, "build_stats_report", return_value=("【榜】", None)), \
+                mock.patch.object(nb, "channel_targets", return_value=[{"chat_id": "-1001", "name": "群"}]), \
+                mock.patch.object(nb, "_cfg_json_list", return_value=["tg_channel"]), \
+                mock.patch.object(nb, "send_to_channel", side_effect=fake_send), \
+                mock.patch.object(BS.cfg, "get", side_effect=lambda k, default=None: cm.get(k, default)):
+            ok, msg = nb.push_stats("day")
+        self.assertEqual(ok, True)
+        self.assertEqual(calls, ["-1001"])
+
+    def test_push_once_marks_done_only_after_success(self):
+        BS, nb = self._notifier()
+        cm = self._cfg_map(stats_push_weekly=False)
+        cur = BS.datetime.datetime.now().strftime("%H:%M")
+        hm = (int(cur[:2]), int(cur[3:]))
+
+        state = {}
+        done = []
+        def fake_state(k, default=""): return state.get(k, default)
+        def fake_set(k, v): state[k] = v; done.append((k, v))
+        fails = [True]
+        def fake_push(period, chans=None):
+            if fails[0]:
+                return False, "频道发送失败"
+            return True, "已发送到 1 个频道"
+        with mock.patch.object(BS.cfg, "get", side_effect=lambda k, default=None: cm.get(k, default)), \
+                mock.patch.object(nb, "_parse_stats_hhmm", return_value=hm), \
+                mock.patch.object(nb, "_lib_state", side_effect=fake_state), \
+                mock.patch.object(nb, "_lib_set_state", side_effect=fake_set), \
+                mock.patch.object(nb, "push_stats", side_effect=fake_push):
+            nb._stats_push_once()
+            self.assertEqual(done, [])
+            fails[0] = False
+            nb._stats_push_once()
+            self.assertEqual(done, [("stats_day_done", BS.datetime.datetime.now().strftime("%Y-%m-%d"))])

@@ -3055,17 +3055,25 @@ class NotificationBot:
         # 「tg_bot」= 会员 bot 的私聊，运营类推送一概不走（同 send_library）。
         # 剩下的只有企业微信，没配 corp 就当没勾。
         chans = [c for c in chans if str(c).strip().lower() != "tg_bot"]
+        wc_sent = False
         if "wecom" in [str(c).strip().lower() for c in chans] and cfg.get("wecom_corpid"):
-            if img_bytes:
-                self.send_photo("sys_notify", img_bytes, caption, platform="wecom")
-            else:
-                self.send_message("sys_notify", caption, platform="wecom")
-            if extra:
-                self.send_message("sys_notify", extra, platform="wecom")
+            try:
+                if img_bytes:
+                    self.send_photo("sys_notify", img_bytes, caption, platform="wecom")
+                else:
+                    self.send_message("sys_notify", caption, platform="wecom")
+                if extra:
+                    self.send_message("sys_notify", extra, platform="wecom")
+                wc_sent = True
+            except Exception as e:
+                logger.warning(f"[榜单推送] 企业微信发送失败: {type(e).__name__}: {e}")
 
         sent_ch = 0
+        last_err = ""
+        targets = []
         if "tg_channel" in chans:
-            for t in self.channel_targets("stats"):
+            targets = self.channel_targets("stats")
+            for t in targets:
                 ok, err = self.send_to_channel(t["chat_id"], caption, img_bytes)
                 if ok:
                     sent_ch += 1
@@ -3074,7 +3082,13 @@ class NotificationBot:
                         time.sleep(1)
                         self.send_to_channel(t["chat_id"], extra, None)
                 else:
+                    last_err = str(err or "")
                     logger.warning(f"[榜单推送] 频道 {t.get('name') or t['chat_id']} 发送失败: {err}")
+        if sent_ch == 0 and not wc_sent:
+            # 一个都没发出去就如实返回失败：调用方（定时推送）要据此不记「今日已推」
+            if targets:
+                return False, f"频道发送失败：{last_err or '未知错误'}"
+            return False, "没有可用的榜单接收频道（通知频道里需勾上 stats）"
         logger.info(f"[榜单推送] {self._STATS_BRAND}{self._STATS_TITLES.get(period, period)} "
                     f"已发送（频道 {sent_ch} 个）")
         return True, f"已发送到 {sent_ch} 个频道"
@@ -3269,7 +3283,7 @@ class NotificationBot:
             if tm is not None:
                 target = now.replace(hour=tm[0], minute=tm[1], second=0, microsecond=0)
                 ts = target.timestamp()
-                if ts + 15 < now_ts:
+                if ts + 60 < now_ts:
                     target = target + datetime.timedelta(days=1)
                     ts = target.timestamp()
                 due_ts.append(ts)
@@ -3283,7 +3297,7 @@ class NotificationBot:
             if tm is not None and 1 <= wd <= 7:
                 target = now.replace(hour=tm[0], minute=tm[1], second=0, microsecond=0)
                 delta = (wd - now.isoweekday()) % 7
-                if delta == 0 and target.timestamp() + 15 < now_ts:
+                if delta == 0 and target.timestamp() + 60 < now_ts:
                     delta = 7
                 if delta:
                     target = target + datetime.timedelta(days=delta)
@@ -3294,7 +3308,7 @@ class NotificationBot:
         return min(due_ts) - now_ts
 
     def _stats_push_once(self):
-        """只在设定时刻（允许 15 秒内的调度抖动）推送；不提前、不延后重试、不用默认值。"""
+        """在设定时刻触发；发送成功才记「今日已推」，失败时在窗口内重试（最多 60 秒），不提前、不用默认值。"""
         if not cfg.get("stats_push_enable"):
             return
         now = datetime.datetime.now()
@@ -3309,12 +3323,24 @@ class NotificationBot:
                 return False
             target = now.replace(hour=tm[0], minute=tm[1], second=0, microsecond=0)
             delta = now_ts - target.timestamp()
-            return 0 <= delta <= 15
+            return 0 <= delta <= 60
+
+        def _fire(period, state_key, title):
+            """推一次并只在成功后记账；失败时窗口内 loop 会再次进来重试。"""
+            if self._lib_state(state_key) == today:
+                return
+            ok, msg = False, ""
+            try:
+                ok, msg = self.push_stats(period)
+            except Exception as e:
+                msg = f"{type(e).__name__}: {e}"
+            if ok:
+                self._lib_set_state(state_key, today)
+            else:
+                logger.warning(f"[榜单推送] {title}未发送成功（窗口内重试）: {msg}")
 
         if cfg.get("stats_push_daily") and _due(cfg.get("stats_push_day")):
-            if self._lib_state("stats_day_done") != today:
-                self._lib_set_state("stats_day_done", today)
-                self.push_stats("day")
+            _fire("day", "stats_day_done", "日榜")
 
         if cfg.get("stats_push_weekly"):
             try:
@@ -3322,9 +3348,7 @@ class NotificationBot:
             except Exception:
                 wd = 0
             if 1 <= wd <= 7 and _due(cfg.get("stats_push_week_time"), wd):
-                if self._lib_state("stats_week_done") != today:
-                    self._lib_set_state("stats_week_done", today)
-                    self.push_stats("week")
+                _fire("week", "stats_week_done", "周榜")
 
     def _cmd_now(self, cid, platform):
         key = cfg.get("emby_api_key"); host = cfg.get("emby_host")
