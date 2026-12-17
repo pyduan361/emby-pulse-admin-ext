@@ -1575,3 +1575,17 @@ class StatsPushRetryTest(unittest.TestCase):
             fails[0] = False
             nb._stats_push_once()
             self.assertEqual(done, [("stats_day_done", BS.datetime.datetime.now().strftime("%Y-%m-%d"))])
+
+    def test_window_duration_clips_cross_window_sessions(self):
+        BS, nb = self._notifier()
+        rows = [
+            {"DateCreated": "2026-12-16 23:48:32.5", "PlayDuration": 828},  # 跨入 00:00 后 140s
+            {"DateCreated": "2026-12-17 10:00:00", "PlayDuration": 600},    # 全天计入
+            {"DateCreated": "2026-12-17 18:58:00", "PlayDuration": 9999},   # 截到 19:00 = 120s
+            {"DateCreated": "2026-12-17 12:00:00", "PlayDuration": 0},
+        ]
+        S = BS.datetime.datetime.strptime("2026-12-17 00:00:00", "%Y-%m-%d %H:%M:%S")
+        E = BS.datetime.datetime.strptime("2026-12-17 19:00:00", "%Y-%m-%d %H:%M:%S")
+        with mock.patch.object(BS, "query_db", return_value=rows):
+            got = nb._window_duration_seconds(S, E)
+        self.assertEqual(got, 140 + 600 + 120)

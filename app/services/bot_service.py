@@ -2773,8 +2773,19 @@ class NotificationBot:
             plays_res = query_db(f"SELECT COUNT(*) as c FROM PlaybackActivity {where}", params)
             if not plays_res: raise Exception("DB Error")
             plays = plays_res[0]['c']
-            dur_res = query_db(f"SELECT SUM(PlayDuration) as c FROM PlaybackActivity {where}", params)
-            dur = dur_res[0]['c'] if dur_res and dur_res[0]['c'] else 0
+            if period in ("day", "yesterday"):
+                # 日/昨日都按实际重叠秒数裁剪，跨零点的会话不再整条算给开始那天
+                _nd = datetime.datetime.now()
+                _sd = _nd.replace(hour=0, minute=0, second=0, microsecond=0)
+                if period == "yesterday":
+                    _ed = _sd
+                    _sd = datetime.datetime.fromtimestamp(_sd.timestamp() - 24 * 3600)
+                else:
+                    _ed = _nd
+                dur = self._window_duration_seconds(_sd, _ed)
+            else:
+                dur_res = query_db(f"SELECT SUM(PlayDuration) as c FROM PlaybackActivity {where}", params)
+                dur = dur_res[0]['c'] if dur_res and dur_res[0]['c'] else 0
             hours = round(dur / 3600, 1)
             users_res = query_db(f"SELECT COUNT(DISTINCT UserId) as c FROM PlaybackActivity {where}", params)
             users = users_res[0]['c'] if users_res else 0
@@ -2803,7 +2814,7 @@ class NotificationBot:
             caption = (f"📊 <b>EmbyPulse {title_display}</b>\n\n"
                        f"📈 <b>数据大盘</b>\n"
                        f"▶️ 总播放量：{plays} 次\n"
-                       f"⏱️ 活跃时长：{hours} 小时\n"
+                       f"⏱️ 总播放时长：{hours} 小时\n"
                        f"👥 活跃人数：{users} 人\n\n"
                        f"🏆 <b>活跃用户 Top 5</b>\n"
                        f"{user_str}\n"
@@ -2986,6 +2997,46 @@ class NotificationBot:
 
     _STATS_SECTIONS = (("▎电影:", "movie"), ("▎剧集:", "series"), ("▎综艺:", "variety"))
 
+    def _window_duration_seconds(self, start_dt, end_dt):
+        """窗口 [start_dt, end_dt] 内按实际重叠秒数统计播放时长。
+
+        原来直接按 DateCreated 所在日期把整条会话算给开始那天：一条 23:48 开播、
+        播到次日 00:02 的记录会整条进前一天，第二天零点后的部分就漏掉了。
+        这里回溯取边界附近的行，按 max(0, min(结束, 窗口末) - max(开始, 窗口初))
+        裁剪后相加；未跨界的行与 SUM(PlayDuration) 结果一致。
+        """
+        S = start_dt.timestamp()
+        E = end_dt.timestamp()
+        if E <= S:
+            return 0
+        try:
+            lo = datetime.datetime.fromtimestamp(S - 6 * 3600).strftime("%Y-%m-%d %H:%M:%S")
+            hi = end_dt.strftime("%Y-%m-%d %H:%M:%S")
+            rows = query_db(
+                "SELECT DateCreated, PlayDuration FROM PlaybackActivity "
+                "WHERE DateCreated >= ? AND DateCreated <= ? "
+                "ORDER BY DateCreated LIMIT 4000", (lo, hi)) or []
+        except Exception as e:
+            logger.warning(f"[榜单推送] 时长窗口查询失败: {type(e).__name__}: {e}")
+            return 0
+        total = 0.0
+        for r in rows:
+            try:
+                t = datetime.datetime.strptime(
+                    str(r["DateCreated"])[:19], "%Y-%m-%d %H:%M:%S").timestamp()
+                d = float(r["PlayDuration"] or 0)
+            except Exception:
+                continue
+            if d <= 0:
+                continue
+            a = t if t > S else S
+            b = t + d
+            if b > E:
+                b = E
+            if b > a:
+                total += b - a
+        return int(round(total))
+
     def build_stats_report(self, period="day"):
         """算出榜单文案 + 海报，返回 (caption, BytesIO|None)。
 
@@ -2998,6 +3049,11 @@ class NotificationBot:
             plays = (query_db(f"SELECT COUNT(*) AS c FROM PlaybackActivity {where}", params) or [{}])[0].get("c") or 0
             dur = (query_db(f"SELECT SUM(PlayDuration) AS c FROM PlaybackActivity {where}", params) or [{}])[0].get("c") or 0
             users = (query_db(f"SELECT COUNT(DISTINCT UserId) AS c FROM PlaybackActivity {where}", params) or [{}])[0].get("c") or 0
+            if period == "day":
+                # 日榜：把跨零点续播的会话按实际落入今天的秒数计算
+                _now = datetime.datetime.now()
+                _sd = _now.replace(hour=0, minute=0, second=0, microsecond=0)
+                dur = self._window_duration_seconds(_sd, _now)
         except Exception as e:
             logger.warning(f"[榜单推送] 统计失败: {e}")
             return None, None
@@ -3027,7 +3083,7 @@ class NotificationBot:
         if len(full) <= 1000:
             caption = full
         else:
-            head = "\n".join(lines[:2] + ["", f"📊 {plays} 次播放 / {hours} 小时 / {users} 人",
+            head = "\n".join(lines[:2] + ["", f"📊 {plays} 次播放 / 总时长 {hours} 小时 / {users} 人",
                                           "", "完整榜单见下一条消息 →"])
             caption = self._clip_caption(head, 1000)
             self._stats_extra_text = self._clip_caption(full, 3800)
@@ -3190,7 +3246,7 @@ class NotificationBot:
 
         # --- 三个数据卡 ---
         cw = (W - 96 - 32) // 3
-        for i, (val, lab) in enumerate([(plays, "总播放"), (hours, "活跃小时"), (users, "活跃人数")]):
+        for i, (val, lab) in enumerate([(plays, "总播放"), (hours, "总播放时长(时)"), (users, "活跃人数")]):
             x = 48 + i * (cw + 16)
             rr((x, 224, x + cw, 328), CARD, 18)
             d.text((x + 24, 242), str(val), font=f_mid, fill=GOLD)
