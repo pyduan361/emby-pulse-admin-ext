@@ -1457,3 +1457,19 @@ class MyFreqUiApiTest(unittest.TestCase):
         self.assertEqual(kpi.get("peak_at"), "")
         self.assertEqual(kpi.get("peak_players"), [])
 
+    def test_myfreq_menu_has_bottom_sheet_not_only_custom_modal(self):
+        # /myfreq 是独立页：必须自带 bottom-sheet 与 toggleBottomSheet，
+        # 否则 mobile-dock.js 的 openMenu() 找不到菜单，只能回退打开自定义弹窗。
+        tpl = self._read(TEMPLATES_DIR, "myfreq.html")
+        self.assertIn('id="bottom-sheet"', tpl)
+        self.assertIn('id="bottom-sheet-overlay"', tpl)
+        self.assertIn('id="sheet-scroll-content"', tpl)
+        self.assertIn("function toggleBottomSheet()", tpl)
+        self.assertIn("ep-dock-menu-btn", tpl)
+        # 菜单抽屉里保留「自定义底部导航」的注入落点，不丢配置入口
+        self.assertIn("sheet-link", tpl)
+        # 会员与管理员两类菜单都渲染，避免角色切换后空菜单
+        self.assertIn('href="/me"', tpl)
+        self.assertIn('href="/reqs"', tpl)
+        self.assertIn('href="/myfreq"', tpl)
+

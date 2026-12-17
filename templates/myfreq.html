@@ -150,6 +150,38 @@ th.num { text-align: center; }
 .skel { height: 12px; border-radius: 6px; background: var(--soft); animation: pulse 1.4s ease-in-out infinite; }
 @keyframes pulse { 0%,100% { opacity: 1 } 50% { opacity: .45 } }
 .err { padding: 12px 16px; color: var(--bad); font-size: 12.5px; }
+
+/* 底部菜单抽屉（独立页自带一套，与公共 layout 的底栏菜单同用途） */
+#bottom-sheet-overlay {
+    position: fixed; inset: 0; z-index: 60; display: none;
+    background: rgba(0, 0, 0, .42);
+}
+#bottom-sheet-overlay.is-show { display: block; }
+#bottom-sheet {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 70;
+    max-height: 78vh; overflow-y: auto;
+    padding: 8px 14px calc(18px + env(safe-area-inset-bottom, 0px));
+    background: var(--card); color: var(--text);
+    border-top: 1px solid var(--border);
+    border-top-left-radius: 22px; border-top-right-radius: 22px;
+    box-shadow: 0 -12px 40px rgba(0, 0, 0, .22);
+    transform: translate-y(100%);
+    transition: transform .3s ease;
+}
+#bottom-sheet.is-open { transform: translate-y(0); }
+.sheet-grip { width: 40px; height: 5px; border-radius: 99px;
+              background: var(--border); margin: 4px auto 12px; }
+.sheet-list { display: flex; flex-direction: column; gap: 8px; }
+.sheet-link {
+    display: flex; align-items: center; gap: 10px;
+    padding: 12px 12px; border-radius: 12px; background: var(--soft);
+    color: var(--text); font-size: 14px; font-weight: 600;
+}
+.sheet-link:active { opacity: .85; }
+.sheet-link i { width: 18px; text-align: center; color: var(--brand); }
+.sheet-link span { flex: 1 1 auto; }
+.sheet-link .chev { flex: 0 0 auto; color: var(--text-3); font-size: 11px; }
+.sheet-caption { margin: 12px 4px 6px; font-size: 11.5px; color: var(--text-3); }
 </style>
 </head>
 <body class="has-mobile-dock">
@@ -275,8 +307,65 @@ th.num { text-align: center; }
     </div>
 </div>
 
-<script>const EP_IS_ADMEN = {% if is_admin %}true{% else %}false{% endif %};</script>
-<script src="/static/js/mobile-dock.js?v=1"></script>
+<div id="bottom-sheet-overlay" onclick="toggleBottomSheet()"></div>
+<div id="bottom-sheet" class="translate-y-full" aria-label="菜单">
+    <div class="sheet-grip"></div>
+    <div id="sheet-scroll-content">
+        <div class="sheet-list">
+        {% if is_admin %}
+            <a class="sheet-link" href="/me"><i class="fa-solid fa-house-user"></i><span>个人中心</span><i class="fa-solid fa-chevron-right chev"></i></a>
+            <a class="sheet-link" href="/reqs"><i class="fa-solid fa-clapperboard"></i><span>求片</span><i class="fa-solid fa-chevron-right chev"></i></a>
+            <a class="sheet-link" href="/content"><i class="fa-solid fa-film"></i><span>内容排行</span><i class="fa-solid fa-chevron-right chev"></i></a>
+            <a class="sheet-link" href="/details"><i class="fa-solid fa-magnifying-glass-chart"></i><span>数据洞察</span><i class="fa-solid fa-chevron-right chev"></i></a>
+            <a class="sheet-link" href="/insight"><i class="fa-solid fa-chart-pie"></i><span>质量盘点</span><i class="fa-solid fa-chevron-right chev"></i></a>
+            <a class="sheet-link" href="/gaps"><i class="fa-solid fa-puzzle-piece"></i><span>缺集管理</span><i class="fa-solid fa-chevron-right chev"></i></a>
+            <a class="sheet-link" href="/dedupe"><i class="fa-solid fa-clone"></i><span>去重管理</span><i class="fa-solid fa-chevron-right chev"></i></a>
+            <a class="sheet-link" href="/history"><i class="fa-solid fa-clock-rotate-left"></i><span>播放历史</span><i class="fa-solid fa-chevron-right chev"></i></a>
+            <a class="sheet-link" href="/reqfreq"><i class="fa-solid fa-wave-square"></i><span>请求频率（全站）</span><i class="fa-solid fa-chevron-right chev"></i></a>
+            <a class="sheet-link" href="/loadtriage"><i class="fa-solid fa-gauge-high"></i><span>负载排查</span><i class="fa-solid fa-chevron-right chev"></i></a>
+            <a class="sheet-link" href="/requests_admin"><i class="fa-solid fa-clapperboard"></i><span>工单大厅</span><i class="fa-solid fa-chevron-right chev"></i></a>
+            <a class="sheet-link" href="/users_manage"><i class="fa-solid fa-users-gear"></i><span>用户管理</span><i class="fa-solid fa-chevron-right chev"></i></a>
+            <a class="sheet-link" href="/points"><i class="fa-solid fa-wallet"></i><span>茉莉币</span><i class="fa-solid fa-chevron-right chev"></i></a>
+            <a class="sheet-link" href="/cards"><i class="fa-solid fa-ticket"></i><span>卡密管理</span><i class="fa-solid fa-chevron-right chev"></i></a>
+            <a class="sheet-link" href="/announce"><i class="fa-solid fa-bullhorn"></i><span>公告中心</span><i class="fa-solid fa-chevron-right chev"></i></a>
+            <a class="sheet-link" href="/risk"><i class="fa-solid fa-shield-halved"></i><span>风险管控</span><i class="fa-solid fa-chevron-right chev"></i></a>
+            <a class="sheet-link" href="/admin_ext"><i class="fa-solid fa-user-shield"></i><span>账号与设备</span><i class="fa-solid fa-chevron-right chev"></i></a>
+            <a class="sheet-link" href="/clients"><i class="fa-solid fa-desktop"></i><span>客户端管控</span><i class="fa-solid fa-chevron-right chev"></i></a>
+            <a class="sheet-link" href="/calendar"><i class="fa-solid fa-calendar-days"></i><span>追剧日历</span><i class="fa-solid fa-chevron-right chev"></i></a>
+            <a class="sheet-link" href="/bot"><i class="fa-solid fa-robot"></i><span>机器人助手</span><i class="fa-solid fa-chevron-right chev"></i></a>
+            <a class="sheet-link" href="/tasks"><i class="fa-solid fa-bolt"></i><span>任务中心</span><i class="fa-solid fa-chevron-right chev"></i></a>
+            <a class="sheet-link" href="/report"><i class="fa-solid fa-wand-magic-sparkles"></i><span>映迹工坊</span><i class="fa-solid fa-chevron-right chev"></i></a>
+            <a class="sheet-link" href="/settings"><i class="fa-solid fa-gear"></i><span>系统设置</span><i class="fa-solid fa-chevron-right chev"></i></a>
+            <a class="sheet-link" href="/about"><i class="fa-solid fa-circle-info"></i><span>关于与支持</span><i class="fa-solid fa-chevron-right chev"></i></a>
+        {% else %}
+            <a class="sheet-link" href="/me"><i class="fa-solid fa-house-user"></i><span>个人中心</span><i class="fa-solid fa-chevron-right chev"></i></a>
+            <a class="sheet-link" href="/reqs"><i class="fa-solid fa-clapperboard"></i><span>求片</span><i class="fa-solid fa-chevron-right chev"></i></a>
+            <a class="sheet-link" href="/myfreq"><i class="fa-solid fa-wave-square"></i><span>我的请求频率</span><i class="fa-solid fa-chevron-right chev"></i></a>
+        {% endif %}
+        </div>
+        <div class="sheet-caption">点击下方按钮，可自定义底部导航要显示的入口。</div>
+    </div>
+</div>
+
+<script>
+function toggleBottomSheet() {
+    var sheet = document.getElementById('bottom-sheet');
+    var overlay = document.getElementById('bottom-sheet-overlay');
+    if (!sheet) return;
+    var open = !sheet.classList.contains('is-open');
+    if (open) {
+        overlay.classList.add('is-show');
+        sheet.classList.remove('translate-y-full');
+        sheet.classList.add('is-open');
+    } else {
+        overlay.classList.remove('is-show');
+        sheet.classList.add('translate-y-full');
+        sheet.classList.remove('is-open');
+    }
+}
+const EP_IS_ADMEN = {% if is_admin %}true{% else %}false{% endif %};
+</script>
+<script src="/static/js/mobile-dock.js?v=1" charset="utf-8"></script>
 
 <script>
 (function () {
