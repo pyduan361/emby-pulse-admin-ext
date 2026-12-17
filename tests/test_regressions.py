@@ -1332,6 +1332,30 @@ class MyFreqUiApiTest(unittest.TestCase):
         self.assertIn("还没提交过求片，点右上角「求片」开始", tpl)
         self.assertIn('href="/reqs"', tpl)
 
+    def test_me_wallet_and_checkin_are_one_module(self):
+        tpl = self._read(TEMPLATES_DIR, "me.html")
+        self.assertIn("me-wallet-grid", tpl)
+        self.assertIn("me-checkin-col", tpl)
+        for elem_id in ("me-points", "me-checkin-state", "me-checkin-btn",
+                        "me-checkin-done", "me-quota", "me-quota-sub"):
+            self.assertIn('id="' + elem_id + '"', tpl)
+        self.assertEqual(tpl.count('class="p-kpi"'), 2)
+        self.assertIn("doCheckin()", tpl)
+        self.assertIn("refreshReqs()", tpl)
+
+    def test_myfreq_tables_fixed_together_with_column_widths(self):
+        tpl = self._read(TEMPLATES_DIR, "myfreq.html")
+        style = tpl[tpl.find("<style>"):tpl.find("</style>")]
+        self.assertIn("table-layout: fixed", style)
+        self.assertIn("max-width: 100%", style)
+        self.assertIn("overflow-x: hidden", style)
+        self.assertIn("width: 40%", style)
+        self.assertIn(".tb-top", style)
+        self.assertIn(".tb-evt", style)
+        self.assertIn('<table class="tb-cli">', tpl)
+        self.assertIn('<table class="tb-top">', tpl)
+        self.assertIn('<table class="tb-evt">', tpl)
+
     def test_myfreq_headers_and_rendering_match_columns(self):
         tpl = self._read(TEMPLATES_DIR, "myfreq.html")
         for text in (

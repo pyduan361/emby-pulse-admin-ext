@@ -3,6 +3,32 @@
 
 {% block title %}个人中心 - 茉莉 Emby{% endblock %}
 
+{% block head %}
+<style>
+    .me-wallet-grid {
+        display: grid;
+        grid-template-columns: 1.05fr 1fr;
+        gap: 16px;
+        align-items: center;
+    }
+    .me-wallet-col { min-width: 0; }
+    .me-checkin-col {
+        padding-left: 16px;
+        border-left: 1px solid var(--p-border-soft);
+    }
+    .me-checkin-value { font-size: 24px; }
+    @media (max-width: 520px) {
+        .me-wallet-grid { grid-template-columns: 1fr; gap: 14px; }
+        .me-checkin-col {
+            padding-left: 0;
+            border-left: none;
+            padding-top: 14px;
+            border-top: 1px solid var(--p-border-soft);
+        }
+    }
+</style>
+{% endblock %}
+
 {% block content %}
 <div class="p-page">
 
@@ -58,26 +84,30 @@
         </div>
 
         <div class="p-col-8">
-            <div class="p-grid p-grid-3">
+            <div class="p-grid p-grid-2">
                 <div class="p-kpi">
-                    <div class="p-kpi-label"><i class="fa-solid fa-coins"></i> 茉莉币</div>
-                    <div class="p-kpi-value"><span id="me-points" class="p-num">—</span></div>
-                    <div class="p-kpi-foot"><span>签到、求片都用它</span></div>
+                    <div class="me-wallet-grid">
+                        <div class="me-wallet-col">
+                            <div class="p-kpi-label"><i class="fa-solid fa-coins"></i> 茉莉币</div>
+                            <div class="p-kpi-value"><span id="me-points" class="p-num">—</span></div>
+                            <div class="p-kpi-foot"><span>签到、求片都用它</span></div>
+                        </div>
+                        <div class="me-wallet-col me-checkin-col">
+                            <div class="p-kpi-label"><i class="fa-solid fa-calendar-days"></i> 今日签到</div>
+                            <div class="p-kpi-value me-checkin-value"><span id="me-checkin-state" class="p-num">—</span></div>
+                            <div class="p-kpi-foot">
+                                <button id="me-checkin-btn" onclick="doCheckin()" class="p-btn p-btn-primary p-btn-sm">
+                                    <i class="fa-solid fa-gift"></i> 立即签到
+                                </button>
+                                <span id="me-checkin-done" class="p-muted hidden">明天再来</span>
+                            </div>
+                        </div>
+                    </div>
                 </div>
                 <div class="p-kpi">
                     <div class="p-kpi-label"><i class="fa-solid fa-clapperboard"></i> 求片额度</div>
                     <div class="p-kpi-value"><span id="me-quota" class="p-num">—</span></div>
                     <div class="p-kpi-foot"><span id="me-quota-sub">—</span></div>
-                </div>
-                <div class="p-kpi">
-                    <div class="p-kpi-label"><i class="fa-solid fa-calendar-days"></i> 今日签到</div>
-                    <div class="p-kpi-value"><span id="me-checkin-state" class="p-num">—</span></div>
-                    <div class="p-kpi-foot">
-                        <button id="me-checkin-btn" onclick="doCheckin()" class="p-btn p-btn-primary p-btn-sm">
-                            <i class="fa-solid fa-gift"></i> 立即签到
-                        </button>
-                        <span id="me-checkin-done" class="p-muted hidden">明天再来</span>
-                    </div>
                 </div>
             </div>
 
@@ -257,7 +287,8 @@ async function loadPoints() {
     document.getElementById('me-points').textContent = String(info.points == null ? 0 : info.points);
     const q = info.req_quota;
     _meQuotaZero = (q != null && q === 0);
-    document.getElementById('me-quota').textContent = (q == null || q < 0) ? '不限' : String(q);    document.getElementById('me-quota-sub').textContent = (q == null || q < 0) ? '随便求，不限额' : (q === 0 ? '已用完，可找管理员追加' : '还能提交 ' + q + ' 次');
+    document.getElementById('me-quota').textContent = (q == null || q < 0) ? '不限' : String(q);
+    document.getElementById('me-quota-sub').textContent = (q == null || q < 0) ? '随便求，不限额' : (q === 0 ? '已用完，可找管理员追加' : '还能提交 ' + q + ' 次');
 
     const done = !!info.has_checked_in;
     document.getElementById('me-checkin-state').textContent = done ? '已签到' : '未签到';

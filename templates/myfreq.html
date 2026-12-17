@@ -97,29 +97,42 @@ a { color: inherit; text-decoration: none; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 @media (max-width: 900px) { .grid2 { grid-template-columns: 1fr; } }
 
-table { width: 100%; border-collapse: collapse; }
+table { width: 100%; max-width: 100%; table-layout: fixed; border-collapse: collapse; }
 th { text-align: center; font-size: 11.5px; font-weight: 600; color: var(--text-3);
-     padding: 8px 12px; border-bottom: 1px solid var(--border); white-space: nowrap;
-     vertical-align: middle; }
-td { padding: 9px 12px; border-bottom: 1px solid var(--border); font-size: 12.5px;
-     vertical-align: middle; text-align: center; }
+     padding: 8px 8px; border-bottom: 1px solid var(--border); white-space: normal;
+     word-break: break-word; vertical-align: middle; }
+td { padding: 9px 8px; border-bottom: 1px solid var(--border); font-size: 12.5px;
+     vertical-align: middle; text-align: center; word-break: break-word; }
 tr:last-child td { border-bottom: 0; }
 .num { text-align: center; font-variant-numeric: tabular-nums; white-space: nowrap; }
 th.num { text-align: center; }
+.tb-wrap { width: 100%; max-width: 100%; overflow-x: hidden; }
+.tb-cli th:nth-child(1), .tb-cli td:nth-child(1) { width: 40%; }
+.tb-cli th:nth-child(2), .tb-cli td:nth-child(2) { width: 20%; }
+.tb-cli th:nth-child(3), .tb-cli td:nth-child(3) { width: 20%; }
+.tb-cli th:nth-child(4), .tb-cli td:nth-child(4) { width: 20%; }
+.tb-top th:nth-child(1), .tb-top td:nth-child(1) { width: 26%; }
+.tb-top th:nth-child(2), .tb-top td:nth-child(2) { width: 16%; }
+.tb-top th:nth-child(3), .tb-top td:nth-child(3) { width: 16%; }
+.tb-top th:nth-child(4), .tb-top td:nth-child(4) { width: 42%; }
+.tb-evt th:nth-child(1), .tb-evt td:nth-child(1) { width: 26%; }
+.tb-evt th:nth-child(2), .tb-evt td:nth-child(2) { width: 44%; }
+.tb-evt th:nth-child(3), .tb-evt td:nth-child(3) { width: 15%; }
+.tb-evt th:nth-child(4), .tb-evt td:nth-child(4) { width: 15%; }
 .pl-main { font-size: 12px; font-weight: 500; word-break: break-word; }
 .pl-sub { display: block; font-size: 10px; color: var(--text-3); margin-top: 2px;
           word-break: break-word; }
 .pl-muted { color: var(--text-3); }
 #k-peak-s { word-break: break-word; }
-.tb-wrap { overflow-x: auto; }
-@media (max-width: 767px) {
-    .tb-wrap { -webkit-overflow-scrolling: touch; }
-    th { white-space: normal; padding: 8px 8px; }
-    td { padding: 9px 8px; }
-}
 .sub { display: block; font-size: 11px; color: var(--text-3); margin-top: 1px; }
-.ua { font-weight: 600; }
-.ver { color: var(--text-3); font-size: 11px; margin-left: 4px; font-weight: 400; }
+.ua { font-weight: 600; word-break: break-word; }
+.ver { color: var(--text-3); font-size: 11px; margin-left: 4px; font-weight: 400;
+       display: inline-block; word-break: break-word; }
+@media (max-width: 767px) {
+    .grid2 > .card { min-width: 0; }
+    th { font-size: 10.5px; padding: 8px 5px; }
+    td { font-size: 11.5px; padding: 8px 5px; }
+}
 
 .bars { padding: 6px 16px 14px; }
 .bar-row { display: flex; align-items: center; gap: 10px; padding: 5px 0; }
@@ -200,7 +213,7 @@ th.num { text-align: center; }
                 <div class="sec-s">名称与版本来自请求头</div>
             </div>
             <div class="tb-wrap">
-                <table>
+                <table class="tb-cli">
                     <thead><tr><th>播放器 / 版本</th>
                         <th class="num">请求总数</th><th class="num">请求占比</th>
                         <th class="num">单分钟峰值（次/分）</th></tr></thead>
@@ -224,7 +237,7 @@ th.num { text-align: center; }
                 <div class="sec-s">哪几分钟最密集</div>
             </div>
             <div class="tb-wrap">
-                <table>
+                <table class="tb-top">
                     <thead><tr><th>时间（月-日 时:分）</th><th class="num">请求数（次/分）</th><th class="num">占我总量</th><th>主要播放器</th></tr></thead>
                     <tbody id="t-top"><tr><td colspan="4" class="empty">加载中…</td></tr></tbody>
                 </table>
@@ -236,7 +249,7 @@ th.num { text-align: center; }
                 <div class="sec-s">5xx 与 &gt;3s 的逐条记录（最多 30 条）</div>
             </div>
             <div class="tb-wrap">
-                <table>
+                <table class="tb-evt">
                     <thead><tr><th>发生时间（月-日 时:分:秒）</th><th>请求类型 / 路径</th>
                         <th class="num">耗时（ms）</th><th class="num">HTTP 状态</th></tr></thead>
                     <tbody id="t-evt"><tr><td colspan="4" class="empty">加载中…</td></tr></tbody>
