@@ -48,7 +48,8 @@ class LayoutAvatarTest(unittest.TestCase):
         # 旧版本会话只有 id / is_admin，没有 name —— 修复前这里抛 UndefinedError
         html = self._render({"id": "u1", "is_admin": True})
         self.assertIn('class="p-avatar"', html)
-        self.assertIn(">A<", html.replace("\n", "").replace(" ", ""))
+        # 无 name 时回落到「个人中心」，头像取首字「个」（不再抛 500）
+        self.assertIn(">个<", html.replace("\n", "").replace(" ", ""))
 
     def test_user_with_empty_name_renders(self):
         html = self._render({"id": "u1", "name": "", "is_admin": True})
@@ -60,7 +61,11 @@ class LayoutAvatarTest(unittest.TestCase):
 
     def test_user_name_initial_uppercased(self):
         html = self._render({"id": "u1", "name": "alice", "is_admin": True})
-        self.assertIn('class="p-avatar">A<', html.replace("\n", "").replace(" ", ""))
+        flat = html.replace("\n", "").replace(" ", "")
+        # 头像块现在名为 <span id="p-user-avatar-fallback" ...>A</span>，
+        # 断言匹配它的落点与首字母，而不是过时的 class="p-avatar">A<
+        self.assertIn('id="p-user-avatar-fallback"', flat)
+        self.assertIn(">A<", flat)
 
     def test_user_name_single_char(self):
         html = self._render({"id": "u1", "name": "李", "is_admin": True})
@@ -741,7 +746,10 @@ class ClientsDataTest(unittest.TestCase):
         self.assertIsNone(self.c._cc_get("k", 0))          # TTL 0 立即过期
 
     def test_devices_failure_returns_error_not_cache(self):
-        with mock.patch.object(self.c.media_api, "get", side_effect=RuntimeError("x")):
+        # 先隔离 bot 的共享设备缓存（生产容器里它常有真数据，会把被测的分支绕过去）
+        from app.services import bot_user as _bu
+        with mock.patch.object(self.c.media_api, "get", side_effect=RuntimeError("x")), \
+                mock.patch.object(_bu, "_emby_devices_items", return_value=None):
             items, err = self.c._fetch_devices()
         self.assertIsNone(items)
         self.assertIsNotNone(err)
