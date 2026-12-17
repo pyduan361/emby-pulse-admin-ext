@@ -202,7 +202,28 @@ def notify_watchers(items, mode="new", bot=None) -> int:
         labels = "、".join(_ep_label(e) for e in eps if _ep_label(e))
         title = eps[0].get("SeriesName") or eps[0].get("Name") or sid
         first = eps[0]
-        size = _fmt_size(first.get("Size"))
+        # 与群广播保持同一口径：本批所有集大小合计；条目缺 Size 时用 bot 的
+        # 统一兜底取一次详情，避免 Webhook 路径多集缺字段时私聊里没有 📦 行。
+        total_size = 0
+        for e in eps:
+            sz = e.get("Size")
+            if not sz:
+                try:
+                    sz = bot._item_size(e)
+                except Exception:
+                    sz = 0
+            try:
+                total_size += int(float(sz or 0))
+            except Exception:
+                pass
+        if not total_size:
+            try:
+                total_size = int(float(bot._item_size(first) or 0))
+            except Exception:
+                total_size = 0
+        size = _fmt_size(total_size)
+        if size and len(eps) > 1:
+            size = f"共 {size}"
         when = datetime.datetime.now().strftime("%m-%d %H:%M")
         public = (cfg.get("emby_public_url") or "").strip()
 

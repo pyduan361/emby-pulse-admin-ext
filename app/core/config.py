@@ -59,7 +59,11 @@ DEFAULT_CONFIG = {
     # 库扫描兜底：不依赖 Emby Webhook，定时比对库里的新增条目
     "library_scan_enable": True,
     "library_scan_interval": 10,
-    "library_probe_interval": 30,  # 热探针：每 N 秒问一次 Emby「最新那条变了没」，变了立刻比对
+    "library_probe_interval": 10,  # 热探针：每 N 秒问一次 Emby「最近这批变了没」，变了立刻比对
+    "library_probe_debounce": 3,   # 探针发现变化后等这一小拍收齐同批多集再比对（原固定 20 秒）
+    "library_probe_window": 20,    # 探针指纹覆盖最近 N 条，兼顾新集与近期换源
+    "library_notify_debounce": 2,  # Webhook 入库去抖：最后一条进来后等 N 秒即推（原 15 秒）
+    "library_notify_maxwait": 10,  # Webhook 持续涌入时最多等 N 秒必发（原 120 秒）
     "library_scan_limit": 0,      # 0 = 不限，新增多少条就推多少条
     "library_push_delay": 3,      # 连发多条时每条之间停几秒，避开频道限流
     # 播放榜单定时推送：日榜（每天，口径=昨天）/ 周榜（每周某天，口径=近 7 天）

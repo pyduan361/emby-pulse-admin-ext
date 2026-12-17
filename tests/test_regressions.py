@@ -1049,3 +1049,241 @@ class ClientRulesTest(unittest.TestCase):
                          (x["app_name"], x["app_key"], x["variants"], x["created_at"]))
             CR._bust()
 
+
+class LibraryNotifyTimelinessSizeTest(unittest.TestCase):
+    """入库通知时效 + 文件大小字段一致性。"""
+
+    @classmethod
+    def setUpClass(cls):
+        from app.services import bot_service as BS
+        from app.routers import watch as W
+        cls.BS = BS
+        cls.W = W
+
+    # ---------- 时效：webhook / 库扫描触发时机 ----------
+
+    def test_webhook_event_name_variants_all_enqueued(self):
+        BS = self.BS
+        for ev in ("item.added", "Item Added", "ItemAdded", "library.new"):
+            d = BS.SystemDaemon()
+            d.library_queue = []
+            d.on_webhook_event(ev, {"Item": {"Id": "m1", "Type": "Movie"}})
+            self.assertEqual([x.get("Id") for x in d.library_queue], ["m1"], ev)
+
+    def test_webhook_debounce_is_short(self):
+        BS = self.BS
+        d = BS.SystemDaemon()
+        seen = []
+        sleeps = []
+
+        def proc(items):
+            seen.append(items)
+            d.running = False
+
+        d._process_library_group = proc
+        d.running = True
+        d.library_queue = []
+        d.add_library_task({"Id": "m1", "Type": "Movie"})
+        with mock.patch.object(BS.time, "sleep", side_effect=lambda s: sleeps.append(s)):
+            d._library_notify_loop()
+        self.assertEqual(len(seen), 1)
+        self.assertLess(sum(sleeps), 4.0)   # 旧实现固定 ≥18 秒（6 次 × 3 秒）
+
+    def test_probe_sig_tracks_recent_size_and_path(self):
+        BS = self.BS
+        b = BS.NotificationBot()
+        items = [
+            {"Id": "e1", "DateCreated": "2026-12-17T01:00:00", "Size": 1000, "Path": "/media/a.mkv"},
+            {"Id": "e2", "DateCreated": "2026-12-17T00:59:00", "Size": 2000, "Path": "/media/b.mkv"},
+        ]
+        res = mock.Mock(status_code=200)
+        res.json.return_value = {"Items": items}
+        captured = {}
+
+        def fake_get(url, **kw):
+            captured.update(kw.get("params") or {})
+            return res
+
+        cfgmap = {"emby_host": "http://emby.test", "emby_api_key": "k",
+                  "library_probe_window": 20}
+
+        def fake_cfg(k, default=None):
+            return cfgmap.get(k, default)
+
+        with mock.patch.object(BS, "get_admin_id", return_value="admin"), \
+                mock.patch.object(BS.cfg, "get", side_effect=fake_cfg), \
+                mock.patch.object(BS.requests, "get", side_effect=fake_get):
+            s1 = b.library_probe_sig()
+            items[0]["Size"] = 9000   # 同一条目换源：DateCreated 不变
+            s2 = b.library_probe_sig()
+        self.assertIn("Size", captured.get("Fields") or "")
+        self.assertIn("Path", captured.get("Fields") or "")
+        self.assertIn("e1", s1)
+        self.assertNotEqual(s1, s2)
+
+    def test_scan_trigger_not_swallowed_by_post_scan_sig(self):
+        BS = self.BS
+        d = BS.SystemDaemon()
+        scanes = []
+        state = {"sig": "sigA"}
+
+        class FakeNot:
+            def library_probe_sig(self_inner):
+                return state["sig"]
+
+            def scan_library_new(self_inner, window=0):
+                scanes.append(window)
+                if len(scanes) == 1:
+                    state["sig"] = "sigB"   # 模拟全量扫描进行中又有新条目落盘
+                else:
+                    state["sig"] = "sigC"
+                    d.running = False
+
+        d.notifier = FakeNot()
+        cfgmap = {"library_scan_enable": True, "library_scan_interval": 60,
+                  "library_probe_interval": 5, "library_probe_debounce": 0}
+
+        def fake_cfg(k, default=None):
+            return cfgmap.get(k, default if default is not None else 0)
+
+        d.running = True
+        with mock.patch.object(BS.cfg, "get", side_effect=fake_cfg), \
+                mock.patch.object(BS.time, "sleep", side_effect=lambda s: None):
+            d._library_scan_loop()
+        self.assertEqual(scanes, [0, 800])
+
+    # ---------- 文件大小字段：所有通知场景一致 ----------
+
+    def test_single_and_group_captions_show_size(self):
+        BS = self.BS
+        b = BS.NotificationBot()
+        detail_map = {"s1": {"Name": "剧", "Overview": "简介"}}
+
+        def fake_detail(iid):
+            return detail_map.get(str(iid), {})
+
+        with mock.patch.object(b, "_lib_detail", side_effect=fake_detail):
+            single = {"Id": "m1", "Type": "Movie", "Name": "影片",
+                      "Path": "/x/1080p.WEB-DL.H.264.mkv", "Size": 2 * 1024 ** 3}
+            cap1 = b._lib_caption_single(single, "new")
+            self.assertIn("📦", cap1)
+            self.assertIn("2.0 GB", cap1)
+
+            eps = [
+                {"Id": "e1", "Type": "Episode", "SeriesId": "s1", "SeriesName": "剧",
+                 "Name": "Episode 1", "ParentIndexNumber": 1, "IndexNumber": 1,
+                 "Size": 1024 ** 3},
+                {"Id": "e2", "Type": "Episode", "SeriesId": "s1", "SeriesName": "剧",
+                 "Name": "Episode 2", "ParentIndexNumber": 1, "IndexNumber": 2,
+                 "Size": 1024 ** 3},
+            ]
+            cap2 = b._lib_caption_group(eps)
+            self.assertIn("📦 共 2.0 GB", cap2)
+
+            # 条目列表缺 Size 时按 id 详情兜底，多集汇总仍要出现大小
+            eps_bare = [{"Id": "e1", "Type": "Episode", "SeriesId": "s1",
+                         "SeriesName": "剧", "Name": "Episode 1",
+                         "ParentIndexNumber": 1, "IndexNumber": 1},
+                        {"Id": "e2", "Type": "Episode", "SeriesId": "s1",
+                         "SeriesName": "剧", "Name": "Episode 2",
+                         "ParentIndexNumber": 1, "IndexNumber": 2}]
+            detail_map["e1"] = {"Size": 1024 ** 3}
+            detail_map["e2"] = {"Size": 1024 ** 3}
+            cap3 = b._lib_caption_group(eps_bare)
+            self.assertIn("📦 共 2.0 GB", cap3)
+
+    def test_check_fresh_episodes_requests_size_path_fields(self):
+        BS = self.BS
+        d = BS.SystemDaemon()
+        res = mock.Mock(status_code=200)
+        res.json.return_value = {"Items": [{
+            "Id": "e1", "DateCreated": "2026-12-17T00:00:00Z",
+            "Size": 123, "Path": "/x/a.mkv", "Name": "ep1"}]}
+        seen = {}
+
+        def fake_get(url, params=None, timeout=None):
+            seen.update(params or {})
+            return res
+
+        cfgmap = {"emby_host": "http://emby.test", "emby_api_key": "k"}
+
+        def fake_cfg(k, default=None):
+            return cfgmap.get(k, default)
+
+        with mock.patch.object(BS, "get_admin_id", return_value="admin"), \
+                mock.patch.object(BS.cfg, "get", side_effect=fake_cfg), \
+                mock.patch.object(BS.requests, "get", side_effect=fake_get):
+            out = d._check_fresh_episodes("s1")
+        self.assertIn("Size", seen.get("Fields") or "")
+        self.assertIn("Path", seen.get("Fields") or "")
+        self.assertTrue(out and out[0].get("Size") == 123)
+
+    def test_gap_cleared_notification_shows_size(self):
+        BS = self.BS
+        b = BS.NotificationBot()
+        box = {}
+
+        def fake_send(caption, *a, **kw):
+            box["caption"] = caption
+            return (True, (1, []))
+
+        def fake_cfg(k, default=None):
+            return True if k == "enable_library_notify" else default
+
+        with mock.patch.object(BS.cfg, "get", side_effect=fake_cfg), \
+                mock.patch.object(b, "_lib_detail", return_value={}), \
+                mock.patch.object(b, "send_library", side_effect=fake_send):
+            b.on_gap_cleared({"s_idx": 1, "e_idx": 2, "series_name": "剧",
+                              "size": 2 * 1024 ** 3})
+        self.assertIn("📦 2.0 GB", box.get("caption") or "")
+
+        # 事件里没带大小：回查条目详情兜底
+        box.clear()
+        with mock.patch.object(BS.cfg, "get", side_effect=fake_cfg), \
+                mock.patch.object(b, "_lib_detail", return_value={"Size": 1024 ** 3}), \
+                mock.patch.object(b, "send_library", side_effect=fake_send):
+            b.on_gap_cleared({"s_idx": 1, "e_idx": 2, "series_name": "剧",
+                              "item_id": "e1"})
+        self.assertIn("📦 1.0 GB", box.get("caption") or "")
+
+    def test_watch_private_notification_shows_size_with_fallback(self):
+        W = self.W
+        sent = []
+
+        class FakeBot:
+            def send_private(self_inner, chat_id, text):
+                sent.append((chat_id, text))
+                return True
+
+            def _item_size(self_inner, it):
+                return int(it.get("Size") or 1024 ** 3)
+
+        fake_bot = FakeBot()
+
+        def fake_q(sql, params=()):
+            if "SELECT user_id, chat_id" in sql:
+                return [{"user_id": "u1", "chat_id": "c1",
+                         "series_name": "剧", "last_notice": ""}]
+            return []
+
+        cfgmap = {"watch_sub_enable": True, "emby_public_url": ""}
+
+        def fake_cfg(k, default=None):
+            return cfgmap.get(k, default)
+
+        eps = [
+            {"Id": "e1", "Type": "Episode", "SeriesId": "s1", "SeriesName": "剧",
+             "Name": "Episode 1", "ParentIndexNumber": 1, "IndexNumber": 1,
+             "Path": "/x/1080p.REMUX.H.264.mkv"},
+            {"Id": "e2", "Type": "Episode", "SeriesId": "s1", "SeriesName": "剧",
+             "Name": "Episode 2", "ParentIndexNumber": 1, "IndexNumber": 2,
+             "Path": "/x/1080p.REMUX.H.264.mkv"},
+        ]
+        with mock.patch.object(W, "query_db", side_effect=fake_q), \
+                mock.patch.object(W.cfg, "get", side_effect=fake_cfg):
+            n = W.notify_watchers(eps, "new", bot=fake_bot)
+        self.assertEqual(n, 1)
+        text = sent[0][1]
+        self.assertIn("📦", text)
+        self.assertIn("共 2.0 GB", text)
+

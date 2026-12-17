@@ -211,50 +211,59 @@ class SystemDaemon:
     def stop(self): self.running = False
 
     def _library_scan_loop(self):
-        """库扫描线程：30 秒热探针 + 按 library_scan_interval 的全量兜底。
+        """库扫描线程：热探针 + 按 library_scan_interval 的全量兜底。
 
-        原来只有 10 分钟一次全量比对：文件落盘到收到通知，平均等 5 分钟、
-        最坏 11 分钟，这就是「入库通知有延迟」的主因。现在先花 0.3 秒问一句
-        「最新那条变了没有」，变了立刻跑一次窄窗口（800 条）比对；每 10 分钟
-        再全量扫一遍，兜住换源 / 补扫这类 DateCreated 不变的变化。
+        探针从 30 秒 default 缩短到更密的周期，发现库指纹变化后也不再用固定
+        20 秒傻等：只等 library_probe_debounce（默认 3 秒）让 Emby 把同批多集
+        写齐，然后立刻窄窗口比对推送。
+
+        关键修复：扫描结束后的签名必须用「扫描前」的探针值。原来扫描完马上
+        重新取最新条目当签名，扫描期间新落盘的那一条会被直接吞进签名里，
+        探针下一轮不再认为有变化，只能等 10 分钟后的全量兜底。
         """
         logger.info("[库扫描] 独立扫描线程已启动")
         last_full = 0.0
         sig = None
         while self.running:
+            tick = 10
             try:
+                tick = max(5, int(cfg.get("library_probe_interval") or 10))
+                try:
+                    probe_wait = max(0.0, float(cfg.get("library_probe_debounce", 3) or 0))
+                except Exception:
+                    probe_wait = 3.0
                 if cfg.get("library_scan_enable") and self.notifier is not None:
-                    probe = max(15, int(cfg.get("library_probe_interval") or 30))
                     full_every = max(60, int(cfg.get("library_scan_interval") or 10) * 60)
                     now = time.time()
                     if (now - last_full) >= full_every:
+                        # 先取签名再扫：扫描期间进来的新条目下一轮仍会被探针发现
+                        before = self.notifier.library_probe_sig()
                         logger.info("[库扫描] 开始本轮全量比对")
                         self.notifier.scan_library_new()
                         last_full = time.time()
-                        sig = self.notifier.library_probe_sig() or sig
+                        sig = before or sig
                     else:
                         cur = self.notifier.library_probe_sig()
                         if cur and sig and cur != sig:
-                            # 停 20 秒再比一次：Emby 扫完一部剧时多集的 DateCreated
-                            # 几乎同时写入，等一拍能把整批收进同一条通知，
-                            # 又不至于像原来那样干等 10 分钟。
-                            if self.running:
-                                time.sleep(20)
+                            # 只停一小拍收齐同批多集，不再干等 20 秒
+                            if probe_wait > 0 and self.running:
+                                time.sleep(probe_wait)
+                            # 以真正开始比对前的指纹为已处理边界
+                            before = self.notifier.library_probe_sig() or cur
                             logger.info("[库扫描] 探针发现新条目，立即比对")
                             self.notifier.scan_library_new(window=800)
-                            sig = self.notifier.library_probe_sig() or cur
+                            sig = before
                         elif cur and not sig:
                             sig = cur
             except Exception as e:
                 logger.warning(f"[库扫描] 循环异常: {type(e).__name__}: {e}")
             # 分片睡：改配置能较快生效，停服也能及时退出
             try:
-                tick = max(5, int(cfg.get("library_probe_interval") or 30))
+                for _ in range(max(1, int(tick / 5))):
+                    if not self.running:
+                        break
+                    time.sleep(5)
             except Exception:
-                tick = 30
-            for _ in range(max(1, int(tick / 5))):
-                if not self.running:
-                    break
                 time.sleep(5)
 
     def _stats_push_loop(self):
@@ -310,7 +319,11 @@ class SystemDaemon:
                 time.sleep(5)
 
     def on_webhook_event(self, event: str, data: dict):
-        if "item.added" in event or "library.new" in event:
+        # 事件名统一归一：Emby 不同版本会发 ItemAdded / Item Added /
+        # item.added / library.new，原来只认带点的写法，带空格或驼峰的事件
+        # 直接落到未命中分支，入库通知只能等库扫描兜底，白白晚几十秒。
+        ev = re.sub(r"[^a-z0-9]", "", str(event or "").lower())
+        if "itemadded" in ev or "librarynew" in ev:
             item = data.get("Item", {})
             if item.get("Id"):
                 self.add_library_task(item)
@@ -318,10 +331,10 @@ class SystemDaemon:
                     from app.services.calendar_service import calendar_service
                     calendar_service.mark_episode_ready(item.get("SeriesId"), item.get("ParentIndexNumber"), item.get("IndexNumber"))
                     self._clear_gap_record_async(item)
-        elif "playback.start" in event: bus.publish("notify.playback.start", data)
-        elif "playback.stop" in event: bus.publish("notify.playback.stop", data)
-        elif "auth" in event or "login" in event: bus.publish("notify.user.login", data)
-        elif "delete" in event or "remove" in event: bus.publish("notify.item.deleted", data)
+        elif "playbackstart" in ev: bus.publish("notify.playback.start", data)
+        elif "playbackstop" in ev: bus.publish("notify.playback.stop", data)
+        elif "auth" in ev or "login" in ev: bus.publish("notify.user.login", data)
+        elif "delete" in ev or "remove" in ev: bus.publish("notify.item.deleted", data)
 
     def _auto_finish_request(self, tmdb_id):
         if not tmdb_id: return
@@ -362,22 +375,42 @@ class SystemDaemon:
     def _library_notify_loop(self):
         while self.running:
             try:
-                with self.library_lock: has_data = len(self.library_queue) > 0
-                if not has_data: time.sleep(2); continue
+                with self.library_lock:
+                    has_data = len(self.library_queue) > 0
+                    start_len = len(self.library_queue)
+                if not has_data:
+                    time.sleep(1); continue
 
-                idle_time = 0; last_len = 0; max_wait = 0
-                while idle_time < 15 and max_wait < 120:
-                    time.sleep(3)
-                    idle_time += 3; max_wait += 3
+                # Webhook 入库去抖：原来至少等 15 秒静止、最长 120 秒才推送，
+                # 单条电影从 Webhook 到频道要空等十几到几十秒。现在只留
+                # library_notify_debounce（默认 2 秒）收齐同一批多集，
+                # 持续涌入时最多等 library_notify_maxwait（默认 10 秒）就发。
+                try:
+                    debounce = max(0.5, float(cfg.get("library_notify_debounce", 2) or 0))
+                except Exception:
+                    debounce = 2.0
+                try:
+                    max_wait = max(debounce, float(cfg.get("library_notify_maxwait", 10) or 10))
+                except Exception:
+                    max_wait = 10.0
+                idle_time = 0.0
+                waited = 0.0
+                last_len = start_len
+                step = 0.5
+                while idle_time < debounce and waited < max_wait:
+                    time.sleep(step)
+                    idle_time += step; waited += step
                     with self.library_lock:
                         curr_len = len(self.library_queue)
-                        if curr_len > last_len: idle_time = 0; last_len = curr_len
-                
+                        if curr_len > last_len:
+                            idle_time = 0.0
+                            last_len = curr_len
+
                 items_to_process = []
                 with self.library_lock:
                     items_to_process = self.library_queue[:]
-                    self.library_queue = [] 
-                
+                    self.library_queue = []
+
                 if items_to_process: self._process_library_group(items_to_process)
             except Exception as e: time.sleep(5)
 
@@ -402,7 +435,8 @@ class SystemDaemon:
                             episodes_only = [x for x in group_items if x.get('Type') == 'Episode']
                             if episodes_only: self._push_episode_group(group_id, episodes_only)
                 else: self._push_single_item(group_items[0])
-                time.sleep(2) 
+                # 每组推完只需让出一点时间，别让同批后续剧集多等 2 秒
+                time.sleep(0.2)
             except Exception as e: pass
 
     def _check_fresh_episodes(self, series_id):
@@ -411,7 +445,7 @@ class SystemDaemon:
         if not admin_id: return []
         try:
             url = f"{host}/emby/Users/{admin_id}/Items"
-            params = { "ParentId": series_id, "Recursive": "true", "IncludeItemTypes": "Episode", "Limit": 1000, "SortBy": "DateCreated", "SortOrder": "Descending", "Fields": "DateCreated,Name,ParentIndexNumber,IndexNumber", "api_key": key }
+            params = { "ParentId": series_id, "Recursive": "true", "IncludeItemTypes": "Episode", "Limit": 1000, "SortBy": "DateCreated", "SortOrder": "Descending", "Fields": "DateCreated,Name,ParentIndexNumber,IndexNumber,Size,Path,SeriesName,SeriesId,Type,RunTimeTicks", "api_key": key }
             res = requests.get(url, params=params, timeout=10)
             if res.status_code != 200: return []
             items = res.json().get("Items", [])
@@ -459,7 +493,7 @@ class SystemDaemon:
                 res = query_db("SELECT id FROM gap_records WHERE series_id=? AND season_number=? AND episode_number=? AND status=2", (series_id, s_idx, e_idx))
                 if res:
                     query_db("DELETE FROM gap_records WHERE id=?", (res[0]['id'],))
-                    bus.publish("notify.gap_cleared", {"s_idx": s_idx, "e_idx": e_idx, "series_name": series_name})
+                    bus.publish("notify.gap_cleared", {"s_idx": s_idx, "e_idx": e_idx, "series_name": series_name, "size": ep.get("Size"), "item_id": ep.get("Id")})
         except Exception as e: pass
 
         st_tmdb = series_info.get("ProviderIds", {}).get("Tmdb")
@@ -891,9 +925,19 @@ class NotificationBot:
         if not cfg.get("enable_library_notify"): return
         s_idx = data["s_idx"]; e_idx = data["e_idx"]
         series_name = data.get("series_name", "未知剧集")
-        msg = (f"🎉 <b>残卷补全成功！</b>\n\n📺 剧集已入库：<b>《{series_name}》 S{str(s_idx).zfill(2)}E{str(e_idx).zfill(2)}</b>\n"
-               f"✅ 状态：缺集工单已自动核销闭环\n<i>拼图已圆满，强迫症得到治愈。</i>")
-        self.send_library(msg, kind="episode")
+        # 残卷补全也是入库通知的一种，跟单条/多集/追剧一样统一带文件大小；
+        # 上游事件里没带 Size 时回查一次条目详情兜底。
+        size_raw = data.get("size")
+        if not size_raw and data.get("item_id"):
+            size_raw = (self._lib_detail(data.get("item_id")) or {}).get("Size")
+        size_s = self._fmt_size(size_raw)
+        lines = [f"🎉 <b>残卷补全成功！</b>", "",
+                 f"📺 剧集已入库：<b>《{series_name}》 S{str(s_idx).zfill(2)}E{str(e_idx).zfill(2)}</b>"]
+        if size_s:
+            lines.append(f"📦 {size_s}")
+        lines += ["✅ 状态：缺集工单已自动核销闭环",
+                  "<i>拼图已圆满，强迫症得到治愈。</i>"]
+        self.send_library("\n".join(lines), kind="episode")
 
     def on_library_new_episode(self, data):
         if not cfg.get("enable_library_notify"): return
@@ -1119,6 +1163,29 @@ class NotificationBot:
             n /= 1024
         return f"{n:.1f} TB"
 
+    def _item_size(self, it) -> int:
+        """统一取条目文件大小：条目自带 Size 缺失时按 id 详情兜底。
+
+        Webhook 的事件体和剧集分页接口不一定都带 Size，分场景各自判会导致
+        同一套通知模板有的有 📦、有的没有。所有场景都走这一个入口。
+        """
+        if not it:
+            return 0
+        try:
+            n = int(float(it.get("Size") or 0))
+        except Exception:
+            n = 0
+        if n > 0:
+            return n
+        iid = it.get("Id")
+        if not iid:
+            return 0
+        try:
+            det = self._lib_detail(iid) or {}
+            return int(float(det.get("Size") or 0))
+        except Exception:
+            return 0
+
     def _lib_title(self, it) -> str:
         """日志用的短标题：《剧名》S01E21 集名 / 《电影名》。"""
         if it.get("Type") == "Episode":
@@ -1266,7 +1333,7 @@ class NotificationBot:
         quality, codec = self._lib_tech(info)
         rating = self._fmt_rating(info.get("CommunityRating"))
         year = info.get("ProductionYear") or ""
-        size_s = self._fmt_size(info.get("Size") or it.get("Size"))
+        size_s = self._fmt_size(self._item_size(info) or self._item_size(it))
         old_s = self._fmt_size(old_size)
         overview = self._plain(info.get("Overview"), 200)
         if not overview and is_ep:
@@ -1337,7 +1404,7 @@ class NotificationBot:
         season = first.get("ParentIndexNumber")
         rng = self._ep_range([e.get("IndexNumber") for e in eps])
         se = f"S{int(season):02d}" if season is not None else ""
-        total = sum(int(e.get("Size") or 0) for e in eps)
+        total = sum(self._item_size(e) for e in eps)
 
         quality, codec = self._lib_tech(info)
         rating = self._fmt_rating(info.get("CommunityRating"))
@@ -1428,10 +1495,16 @@ class NotificationBot:
         return (t - datetime.timedelta(hours=8)).strftime("%Y-%m-%dT%H:%M:%S")
 
     def library_probe_sig(self):
-        """只问一句「最新入库的那条是什么」，供 30 秒热探针用，不写库。
+        """问一句「最近入库这一批有没有变化」，供热探针用，不写库。
 
-        返回 "itemId|DateCreated"；拿不到返回 None（调用方保持上一轮的签名，
-        不会因为一次网络抖动就去跑全量）。
+        返回最近 N 条（默认 20）的 "Id|DateCreated|Size|Path" 指纹拼接；
+        拿不到返回 None（调用方保持上一轮的签名，不会因为一次网络抖动
+        就去跑全量）。
+
+        原来只取最新 1 条的 Id|DateCreated：新集能看见，但同一条目换源 /
+        洗版时 DateCreated 不变、排序也不变，探针永远发现不了，只能等
+        10 分钟全量扫。把最近一批的 Size/Path 也纳入指纹后，近期换源
+        也能在下一个探针周期被立即触发。
         """
         host = (cfg.get("emby_host") or "").rstrip("/")
         key = cfg.get("emby_api_key") or ""
@@ -1439,12 +1512,16 @@ class NotificationBot:
         if not host or not key or not admin_id:
             return None
         try:
+            pwin = max(1, int(cfg.get("library_probe_window") or 20))
+        except Exception:
+            pwin = 20
+        try:
             r = requests.get(
                 f"{host}/emby/Users/{admin_id}/Items",
                 params={
                     "SortBy": "DateCreated", "SortOrder": "Descending",
                     "IncludeItemTypes": self._SCAN_TYPES, "Recursive": "true",
-                    "Fields": "DateCreated", "Limit": 1, "api_key": key,
+                    "Fields": "DateCreated,Size,Path", "Limit": pwin, "api_key": key,
                 },
                 proxies=self._get_proxies(), timeout=12,
             )
@@ -1453,8 +1530,13 @@ class NotificationBot:
             items = (r.json() or {}).get("Items") or []
             if not items:
                 return None
-            it = items[0]
-            return f"{it.get('Id')}|{it.get('DateCreated')}"
+            parts = []
+            for it in items:
+                parts.append(
+                    f"{it.get('Id')}|{it.get('DateCreated') or ''}|"
+                    f"{it.get('Size') or 0}|{it.get('Path') or ''}"
+                )
+            return "~".join(parts)
         except Exception:
             return None
 
