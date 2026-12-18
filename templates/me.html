@@ -529,14 +529,14 @@ const TIER_COLORS = {
     diamond: { outer: '#7fc8e8', inner: '#e2f4fd', ring: '#4aa3cc', icon: '#2b7ba8', ribbon1: '#14663d', ribbon2: '#0e4d2e', petal: '#e6f5fd', petalEdge: '#7fc8e8' },
     locked: { outer: '#c3ccc5', inner: '#eef1ee', ring: '#a7b3aa', icon: '#9aa79e', ribbon1: '#c3ccc5', ribbon2: '#a7b3aa', petal: '#eef1ee', petalEdge: '#c3ccc5' }
 };
-/* 茉莉花小印：中心 (x,y)、缩放 s，5 瓣花瓣 + 花芯，用来嵌进每个勋章图标里 */
+/* 茉莉花小印：中心 (x,y)、缩放 s —— 5 片尖卵瓣（实心）+ 花蕊 ✦ 真正像朵茉莉 */
 function _jstamp(x, y, s) {
-    const pts = [[0, -2.05], [1.95, -0.63], [1.2, 1.66], [-1.2, 1.66], [-1.95, -0.63]];
+    const pet = '<path d="M0 -1.05C-1.6 -2.05 -1.85 -4.05 0 -5.2C1.85 -4.05 1.6 -2.05 0 -1.05Z" fill="currentColor" stroke="none"/>';
     let h = '';
-    for (let i = 0; i < pts.length; i++) {
-        h += '<circle cx="' + (x + pts[i][0] * s).toFixed(2) + '" cy="' + (y + pts[i][1] * s).toFixed(2) + '" r="' + (1.28 * s).toFixed(2) + '"/>';
+    for (let i = 0; i < 5; i++) {
+        h += '<g transform="translate(' + x + ' ' + y + ') scale(' + s + ') rotate(' + (i * 72) + ')">' + pet + '</g>';
     }
-    h += '<circle cx="' + x + '" cy="' + (y + 0.15 * s).toFixed(2) + '" r="' + (0.62 * s).toFixed(2) + '" fill="currentColor" stroke="none"/>';
+    h += '<circle cx="' + x + '" cy="' + y + '" r="' + (0.82 * s).toFixed(2) + '" fill="none" stroke="currentColor" stroke-width="' + (0.62 * s).toFixed(2) + '"/>';
     return h;
 }
 const MOTIFS = {
@@ -556,8 +556,9 @@ const MOTIFS = {
     star: '<path d="M12 4l2.3 4.9 5.4.7-3.9 3.7 1 5.3L12 16l-4.8 2.6 1-5.3-3.9-3.7 5.4-.7z"/>' + _jstamp(12, 11.4, 1.0),
     /* 爱心：心里开茉莉 */
     heart: '<path d="M12 20C7.5 16.4 4.5 13.4 4.5 10A4.3 4.3 0 0 1 12 7.2 4.3 4.3 0 0 1 19.5 10c0 3.4-3 6.4-7.5 10z"/>' + _jstamp(12, 11.4, 1.05),
-    /* 茉莉花本身 */
-    flower: _jstamp(12, 12, 1.55)
+    /* 茉莉花本身：一朵带两片叶的茉莉 */
+    flower: _jstamp(12, 10.2, 1.45)
+        + '<path d="M12 16.2C10.2 17.6 7.6 18.2 5.4 17.9C7.2 20.4 10.4 21 12 19.4C13.6 21 16.8 20.4 18.6 17.9C16.4 18.2 13.8 17.6 12 16.2Z" fill="currentColor" stroke="none"/>'
 };
 const MEDAL_CATS = [
     { key: 'honor', name: '排名荣誉', note: '月度结算 · 限时荣誉', items: [
