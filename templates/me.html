@@ -5,205 +5,397 @@
 
 {% block head %}
 <style>
-    .me-wallet-grid {
-        display: grid;
-        grid-template-columns: 1.05fr 1fr;
-        gap: 16px;
+    /* ===== 个人中心 · 移动端改版（2026-12-18） ===== */
+    body { background: #f4f7f4; }
+    .me-page {
+        --me-green: #1a7a4a;
+        --me-green-deep: #0e4d2e;
+        --me-green-soft: #eef6f0;
+        --me-green-icon: #e3f0e6;
+        --me-gold-a: #f7d774;
+        --me-gold-b: #eeb84a;
+        --me-gold-tx: #7a5410;
+        --me-ink: #1c2b21;
+        --me-muted: #7c8a80;
+        --me-card: #ffffff;
+        --me-pagebg: #f4f7f4;
+        --me-shadow: 0 6px 24px rgba(14, 77, 46, .07);
+        max-width: 412px;
+        margin: 0 auto;
+        padding: 0 16px 112px;
+        background: var(--me-pagebg);
+        color: var(--me-ink);
+    }
+    .me-page .hidden { display: none !important; }
+
+    /* ---- 头图 ---- */
+    .me-hero {
+        position: relative;
+        margin: 0;
+        padding: 26px 18px 58px;
+        background: linear-gradient(135deg, #0e4d2e 0%, #1a7a4a 100%);
+        color: #fff;
+        border-bottom-left-radius: 24px;
+        border-bottom-right-radius: 24px;
+    }
+    .me-hero h1 {
+        margin: 0;
+        font-size: 30px;
+        font-weight: 800;
+        color: #fff;
+        line-height: 1.12;
+        letter-spacing: -.01em;
+    }
+    .me-hero .me-sub { margin-top: 8px; font-size: 13px; color: rgba(255, 255, 255, .78); }
+    .me-bell {
+        position: absolute;
+        top: 20px;
+        right: 16px;
+        width: 40px;
+        height: 40px;
+        border-radius: 50%;
+        display: flex;
         align-items: center;
+        justify-content: center;
+        background: rgba(255, 255, 255, .16);
+        color: #fff;
+        font-size: 17px;
+        border: none;
+        cursor: pointer;
     }
-    .me-wallet-col { min-width: 0; }
-    .me-checkin-col {
-        padding-left: 16px;
-        border-left: 1px solid var(--p-border-soft);
+    .me-bell-dot {
+        position: absolute;
+        top: 7px;
+        right: 7px;
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        border: 2px solid #1a7a4a;
+        background: linear-gradient(135deg, #f7d774, #eeb84a);
     }
-    .me-checkin-value { font-size: 24px; }
-    .me-more-links { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-    .me-more-links .p-btn { max-width: 100%; }
-    @media (max-width: 420px) {
-        .me-more-links .p-btn { flex: 1 1 46%; min-width: 0; }
+
+    /* ---- 个人卡 ---- */
+    .me-profile {
+        position: relative;
+        margin-top: -40px;
+        padding: 16px 16px 14px;
+        background: var(--me-card);
+        border-radius: 20px;
+        box-shadow: var(--me-shadow);
     }
-    @media (max-width: 520px) {
-        .me-wallet-grid { grid-template-columns: 1fr; gap: 14px; }
-        .me-checkin-col {
-            padding-left: 0;
-            border-left: none;
-            padding-top: 14px;
-            border-top: 1px solid var(--p-border-soft);
+    .me-profile-row { display: flex; align-items: center; gap: 12px; }
+    .me-ava { width: 54px; height: 54px; flex: 0 0 auto; border-radius: 50%; overflow: hidden; }
+    .me-ava-letter {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: linear-gradient(135deg, #1a7a4a, #0e4d2e);
+        color: #fff;
+        font-size: 20px;
+        font-weight: 700;
+    }
+    .me-pname { font-size: 18px; font-weight: 800; color: var(--me-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 140px; }
+    .me-gold-badge {
+        display: inline-flex;
+        align-items: center;
+        padding: 2px 9px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 700;
+        color: var(--me-gold-tx);
+        background: linear-gradient(135deg, #f7d774, #eeb84a);
+        white-space: nowrap;
+    }
+    .me-pmeta { display: flex; align-items: center; gap: 6px; margin-top: 5px; flex-wrap: wrap; }
+    .me-uid { font-size: 13px; color: var(--me-muted); }
+    .me-dotsep { color: var(--me-muted); }
+    .me-aged { font-size: 13px; color: var(--me-muted); }
+    .me-ava-btn {
+        flex: 0 0 auto;
+        margin-left: auto;
+        padding: 5px 11px;
+        border: 1px solid #cfe3d4;
+        border-radius: 999px;
+        background: #fff;
+        color: var(--me-green);
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+    }
+    .me-ava-tip-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
+    .me-ava-tip { font-size: 11px; color: var(--me-muted); }
+    .me-save-btn { padding: 4px 10px; border: none; border-radius: 999px; background: var(--me-green); color: #fff; font-size: 12px; }
+
+    /* ---- 状态条（三格，浅绿底，竖线分隔） ---- */
+    .me-status {
+        display: grid;
+        grid-template-columns: 1fr 1fr 1fr;
+        margin-top: 14px;
+        padding: 12px 4px;
+        background: var(--me-green-soft);
+        border-radius: 16px;
+    }
+    .me-st { min-width: 0; padding: 0 6px; text-align: center; display: flex; flex-direction: column; align-items: center; }
+    .me-st + .me-st { border-left: 1px solid rgba(26, 122, 74, .14); }
+    .me-st-v { font-size: 19px; font-weight: 800; color: var(--me-green); line-height: 1.2; }
+    .me-st-l { font-size: 13px; color: var(--me-muted); margin-top: 4px; }
+    .me-st-act {
+        margin-top: 6px;
+        padding: 3px 10px;
+        border: none;
+        border-radius: 999px;
+        background: var(--me-green);
+        color: #fff;
+        font-size: 11.5px;
+        font-weight: 600;
+        cursor: pointer;
+    }
+    .me-checkin-col .me-st-v { font-size: 16px; }
+
+    /* ---- 快捷入口（四格） ---- */
+    .me-quick {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 6px;
+        margin-top: 14px;
+        padding: 14px 6px;
+        background: var(--me-card);
+        border-radius: 20px;
+        box-shadow: var(--me-shadow);
+    }
+    .me-tile { display: flex; flex-direction: column; align-items: center; gap: 7px; text-decoration: none; color: var(--me-ink); min-width: 0; }
+    .me-tile-ic {
+        width: 56px;
+        height: 56px;
+        border-radius: 16px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: var(--me-green-icon);
+        color: var(--me-green);
+        font-size: 21px;
+    }
+    .me-tile-tx { font-size: 12.5px; color: var(--me-ink); text-align: center; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+
+    /* ---- 通用卡片 ---- */
+    .me-card {
+        margin-top: 14px;
+        padding: 16px;
+        background: var(--me-card);
+        border-radius: 20px;
+        box-shadow: var(--me-shadow);
+    }
+    .me-card-hd { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .me-card-t { display: flex; align-items: center; gap: 8px; font-size: 19px; font-weight: 800; color: var(--me-ink); }
+    .me-card-t i { color: var(--me-green); font-size: 16px; }
+    .me-card-sub { margin-top: 4px; font-size: 13px; color: var(--me-muted); }
+    .me-card-right { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+    .me-q-badge { padding: 3px 10px; border-radius: 999px; background: var(--me-green-soft); color: var(--me-green); font-size: 12px; font-weight: 700; white-space: nowrap; }
+    .me-q-sub { margin-top: 6px; font-size: 12px; color: var(--me-muted); }
+    .me-icon-ghost { width: 32px; height: 32px; border: none; border-radius: 50%; background: var(--me-green-soft); color: var(--me-green); display: flex; align-items: center; justify-content: center; cursor: pointer; }
+    .me-card-bd { margin-top: 10px; }
+
+    /* ---- 我的求片列表 ---- */
+    .me-req { display: flex; align-items: center; gap: 12px; padding: 10px 0; }
+    .me-req + .me-req { border-top: 1px solid rgba(28, 43, 33, .06); }
+    .me-req-poster { width: 52px; height: 68px; flex: 0 0 auto; border-radius: 10px; overflow: hidden; background: var(--me-green-soft); }
+    .me-req-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .me-req-main { flex: 1 1 auto; min-width: 0; }
+    .me-req-name { font-size: 15px; font-weight: 700; color: var(--me-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .me-req-date { margin-top: 4px; font-size: 13px; color: var(--me-muted); }
+    .me-req-reason { margin-top: 3px; font-size: 12px; color: #c0392f; }
+    .me-tag { display: inline-flex; flex: 0 0 auto; align-items: center; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+    .me-tag-ok { background: #e2f2e6; color: #1a7a4a; }
+    .me-tag-wait { background: #fdf0dc; color: #b97a1a; }
+    .me-tag-reject { background: #fdeceb; color: #c0392f; }
+    .me-req-empty { padding: 18px 0; text-align: center; }
+
+    /* ---- 茉莉币流水 / 线路 / 安全 ---- */
+    .me-logrow { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px solid rgba(28, 43, 33, .06); }
+    .me-log-a { font-size: 13px; font-weight: 600; color: var(--me-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .me-log-t { font-size: 11px; color: var(--me-muted); margin-top: 2px; }
+    .me-log-v { font-size: 14px; font-weight: 800; text-align: right; }
+    .me-log-v.plus { color: #1a7a4a; }
+    .me-log-v.minus { color: #c0392f; }
+    .me-line-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px solid rgba(28, 43, 33, .06); }
+    .me-line-name { font-size: 14px; font-weight: 600; }
+    .me-line-host { font-size: 12px; color: var(--me-muted); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .me-pw-grid { display: grid; grid-template-columns: 1fr; gap: 10px; }
+    .me-lab { display: block; margin-bottom: 4px; font-size: 12px; font-weight: 600; color: var(--me-muted); }
+    .me-inp { width: 100%; padding: 10px 12px; border: 1px solid #dbe7de; border-radius: 12px; background: #f8fbf9; font-size: 14px; color: var(--me-ink); outline: none; }
+    .me-btn-primary { margin-top: 12px; padding: 10px 18px; border: none; border-radius: 999px; background: var(--me-green); color: #fff; font-size: 14px; font-weight: 600; cursor: pointer; }
+
+    /* ---- 移动端：隐藏 topbar，底栏改悬浮胶囊 ---- */
+    @media (max-width: 767px) {
+        .p-topbar { display: none; }
+        #ep-mobile-dock { --ep-dock-text: #7c8a80; --ep-dock-active: #1a7a4a; --ep-dock-active-bg: #eef6f0; }
+        #ep-mobile-dock .ep-dock-inner {
+            margin: 0 auto 14px;
+            background: #ffffff;
+            border: none;
+            box-shadow: 0 8px 26px rgba(14, 77, 46, .14);
         }
+        #ep-mobile-dock .ep-dock-item { border-radius: 999px; }
+        #ep-mobile-dock .ep-dock-item.is-active { background: #eef6f0; color: #1a7a4a; }
+        #ep-mobile-dock .ep-dock-item.is-active::after { display: none; }
+    }
+    @media (max-width: 380px) {
+        .me-tile-tx { font-size: 11.5px; }
+        .me-tile-ic { width: 50px; height: 50px; }
     }
 </style>
 {% endblock %}
 
 {% block content %}
-<div class="p-page">
+<div class="p-page me-page">
 
-    <div class="p-page-head">
-        <div>
-            <h1 class="p-page-title">
-                <i class="fa-solid fa-house-user text-brand-500 text-[20px]"></i> 个人中心
-            </h1>
-            <p class="p-page-desc">账号资料、茉莉币、我的求片 · 不用离开主面板</p>
-        </div>
-        <div class="flex items-center gap-2.5 flex-wrap">
-            <button onclick="loadMe(true)" class="p-btn p-btn-ghost p-btn-icon" title="刷新资料">
-                <i class="fa-solid fa-rotate" id="me-refresh-icon"></i>
-            </button>
-            <a href="/reqs" class="p-btn p-btn-primary">
-                <i class="fa-solid fa-clapperboard"></i> 求片
-            </a>
-        </div>
+    <!-- ============ 头图 ============ -->
+    <div class="me-hero">
+        <h1>个人中心</h1>
+        <div class="me-sub">茉莉 Emby · 账号、茉莉币与我的求片</div>
+        <button type="button" class="me-bell" onclick="toggleNotifyDropdown()" title="通知" aria-label="通知">
+            <i class="fa-regular fa-bell"></i>
+            <span class="me-bell-dot" id="me-bell-dot"></span>
+        </button>
     </div>
 
-    <!-- ============ 资料 + 资产 ============ -->
-    <div class="p-grid p-grid-12 mb-4">
-        <div class="p-card p-col-4">
-            <div class="p-card-body">
-                <div class="flex items-center gap-4">
-                    <div id="me-avatar-box" class="relative w-16 h-16 rounded-full overflow-hidden border border-gray-200/60 dark:border-white/10 shrink-0"></div>
-                    <div class="min-w-0">
-                        <div id="me-name" class="text-[18px] font-black truncate">—</div>
-                        <div id="me-uid" class="text-[11px] p-muted font-mono truncate">—</div>
-                    </div>
+    <!-- ============ 个人卡 ============ -->
+    <div class="me-profile">
+        <div class="me-profile-row">
+            <div id="me-avatar-box" class="me-ava relative rounded-full overflow-hidden shrink-0"></div>
+            <div class="flex-1 min-w-0">
+                <div class="flex items-center gap-2 flex-wrap">
+                    <div id="me-name" class="me-pname">—</div>
+                    <span id="me-exp" class="me-gold-badge">永久有效</span>
                 </div>
-                <div class="flex items-center gap-2 mt-3 flex-wrap">
-                    <button onclick="document.getElementById('me-avatar-file').click()" class="p-btn p-btn-soft p-btn-sm">
-                        <i class="fa-solid fa-upload"></i> 修改头像
-                    </button>
-                    <button id="me-avatar-save" onclick="saveAvatar()" class="p-btn p-btn-primary p-btn-sm hidden">
-                        <i class="fa-solid fa-check"></i> 保存头像
-                    </button>
-                    <span id="me-avatar-tip" class="text-[10px] p-muted">支持 JPG / Png / GIF</span>
-                    <input type="file" id="me-avatar-file" accept="image/*" class="hidden" onchange="pickAvatar()">
-                </div>
-                <div class="p-grid p-grid-2 mt-4">
-                    <div>
-                        <div class="text-[11px] p-muted">账号有效期</div>
-                        <div id="me-exp" class="text-[14px] font-bold mt-0.5">—</div>
-                    </div>
-                    <div>
-                        <div class="text-[11px] p-muted">入驻天数</div>
-                        <div id="me-age" class="text-[14px] font-bold mt-0.5">—</div>
-                    </div>
+                <div class="me-pmeta">
+                    <span id="me-uid" class="me-uid">—</span>
+                    <span class="me-dotsep">·</span>
+                    <span class="me-aged">入驻 <span id="me-age">—</span></span>
                 </div>
             </div>
+            <button type="button" onclick="document.getElementById('me-avatar-file').click()" class="me-ava-btn">改头像</button>
+            <input type="file" id="me-avatar-file" accept="image/*" class="hidden" onchange="pickAvatar()">
+        </div>
+        <div class="me-ava-tip-row">
+            <span id="me-avatar-tip" class="me-ava-tip">支持 JPG / Png / GIF</span>
+            <button type="button" id="me-avatar-save" onclick="saveAvatar()" class="me-save-btn hidden">保存头像</button>
         </div>
 
-        <div class="p-col-8">
-            <div class="p-grid p-grid-2">
-                <div class="p-kpi">
-                    <div class="me-wallet-grid">
-                        <div class="me-wallet-col">
-                            <div class="p-kpi-label"><i class="fa-solid fa-coins"></i> 茉莉币</div>
-                            <div class="p-kpi-value"><span id="me-points" class="p-num">—</span></div>
-                            <div class="p-kpi-foot"><span>签到、求片都用它</span></div>
-                        </div>
-                        <div class="me-wallet-col me-checkin-col">
-                            <div class="p-kpi-label"><i class="fa-solid fa-calendar-days"></i> 今日签到</div>
-                            <div class="p-kpi-value me-checkin-value"><span id="me-checkin-state" class="p-num">—</span></div>
-                            <div class="p-kpi-foot">
-                                <button id="me-checkin-btn" onclick="doCheckin()" class="p-btn p-btn-primary p-btn-sm">
-                                    <i class="fa-solid fa-gift"></i> 立即签到
-                                </button>
-                                <span id="me-checkin-done" class="p-muted hidden">明天再来</span>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-                <div class="p-kpi">
-                    <div class="p-kpi-label"><i class="fa-solid fa-clapperboard"></i> 求片额度</div>
-                    <div class="p-kpi-value"><span id="me-quota" class="p-num">—</span></div>
-                    <div class="p-kpi-foot"><span id="me-quota-sub">—</span></div>
-                </div>
+        <!-- 状态条：茉莉币 / 今日签到 / 我的求片数 -->
+        <div class="me-wallet-grid me-status">
+            <div class="me-st">
+                <div class="me-st-v"><span id="me-points" class="p-num">—</span></div>
+                <div class="me-st-l">茉莉币</div>
             </div>
-
-            <div class="p-card mt-4">
-                <div class="p-card-head">
-                    <div class="p-card-title"><i class="fa-solid fa-coins"></i> 茉莉币流水</div>
-                    <span class="p-muted text-[11px]">最近 50 条</span>
-                </div>
-                <div class="p-card-body p-scroll-x" style="max-height: 300px; overflow-y: auto;" id="me-logs">
-                    <div class="p-empty"><i class="fa-solid fa-chart-simple"></i><span>加载中…</span></div>
-                </div>
+            <div class="me-st me-checkin-col">
+                <div class="me-st-v"><span id="me-checkin-state" class="p-num">—</span></div>
+                <div class="me-st-l">今日签到</div>
+                <button type="button" id="me-checkin-btn" onclick="doCheckin()" class="me-st-act">立即签到</button>
+                <span id="me-checkin-done" class="me-st-act hidden">明天再来</span>
+            </div>
+            <div class="me-st">
+                <div class="me-st-v"><span id="me-req-count" class="p-num">—</span></div>
+                <div class="me-st-l">我的求片</div>
             </div>
         </div>
     </div>
 
-    <!-- ============ 账号安全 ============ -->
-    <div class="p-card mt-4">
-        <div class="p-card-head">
-            <div>
-                <div class="p-card-title"><i class="fa-solid fa-lock"></i> 账号安全</div>
-                <div class="p-card-sub">修改后，面板登录与 Emby 登录用的是同一份新密码</div>
-            </div>
-        </div>
-        <div class="p-card-body">
-            <div class="p-grid p-grid-3">
-                <div>
-                    <label class="block text-[11px] font-bold text-gray-600 dark:text-gray-400 mb-1.5">当前密码</label>
-                    <input type="password" id="me-oldpw" class="w-full px-3 py-2.5 bg-white/70 dark:bg-black/30 border border-gray-200 dark:border-white/10 rounded-xl text-[13px]" placeholder="输入当前密码">
-                </div>
-                <div>
-                    <label class="block text-[11px] font-bold text-gray-600 dark:text-gray-400 mb-1.5">新密码</label>
-                    <input type="password" id="me-newpw" class="w-full px-3 py-2.5 bg-white/70 dark:bg-black/30 border border-gray-200 dark:border-white/10 rounded-xl text-[13px]" placeholder="输入新密码">
-                </div>
-                <div>
-                    <label class="block text-[11px] font-bold text-gray-600 dark:text-gray-400 mb-1.5">确认新密码</label>
-                    <input type="password" id="me-newpw2" class="w-full px-3 py-2.5 bg-white/70 dark:bg-black/30 border border-gray-200 dark:border-white/10 rounded-xl text-[13px]" placeholder="再输一次新密码">
-                </div>
-            </div>
-            <div class="flex items-center gap-2.5 mt-3">
-                <button id="me-pw-btn" onclick="savePassword()" class="p-btn p-btn-primary p-btn-sm">
-                    <i class="fa-solid fa-key"></i> 修改密码
-                </button>
-                <span class="text-[11px] p-muted">下次登录请使用新密码</span>
-            </div>
-        </div>
-    </div>
-
-    <!-- ============ Emby 线路 ============ -->
-    <div class="p-card mt-4">
-        <div class="p-card-head">
-            <div>
-                <div class="p-card-title"><i class="fa-solid fa-network-wired"></i> Emby 线路</div>
-                <div class="p-card-sub">与后台「系统设置 → 公网访问入口」实时同步 · 首项为主线路</div>
-            </div>
-            <button onclick="loadLines(true)" class="p-btn p-btn-ghost p-btn-sm">
-                <i class="fa-solid fa-rotate" id="me-lines-refresh"></i> 重新测速
-            </button>
-        </div>
-        <div class="p-card-body" id="me-lines">
-            <div class="p-empty"><i class="fa-solid fa-network-wired"></i><span>加载中…</span></div>
-        </div>
+    <!-- ============ 快捷入口（四格） ============ -->
+    <div class="me-quick">
+        <a href="/reqs" class="me-tile">
+            <span class="me-tile-ic"><i class="fa-solid fa-clapperboard"></i></span>
+            <span class="me-tile-tx">求片</span>
+        </a>
+        <a href="/myfreq" class="me-tile">
+            <span class="me-tile-ic"><i class="fa-solid fa-wave-square"></i></span>
+            <span class="me-tile-tx">请求频率</span>
+        </a>
+        <a href="#my-reqs-card" class="me-tile">
+            <span class="me-tile-ic"><i class="fa-solid fa-film"></i></span>
+            <span class="me-tile-tx">我的求片</span>
+        </a>
+        <a href="/logout" class="me-tile">
+            <span class="me-tile-ic"><i class="fa-solid fa-arrow-right-from-bracket"></i></span>
+            <span class="me-tile-tx">退出登录</span>
+        </a>
     </div>
 
     <!-- ============ 我的求片 ============ -->
-    <div class="p-card">
-        <div class="p-card-head">
+    <div class="me-card" id="my-reqs-card">
+        <div class="me-card-hd">
             <div>
-                <div class="p-card-title"><i class="fa-solid fa-clapperboard"></i> 我的求片</div>
-                <div class="p-card-sub">状态变化会在 Telegram 里同步通知，不用守着刷新</div>
+                <div class="me-card-t"><i class="fa-solid fa-clapperboard"></i> 我的求片</div>
+                <div class="me-card-sub">状态变化会在 Telegram 里同步通知，不用守着刷新</div>
             </div>
-            <div class="flex items-center gap-2">
-                <button onclick="refreshReqs()" class="p-btn p-btn-ghost p-btn-sm">
-                    <i class="fa-solid fa-rotate"></i> 刷新
+            <div class="me-card-right">
+                <span class="me-q-badge">额度 <b id="me-quota" class="p-num">—</b></span>
+                <button type="button" onclick="loadMe(true)" class="me-icon-ghost" title="刷新">
+                    <i class="fa-solid fa-rotate" id="me-refresh-icon"></i>
                 </button>
-                <a href="/reqs" class="p-btn p-btn-soft p-btn-sm">求片 <i class="fa-solid fa-arrow-right text-[11px]"></i></a>
             </div>
         </div>
-        <div class="p-card-body" id="my-reqs">
+        <div class="me-q-sub" id="me-quota-sub">—</div>
+        <div class="me-card-bd" id="my-reqs">
             <div class="p-empty"><i class="fa-solid fa-clapperboard"></i><span>加载中…</span></div>
         </div>
     </div>
 
-    <!-- ============ 快捷入口 ============ -->
-    <div class="p-card mt-4">
-        <div class="p-card-head">
-            <div class="p-card-title"><i class="fa-solid fa-compass"></i> 更多</div>
+    <!-- ============ 茉莉币流水 ============ -->
+    <div class="me-card">
+        <div class="me-card-hd">
+            <div class="me-card-t"><i class="fa-solid fa-coins"></i> 茉莉币流水</div>
+            <span class="me-card-sub" style="margin-top: 0">最近 50 条</span>
         </div>
-        <div class="p-card-body me-more-links">
-            <a href="/reqs" class="p-btn p-btn-soft p-btn-sm"><i class="fa-solid fa-clapperboard"></i> 求片</a>
-            <a href="/myfreq" class="p-btn p-btn-soft p-btn-sm"><i class="fa-solid fa-wave-square"></i> 我的请求频率</a>
-            <a href="/logout" class="p-btn p-btn-danger p-btn-sm"><i class="fa-solid fa-arrow-right-from-bracket"></i> 退出登录</a>
+        <div class="me-card-bd" style="max-height: 300px; overflow-y: auto;" id="me-logs">
+            <div class="p-empty"><i class="fa-solid fa-chart-simple"></i><span>加载中…</span></div>
+        </div>
+    </div>
+
+    <!-- ============ Emby 线路 ============ -->
+    <div class="me-card">
+        <div class="me-card-hd">
+            <div>
+                <div class="me-card-t"><i class="fa-solid fa-network-wired"></i> Emby 线路</div>
+                <div class="me-card-sub">首项为主线路</div>
+            </div>
+            <button type="button" onclick="loadLines(true)" class="me-icon-ghost" title="重新测速">
+                <i class="fa-solid fa-rotate" id="me-lines-refresh"></i>
+            </button>
+        </div>
+        <div class="me-card-bd" id="me-lines">
+            <div class="p-empty"><i class="fa-solid fa-network-wired"></i><span>加载中…</span></div>
+        </div>
+    </div>
+
+    <!-- ============ 账号安全 ============ -->
+    <div class="me-card">
+        <div class="me-card-hd">
+            <div>
+                <div class="me-card-t"><i class="fa-solid fa-lock"></i> 账号安全</div>
+                <div class="me-card-sub">修改后，面板登录与 Emby 登录用的是同一份新密码</div>
+            </div>
+        </div>
+        <div class="me-card-bd">
+            <div class="me-pw-grid">
+                <div>
+                    <label class="me-lab">当前密码</label>
+                    <input type="password" id="me-oldpw" class="me-inp" placeholder="输入当前密码">
+                </div>
+                <div>
+                    <label class="me-lab">新密码</label>
+                    <input type="password" id="me-newpw" class="me-inp" placeholder="输入新密码">
+                </div>
+                <div>
+                    <label class="me-lab">确认新密码</label>
+                    <input type="password" id="me-newpw2" class="me-inp" placeholder="再输一次新密码">
+                </div>
+            </div>
+            <button type="button" id="me-pw-btn" onclick="savePassword()" class="me-btn-primary">
+                <i class="fa-solid fa-key"></i> 修改密码
+            </button>
         </div>
     </div>
 
@@ -271,13 +463,13 @@ async function loadProfile() {
     _meUid = String(u.Id || '');
     const initial = String(u.Name || '?').slice(0, 1);
     const avatarTag = String(u.PrimaryImageTag || '');
-    let avatarHtml = '<div class="absolute inset-0 flex items-center justify-center bg-brand-500 dark:bg-apple-hoverDark text-white font-bold text-[18px] uppercase">' + esc(initial) + '</div>';
+    let avatarHtml = '<div class="me-ava-letter">' + esc(initial) + '</div>';
     if (u.Id && avatarTag) {
         avatarHtml += '<img src="/api/user/image/' + encodeURIComponent(String(u.Id)) + '?v=' + encodeURIComponent(avatarTag) + '" alt="头像" class="relative z-1 w-full h-full object-cover" onerror="this.style.display=\'none\'">';
     }
     document.getElementById('me-avatar-box').innerHTML = avatarHtml;
     document.getElementById('me-name').textContent = u.Name || '—';
-    document.getElementById('me-uid').textContent = '用户 ID ' + (u.Id || '—');
+    document.getElementById('me-uid').textContent = 'ID ' + (u.Id ? '····' + String(u.Id).slice(-4) : '—');
     const exp = String(u.expire_date || '');
     const per = exp.includes('2099') || exp.includes('3000') || exp.includes('永久') || !exp;
     document.getElementById('me-exp').textContent = per ? '永久有效' : exp;
@@ -323,11 +515,11 @@ async function loadLogs() {
         const sign = amt > 0 ? '+' : '';
         const cls = amt > 0 ? 'text-green-600 dark:text-green-400' : 'text-red-500';
         const when = String(r.created_at || '').slice(0, 16);
-        return '<div class="flex items-center justify-between gap-3 py-2 border-b border-gray-100/60 dark:border-white/5">'
-            + '<div class="min-w-0 flex-1"><div class="text-[12px] font-bold truncate">' + esc(r.action || '—') + '</div>'
-            + '<div class="text-[10px] p-muted mt-0.5">' + esc(when) + '</div></div>'
-            + '<div class="text-right shrink-0"><div class="text-[12px] font-black ' + cls + '">' + sign + amt + '</div>'
-            + '<div class="text-[10px] p-muted">余 ' + esc(r.balance == null ? '—' : r.balance) + '</div></div></div>';
+        return '<div class="me-logrow">'
+            + '<div class="min-w-0 flex-1"><div class="me-log-a">' + esc(r.action || '—') + '</div>'
+            + '<div class="me-log-t">' + esc(when) + '</div></div>'
+            + '<div class="text-right shrink-0"><div class="me-log-v ' + (amt > 0 ? 'plus' : 'minus') + '">' + sign + amt + '</div>'
+            + '<div class="me-log-t">余 ' + esc(r.balance == null ? '—' : r.balance) + '</div></div></div>';
     }).join('');
 }
 
@@ -351,11 +543,11 @@ async function loadLines(doPing) {
     el.innerHTML = rows.map(r => {
         const idx = Number(r.index == null ? 0 : r.index);
         const mainTag = r.main ? '<span class="p-badge brand shrink-0">主线路</span>' : '<span class="p-badge mute shrink-0">备用</span>';
-        return '<div class="flex items-center justify-between gap-3 py-2.5 border-b border-gray-100/60 dark:border-white/5">'
+        return '<div class="me-line-row">'
             + '<div class="flex items-center gap-3 min-w-0 flex-1">'
             + '<div class="w-8 h-8 rounded-lg bg-blue-50 dark:bg-blue-500/10 text-brand-500 flex items-center justify-center shrink-0"><i class="fa-solid fa-network-wired"></i></div>'
-            + '<div class="min-w-0"><div class="text-[13px] font-bold truncate">' + esc(r.name || '未命名线路') + '</div>'
-            + '<div class="text-[11px] p-muted truncate font-mono">' + esc(r.host || '') + '</div></div>'
+            + '<div class="min-w-0"><div class="me-line-name">' + esc(r.name || '未命名线路') + '</div>'
+            + '<div class="me-line-host">' + esc(r.host || '') + '</div></div>'
             + '</div>'
             + '<div class="flex items-center gap-2 shrink-0">' + mainTag
             + '<button type="button" class="p-btn p-btn-ghost p-btn-sm" title="复制线路信息" onclick="copyLineInfo(' + idx + ')"><i class="fa-solid fa-copy"></i><span class="hidden sm:inline">复制</span></button>'
@@ -427,26 +619,28 @@ async function loadReqs(force) {
     if (force) el.innerHTML = '<div class="p-empty"><i class="fa-solid fa-rotate fa-spin"></i><span>加载中…</span></div>';
     const d = await getJSON('/api/requests/my');
     const rows = (d && d.status == 'success' && d.data) || [];
+    const cntEl = document.getElementById('me-req-count');
+    if (cntEl) cntEl.textContent = String(rows.length);
     if (!rows.length) {
-        el.innerHTML = '<div class="p-empty"><i class="fa-solid fa-clapperboard"></i><span>还没提交过求片，点右上角「求片」开始' +
+        el.innerHTML = '<div class="p-empty me-req-empty"><i class="fa-solid fa-clapperboard"></i><span>还没提交过求片，点上方「求片」开始' +
             (_meQuotaZero ? '（当前求片额度已用完，仅可查看进度）' : '') + '</span></div>';
         return;
     }
     el.innerHTML = rows.map(r => {
         const st = Number(r.status == null ? 0 : r.status);
         const txt = STATUS_TXT[st] || '处理中';
-        const cls = STATUS_CLS[st] || 'mute';
+        const tagCls = st === 2 ? 'me-tag-ok' : (st === 3 ? 'me-tag-reject' : 'me-tag-wait');
         const img = r.poster_path
-            ? '<img src="' + esc(posterSrc(r.poster_path, 200)) + '" loading="lazy" class="w-10 h-14 rounded object-cover shrink-0" onerror="this.style.display=\'none\'">'
+            ? '<img src="' + esc(posterSrc(r.poster_path, 200)) + '" loading="lazy" onerror="this.style.display=\'none\'">'
             : '';
         const reason = (st === 3 && r.reject_reason)
-            ? '<div class="text-[11px] text-red-500 mt-1">拒绝原因：' + esc(r.reject_reason) + '</div>' : '';
-        return '<div class="flex items-center gap-3 py-2.5 border-b border-gray-100/60 dark:border-white/5">'
-            + img
-            + '<div class="flex-1 min-w-0"><div class="text-[13px] font-bold truncate">' + esc(r.title || '—') + ' <span class="p-muted font-medium">(' + esc(r.year || '') + ')</span></div>'
-            + '<div class="text-[11px] p-muted mt-0.5">提交于 ' + esc(String(r.requested_at || '').slice(0, 16)) + '</div>'
+            ? '<div class="me-req-reason">拒绝原因：' + esc(r.reject_reason) + '</div>' : '';
+        return '<div class="me-req">'
+            + '<div class="me-req-poster">' + img + '</div>'
+            + '<div class="me-req-main"><div class="me-req-name">' + esc(r.title || '—') + ' <span class="me-uid">(' + esc(r.year || '') + ')</span></div>'
+            + '<div class="me-req-date">提交于 ' + esc(String(r.requested_at || '').slice(0, 16)) + '</div>'
             + reason + '</div>'
-            + '<span class="p-badge ' + cls + ' shrink-0">' + txt + '</span></div>';
+            + '<span class="me-tag ' + tagCls + '">' + txt + '</span></div>';
     }).join('');
 }
 

@@ -1459,7 +1459,7 @@ class MyFreqUiApiTest(unittest.TestCase):
         tpl = self._read(TEMPLATES_DIR, "me.html")
         self.assertNotIn("去求片", tpl)
         self.assertNotIn("求片心愿", tpl)
-        self.assertIn("还没提交过求片，点右上角「求片」开始", tpl)
+        self.assertIn("还没提交过求片，点上方「求片」开始", tpl)
         self.assertIn('href="/reqs"', tpl)
 
     def test_me_wallet_and_checkin_are_one_module(self):
@@ -1467,9 +1467,13 @@ class MyFreqUiApiTest(unittest.TestCase):
         self.assertIn("me-wallet-grid", tpl)
         self.assertIn("me-checkin-col", tpl)
         for elem_id in ("me-points", "me-checkin-state", "me-checkin-btn",
-                        "me-checkin-done", "me-quota", "me-quota-sub"):
+                        "me-checkin-done", "me-quota", "me-quota-sub", "me-req-count"):
             self.assertIn('id="' + elem_id + '"', tpl)
-        self.assertEqual(tpl.count('class="p-kpi"'), 2)
+        # 移动端改版：头图 + 个人卡 + 三格状态条 + 四格快捷入口 + 我的求片
+        self.assertIn("me-hero", tpl)
+        self.assertIn("me-status", tpl)
+        self.assertIn("me-quick", tpl)
+        self.assertEqual(tpl.count('class="me-tile"'), 4)
         self.assertIn("doCheckin()", tpl)
         self.assertIn("refreshReqs()", tpl)
 

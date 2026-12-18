@@ -97,7 +97,10 @@
                 <div class="p-card-title"><i class="fa-solid fa-clapperboard"></i> 我的求片</div>
                 <div class="p-card-sub">待处理 → 已通过 → 已入库；被拒绝会附原因</div>
             </div>
-            <button onclick="loadMyReqs(true)" class="p-btn p-btn-ghost p-btn-sm"><i class="fa-solid fa-rotate"></i> 刷新</button>
+            <div class="flex items-center gap-2 shrink-0">
+                <span class="p-badge mute shrink-0">共 <b id="req-req-count">0</b> 条</span>
+                <button onclick="loadMyReqs(true)" class="p-btn p-btn-ghost p-btn-sm"><i class="fa-solid fa-rotate"></i> 刷新</button>
+            </div>
         </div>
         <div class="p-card-body" id="my-reqs">
             <div class="p-empty"><i class="fa-solid fa-clapperboard"></i><span>加载中…</span></div>
@@ -185,6 +188,7 @@ function posterUrl(p, w) {
 async function doSearch(ev) {
     if (ev && ev.preventDefault) ev.preventDefault();
     const q = String(document.getElementById('req-q').value || '').trim();
+    if (!q) return reqToast('片名必填，请输入片名', false);
     if (q.length < 2) return reqToast('请多输入几个字再搜', false);
     const hint = document.getElementById('req-hint');
     hint.textContent = '正在搜索「' + q + '」…';
@@ -281,6 +285,8 @@ async function loadMyReqs(force) {
     if (force) el.innerHTML = '<div class="p-empty"><i class="fa-solid fa-rotate fa-spin"></i><span>加载中…</span></div>';
     const d = await getJSON('/api/requests/my');
     const rows = (d && d.status == 'success' && d.data) || [];
+    const cnt = document.getElementById('req-req-count');
+    if (cnt) cnt.textContent = String(rows.length);
     if (!rows.length) {
         el.innerHTML = '<div class="p-empty"><i class="fa-solid fa-clapperboard"></i><span>还没提交过求片，在上面搜一部开始</span></div>';
         return;
