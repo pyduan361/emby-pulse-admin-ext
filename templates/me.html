@@ -523,11 +523,11 @@ let _pendingMedal = null;
 const TIER_REWARD = { copper: 10, silver: 20, gold: 50, diamond: 100 };
 const TIER_CN = { copper: '铜阶', silver: '银阶', gold: '金阶', diamond: '钻石阶' };
 const TIER_COLORS = {
-    copper: { outer: '#c97e45', inner: '#f6ddc6', ring: '#a05f2c', icon: '#8c5224', ribbon1: '#14663d', ribbon2: '#0e4d2e' },
-    silver: { outer: '#aebfca', inner: '#eef3f6', ring: '#8499a8', icon: '#5d7484', ribbon1: '#14663d', ribbon2: '#0e4d2e' },
-    gold: { outer: '#eeb84a', inner: '#fdf0cd', ring: '#c98f1d', icon: '#9a6b10', ribbon1: '#b03a2e', ribbon2: '#8c2b20' },
-    diamond: { outer: '#7fc8e8', inner: '#e2f4fd', ring: '#4aa3cc', icon: '#2b7ba8', ribbon1: '#14663d', ribbon2: '#0e4d2e' },
-    locked: { outer: '#c3ccc5', inner: '#eef1ee', ring: '#a7b3aa', icon: '#9aa79e', ribbon1: '#c3ccc5', ribbon2: '#a7b3aa' }
+    copper: { outer: '#c97e45', inner: '#f6ddc6', ring: '#a05f2c', icon: '#8c5224', ribbon1: '#14663d', ribbon2: '#0e4d2e', petal: '#f7e3d1', petalEdge: '#d79a64' },
+    silver: { outer: '#aebfca', inner: '#eef3f6', ring: '#8499a8', icon: '#5d7484', ribbon1: '#14663d', ribbon2: '#0e4d2e', petal: '#f1f6f9', petalEdge: '#aebfca' },
+    gold: { outer: '#eeb84a', inner: '#fdf0cd', ring: '#c98f1d', icon: '#9a6b10', ribbon1: '#b03a2e', ribbon2: '#8c2b20', petal: '#fdf2d2', petalEdge: '#eeb84a' },
+    diamond: { outer: '#7fc8e8', inner: '#e2f4fd', ring: '#4aa3cc', icon: '#2b7ba8', ribbon1: '#14663d', ribbon2: '#0e4d2e', petal: '#e6f5fd', petalEdge: '#7fc8e8' },
+    locked: { outer: '#c3ccc5', inner: '#eef1ee', ring: '#a7b3aa', icon: '#9aa79e', ribbon1: '#c3ccc5', ribbon2: '#a7b3aa', petal: '#eef1ee', petalEdge: '#c3ccc5' }
 };
 const MOTIFS = {
     crown: '<path d="M4 16.5L3 7l5.5 3.8L12 4.5l3.5 6.3L21 7l-1 9.5z"/><path d="M5.5 20h13"/>',
@@ -907,17 +907,30 @@ function medalSVG(m, got) {
     const c = TIER_COLORS[got ? m.tier : 'locked'];
     _medalUid += 1;
     const clip = 'mclip' + _medalUid;
+    /* 茉莉花环：8 瓣花瓣衬在徽章后面，每枚勋章都是一朵开在茉莉上的花 */
+    let petals = '';
+    for (let i = 0; i < 8; i++) {
+        const op = (i % 2 === 0) ? '1' : '.9';
+        petals += '<ellipse cx="40" cy="15.5" rx="8.6" ry="12" fill="' + c.petal + '" stroke="' + c.petalEdge + '" stroke-width="1" opacity="' + op + '" transform="rotate(' + (i * 45) + ' 40 38)"/>';
+    }
+    /* 花瓣高光 */
+    petals += '<ellipse cx="40" cy="10.5" rx="3.2" ry="5.4" fill="#ffffff" opacity=".55" transform="rotate(-22 40 10.5)"/>';
     const sp = (got && m.tier === 'diamond')
         ? '<path d="M62 12l1.6 4 4 1.6-4 1.6L62 23l-1.6-3.8-4-1.6 4-1.6z" fill="#bfe9fb"/><path d="M16 20l1.1 2.8 2.8 1.1-2.8 1.1L16 27.8l-1.1-2.8-2.8-1.1 2.8-1.1z" fill="#dff4fd"/>' : '';
     return '<svg viewBox="0 0 80 92" role="img" aria-label="' + esc(m.name) + '勋章">'
-        + '<defs><clipPath id="' + clip + '"><circle cx="40" cy="38" r="27"/></clipPath></defs>'
-        + '<polygon points="26,58 38,66 34,90 27,82 20,88" fill="' + c.ribbon2 + '"/>'
-        + '<polygon points="54,58 42,66 46,90 53,82 60,88" fill="' + c.ribbon1 + '"/>'
-        + '<circle cx="40" cy="38" r="34" fill="' + c.outer + '"/>'
-        + '<circle cx="40" cy="38" r="30.5" fill="none" stroke="' + c.ring + '" stroke-width="1.6" stroke-dasharray="3 4"/>'
-        + '<circle cx="40" cy="38" r="27" fill="' + c.inner + '"/>'
-        + (got ? '<g clip-path="url(#' + clip + ')"><ellipse cx="29" cy="20" rx="20" ry="10" fill="#ffffff" opacity=".45" transform="rotate(-24 29 20)"/></g>' : '')
-        + '<g transform="translate(28 26)" fill="none" stroke="' + c.icon + '" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" color="' + c.icon + '">' + (MOTIFS[m.motif] || MOTIFS.star) + '</g>'
+        + '<defs><clipPath id="' + clip + '"><circle cx="40" cy="38" r="19"/></clipPath></defs>'
+        + petals
+        /* 茉莉叶形挂带（带叶脉） */
+        + '<path d="M36.5 58C31 66 26 78 24 90C30.5 85.5 35 76 37.5 66Z" fill="' + c.ribbon2 + '"/>'
+        + '<path d="M43.5 58C49 66 54 78 56 90C49.5 85.5 45 76 42.5 66Z" fill="' + c.ribbon1 + '"/>'
+        + '<path d="M34 65C30.5 72 27.5 80 25.8 86.5" stroke="rgba(255,255,255,.35)" stroke-width="1" fill="none" stroke-linecap="round"/>'
+        + '<path d="M46 65C49.5 72 52.5 80 54.2 86.5" stroke="rgba(255,255,255,.35)" stroke-width="1" fill="none" stroke-linecap="round"/>'
+        /* 花芯徽章 */
+        + '<circle cx="40" cy="38" r="25" fill="' + c.outer + '"/>'
+        + '<circle cx="40" cy="38" r="21.8" fill="none" stroke="' + c.ring + '" stroke-width="1.5" stroke-dasharray="3 4"/>'
+        + '<circle cx="40" cy="38" r="19" fill="' + c.inner + '"/>'
+        + (got ? '<g clip-path="url(#' + clip + ')"><ellipse cx="30" cy="24" rx="16" ry="7.5" fill="#ffffff" opacity=".45" transform="rotate(-24 30 24)"/></g>' : '')
+        + '<g transform="translate(30.4 28.4) scale(.8)" fill="none" stroke="' + c.icon + '" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" color="' + c.icon + '">' + (MOTIFS[m.motif] || MOTIFS.star) + '</g>'
         + sp + '</svg>';
 }
 function _statOf(cat) {
