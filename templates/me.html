@@ -529,15 +529,35 @@ const TIER_COLORS = {
     diamond: { outer: '#7fc8e8', inner: '#e2f4fd', ring: '#4aa3cc', icon: '#2b7ba8', ribbon1: '#14663d', ribbon2: '#0e4d2e', petal: '#e6f5fd', petalEdge: '#7fc8e8' },
     locked: { outer: '#c3ccc5', inner: '#eef1ee', ring: '#a7b3aa', icon: '#9aa79e', ribbon1: '#c3ccc5', ribbon2: '#a7b3aa', petal: '#eef1ee', petalEdge: '#c3ccc5' }
 };
+/* 茉莉花小印：中心 (x,y)、缩放 s，5 瓣花瓣 + 花芯，用来嵌进每个勋章图标里 */
+function _jstamp(x, y, s) {
+    const pts = [[0, -2.05], [1.95, -0.63], [1.2, 1.66], [-1.2, 1.66], [-1.95, -0.63]];
+    let h = '';
+    for (let i = 0; i < pts.length; i++) {
+        h += '<circle cx="' + (x + pts[i][0] * s).toFixed(2) + '" cy="' + (y + pts[i][1] * s).toFixed(2) + '" r="' + (1.28 * s).toFixed(2) + '"/>';
+    }
+    h += '<circle cx="' + x + '" cy="' + (y + 0.15 * s).toFixed(2) + '" r="' + (0.62 * s).toFixed(2) + '" fill="currentColor" stroke="none"/>';
+    return h;
+}
 const MOTIFS = {
-    crown: '<path d="M4 16.5L3 7l5.5 3.8L12 4.5l3.5 6.3L21 7l-1 9.5z"/><path d="M5.5 20h13"/>',
-    clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3.2 2"/>',
-    film: '<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M8 5v14M16 5v14M4 9.5h4M4 14.5h4M16 9.5h4M16 14.5h4"/>',
-    flame: '<path d="M12 3.5c1 3.2 4.5 5 4.5 9a4.5 4.5 0 0 1-9 0c0-1.8.8-3 1.8-4.4.3 1 .9 1.8 1.9 2.2-.4-2.4.1-4.8.8-6.8z"/>',
-    ticket: '<path d="M4 8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2.2a2.3 2.3 0 0 0 0 4.6V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2.2a2.3 2.3 0 0 0 0-4.6z"/><path d="M14.5 6v2M14.5 11v2M14.5 16v2"/>',
-    star: '<path d="M12 4l2.3 4.9 5.4.7-3.9 3.7 1 5.3L12 16l-4.8 2.6 1-5.3-3.9-3.7 5.4-.7z"/>',
-    heart: '<path d="M12 20C7.5 16.4 4.5 13.4 4.5 10A4.3 4.3 0 0 1 12 7.2 4.3 4.3 0 0 1 19.5 10c0 3.4-3 6.4-7.5 10z"/>',
-    flower: '<circle cx="12" cy="7" r="3.1"/><circle cx="16.8" cy="10.5" r="3.1"/><circle cx="15" cy="15.8" r="3.1"/><circle cx="9" cy="15.8" r="3.1"/><circle cx="7.2" cy="10.5" r="3.1"/><circle cx="12" cy="11.6" r="1.7" fill="currentColor" stroke="none"/>'
+    /* 皇冠：冠顶宝石换成茉莉花 */
+    crown: '<path d="M4.2 17.4L3 7.4l5.5 3.9L12 4.6l3.5 6.7L21 7.4l-1.2 10z"/><path d="M5.8 20.4h12.4"/>' + _jstamp(12, 12.0, 1.15),
+    /* 时钟：钟面外沿缀 5 瓣茉莉，指针轴是花芯 */
+    clock: '<circle cx="12" cy="12" r="8.4"/><path d="M12 7.3V12l3.3 2"/><circle cx="12" cy="12" r="1.15" fill="currentColor" stroke="none"/>'
+        + _jstamp(12, 2.3, .62) + _jstamp(21.2, 8.9, .62) + _jstamp(17.8, 19.8, .62) + _jstamp(6.2, 19.8, .62) + _jstamp(2.8, 8.9, .62),
+    /* 胶片：画框里中央开一朵茉莉 */
+    film: '<rect x="3.5" y="5" width="17" height="14" rx="2.2"/><path d="M7.2 5v14M16.8 5v14"/>' + _jstamp(12, 11.9, 1.15),
+    /* 火焰：火心裹着一朵茉莉 */
+    flame: '<path d="M12 3.2c1 3.2 4.6 5 4.6 9a4.6 4.6 0 0 1-9.2 0c0-1.9.9-3.1 1.9-4.5.3 1 .9 1.8 1.9 2.3-.4-2.4.1-4.9.8-6.8z"/>' + _jstamp(12, 13.6, .95),
+    /* 票券：票面印一朵茉莉花徽 */
+    ticket: '<path d="M4 8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2.2a2.3 2.3 0 0 0 0 4.6V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2.2a2.3 2.3 0 0 0 0-4.6z"/>'
+        + '<path d="M16 6v2M16 11v2M16 16v2"/>' + _jstamp(9.6, 12, 1.1),
+    /* 星星：星心是茉莉 */
+    star: '<path d="M12 4l2.3 4.9 5.4.7-3.9 3.7 1 5.3L12 16l-4.8 2.6 1-5.3-3.9-3.7 5.4-.7z"/>' + _jstamp(12, 11.4, 1.0),
+    /* 爱心：心里开茉莉 */
+    heart: '<path d="M12 20C7.5 16.4 4.5 13.4 4.5 10A4.3 4.3 0 0 1 12 7.2 4.3 4.3 0 0 1 19.5 10c0 3.4-3 6.4-7.5 10z"/>' + _jstamp(12, 11.4, 1.05),
+    /* 茉莉花本身 */
+    flower: _jstamp(12, 12, 1.55)
 };
 const MEDAL_CATS = [
     { key: 'honor', name: '排名荣誉', note: '月度结算 · 限时荣誉', items: [
