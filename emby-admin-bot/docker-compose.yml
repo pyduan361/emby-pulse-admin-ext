@@ -1,0 +1,19 @@
+services:
+  emby-bot:
+    build:
+      context: .
+      args:
+        # 国内网络可改成 https://pypi.tuna.tsinghua.edu.cn/simple
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
+    image: emby-admin-bot:latest
+    container_name: emby-admin-bot
+    restart: unless-stopped
+    # host 网络：容器内 127.0.0.1 就是宿主机，可直接访问 Emby 的 8096
+    network_mode: host
+    env_file:
+      - .env
+    volumes:
+      - ./data:/data
+    environment:
+      - TZ=Asia/Shanghai
+      - DB_PATH=/data/bot.db

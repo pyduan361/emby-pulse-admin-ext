@@ -1,0 +1,32 @@
+# Emby 播放入口反代（Caddy v2）
+# 现有 9532 -> 8096 的链路就是这一层。前提：8096 只监听 127.0.0.1，公网只能从 9532 进。
+
+:9532 {
+	encode zstd gzip
+
+	# 按 UA 拦客户端。关键字用 | 分隔，改完 caddy reload 即可。
+	# 注意：拦的是客户端“自称”的身份，改 UA 就能绕，所以它只是第二道锁，
+	# 真正的硬控制靠 bot 的 /lockdev 和 /noplay。
+	@badclient header_regexp User-Agent (?i)(infuse|vidhub|senplayer|fileball|kodi)
+	respond @badclient "该客户端已被禁用" 403
+
+	# Emby <= 4.9.x 的密码重置 PIN 可爆破（默认 PIN 常为 0721），
+	# 公网入口必须堵死这两条，否则任何人都能把全站密码重置为空。
+	@forgot path_regexp ^/(emby/)?Users/ForgotPassword.*
+	respond @forgot "该接口已禁用" 403
+
+	reverse_proxy 127.0.0.1:8096 {
+		# 播放是长连接，必须关掉缓冲和超时，否则会卡顿或中途断流
+		flush_interval -1
+		transport http {
+			read_timeout 0
+			write_timeout 0
+			response_header_timeout 0
+		}
+	}
+
+	log {
+		output file /var/log/caddy/emby-9532.log
+		format console
+	}
+}
