@@ -465,7 +465,7 @@
                 <div><div class="md-sum-big" id="medalSummaryBig">—</div><div class="md-sum-sub" id="medalSummarySub">—</div></div>
             </div>
             <div id="medalWall"></div>
-            <p class="sheet-desc" style="margin-top:10px">未获得勋章下的「模拟达成」仅供体验：点后播放解锁动画并变为已获得。</p>
+            <p class="sheet-desc" style="margin-top:10px">未获得勋章下的「模拟达成」仅供体验：只播放解锁动画，不会真的变为已获得，也不发奖励。</p>
         </div>
     </div>
 
@@ -492,7 +492,7 @@
         <div class="unlock-ptals" id="unlockPetals"></div>
         <div class="unlock-icon" id="unlockMedalIcon"></div>
         <div class="unlock-tx">
-            <div class="unlock-k">勋章解锁</div>
+            <div class="unlock-k" id="unlockK">勋章解锁</div>
             <div class="unlock-nm" id="unlockName">—</div>
             <div class="unlock-cd" id="unlockCond">—</div>
             <div><span class="unlock-rw" id="unlockReward">奖励 · 茉莉币 +0</span></div>
@@ -1087,13 +1087,16 @@ function makeUnlockPetals() {
     }
     box.innerHTML = h;
 }
-function showMedalUnlock(found, award) {
+function showMedalUnlock(found, award, demo) {
     if (!found) return;
     document.getElementById('unlockMedalIcon').innerHTML = medalSVG(found.m, true);
     document.getElementById('unlockName').textContent = found.m.name;
     document.getElementById('unlockCond').textContent = medalCondText(found);
+    const kk = document.getElementById('unlockK');
+    if (kk) kk.textContent = demo ? '勋章解锁体验' : '勋章解锁';
     const rw = document.getElementById('unlockReward');
-    if (award > 0) { rw.textContent = '奖励 · 茉莉币 +' + award; rw.style.display = ''; }
+    if (demo) { rw.textContent = '体验模式 · 仅播放动画，不发放茉莉币'; rw.style.display = ''; }
+    else if (award > 0) { rw.textContent = '奖励 · 茉莉币 +' + award; rw.style.display = ''; }
     else { rw.style.display = 'none'; }
     makeUnlockPetals();
     const ov = document.getElementById('unlockOverlay');
@@ -1101,27 +1104,31 @@ function showMedalUnlock(found, award) {
     ov.classList.add('is-open');
     setTimeout(() => { ov.classList.add('is-open'); }, 20);
 }
-async function unlockMedal(found) {
+async function unlockMedal(found, demo) {
     if (!found) return;
     const cat = found.cat, m = found.m;
-    _simulatedGot[m.id] = 1;
-    if (m.honor && ID && ID.honor) {
-        if (m.id === 'honor-first') ID.honor.first = true;
-        if (m.id === 'honor-request') ID.honor.request = true;
-        if (m.id === 'honor-help') ID.honor.help = true;
-    }
-    _awardedMedals[m.id] = 1;
     let award = 0;
-    try {
-        const d = await postJSON('/api/user/points/medal/claim', { medal_id: m.id, tier: m.tier });
-        if (d && d.status === 'success') {
-            award = Number(d.reward || 0);
-            if (ID && d.balance != null) ID.coins = d.balance;
+    if (demo) {
+        /* 体验 / 模拟：只播解锁动画，不写 user_medals、不发茉莉币、不改已获得状态 */
+    } else {
+        _simulatedGot[m.id] = 1;
+        if (m.honor && ID && ID.honor) {
+            if (m.id === 'honor-first') ID.honor.first = true;
+            if (m.id === 'honor-request') ID.honor.request = true;
+            if (m.id === 'honor-help') ID.honor.help = true;
         }
-    } catch (e) {}
+        _awardedMedals[m.id] = 1;
+        try {
+            const d = await postJSON('/api/user/points/medal/claim', { medal_id: m.id, tier: m.tier });
+            if (d && d.status === 'success') {
+                award = Number(d.reward || 0);
+                if (ID && d.balance != null) ID.coins = d.balance;
+            }
+        } catch (e) {}
+    }
     _pendingAward = award;
     renderMedals();
-    showMedalUnlock(found, award);
+    showMedalUnlock(found, award, demo);
 }
 function closeUnlock() {
     const ov = document.getElementById('unlockOverlay');
@@ -1138,12 +1145,12 @@ function closeUnlock() {
 }
 function expUnlockTap() {
     const nextM = nextHomeMedal();
-    if (nextM) unlockMedal(nextM);
+    if (nextM) unlockMedal(nextM, true);
     else showMedalUnlock(findMedal('honor-first'), 0);
 }
 function simMedal(id) {
     const found = findMedal(id);
-    if (found) { closeSheet('sheetMedals'); setTimeout(() => unlockMedal(found), 240); }
+    if (found) { closeSheet('sheetMedals'); setTimeout(() => unlockMedal(found, true), 240); }
 }
 
 /* ---------- 抽屉 ---------- */
