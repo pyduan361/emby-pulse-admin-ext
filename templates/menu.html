@@ -14,6 +14,8 @@
     .menu-card { padding: 2px 16px; background: #fff; border-radius: 20px; box-shadow: 0 6px 24px rgba(14, 77, 46, .07); }
     .menu-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; padding: 13px 0; border: none; background: transparent; color: #1c2b21; font-size: 15px; text-decoration: none; cursor: pointer; text-align: left; }
     .menu-row + .menu-row { border-top: 1px solid #e7ede8; }
+    .menu-row, .copy-id, .btn-main, .sheet-x { transition: transform .24s cubic-bezier(.34, 1.56, .64, 1); }
+    .menu-row:active, .copy-id:active, .btn-main:active, .sheet-x:active { transform: scale(.97); transition: transform .09s ease-out; }
     .menu-left { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1 1 auto; }
     .menu-ic { width: 34px; height: 34px; flex: 0 0 auto; border-radius: 10px; background: #e3f0e6; color: #14663d; display: flex; align-items: center; justify-content: center; }
     .menu-ic svg { width: 18px; height: 18px; display: block; }

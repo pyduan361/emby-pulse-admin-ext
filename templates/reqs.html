@@ -11,7 +11,7 @@
     .req-hero { position: relative; overflow: hidden; margin: 0 -16px; padding: 22px 18px 24px; background: linear-gradient(135deg, #0e4d2e 0%, #1a7a4a 100%); color: #fff; border-bottom-left-radius: 24px; border-bottom-right-radius: 24px; }
     .req-hero h1 { margin: 0; font-size: 30px; font-weight: 700; line-height: 1.1; }
     .req-hero p { margin: 8px 0 0; font-size: 13px; color: rgba(255, 255, 255, .8); }
-    .req-card { margin-top: 14px; padding: 16px; background: #fff; border-radius: 20px; box-shadow: 0 6px 24px rgba(14, 77, 46, .07); }
+    .req-card { margin-top: 12px; padding: 16px; background: #fff; border-radius: 20px; box-shadow: 0 6px 24px rgba(14, 77, 46, .07); }
     .req-card h2 { margin: 0; font-size: 19px; font-weight: 700; color: #1c2b21; }
     .req-sub { margin: 4px 0 0; font-size: 12.5px; color: #7c8a80; }
     .req-field { margin-top: 12px; }
@@ -88,6 +88,8 @@
     .tk-btns { display: flex; gap: 10px; margin-top: 14px; padding: 0 18px 16px; }
     .tk-btn { flex: 1 1 0; padding: 12px 6px; border: 1px solid #bcd8c4; border-radius: 999px; background: #fff; color: #14663d; font-size: 13px; font-weight: 700; cursor: pointer; }
     .tk-btn.main { background: #14663d; border-color: #14663d; color: #fff; }
+    .tk-btn, .unlock-btn { transition: transform .24s cubic-bezier(.34, 1.56, .64, 1); }
+    .tk-btn:active, .unlock-btn:active { transform: scale(.95); }
     .tk-petals { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
     .tk-petal { position: absolute; top: -20px; border-radius: 52% 52% 50% 50% / 62% 62% 42% 42%; background: linear-gradient(180deg, #ffffff, #e4f4ea); box-shadow: 0 0 8px rgba(255, 255, 255, .6); animation: tk-petal-fall var(--t, 2.6s) var(--d, 0s) ease-in forwards; }
     @keyframes tk-petal-fall { 0% { opacity: 0; transform: translate(0, 0) rotate(0deg); } 12% { opacity: 1; } 100% { opacity: 0; transform: translate(var(--dx, 20px), 520px) rotate(var(--rr, 220deg)); } }
