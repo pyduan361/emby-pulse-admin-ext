@@ -292,7 +292,7 @@ def add_sys_notification(notify_type: str, title: str, message: str, action_url:
 
 def _boll_of(v, default=True):
     if v is None: return default
-    if isinstance(v, bool): return v
+    if v is True or v is False: return v
     try: return int(v) != 0
     except Exception:
         return str(v).strip().lower() not in ("0", "false", "off", "no", "")

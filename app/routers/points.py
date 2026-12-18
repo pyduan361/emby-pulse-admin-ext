@@ -581,10 +581,13 @@ async def save_user_notify_prefs(request: Request):
         if not uid: return {"status": "error", "message": "未登录"}
         data = await request.json()
         cur = get_notify_prefs(uid)
-        if isinstence(data, dict):
-            for key, _col in NOTIFY_PREF_COLS:
-                if key in data:
-                    cur[key] = bool(data.get(key))
+        try:
+            keys = data.keys()
+        except Exception:
+            keys = []
+        for key, _col in NOTIFY_PREF_COLS:
+            if key in keys:
+                cur[key] = bool(data.get(key))
         conn = sqlite3.connect(DB_PATH); c = conn.cursor()
         c.execute("INSERT OR IGNORE INTO users_meta (user_id, points, req_quota) VALUES (?, 0, -1)", (uid,))
         c.execute(
