@@ -540,25 +540,15 @@ function _jstamp(x, y, s) {
     return h;
 }
 const MOTIFS = {
-    /* 皇冠：冠顶宝石换成茉莉花 */
-    crown: '<path d="M4.2 17.4L3 7.4l5.5 3.9L12 4.6l3.5 6.7L21 7.4l-1.2 10z"/><path d="M5.8 20.4h12.4"/>' + _jstamp(12, 12.0, 1.15),
-    /* 时钟：钟面外沿缀 5 瓣茉莉，指针轴是花芯 */
-    clock: '<circle cx="12" cy="12" r="8.4"/><path d="M12 7.3V12l3.3 2"/><circle cx="12" cy="12" r="1.15" fill="currentColor" stroke="none"/>'
-        + _jstamp(12, 2.3, .62) + _jstamp(21.2, 8.9, .62) + _jstamp(17.8, 19.8, .62) + _jstamp(6.2, 19.8, .62) + _jstamp(2.8, 8.9, .62),
-    /* 胶片：画框里中央开一朵茉莉 */
-    film: '<rect x="3.5" y="5" width="17" height="14" rx="2.2"/><path d="M7.2 5v14M16.8 5v14"/>' + _jstamp(12, 11.9, 1.15),
-    /* 火焰：火心裹着一朵茉莉 */
-    flame: '<path d="M12 3.2c1 3.2 4.6 5 4.6 9a4.6 4.6 0 0 1-9.2 0c0-1.9.9-3.1 1.9-4.5.3 1 .9 1.8 1.9 2.3-.4-2.4.1-4.9.8-6.8z"/>' + _jstamp(12, 13.6, .95),
-    /* 票券：票面印一朵茉莉花徽 */
-    ticket: '<path d="M4 8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2.2a2.3 2.3 0 0 0 0 4.6V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2.2a2.3 2.3 0 0 0 0-4.6z"/>'
-        + '<path d="M16 6v2M16 11v2M16 16v2"/>' + _jstamp(9.6, 12, 1.1),
-    /* 星星：星心是茉莉 */
-    star: '<path d="M12 4l2.3 4.9 5.4.7-3.9 3.7 1 5.3L12 16l-4.8 2.6 1-5.3-3.9-3.7 5.4-.7z"/>' + _jstamp(12, 11.4, 1.0),
-    /* 爱心：心里开茉莉 */
-    heart: '<path d="M12 20C7.5 16.4 4.5 13.4 4.5 10A4.3 4.3 0 0 1 12 7.2 4.3 4.3 0 0 1 19.5 10c0 3.4-3 6.4-7.5 10z"/>' + _jstamp(12, 11.4, 1.05),
-    /* 茉莉花本身：一朵带两片叶的茉莉 */
-    flower: _jstamp(12, 10.2, 1.45)
-        + '<path d="M12 16.2C10.2 17.6 7.6 18.2 5.4 17.9C7.2 20.4 10.4 21 12 19.4C13.6 21 16.8 20.4 18.6 17.9C16.4 18.2 13.8 17.6 12 16.2Z" fill="currentColor" stroke="none"/>'
+    /* 直接用面板（侧栏）那套 FontAwesome 图标，与整站 UI 一个图标家族 */
+    crown: '&#xe0e3;',   /* 面板 · 播放报表 fa-chart-column（排行） */
+    clock: '&#xf1da;',   /* 面板 · 播放历史 fa-clock-rotate-left */
+    film: '&#xf008;',    /* 面板 · 内容排行 fa-film */
+    flame: '&#xf073;',   /* 面板 · 追剧日历 fa-calendar-days */
+    ticket: '&#xe131;',  /* 面板 · 工单大厅/求片 fa-clapperboard */
+    star: '&#xe131;',    /* 求片之星 → 同求片 fa-clapperboard */
+    heart: '&#xf509;',   /* 面板 · 用户管理 fa-users-gear */
+    flower: '&#xf4d8;'   /* 面板 · 花期等级 fa-seedling */
 };
 const MEDAL_CATS = [
     { key: 'honor', name: '排名荣誉', note: '月度结算 · 限时荣誉', items: [
@@ -951,7 +941,8 @@ function medalSVG(m, got) {
         + '<circle cx="40" cy="38" r="21.8" fill="none" stroke="' + c.ring + '" stroke-width="1.5" stroke-dasharray="3 4"/>'
         + '<circle cx="40" cy="38" r="19" fill="' + c.inner + '"/>'
         + (got ? '<g clip-path="url(#' + clip + ')"><ellipse cx="30" cy="24" rx="16" ry="7.5" fill="#ffffff" opacity=".45" transform="rotate(-24 30 24)"/></g>' : '')
-        + '<g transform="translate(30.4 28.4) scale(.8)" fill="none" stroke="' + c.icon + '" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" color="' + c.icon + '">' + (MOTIFS[m.motif] || MOTIFS.star) + '</g>'
+        /* 中心用面板同款 FontAwesome 图标（\f 码由 MOTIFS 给） */
+        + '<text x="40" y="45" text-anchor="middle" font-family="Font Awesome 6 Free" font-weight="900" font-size="20" fill="' + c.icon + '" stroke="none">' + (MOTIFS[m.motif] || MOTIFS.star) + '</text>'
         + sp + '</svg>';
 }
 function _statOf(cat) {
