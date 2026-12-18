@@ -18,16 +18,16 @@
 .pr-page .p-table thead th { position: sticky; top: 0; z-index: 2;
     background: var(--p-surface); backdrop-filter: blur(6px); }
 .pr-row { cursor: pointer; transition: background .12s; }
-.pr-row:hover { background: rgba(20,102,61,.05); }
-.dark .pr-row:hover { background: rgba(46,160,104,.10); }
-.pr-row.is-on { background: rgba(20,102,61,.09); box-shadow: inset 3px 0 0 #14663d; }
-.dark .pr-row.is-on { background: rgba(46,160,104,.14); }
+.pr-row:hover { background: rgba(37,99,235,.05); }
+.dark .pr-row:hover { background: rgba(96,165,250,.10); }
+.pr-row.is-on { background: rgba(37,99,235,.09); box-shadow: inset 3px 0 0 #2563eb; }
+.dark .pr-row.is-on { background: rgba(96,165,250,.14); }
 
 .pr-ava { width: 28px; height: 28px; border-radius: 9px; display: flex; align-items: center;
           justify-content: center; color: #fff; font-size: 12px; font-weight: 800; flex: 0 0 auto; }
 
 .pr-dur { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.pr-dur-bar { height: 5px; border-radius: 3px; background: #14663d; opacity: .75; flex: 0 0 auto; max-width: 76px; }
+.pr-dur-bar { height: 5px; border-radius: 3px; background: #2563eb; opacity: .75; flex: 0 0 auto; max-width: 76px; }
 
 .pr-hm, .pr-hm-axis { width: 100%; min-width: 0; }
 .pr-hm { display: grid; grid-template-columns: 88px repeat(24, minmax(0, 1fr)); gap: 3px; align-items: center; }
@@ -60,7 +60,7 @@
     .pr-kpi .p-kpi-value { font-size: 24px; }
 }
 .pr-tag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 999px;
-          font-size: 11px; font-weight: 600; background: rgba(20,102,61,.10); color: #14663d; }
+          font-size: 11px; font-weight: 600; background: rgba(37,99,235,.10); color: #2563eb; }
 .dark @media (max-width: 640px) {
     .pr-hide-sm { display: none !important; }
     .pr-dur-bar { display: none !important; }
@@ -83,7 +83,7 @@
     .pr-page { padding-bottom: 76px; }
     .pr-kpi .p-kpi-value { font-size: 24px; }
 }
-.pr-tag { background: rgba(46,160,104,.16); color: #93c5fd; }
+.pr-tag { background: rgba(96,165,250,.16); color: #93c5fd; }
 .pr-empty-mini { padding: 26px 0; text-align: center; font-size: 12px; opacity: .55; }
 </style>
 
@@ -212,7 +212,7 @@
     <div class="p-card mb-4" id="user-card">
         <div class="p-card-head">
             <div class="flex items-center gap-3 min-w-0">
-                <div class="pr-ava" id="u-ava" style="background:#14663d">—</div>
+                <div class="pr-ava" id="u-ava" style="background:#2563eb">—</div>
                 <div class="min-w-0">
                     <div class="p-card-title" id="u-title">选一个用户</div>
                     <div class="p-card-sub" id="u-sub">点上方排行的任意一行，这里会展开他的播放画像</div>
@@ -244,7 +244,7 @@
    导出：    /api/stats/export.csv
    ============================================================ */
 const ST = { range: '7d', start: '', end: '', sort: 'secs', userId: '', users: [] };
-const COLORS = ['#14663d','#06b6d4','#8b5cf6','#f59e0b','#10b981','#ef4444','#ec4899','#64748b'];
+const COLORS = ['#2563eb','#06b6d4','#8b5cf6','#f59e0b','#10b981','#ef4444','#ec4899','#64748b'];
 let uChart = null;
 
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => (
@@ -368,7 +368,7 @@ function renderMatrix() {
         html += `<div class="pr-hm-label" title="${esc(r.name)}">${esc(short(r.name))}</div>`;
         (r.hours || new Array(24).fill(0)).forEach((v, h) => {
             const a = v ? (0.12 + 0.88 * Math.min(1, v / max)).toFixed(2) : 0.05;
-            html += `<div class="pr-hm-cell" style="background:rgba(20,102,61,${a})"
+            html += `<div class="pr-hm-cell" style="background:rgba(37,99,235,${a})"
                           title="${esc(r.name)} · ${h}:00 — ${v} 次"></div>`;
         });
     });
@@ -442,7 +442,7 @@ async function selectUser(uid, quiet) {
             <div class="flex items-center gap-2 mb-1.5">
                 <span class="text-[12px] truncate" style="flex:0 0 96px" title="${esc(r.name)}">${esc(short(r.name))}</span>
                 <span style="flex:1;height:5px;border-radius:3px;background:rgba(148,163,184,.22);overflow:hidden">
-                    <span style="display:block;height:100%;width:${Math.max(3, Math.round(r.count / mx * 100))}%;background:#14663d;opacity:.75"></span>
+                    <span style="display:block;height:100%;width:${Math.max(3, Math.round(r.count / mx * 100))}%;background:#2563eb;opacity:.75"></span>
                 </span>
                 <span class="text-[11px] p-muted p-num" style="flex:0 0 34px;text-align:right">${fmtInt(r.count)}</span>
             </div>`).join('');
@@ -494,7 +494,7 @@ function renderUserTrend(d) {
         type: 'bar',
         data: { labels, datasets: [{
             label: '观看时长(小时)', data,
-            backgroundColor: 'rgba(20,102,61,.55)', borderRadius: 4, maxBarThickness: 22,
+            backgroundColor: 'rgba(37,99,235,.55)', borderRadius: 4, maxBarThickness: 22,
         }] },
         options: {
             responsive: true, maintainAspectRatio: false,
