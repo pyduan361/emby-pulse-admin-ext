@@ -47,6 +47,9 @@ def init_db():
 
         # 👇 新增：系统全局通知表
         c.execute('''CREATE TABLE IF NOT EXISTS sys_notifications (id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT, title TEXT, message TEXT, is_read INTEGER DEFAULT 0, action_url TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)''')
+        # 个人通知：user_id 为空串 = 推给所有人（旧行为）；否则只推给该用户
+        try: c.execute("ALTER TABLE sys_notifications ADD COLUMN user_id TEXT DEFAULT ''")
+        except: pass
 
         # 🔥 管理增强：客户端封禁表与操作审计表
         c.execute('''CREATE TABLE IF NOT EXISTS blocked_clients (name TEXT PRIMARY KEY, created_at TEXT, note TEXT)''')
@@ -71,6 +74,11 @@ def init_db():
         # 数字身份 / 花期 / 称号 / 连续签到
         for _col in ("jasmine_no TEXT", "growth INTEGER DEFAULT 0", "worn_title_id TEXT DEFAULT ''",
                      "sign_streak INTEGER DEFAULT 0", "last_checkin_date TEXT DEFAULT ''"):
+            try: c.execute("ALTER TABLE users_meta ADD COLUMN " + _col)
+            except Exception: pass
+        # 通知偏好（默认全开）：求片状态 TG 私聊 / 求片状态站内铃铛 / 追剧更新 TG
+        for _col in ("notify_req_tg INTEGER DEFAULT 1", "notify_req_inapp INTEGER DEFAULT 1",
+                     "notify_watch INTEGER DEFAULT 1"):
             try: c.execute("ALTER TABLE users_meta ADD COLUMN " + _col)
             except Exception: pass
         c.execute("""CREATE TABLE IF NOT EXISTS user_medals (user_id TEXT, medal_id TEXT, unlocked_at DATETIME DEFAULT CURRENT_TIMESTAMP, UNIQUE(user_id, medal_id))""")
@@ -261,20 +269,50 @@ def get_base_filter(user_id_filter):
     return where, params
 
 # 👇 核心修复：强制获取北京时间并显式写入，拒绝使用 SQLite 默认的 UTC 零时区！
-def add_sys_notification(notify_type: str, title: str, message: str, action_url: str = ""):
+def add_sys_notification(notify_type: str, title: str, message: str, action_url: str = "", user_id: str = ""):
     try:
         # 获取精准的北京时间 (UTC+8)
         now_str = (datetime.datetime.utcnow() + datetime.timedelta(hours=8)).strftime("%Y-%m-%d %H:%M:%S")
         
         conn = sqlite3.connect(DB_PATH)
         cur = conn.cursor()
+        # 老库可能还没补 user_id 列（本函数可能早于 init_db 执行）
+        try: cur.execute("ALTER TABLE sys_notifications ADD COLUMN user_id TEXT DEFAULT ''")
+        except Exception: pass
         
         # 显式指定 created_at 为咱们算好的北京时间
         cur.execute(
-            "INSERT INTO sys_notifications (type, title, message, action_url, created_at) VALUES (?, ?, ?, ?, ?)",
-            (notify_type, title, message, action_url, now_str)
+            "INSERT INTO sys_notifications (type, title, message, action_url, created_at, user_id) VALUES (?, ?, ?, ?, ?, ?)",
+            (notify_type, title, message, action_url, now_str, str(user_id or ""))
         )
         conn.commit()
         conn.close()
     except Exception as e:
         logger.error(f"[系统通知] 写入数据库失败: {e}")
+
+def _boll_of(v, default=True):
+    if v is None: return default
+    if isinstance(v, bool): return v
+    try: return int(v) != 0
+    except Exception:
+        return str(v).strip().lower() not in ("0", "false", "off", "no", "")
+
+def get_notify_prefs(uid):
+    """读取用户通知偏好；缺行/缺列时全部按默认「开」处理。"""
+    prefs = {"req_tg": True, "req_inapp": True, "watch": True}
+    try:
+        row = query_db(
+            "SELECT notify_req_tg, notify_req_inapp, notify_watch FROM users_meta WHERE user_id = ?",
+            (str(uid or ""),), one=True)
+        if row is None: return prefs
+        def _get(name, idx):
+            try: return row[idx]
+            except Exception: pass
+            try: return row[name]
+            except Exception: return None
+        prefs["req_tg"] = _boll_of(_get("notify_req_tg", 0), True)
+        prefs["req_inapp"] = _boll_of(_get("notify_req_inapp", 1), True)
+        prefs["watch"] = _boll_of(_get("notify_watch", 2), True)
+    except Exception:
+        pass
+    return prefs

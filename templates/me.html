@@ -246,6 +246,16 @@
     .me-toast { position: fixed; left: 50%; bottom: 96px; z-index: 150; transform: translate(-50%, 16px); max-width: 86vw; padding: 10px 16px; border-radius: 14px; background: rgba(20, 38, 27, .94); color: #fff; font-size: 13px; font-weight: 600; box-shadow: 0 10px 26px rgba(0, 0, 0, .3); opacity: 0; pointer-events: none; transition: transform .26s cubic-bezier(.34, 1.3, .64, 1), opacity .2s ease; text-align: center; }
     .me-toast.show { transform: translate(-50%, 0); opacity: 1; }
 
+    /* 通知抽屉 */
+    .ntf-item { padding: 11px 2px; border-top: 1px solid var(--line); }
+    .ntf-item.first { border-top: none; padding-top: 4px; }
+    .ntf-t { font-size: 14px; font-weight: 700; color: var(--ink); line-height: 1.45; }
+    .ntf-m { margin-top: 3px; font-size: 12.5px; color: var(--muted); line-height: 1.55; }
+    .ntf-tm { margin-top: 4px; font-size: 11px; color: var(--faint); }
+    .ntf-empty { padding: 18px 0; text-align: center; font-size: 13px; color: var(--muted); }
+    .ntf-foot { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); text-align: center; }
+    .ntf-foot a { font-size: 12.5px; font-weight: 700; color: var(--green-700); text-decoration: none; }
+
     /* 微交互 */
     .me-tile-btn, .me-medal-item, .me-req, .me-row, .me-medal-mini, .me-title-badge, .me-bell, .btn-main, .me-exp-unlock, .md-cell-main, .ti-card, .try-chip { transition: transform .24s cubic-bezier(.34, 1.56, .64, 1); }
     .me-tile-btn:active, .me-medal-item:active, .me-req:active, .me-row:active, .me-medal-mini:active, .me-title-badge:active, .me-bell:active, .btn-main:active, .me-exp-unlock:active, .md-cell-main:active, .ti-card:active, .try-chip:active { transform: scale(.95); transition: transform .09s ease-out; }
@@ -296,7 +306,7 @@
     <div class="me-hero">
         <h1>个人中心
             <button type="button" class="me-bell" id="bellBtn" onclick="bellTap()" aria-label="通知">
-                <i class="fa-solid fa-bell"></i><span class="dot"></span>
+                <i class="fa-solid fa-bell"></i><span class="dot" id="bellDot"></span>
             </button>
         </h1>
         <p>茉莉 Emby · 账号与求片都在这里</p>
@@ -376,6 +386,18 @@
 
     <!-- 签到花开 -->
     <div id="me-bloom" class="me-bloom" onclick="closeBloom()" aria-hidden="true"></div>
+
+    <!-- 通知抽屉 -->
+    <div id="sheetNotfy" class="sheet-overlay hidden" onclick="sheetTap(event)">
+        <div class="sheet-card">
+            <div class="sheet-grip"></div>
+            <button type="button" class="sheet-x" onclick="closeSheet('sheetNotfy')">✕</button>
+            <h3 class="sheet-title">通知</h3>
+            <p class="sheet-desc">求片受理、入库、被拒都会在这里提醒你。</p>
+            <div id="notfyList"><div class="ntf-empty">加载中…</div></div>
+            <div class="ntf-foot"><a href="/menu">通知设置 ›</a></div>
+        </div>
+    </div>
 
     <!-- 改号抽屉 -->
     <div id="sheetJasmine" class="sheet-overlay hidden" onclick="sheetTap(event)">
@@ -566,7 +588,46 @@ function toast(msg) {
     _toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
 }
 function soonToast(name) { toast(name + '：暂未接入，后续开放'); }
-function bellTap() { toast('暂无新通知'); }
+function hideBellDot() {
+    try {
+        const dot = document.getElementById('bellDot');
+        if (dot) dot.classList.add('hidden');
+    } catch (e) {}
+}
+async function bellTap() {
+    openSheet('sheetNotfy');
+    const box = document.getElementById('notfyList');
+    box.innerHTML = '<div class="ntf-empty">加载中…</div>';
+    const d = await getJSON('/api/notifications?limit=30');
+    const items = (d && d.items) || [];
+    if (!items.length) {
+        box.innerHTML = '<div class="ntf-empty">还没有通知</div>';
+        hideBellDot();
+        return;
+    }
+    box.innerHTML = items.map((n, i) => {
+        const ti = String(n.title || '通知');
+        const ms = String(n.message || '');
+        const tm = String(n.created_at || '').slice(5, 16);
+        return '<div class="ntf-item' + (i === 0 ? ' first' : '') + '">'
+            + '<div class="ntf-t">' + esc(ti) + '</div>'
+            + (ms ? '<div class="ntf-m">' + esc(ms) + '</div>' : '')
+            + (tm ? '<div class="ntf-tm">' + esc(tm) + '</div>' : '')
+            + '</div>';
+    }).join('');
+    try { await postJSON('/api/notifications/read', {}); } catch (e) {}
+    hideBellDot();
+}
+async function loadNotfyDot() {
+    const d = await getJSON('/api/notifications?limit=1');
+    if (!d) return;
+    try {
+        const dot = document.getElementById('bellDot');
+        if (!dot) return;
+        if (Number(d.unread_count || 0) > 0) dot.classList.remove('hidden');
+        else dot.classList.add('hidden');
+    } catch (e) {}
+}
 
 async function getJSON(url) {
     try {
@@ -1207,11 +1268,12 @@ function loadMe() {
     });
 }
 loadMe();
+loadNotfyDot();
 document.addEventListener('keydown', function (ev) {
     if (!ev || ev.key !== 'Escape') return;
     if (document.getElementById('me-bloom').classList.contains('is-open')) return closeBloom();
     if (document.getElementById('unlockOverlay').classList.contains('is-open')) return closeUnlock();
-    ['sheetMedalDetail', 'sheetMedals', 'sheetTitles', 'sheetFlower', 'sheetJasmine'].forEach(id => {
+    ['sheetMedalDetail', 'sheetMedals', 'sheetTitles', 'sheetFlower', 'sheetJasmine', 'sheetNotfy'].forEach(id => {
         const ov = document.getElementById(id);
         if (ov && !ov.classList.contains('hidden')) closeSheet(id);
     });

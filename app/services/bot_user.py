@@ -35,7 +35,7 @@ import traceback
 import requests
 
 from app.core.config import cfg
-from app.core.database import DB_PATH, query_db
+from app.core.database import DB_PATH, query_db, get_notify_prefs, add_sys_notification
 from app.core.password_policy import check_password, describe_rules
 from app.services.request_policy import (
     REQUEST_POLICY_REJECT_REASON,
@@ -2290,6 +2290,68 @@ def _request_status_text(status: int, reason: str = "") -> str:
     return labels.get(int(status or 0), "未知状态")
 
 
+def _push_inapp_request_notice(uid, tid, season, status, media_title, reason=None) -> bool:
+    """给请求者写一条站内铃铛通知；按 event=inapp:<status> 幂等，同一状态只写一次。"""
+    event = f"inapp:{status}"
+    icon, tail = _REQ_NOTICE.get(status, ("🎬", "状态更新"))
+    try:
+        conn = sqlite3.connect(DB_PATH, timeout=15)
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT status FROM request_notification_log WHERE tmdb_id=? AND season=? AND event=? AND recipient=?",
+            (int(tid), int(season or 0), event, str(uid)),
+        )
+        old = cur.fetchone()
+        if old and old[0] == "sent":
+            conn.close()
+            return False
+        cur.execute(
+            "INSERT INTO request_notification_log "
+            "(tmdb_id, season, event, recipient, status, attempts, updated_at) "
+            "VALUES (?, ?, ?, ?, 'pending', 1, CURRENT_TIMESTAMP) "
+            "ON CONFLICT(tmdb_id, season, event, recipient) DO UPDATE SET "
+            "status='pending', attempts=attempts+1, updated_at=CURRENT_TIMESTAMP",
+            (int(tid), int(season or 0), event, str(uid)),
+        )
+        conn.commit()
+        conn.close()
+    except Exception as e:
+        logger.warning(f"[求片通知] 站内通知幂等记录失败 uid={uid}: {e}")
+        return False
+
+    title = f"{icon} 《{media_title}》{tail}"
+    if status == 2:
+        msg = "直接搜片名就能看，不用再翻进度。"
+    elif status == 3:
+        msg = f"原因：{reason or '管理员未说明'}"
+    elif status == 1:
+        msg = "已通过，正在自动下载。"
+    elif status == 4:
+        msg = "已接单，管理员正在上片。"
+    else:
+        msg = "状态已更新。"
+    ok = False
+    err = None
+    try:
+        add_sys_notification("request", title, msg, "/me", user_id=str(uid))
+        ok = True
+    except Exception as e:
+        err = str(e)[:200]
+        logger.warning(f"[求片通知] 写站内通知失败 uid={uid}: {e}")
+    try:
+        conn = sqlite3.connect(DB_PATH, timeout=15)
+        conn.execute(
+            "UPDATE request_notification_log SET status=?, sent_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP, last_error=? "
+            "WHERE tmdb_id=? AND season=? AND event=? AND recipient=?",
+            ("sent" if ok else "failed", err, int(tid), int(season or 0), event, str(uid)),
+        )
+        conn.commit()
+        conn.close()
+    except Exception:
+        pass
+    return ok
+
+
 def notify_request_users(tid, season=0, status=0, reason=None, title=None, bot=None) -> dict:
     """按状态通知该工单所有求片人；同一状态只发送一次。"""
     try:
@@ -2331,6 +2393,18 @@ def notify_request_users(tid, season=0, status=0, reason=None, title=None, bot=N
     with _REQ_NOTIFY_LOCK:
         for ru in rows:
             uid = str(ru["user_id"] or "").strip()
+            if not uid:
+                continue
+            prefs = get_notify_prefs(uid)
+            # 站内铃铛通知（个人中心铃铛），与 TG 推送各自独立
+            if prefs.get("req_inapp", True):
+                try:
+                    _push_inapp_request_notice(uid, tid, season, status, media_title, reason)
+                except Exception as e:
+                    logger.warning(f"[求片通知] 站内通知异常 uid={uid}: {e}")
+            if not prefs.get("req_tg", True):
+                result["skipped"] += 1
+                continue
             chat = chat_of_user(uid)
             if not chat:
                 result["failed"] += 1

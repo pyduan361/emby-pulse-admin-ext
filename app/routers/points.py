@@ -8,7 +8,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel
 from typing import List, Optional
 from app.core.config import cfg, templates
-from app.core.database import DB_PATH, query_db, add_sys_notification
+from app.core.database import DB_PATH, query_db, add_sys_notification, get_notify_prefs
 from app.core.media_adapter import media_api
 from app.services.bot_service import bot
 
@@ -539,5 +539,60 @@ async def claim_medal_reward(request: Request):
         try: _IDENT_CACHE.clear()
         except Exception: pass
         return {"status": "success", "already": False, "reward": reward, "balance": new_bal}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
+
+NOTIFY_PREF_COLS = (
+    ("req_tg", "notify_req_tg"),
+    ("req_inapp", "notify_req_inapp"),
+    ("watch", "notify_watch"),
+)
+
+
+@router.get("/api/user/notify_prefs")
+def get_user_notify_prefs(request: Request):
+    """读通知设置：求片 TG 提醒 / 站内铃铛提醒 / 追剧更新提醒。"""
+    user = request.session.get("req_user")
+    if not user: return {"status": "error", "message": "未登录"}
+    try:
+        uid = str(user.get("Id") or "")
+        if not uid: return {"status": "error", "message": "未登录"}
+        prefs = get_notify_prefs(uid)
+        tg_bound = False
+        try:
+            from app.services.bot_user import chat_of_user
+            tg_bound = bool(chat_of_user(uid))
+        except Exception:
+            pass
+        prefs["tg_bound"] = tg_bound
+        return {"status": "success", "data": prefs}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
+
+@router.post("/api/user/notify_prefs")
+async def save_user_notify_prefs(request: Request):
+    """保存通知设置（只改传了的开关，未传的保持原值）。"""
+    user = request.session.get("req_user")
+    if not user: return {"status": "error", "message": "未登录"}
+    try:
+        uid = str(user.get("Id") or "")
+        if not uid: return {"status": "error", "message": "未登录"}
+        data = await request.json()
+        cur = get_notify_prefs(uid)
+        if isinstence(data, dict):
+            for key, _col in NOTIFY_PREF_COLS:
+                if key in data:
+                    cur[key] = bool(data.get(key))
+        conn = sqlite3.connect(DB_PATH); c = conn.cursor()
+        c.execute("INSERT OR IGNORE INTO users_meta (user_id, points, req_quota) VALUES (?, 0, -1)", (uid,))
+        c.execute(
+            "UPDATE users_meta SET notify_req_tg = ?, notify_req_inapp = ?, notify_watch = ? WHERE user_id = ?",
+            (1 if cur["req_tg"] else 0, 1 if cur["req_inapp"] else 0, 1 if cur["watch"] else 0, uid))
+        conn.commit(); conn.close()
+        return {"status": "success",
+                "data": {"req_tg": cur["req_tg"], "req_inapp": cur["req_inapp"], "watch": cur["watch"]},
+                "message": "通知设置已保存"}
     except Exception as e:
         return {"status": "error", "message": str(e)}

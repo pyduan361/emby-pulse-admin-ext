@@ -1,6 +1,6 @@
 import sqlite3
 import logging
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel
 from typing import Optional
 from app.core.database import query_db, DB_PATH
@@ -11,6 +11,19 @@ router = APIRouter(prefix="/api/notifications", tags=["系统通知"])
 
 class MarkReadReq(BaseModel):
     id: Optional[int] = None
+
+def _viewer_uid(request) -> str:
+    """当前登录用户 ID：req_user（求片会员）优先，其次后台 session 的 user。"""
+    try:
+        if request is None: return ""
+        s = request.session or {}
+        u = s.get("req_user") or s.get("user") or {}
+        if isinstance(u, dict):
+            return str(u.get("Id") or u.get("id") or "")
+        try: return str(u.get("Id") or "")
+        except Exception: return str(getattr(u, "Id", "") or "")
+    except Exception:
+        return ""
 
 def ensure_table_exists():
     try:
@@ -30,6 +43,11 @@ def ensure_table_exists():
             c.execute("ALTER TABLE sys_notifications ADD COLUMN is_cleared INTEGER DEFAULT 0")
         except:
             pass # 如果已经有了就会报错，忽略即可
+        # 🔥 个人通知：user_id 为空串 = 推给所有人；否则只给该用户看
+        try:
+            c.execute("ALTER TABLE sys_notifications ADD COLUMN user_id TEXT DEFAULT ''")
+        except:
+            pass
         conn.commit()
         conn.close()
     except Exception as e:
@@ -37,18 +55,26 @@ def ensure_table_exists():
 
 @router.get("")
 @router.get("/")
-async def get_notifications(limit: int = 10, history: bool = False):
+async def get_notifications(request: Request, limit: int = 10, history: bool = False):
     ensure_table_exists()
     try:
-        # 未读数量只统计没被清空的
-        count_res = query_db("SELECT COUNT(*) as c FROM sys_notifications WHERE is_read = 0 AND is_cleared = 0")
+        uid = _viewer_uid(request)
+        if uid:
+            vis = "(user_id IS NULL OR user_id = '' OR user_id = ?)"
+            vargs = (uid,)
+        else:
+            vis = "(user_id IS NULL OR user_id = '')"
+            vargs = ()
+
+        # 未读数量只统计没被清空的、当前用户能看到的
+        count_res = query_db("SELECT COUNT(*) as c FROM sys_notifications WHERE is_read = 0 AND is_cleared = 0 AND " + vis, vargs)
         unread_count = count_res[0]['c'] if count_res else 0
 
         # 🔥 核心逻辑：如果是拉取历史记录，就无视 is_cleared 标志全部拉出；否则只拉取未被清理的
         if history:
-            rows = query_db("SELECT * FROM sys_notifications ORDER BY created_at DESC LIMIT ?", (limit,))
+            rows = query_db("SELECT * FROM sys_notifications WHERE " + vis + " ORDER BY created_at DESC LIMIT ?", vargs + (limit,))
         else:
-            rows = query_db("SELECT * FROM sys_notifications WHERE is_cleared = 0 ORDER BY created_at DESC LIMIT ?", (limit,))
+            rows = query_db("SELECT * FROM sys_notifications WHERE is_cleared = 0 AND " + vis + " ORDER BY created_at DESC LIMIT ?", vargs + (limit,))
         
         notifications = []
         if rows:
@@ -68,14 +94,18 @@ async def get_notifications(limit: int = 10, history: bool = False):
         return {"success": False, "msg": str(e)}
 
 @router.post("/read")
-async def mark_as_read(req: MarkReadReq):
+async def mark_as_read(req: MarkReadReq, request: Request):
     try:
+        uid = _viewer_uid(request)
         conn = sqlite3.connect(DB_PATH)
         cur = conn.cursor()
         if req.id:
             cur.execute("UPDATE sys_notifications SET is_read = 1 WHERE id = ?", (req.id,))
         else:
-            cur.execute("UPDATE sys_notifications SET is_read = 1 WHERE is_read = 0 AND is_cleared = 0")
+            if uid:
+                cur.execute("UPDATE sys_notifications SET is_read = 1 WHERE is_read = 0 AND is_cleared = 0 AND (user_id IS NULL OR user_id = '' OR user_id = ?)", (uid,))
+            else:
+                cur.execute("UPDATE sys_notifications SET is_read = 1 WHERE is_read = 0 AND is_cleared = 0 AND (user_id IS NULL OR user_id = '')")
         conn.commit()
         conn.close()
         return {"success": True}
@@ -83,12 +113,16 @@ async def mark_as_read(req: MarkReadReq):
         return {"success": False, "msg": str(e)}
 
 @router.delete("/clear")
-async def clear_notifications():
+async def clear_notifications(request: Request):
     try:
+        uid = _viewer_uid(request)
         conn = sqlite3.connect(DB_PATH)
         cur = conn.cursor()
         # 🔥 核心逻辑：不再是 DELETE FROM，而是软删除（同时标记为已读并隐藏）
-        cur.execute("UPDATE sys_notifications SET is_cleared = 1, is_read = 1 WHERE is_cleared = 0")
+        if uid:
+            cur.execute("UPDATE sys_notifications SET is_cleared = 1, is_read = 1 WHERE is_cleared = 0 AND (user_id IS NULL OR user_id = '' OR user_id = ?)", (uid,))
+        else:
+            cur.execute("UPDATE sys_notifications SET is_cleared = 1, is_read = 1 WHERE is_cleared = 0 AND (user_id IS NULL OR user_id = '')")
         conn.commit()
         conn.close()
         return {"success": True}

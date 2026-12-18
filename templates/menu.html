@@ -28,6 +28,14 @@
     .menu-switch::before { content: ""; position: absolute; left: 3px; top: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 2px 6px rgba(0, 0, 0, .18); transition: transform .24s cubic-bezier(.34, 1.56, .64, 1); }
     .menu-switch.on { background: #1a7a4a; }
     .menu-switch.on::before { transform: translateX(18px); }
+    .sheet-desc { margin: 0 0 10px; font-size: 12.5px; color: #7c8a80; line-height: 1.6; }
+    .ntfy-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 0; border-top: 1px solid #e7ede8; }
+    .ntfy-row.first { border-top: none; padding-top: 6px; }
+    .ntfy-main { flex: 1 1 auto; min-width: 0; }
+    .ntfy-t { font-size: 15px; font-weight: 700; color: #1c2b21; }
+    .ntfy-s { margin-top: 3px; font-size: 12px; color: #7c8a80; line-height: 1.5; }
+    .ntfy-note { margin-top: 12px; padding: 10px 12px; border-radius: 12px; background: #fdf0dc; color: #b97a1a; font-size: 12px; line-height: 1.6; }
+    .ntfy-note.hidden { display: none; }
 
     .sheet-overlay { position: fixed; inset: 0; z-index: 95; display: flex; align-items: flex-end; justify-content: center; background: rgba(6, 20, 13, .55); backdrop-filter: blur(5px); -webkit-backdrop-filter: blur(5px); }
     .sheet-overlay.hidden { display: none !important; }
@@ -79,7 +87,7 @@
     <div class="menu-card">
         <a class="menu-row" href="/me"><span class="menu-left"><span class="menu-ic"><i class="fa-solid fa-circle-user"></i></span><span class="menu-tx">个人中心<div class="menu-sub">头像、资料、我的求片</div></span></span><span class="menu-chev">›</span></a>
         <button type="button" class="menu-row" onclick="openSheet('sheetPwd')"><span class="menu-left"><span class="menu-ic"><i class="fa-solid fa-lock"></i></span><span class="menu-tx">修改密码</span></span><span class="menu-chev">›</span></button>
-        <button type="button" class="menu-row" onclick="soonToast('通知设置')"><span class="menu-left"><span class="menu-ic"><i class="fa-solid fa-bell"></i></span><span class="menu-tx">通知设置<div class="menu-sub">求片入库时提醒我</div></span></span><span class="menu-chev">›</span></button>
+        <button type="button" class="menu-row" onclick="openSheet('sheetNotfy')"><span class="menu-left"><span class="menu-ic"><i class="fa-solid fa-bell"></i></span><span class="menu-tx">通知设置<div class="menu-sub">求片入库时提醒我</div></span></span><span class="menu-chev">›</span></button>
         <div class="menu-row" style="cursor:default">
             <span class="menu-left"><span class="menu-ic"><i class="fa-solid fa-moon"></i></span><span class="menu-tx">深色模式</span></span>
             <button type="button" class="menu-switch" id="darkSwitch" role="switch" aria-checked="false" onclick="toggleDark()"></button>
@@ -91,6 +99,29 @@
         <a class="menu-row" href="/about"><span class="menu-left"><span class="menu-ic"><i class="fa-solid fa-circle-info"></i></span><span class="menu-tx">关于茉莉 Emby</span></span><span class="menu-chev">›</span></a>
         <a class="menu-row" href="/myfreq"><span class="menu-left"><span class="menu-ic"><i class="fa-solid fa-wave-square"></i></span><span class="menu-tx">我的请求频率<div class="menu-sub">播放器 / 请求类型明细</div></span></span><span class="menu-chev">›</span></a>
         <a class="menu-row danger" href="/logout">退出登录</a>
+    </div>
+
+    <!-- 通知设置抽屉 -->
+    <div id="sheetNotfy" class="sheet-overlay hidden" onclick="sheetTap(event)">
+        <div class="sheet-card">
+            <div class="sheet-grip"></div>
+            <button type="button" class="sheet-x" onclick="closeSheet('sheetNotfy')">✕</button>
+            <h3 class="sheet-title">通知设置</h3>
+            <p class="sheet-desc">选择哪些事情要提醒你；关掉后不会丢消息，只是不再打扰。</p>
+            <div class="ntfy-row first">
+                <div class="ntfy-main"><div class="ntfy-t">求片进度提醒</div><div class="ntfy-s">求片受理 / 入库 / 被拒时，通过 TG 私聊通知我</div></div>
+                <button type="button" class="menu-switch" id="ntfyTg" role="switch" aria-checked="true" onclick="toggleNotfy('req_tg', this)"></button>
+            </div>
+            <div class="ntfy-note hidden" id="ntfyTgNote">还没绑定 Telegram，TG 私聊提醒暂时收不到；在 TG 里绑定账号后就能收到。</div>
+            <div class="ntfy-row">
+                <div class="ntfy-main"><div class="ntfy-t">站内铃铛提醒</div><div class="ntfy-s">在个人中心右上角铃铛里显示求片进度</div></div>
+                <button type="button" class="menu-switch" id="ntfyIn" role="switch" aria-checked="true" onclick="toggleNotfy('req_inapp', this)"></button>
+            </div>
+            <div class="ntfy-row">
+                <div class="ntfy-main"><div class="ntfy-t">追剧更新提醒</div><div class="ntfy-s">你订阅的剧集新集入库时，TG 私聊提醒我</div></div>
+                <button type="button" class="menu-switch" id="ntfyWatch" role="switch" aria-checked="true" onclick="toggleNotfy('watch', this)"></button>
+            </div>
+        </div>
     </div>
 
     <!-- 改密抽屉 -->
@@ -124,6 +155,52 @@ function mtoast(msg) {
     _mtoastTimer = setTimeout(() => el.classList.remove('show'), 2600);
 }
 function soonToast(name) { mtoast(name + '：暂未接入，后续开放'); }
+/* ---------- 通知设置 ---------- */
+let NTFY = { req_tg: true, req_inapp: true, watch: true };
+function _ntfySw(id, on) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (on) el.classList.add('on'); else el.classList.remove('on');
+    el.setAttribute('aria-checked', on ? 'true' : 'false');
+}
+function _ntfyPaint() {
+    _ntfySw('ntfyTg', NTFY.req_tg);
+    _ntfySw('ntfyIn', NTFY.req_inapp);
+    _ntfySw('ntfyWatch', NTFY.watch);
+}
+async function loadNotfyPrefs() {
+    const d = await mgetJSON('/api/user/notify_prefs');
+    if (d && d.status == 'success' && d.data) {
+        NTFY.req_tg = d.data.req_tg !== false;
+        NTFY.req_inapp = d.data.req_inapp !== false;
+        NTFY.watch = d.data.watch !== false;
+    }
+    _ntfyPaint();
+    const note = document.getElementById('ntfyTgNote');
+    if (note) {
+        if (d && d.data && d.data.tg_bound === false) note.classList.remove('hidden');
+        else note.classList.add('hidden');
+    }
+}
+async function toggleNotfy(key, el) {
+    const on = !el.classList.contains('on');
+    NTFY[key] = on;
+    _ntfySw(el.id, on);
+    const body = {}; body[key] = on;
+    const d = await mpostJSON('/api/user/notify_prefs', body);
+    if (!d || d.status != 'success') {
+        NTFY[key] = !on;
+        _ntfySw(el.id, !on);
+        mtoast((d && d.message) || '保存失败，稍后再试');
+        return;
+    }
+    if (d.data) {
+        NTFY.req_tg = d.data.req_tg !== false;
+        NTFY.req_inapp = d.data.req_inapp !== false;
+        NTFY.watch = d.data.watch !== false;
+    }
+    mtoast(on ? '通知已开启' : '通知已关闭');
+}
 async function mgetJSON(url) {
     try { const r = await fetch(url); if (!r.ok) throw new Error('HTTP ' + r.status); return await r.json(); }
     catch (e) { console.warn('[菜单]', url, e.message); return null; }
@@ -232,6 +309,7 @@ function initDark() {
     } catch (e) {}
 }
 initDark();
+loadNotfyPrefs();
 loadMenuIdentity();
 loadMenuUser();
 document.addEventListener('keydown', function (ev) {

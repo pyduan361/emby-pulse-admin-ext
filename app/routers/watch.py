@@ -14,7 +14,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
 from app.core.config import cfg
-from app.core.database import query_db
+from app.core.database import query_db, get_notify_prefs
 from app.core.media_adapter import media_api
 
 router = APIRouter()
@@ -237,6 +237,12 @@ def notify_watchers(items, mode="new", bot=None) -> int:
             if not chat_id:
                 # 没绑定 TG 的用户跳过；下次他在网页绑定后自然能收到
                 continue
+            # 通知设置：追剧更新提醒（默认开）
+            try:
+                if not get_notify_prefs(d.get("user_id") or "").get("watch", True):
+                    continue
+            except Exception:
+                pass
             if (d.get("last_notice") or "") == ids:
                 continue  # 同一批已经通知过（webhook 与扫描撞车时兜底）
             lines = [
