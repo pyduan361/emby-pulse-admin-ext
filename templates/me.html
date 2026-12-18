@@ -256,6 +256,16 @@
     .ntf-foot { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); text-align: center; }
     .ntf-foot a { font-size: 12.5px; font-weight: 700; color: var(--green-700); text-decoration: none; }
 
+    /* 勋章中心图标：面板同款 FA 图标，叠在花芯中央 */
+    .medal-warp { position: relative; display: inline-flex; align-items: center; justify-content: center; line-height: 1; }
+    .medal-ic { position: absolute; left: 0; top: 24%; width: 100%; height: 34%; display: flex; align-items: center; justify-content: center; font-size: 13px; transform-origin: 50% 50%; pointer-events: none; }
+    .me-medal-mini .medal-ic { font-size: 6px; }
+    .md-sum-ic .medal-ic { font-size: 14px; }
+    .md-cell-main .medal-ic { font-size: 11px; }
+    .md-detail-ic .medal-ic { font-size: 28px; }
+    .unlock-icon .medal-ic { font-size: 40px; }
+    .unlock.is-open .unlock-icon .medal-ic { animation: unlock-flip 1.2s cubic-bezier(.22, 1, .36, 1) forwards; }
+
     /* 微交互 */
     .me-tile-btn, .me-medal-item, .me-req, .me-row, .me-medal-mini, .me-title-badge, .me-bell, .btn-main, .me-exp-unlock, .md-cell-main, .ti-card, .try-chip { transition: transform .24s cubic-bezier(.34, 1.56, .64, 1); }
     .me-tile-btn:active, .me-medal-item:active, .me-req:active, .me-row:active, .me-medal-mini:active, .me-title-badge:active, .me-bell:active, .btn-main:active, .me-exp-unlock:active, .md-cell-main:active, .ti-card:active, .try-chip:active { transform: scale(.95); transition: transform .09s ease-out; }
@@ -540,15 +550,15 @@ function _jstamp(x, y, s) {
     return h;
 }
 const MOTIFS = {
-    /* 直接用面板（侧栏）那套 FontAwesome 图标，与整站 UI 一个图标家族 */
-    crown: '&#xe0e3;',   /* 面板 · 播放报表 fa-chart-column（排行） */
-    clock: '&#xf1da;',   /* 面板 · 播放历史 fa-clock-rotate-left */
-    film: '&#xf008;',    /* 面板 · 内容排行 fa-film */
-    flame: '&#xf073;',   /* 面板 · 追剧日历 fa-calendar-days */
-    ticket: '&#xe131;',  /* 面板 · 工单大厅/求片 fa-clapperboard */
-    star: '&#xe131;',    /* 求片之星 → 同求片 fa-clapperboard */
-    heart: '&#xf509;',   /* 面板 · 用户管理 fa-users-gear */
-    flower: '&#xf4d8;'   /* 面板 · 花期等级 fa-seedling */
+    /* 直接用面板（侧栏）那套 FontAwesome 图标类名，与整站 UI 一个图标家族 */
+    crown: 'fa-chart-column',        /* 面板 · 播放报表（排行） */
+    clock: 'fa-clock-rotate-left',   /* 面板 · 播放历史 */
+    film: 'fa-film',                 /* 面板 · 内容排行 */
+    flame: 'fa-calendar-days',       /* 面板 · 追剧日历 */
+    ticket: 'fa-clapperboard',       /* 面板 · 工单大厅/求片 */
+    star: 'fa-clapperboard',         /* 求片之星 → 同求片 */
+    heart: 'fa-users-gear',          /* 面板 · 用户管理 */
+    flower: 'fa-seedling'            /* 面板 · 花期等级 */
 };
 const MEDAL_CATS = [
     { key: 'honor', name: '排名荣誉', note: '月度结算 · 限时荣誉', items: [
@@ -928,7 +938,7 @@ function medalSVG(m, got) {
     petals += '<ellipse cx="40" cy="10.5" rx="3.2" ry="5.4" fill="#ffffff" opacity=".55" transform="rotate(-22 40 10.5)"/>';
     const sp = (got && m.tier === 'diamond')
         ? '<path d="M62 12l1.6 4 4 1.6-4 1.6L62 23l-1.6-3.8-4-1.6 4-1.6z" fill="#bfe9fb"/><path d="M16 20l1.1 2.8 2.8 1.1-2.8 1.1L16 27.8l-1.1-2.8-2.8-1.1 2.8-1.1z" fill="#dff4fd"/>' : '';
-    return '<svg viewBox="0 0 80 92" role="img" aria-label="' + esc(m.name) + '勋章">'
+    return '<span class="medal-warp"><svg viewBox="0 0 80 92" role="img" aria-label="' + esc(m.name) + '勋章">'
         + '<defs><clipPath id="' + clip + '"><circle cx="40" cy="38" r="19"/></clipPath></defs>'
         + petals
         /* 茉莉叶形挂带（带叶脉） */
@@ -941,9 +951,9 @@ function medalSVG(m, got) {
         + '<circle cx="40" cy="38" r="21.8" fill="none" stroke="' + c.ring + '" stroke-width="1.5" stroke-dasharray="3 4"/>'
         + '<circle cx="40" cy="38" r="19" fill="' + c.inner + '"/>'
         + (got ? '<g clip-path="url(#' + clip + ')"><ellipse cx="30" cy="24" rx="16" ry="7.5" fill="#ffffff" opacity=".45" transform="rotate(-24 30 24)"/></g>' : '')
-        /* 中心用面板同款 FontAwesome 图标（\f 码由 MOTIFS 给） */
-        + '<text x="40" y="45" text-anchor="middle" font-family="Font Awesome 6 Free" font-weight="900" font-size="20" fill="' + c.icon + '" stroke="none">' + (MOTIFS[m.motif] || MOTIFS.star) + '</text>'
-        + sp + '</svg>';
+        + sp + '</svg>'
+        /* 中心图标：面板同款 FontAwesome（HTML 的 <i> 叠加，字体一定能命中） */
+        + '<i class="fa-solid ' + (MOTIFS[m.motif] || MOTIFS.star) + ' medal-ic" style="color:' + c.icon + '"></i></span>';
 }
 function _statOf(cat) {
     const s = (ID && ID.stats) || {};
