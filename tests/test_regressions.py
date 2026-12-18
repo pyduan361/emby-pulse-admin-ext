@@ -2004,7 +2004,7 @@ class PasswordStrengthGuardTest(unittest.TestCase):
         m = U.UserUpdateModelEx(user_id="u1", password="Pulse2026!@")
         gone = mock.Mock(status_code=404, content=[])
         with mock.patch.object(U, "query_db", return_value=None), \
-                mock.patch.object(U, "invalidates_users"), \
+                mock.patch.object(U, "invalidate_users"), \
                 mock.patch.object(U.media_api, "post", return_value=mock.Mock(status_code=200)) as post, \
                 mock.patch.object(U.media_api, "get", return_value=gone):
             d = U.api_manage_user_update(m, Req())
