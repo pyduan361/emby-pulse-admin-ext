@@ -282,7 +282,8 @@ def ensure_rebind_schema() -> None:
             )"""
         )
         _cols = {r[1] for r in conn.execute(f"PRAGMA table_info({REBIND_TABLE})").fetchall()}
-        for _col, _ddl in (("new_user_id", "TEXT"), ("new_username", "TEXT")):
+        for _col, _ddl in (("new_user_id", "TEXT"), ("new_username", "TEXT"),
+                           ("new_weak_pw", "INTEGER DEFAULT 0")):
             if _col not in _cols:
                 conn.execute(f"ALTER TABLE {REBIND_TABLE} ADD COLUMN {_col} {_ddl}")
         # 旧版待审申请没有目标新账号，无法直接执行新绑定；升级时统一关闭，避免
@@ -434,6 +435,21 @@ def _emby_auth(username: str, password: str):
     except Exception as e:
         logger.warning(f"[用户命令] Emby 认证异常: {e}")
     return None
+
+
+def _weak_pw_bind_note(uid, uname, cid, password) -> str:
+    """绑定成功后的弱密码宽限处理：强密码清除记录，弱密码记录并返回提醒文案。"""
+    try:
+        from app.services import weak_pw_guard as _wpg
+        ok, why = check_password(password, uname)
+        if ok:
+            _wpg.clear_weak(uid, "bind_strong_password")
+            return ""
+        rec = _wpg.record_weak_binding(uid, uname, cid, why=why)
+        return "\n\n" + _wpg.warning_text(rec, why)
+    except Exception as e:
+        logger.warning(f"[弱密码管控] 绑定检查失败: {e}")
+        return ""
 
 
 def _require_bind(bot, cid, platform="tg") -> bool:
@@ -1592,6 +1608,11 @@ def cmd_resetpw(bot, cid, args, platform="tg"):
         admin_ops._set_password(uid, new_pw)
         admin_ops.audit("user_reset_password_by_code", uname,
                         f"chat_id={cid} via=safecode", source="bot")
+        try:
+            from app.services import weak_pw_guard as _wpg
+            _wpg.clear_weak(uid, "bot_safecode_reset")
+        except Exception:
+            pass
     except Exception as e:
         logger.warning(f"[安全码] 重置密码失败: {e}")
         return _say(bot, cid, "❌ 重置失败，请稍后重试或联系管理员。", platform)
@@ -1684,6 +1705,11 @@ def cmd_passwd(bot, cid, args, platform="tg"):
         from app.services import admin_ops
         admin_ops._set_password(uid, new_pw)
         admin_ops.audit("user_change_password", uname, f"chat_id={cid}", source="bot")
+        try:
+            from app.services import weak_pw_guard as _wpg
+            _wpg.clear_weak(uid, "bot_passwd")
+        except Exception:
+            pass
     except Exception as e:
         logger.warning(f"[用户命令] 改密失败: {e}")
         return _say(bot, cid, "❌ 改密失败，请稍后重试或联系管理员。", platform)
@@ -3868,25 +3894,32 @@ def cmd_bind(bot, cid, args, platform="tg"):
         _save_binding(cid, uid, real_name)
         policy = user.get("Policy") or {}
         role = "管理员" if policy.get("IsAdministrator") else "会员"
+        guard_note = _weak_pw_bind_note(uid, real_name, cid, password)
         return _say(
             bot, cid,
             f"✅ <b>绑定成功</b>\n\n"
             f"账号：<b>{_e(real_name)}</b>（{role}）\n"
-            f"现在可以查看到期时间、配额、签到和求片进度了。",
+            f"现在可以查看到期时间、配额、签到和求片进度了。{guard_note}",
             platform, _start_kb(cid),
         )
 
     # 已绑定同一账号：无需换绑，只刷新资料。
     if str(old["user_id"]) == str(uid):
         _save_binding(cid, uid, real_name)
+        guard_note = _weak_pw_bind_note(uid, real_name, cid, password)
         return _say(
             bot, cid,
-            f"ℹ️ 你当前绑定的就是 <b>{_e(real_name)}</b>，无需换绑。",
+            f"ℹ️ 你当前绑定的就是 <b>{_e(real_name)}</b>，无需换绑。{guard_note}",
             platform, _start_kb(cid),
         )
 
     # 已绑定其它账号：不能直接改绑定，转为提交换绑申请，等待管理员审批。
-    return _submit_rebind_with_user(bot, cid, platform, old, user, username)
+    weak_pw = False
+    try:
+        weak_pw = not check_password(password, real_name)[0]
+    except Exception:
+        weak_pw = False
+    return _submit_rebind_with_user(bot, cid, platform, old, user, username, weak_pw=weak_pw)
 
 
 def cmd_unbind(bot, cid, args, platform="tg"):
@@ -4489,7 +4522,7 @@ def _ask_rebind(bot, cid, platform, prefix=""):
     )
 
 
-def _submit_rebind_with_user(bot, cid, platform, old, user, input_username):
+def _submit_rebind_with_user(bot, cid, platform, old, user, input_username, weak_pw=False):
     """校验并提交换绑申请（不修改原绑定），随后通知管理员。"""
     uid = str(user.get("Id") or "")
     if not uid:
@@ -4532,9 +4565,10 @@ def _submit_rebind_with_user(bot, cid, platform, old, user, input_username):
             return _say(bot, cid, _rebind_pending_notice(dup), platform, _start_kb(cid))
         cur = conn.execute(
             f"INSERT INTO {REBIND_TABLE} "
-            f"(chat_id, old_user_id, old_username, new_user_id, new_username, reason, status, created_at) "
-            f"VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)",
-            (str(cid), str(old["user_id"]), old["username"] or "", uid, real_name, "", now),
+            f"(chat_id, old_user_id, old_username, new_user_id, new_username, new_weak_pw, reason, status, created_at) "
+            f"VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)",
+            (str(cid), str(old["user_id"]), old["username"] or "", uid, real_name,
+             1 if weak_pw else 0, "", now),
         )
         rid = cur.lastrowid
         conn.commit()
@@ -4565,13 +4599,26 @@ def _submit_rebind_with_user(bot, cid, platform, old, user, input_username):
         _btn(f"✅ 同意换绑 #{rid}", f"rb_ok_{rid}"),
         _btn(f"❌ 拒绝 #{rid}", f"rb_no_{rid}"),
     ]]}
+    weak_note = ""
+    if weak_pw:
+        _gd = 3
+        try:
+            from app.services import weak_pw_guard as _wpg
+            _gd = _wpg.grace_days()
+        except Exception:
+            pass
+        weak_note = (
+            "⚠️ 该新账号当前密码为弱密码：同意换绑后用户须在 "
+            f"{_gd} 天内改成强密码，否则到期自动封禁。\n"
+        )
     admin_text = (
         f"🔁 <b>换绑申请</b> #{rid}\n"
         f"━━━━━━━━━━━━━━\n"
         f"用户 TG：<code>{_e(str(cid))}</code>\n"
         f"原账号：<b>{_e(old['username'])}</b>\n"
         f"新账号：<b>{_e(real_name)}</b>\n"
-        f"提交时间：{now}\n\n"
+        f"提交时间：{now}\n"
+        f"{weak_note}\n"
         f"✅ 同意：立即把该 TG 改绑为新账号并解绑原账号；Emby 账号本身与到期时间不受影响。\n"
         f"❌ 拒绝：原绑定保持不变。"
     )
@@ -4614,7 +4661,12 @@ def _flow_rebind(bot, cid, platform, text):
             bot, cid, platform,
             "❌ 新账号用户名或密码验证失败（原绑定保持不变）。\n请重新发送：<code>新用户名 新密码</code>",
         )
-    return _submit_rebind_with_user(bot, cid, platform, b, user, username)
+    weak_pw = False
+    try:
+        weak_pw = not check_password(password, user.get("Name") or username)[0]
+    except Exception:
+        weak_pw = False
+    return _submit_rebind_with_user(bot, cid, platform, b, user, username, weak_pw=weak_pw)
 
 
 def _apply_rebind_decision(rid, approve, operator_cid):
@@ -4692,7 +4744,16 @@ def _apply_rebind_decision(rid, approve, operator_cid):
             conn.rollback()
             return {"ok": False, "code": "already", "request": rowd}
         conn.commit()
-        return {"ok": True, "code": "approved", "request": rowd}
+        weak_rec = None
+        try:
+            from app.services import weak_pw_guard as _wpg
+            if int(rowd.get("new_weak_pw") or 0):
+                weak_rec = _wpg.record_weak_binding(new_uid, new_uname, target_cid)
+            else:
+                _wpg.clear_weak(new_uid, "rebind_strong_password")
+        except Exception as e:
+            logger.warning(f"[换绑] 弱密码宽限登记失败: {e}")
+        return {"ok": True, "code": "approved", "request": rowd, "weak_rec": weak_rec}
     except Exception as e:
         if conn:
             try:
@@ -4770,6 +4831,12 @@ def _handle_rebind_callback(cq, bot) -> bool:
 
     approved = (code == "approved")
     notified = _send_rebind_result(bot, target_cid, approved, old_name, new_name)
+    if approved and res.get("weak_rec"):
+        try:
+            from app.services import weak_pw_guard as _wpg
+            _say(bot, target_cid, _wpg.warning_text(res["weak_rec"]), "tg")
+        except Exception as e:
+            logger.warning(f"[换绑] 发送弱密码提醒失败: {e}")
     try:
         from app.services import admin_ops
         admin_ops.audit(

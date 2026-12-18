@@ -322,6 +322,12 @@ def reset_password(key: str, new_pw: Optional[str] = None) -> dict:
         _guard_new_password(new_pw, user.get("Name") or key)
     pw = new_pw or _gen_password()
     _set_password(user["Id"], pw)
+    # 管理员重置为强密码：清掉该账号的弱密码宽限记录，不再提醒/封禁
+    try:
+        from app.services import weak_pw_guard as _wpg
+        _wpg.clear_weak(user["Id"], "admin_reset_password")
+    except Exception:
+        pass
     audit("reset_password", user.get("Name", key))
     return {"id": user["Id"], "name": user.get("Name"), "password": pw}
 
@@ -385,6 +391,29 @@ def set_disabled(key: str, disabled: bool) -> dict:
 
     audit("disable" if disabled else "enable", user.get("Name", key))
     return {"name": user.get("Name"), "disabled": bool(disabled)}
+
+
+def disable_weak_password(user_id: str, username: str = "", dead_at: str = "") -> dict:
+    """弱密码宽限期满自动封禁。
+
+    权限口径：走和手工 /ban 完全相同的写策略通道（emby_api_key 整份回写 Policy +
+    踢掉在线会话 + 写审计），因此 bot 的自助封禁权限与管理员手动封禁一致。
+    管理员账号不自动封禁（防止把后台管理员一起锁死）。
+    读/写策略失败会抛 OpError，由调用方保留 pending 下轮重试。
+    """
+    policy = _policy(user_id)
+    if policy.get("IsAdministrator"):
+        audit("skip_auto_disable_weak_pw", username or user_id,
+              f"dead={dead_at} reason=administrator", source="daemon")
+        return {"disabled": False, "skipped": "administrator", "name": username}
+    already = bool(policy.get("IsDisabled"))
+    if not already:
+        policy["IsDisabled"] = True
+        _save_policy(user_id, policy)
+        kick_user_sessions(user_id, reason="弱密码超过宽限期未修改，自动封禁")
+    audit("auto_disable_weak_pw", username or user_id,
+          f"dead={dead_at} already={'1' if already else '0'}", source="daemon")
+    return {"disabled": True, "already": already, "name": username}
 
 
 def delete_user(key: str) -> dict:
@@ -695,18 +724,24 @@ def start_enforcer(interval: int = 15):
                 pass
 
             tick += interval
-            if tick >= 300:  # 每 5 分钟扫一次到期账号
+            if tick >= 300:  # 每 5 分钟扫一次到期账号、弱密码宽限账号
                 tick = 0
                 try:
                     disable_expired()
                 except Exception as e:
                     logger.warning(f"[管理] 到期清扫异常: {e}")
+                try:
+                    from app.services import weak_pw_guard as _wpg
+                    _wpg.enforce_expired()
+                    _wpg.remind_pending()
+                except Exception as e:
+                    logger.warning(f"[弱密码管控] 定时扫描异常: {e}")
 
             time.sleep(interval)
 
     t = threading.Thread(target=loop, daemon=True, name="AdminEnforcer")
     t.start()
-    logger.info("🛡️ [管理增强] 客户端封禁守护 + 到期清扫已启动")
+    logger.info("🛡️ [管理增强] 客户端封禁守护 + 到期清扫 + 弱密码宽限守护已启动")
     return t
 
 

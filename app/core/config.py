@@ -114,6 +114,10 @@ DEFAULT_CONFIG = {
     # ===== 智能追剧订阅 =====
     "watch_sub_enable": True,      # 总开关
     "watch_sub_per_user": 30,      # 每人最多订阅多少部，0 = 不限
+    # ===== 弱密码绑定宽限管控 =====
+    # 新用户用弱密码 /bind：先允许绑定成功，宽限天数内提醒改强密码；到期未改自动封禁
+    "weak_pw_grace_days": 3,       # 弱密码允许修改的天数（默认 3 天）
+    "weak_pw_auto_ban": True,      # 自动封禁权限：到期未改强密码是否自动停用该账号
     # ===== 钉钉渠道 =====
     "dingtalk_webhook": "",        # https://oapi.dingtalk.com/robot/send?access_token=xxx
     "dingtalk_secret": "",         # 加签密钥（SEC 开头），没开加签就留空

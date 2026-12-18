@@ -165,6 +165,14 @@ async def api_login(data: LoginModel, request: Request):
                 request.session["req_user"] = {"Id": uid, "Name": uname, "PrimaryImageTag": img_tag}
 
             guard.record_success(request, data.username)
+            # 登录拿到的是明文密码：若已是强密码，顺手清掉弱密码宽限记录（例如在别处改过了）
+            try:
+                ok_pw, _why = check_password(data.password, uname)
+                if ok_pw:
+                    from app.services import weak_pw_guard as _wpg
+                    _wpg.clear_weak(uid, "web_login_strong")
+            except Exception:
+                pass
             return JSONResponse(content={
                 "status": "success",
                 "role": "admin" if is_admin else "member",

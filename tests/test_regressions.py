@@ -2021,3 +2021,273 @@ class PasswordStrengthGuardTest(unittest.TestCase):
         self.assertEqual((d or {}).get("status"), "error")
         self.assertTrue("强度" in ((d or {}).get("message") or ""))
         self.assertEqual(post.call_count or 0, 0)
+
+
+class WeakPwBindingGuardTest(unittest.TestCase):
+    """弱密码绑定宽限：允许绑定成功 + 3 天提醒 + 到期自动封禁；强密码用户不受影响。"""
+
+    def _store(self):
+        rows = {}
+        def get(uid):
+            r = rows.get(str(uid))
+            return dict(r) if r else None
+        def save(rec):
+            rows[str(rec.get("user_id"))] = dict(rec)
+        def pending():
+            return [dict(r) for r in rows.values() if r.get("status") == "pending"]
+        return rows, get, save, pending
+
+    def _cfg(self, **kw):
+        base = {"weak_pw_grace_days": 3, "weak_pw_auto_ban": True}
+        base.update(kw)
+        return base
+
+    def test_weak_record_sets_three_day_deadline_and_keeps_original(self):
+        from app.services import weak_pw_guard as WPG
+        rows, get, save, pending = self._store()
+        cm = self._cfg()
+        with mock.patch.object(WPG, "ensure_guard_schema"), \
+                mock.patch.object(WPG, "_db_get", side_effect=get), \
+                mock.patch.object(WPG, "_db_save", side_effect=save), \
+                mock.patch.object(WPG.cfg, "get", side_effect=lambda k, default=None: cm.get(k, default)):
+            rec = WPG.record_weak_binding("u1", "alice", "c1", now="2026-12-18 10:00:00",
+                                          why="密码至少 8 位")
+            self.assertEqual(rec.get("status"), "pending")
+            self.assertEqual(rec.get("dead_at"), "2026-12-21 10:00:00")
+            self.assertEqual(rec.get("notified"), 1)
+            # 宽限期内重绑不应续期（仍按第一次的截止时间）
+            rec2 = WPG.record_weak_binding("u1", "alice2", "c2", now="2026-12-19 10:00:00")
+            self.assertEqual(rec2.get("dead_at"), "2026-12-21 10:00:00")
+            self.assertEqual(rec2.get("username"), "alice2")
+            self.assertEqual(rec2.get("chat_id"), "c2")
+            self.assertTrue(not WPG.deadline_passed(rec.get("dead_at"), "2026-12-20 23:59:59"))
+            self.assertTrue(WPG.deadline_passed(rec.get("dead_at"), "2026-12-21 10:00:01"))
+            self.assertEqual(WPG.days_left(rec.get("dead_at"), "2026-12-19 10:00:00"), 2)
+
+    def test_warning_and_reminder_texts_carry_deadline_and_auto_ban(self):
+        from app.services import weak_pw_guard as WPG
+        cm = self._cfg()
+        rec = {"user_id": "u1", "username": "alice", "chat_id": "c1",
+               "detected_at": "2026-12-18 10:00:00", "dead_at": "2026-12-21 10:00:00",
+               "status": "pending"}
+        with mock.patch.object(WPG.cfg, "get", side_effect=lambda k, default=None: cm.get(k, default)):
+            txt = WPG.warning_text(rec, "密码至少 8 位")
+            rem = WPG.remint_text(rec)
+        for s in (txt, rem):
+            self.assertIn("2026-12-21 10:00", s)
+            self.assertIn("自动封禁", s)
+        self.assertIn("密码至少 8 位", txt)
+        self.assertIn("绑定成功", txt)
+        self.assertIn("3 天", txt)
+
+    def test_strong_rebind_clears_pending_while_weak_adds_warning(self):
+        from app.services import bot_user as BU
+        from app.services import weak_pw_guard as WPG
+        rows, get, save, pending = self._store()
+        cm = self._cfg()
+        rows["u1"] = {"user_id": "u1", "username": "alice", "chat_id": "c1",
+                      "detected_at": "2026-12-18 10:00:00",
+                      "dead_at": "2026-12-21 10:00:00", "status": "pending"}
+        with mock.patch.object(WPG, "ensure_guard_schema"), \
+                mock.patch.object(WPG, "_db_get", side_effect=get), \
+                mock.patch.object(WPG, "_db_save", side_effect=save), \
+                mock.patch.object(WPG.cfg, "get", side_effect=lambda k, default=None: cm.get(k, default)):
+            note = BU._weak_pw_bind_note("u1", "alice", "c1", "Pulse2026!@")
+            self.assertEqual(note, "")
+            self.assertEqual(rows["u1"].get("status"), "cleared")
+            # 换用弱密码重新绑定：重新登记并从当下起算 3 天
+            note2 = BU._weak_pw_bind_note("u1", "alice", "c1", "12345678")
+            self.assertIn("绑定成功", note2)
+            self.assertIn("自动封禁", note2)
+            self.assertEqual(rows["u1"].get("status"), "pending")
+
+    def test_cmd_bind_allows_weak_and_warns_without_blocking(self):
+        from app.services import bot_user as BU
+        from app.services import weak_pw_guard as WPG
+        rows, get, save, pending = self._store()
+        cm = self._cfg()
+
+        class Bot:
+            def __init__(self):
+                self.sent = []
+            def send_message(self, cid, text, platform="tg", reply_markup=None):
+                self.sent.append((str(cid), text))
+
+        bot = Bot()
+        saved = []
+        user = {"Id": "u1", "Name": "alice", "Policy": {}}
+        with mock.patch.object(WPG, "ensure_guard_schema"), \
+                mock.patch.object(WPG, "_db_get", side_effect=get), \
+                mock.patch.object(WPG, "_db_save", side_effect=save), \
+                mock.patch.object(WPG.cfg, "get", side_effect=lambda k, default=None: cm.get(k, default)), \
+                mock.patch.object(BU, "get_binding", return_value=None), \
+                mock.patch.object(BU, "_emby_auth", return_value=user), \
+                mock.patch.object(BU, "_save_binding", side_effect=lambda *a: saved.append(a)), \
+                mock.patch.object(BU, "_start_kb", return_value=None):
+            BU.cmd_bind(bot, "c1", ["alice", "12345678"], "tg")
+        self.assertEqual(saved, [("c1", "u1", "alice")])
+        msg = bot.sent[0][1]
+        self.assertIn("绑定成功", msg)
+        self.assertIn("自动封禁", msg)
+        self.assertEqual(rows["u1"].get("status"), "pending")
+
+        # 强密码绑定：正常成功且不产生宽限记录/提醒
+        saved[:] = []
+        bot.sent[:] = []
+        user2 = {"Id": "u2", "Name": "bob", "Policy": {}}
+        with mock.patch.object(WPG, "ensure_guard_schema"), \
+                mock.patch.object(WPG, "_db_get", side_effect=get), \
+                mock.patch.object(WPG, "_db_save", side_effect=save), \
+                mock.patch.object(WPG.cfg, "get", side_effect=lambda k, default=None: cm.get(k, default)), \
+                mock.patch.object(BU, "get_binding", return_value=None), \
+                mock.patch.object(BU, "_emby_auth", return_value=user2), \
+                mock.patch.object(BU, "_save_binding", side_effect=lambda *a: saved.append(a)), \
+                mock.patch.object(BU, "_start_kb", return_value=None):
+            BU.cmd_bind(bot, "c2", ["bob", "Pulse2026!@"], "tg")
+        self.assertEqual(saved, [("c2", "u2", "bob")])
+        self.assertIn("绑定成功", bot.sent[0][1])
+        self.assertTrue("自动封禁" not in bot.sent[0][1])
+        self.assertTrue("u2" not in rows)
+
+    def test_enforce_bans_only_overdue_pending_and_skips_cleared(self):
+        from app.services import weak_pw_guard as WPG
+        from app.services import admin_ops as AO
+        rows, get, save, pending = self._store()
+        cm = self._cfg()
+        rows["u1"] = {"user_id": "u1", "username": "alice", "chat_id": "c1",
+                      "detected_at": "2026-12-18 10:00:00",
+                      "dead_at": "2026-12-21 10:00:00", "status": "pending",
+                      "reminded_at": "2026-12-18 10:00:00"}
+        rows["u2"] = {"user_id": "u2", "username": "bob", "chat_id": "c2",
+                      "detected_at": "2026-12-19 10:00:00",
+                      "dead_at": "2026-12-22 10:00:00", "status": "pending",
+                      "reminded_at": "2026-12-19 10:00:00"}
+        rows["u3"] = {"user_id": "u3", "username": "carol", "chat_id": "c3",
+                      "detected_at": "2026-12-17 10:00:00",
+                      "dead_at": "2026-12-20 10:00:00", "status": "cleared"}
+        calls = []
+        def fake_disable(uid, uname="", dead=""):
+            calls.append((uid, uname, dead))
+            return {"disabled": True}
+        with mock.patch.object(WPG, "ensure_guard_schema"), \
+                mock.patch.object(WPG, "_db_get", side_effect=get), \
+                mock.patch.object(WPG, "_db_save", side_effect=save), \
+                mock.patch.object(WPG, "_db_list_pending", side_effect=pending), \
+                mock.patch.object(WPG.cfg, "get", side_effect=lambda k, default=None: cm.get(k, default)), \
+                mock.patch.object(WPG, "add_sys_notification"), \
+                mock.patch.object(WPG, "_send_private", return_value=True), \
+                mock.patch.object(WPG, "_notify_admins", return_value=1), \
+                mock.patch.object(AO, "disable_weak_password", side_effect=fake_disable):
+            out = WPG.enforce_expired(now="2026-12-21 10:00:01")
+        self.assertEqual([(c[0],) for c in calls], [("u1",)])
+        self.assertEqual(out, [{"user_id": "u1", "status": "banned"}])
+        self.assertEqual(rows["u1"].get("status"), "banned")
+        self.assertEqual(rows["u2"].get("status"), "pending")
+        self.assertEqual(rows["u3"].get("status"), "cleared")
+
+    def test_enforce_admin_skip_and_api_failure_retry(self):
+        from app.services import weak_pw_guard as WPG
+        from app.services import admin_ops as AO
+        rows, get, save, pending = self._store()
+        cm = self._cfg()
+        rows["adm"] = {"user_id": "adm", "username": "root", "chat_id": "c0",
+                       "dead_at": "2026-12-20 10:00:00", "status": "pending"}
+        rows["u4"] = {"user_id": "u4", "username": "dan", "chat_id": "c4",
+                      "dead_at": "2026-12-20 10:00:00", "status": "pending"}
+        def fake_disable(uid, uname="", dead=""):
+            if uid == "adm":
+                return {"disabled": False, "skipped": "administrator"}
+            return {"disabled": True}
+        with mock.patch.object(WPG, "ensure_guard_schema"), \
+                mock.patch.object(WPG, "_db_get", side_effect=get), \
+                mock.patch.object(WPG, "_db_save", side_effect=save), \
+                mock.patch.object(WPG, "_db_list_pending", side_effect=pending), \
+                mock.patch.object(WPG.cfg, "get", side_effect=lambda k, default=None: cm.get(k, default)), \
+                mock.patch.object(WPG, "add_sys_notification"), \
+                mock.patch.object(WPG, "_send_private", return_value=True), \
+                mock.patch.object(WPG, "_notify_admins", return_value=1), \
+                mock.patch.object(AO, "disable_weak_password", side_effect=fake_disable):
+            out = WPG.enforce_expired(now="2026-12-21 10:00:01")
+        self.assertEqual(rows["adm"].get("status"), "skipped")
+        self.assertEqual(rows["u4"].get("status"), "banned")
+        self.assertEqual(len(out), 2)
+
+        # 策略写入失败（抛异常）时保持 pending，下轮重试
+        rows2, get2, save2, pending2 = self._store()
+        rows2["u5"] = {"user_id": "u5", "username": "eve", "chat_id": "c5",
+                       "dead_at": "2026-12-20 10:00:00", "status": "pending"}
+        def boom(uid, uname="", dead=""):
+            raise Exception("HTTP 403")
+        with mock.patch.object(WPG, "_db_get", side_effect=get2), \
+                mock.patch.object(WPG, "_db_save", side_effect=save2), \
+                mock.patch.object(WPG, "_db_list_pending", side_effect=pending2), \
+                mock.patch.object(WPG.cfg, "get", side_effect=lambda k, default=None: cm.get(k, default)), \
+                mock.patch.object(AO, "disable_weak_password", side_effect=boom):
+            out2 = WPG.enforce_expired(now="2026-12-21 10:00:01")
+        self.assertEqual(out2, [])
+        self.assertEqual(rows2["u5"].get("status"), "pending")
+
+    def test_enforce_respects_auto_ban_switch(self):
+        from app.services import weak_pw_guard as WPG
+        cm = self._cfg(weak_pw_auto_ban=False)
+        with mock.patch.object(WPG.cfg, "get", side_effect=lambda k, default=None: cm.get(k, default)):
+            self.assertTrue(not WPG.auto_ban_enabled())
+            self.assertEqual(WPG.enforce_expired(now="2026-12-21 10:00:01"), [])
+
+    def test_reminder_sends_once_per_day(self):
+        from app.services import weak_pw_guard as WPG
+        rows, get, save, pending = self._store()
+        cm = self._cfg()
+        rows["u1"] = {"user_id": "u1", "username": "alice", "chat_id": "c1",
+                      "dead_at": "2026-12-21 10:00:00", "status": "pending",
+                      "reminded_at": "2026-12-18 10:00:00"}
+        sent = []
+        with mock.patch.object(WPG, "_db_get", side_effect=get), \
+                mock.patch.object(WPG, "_db_save", side_effect=save), \
+                mock.patch.object(WPG, "_db_list_pending", side_effect=pending), \
+                mock.patch.object(WPG.cfg, "get", side_effect=lambda k, default=None: cm.get(k, default)), \
+                mock.patch.object(WPG, "add_sys_notification"), \
+                mock.patch.object(WPG, "_send_private",
+                                  side_effect=lambda cid, txt: sent.append((cid, txt)) or True):
+            n1 = WPG.remind_pending(now="2026-12-19 09:00:00")
+            n2 = WPG.remind_pending(now="2026-12-19 21:00:00")
+        self.assertEqual(n1, 1)
+        self.assertEqual(n2, 0)
+        self.assertEqual(sent[0][0], "c1")
+        self.assertIn("自动封禁", sent[0][1])
+
+    def test_admin_disable_weak_writes_full_policy_and_skips_admin(self):
+        from app.services import admin_ops as AO
+        policy = {"IsDisabled": False, "EnableMediaPlayback": True, "EnabledDevices": ["d1"]}
+        saved = []
+        with mock.patch.object(AO, "_policy", return_value=policy), \
+                mock.patch.object(AO, "_save_policy",
+                                  side_effect=lambda uid, p: saved.append((uid, dict(p))) or True), \
+                mock.patch.object(AO, "kick_user_sessions", return_value=1), \
+                mock.patch.object(AO, "audit"):
+            out = AO.disable_weak_password("u1", "alice", "2026-12-20 10:00:00")
+        self.assertEqual(out.get("disabled"), True)
+        self.assertEqual(saved[0][0], "u1")
+        self.assertTrue(saved[0][1].get("IsDisabled"))
+        self.assertTrue(saved[0][1].get("EnableMediaPlayback"))
+        self.assertEqual(saved[0][1].get("EnabledDevices"), ["d1"])
+
+        saved[:] = []
+        adm_pol = {"IsAdministrator": True, "IsDisabled": False}
+        with mock.patch.object(AO, "_policy", return_value=adm_pol), \
+                mock.patch.object(AO, "_save_policy", side_effect=lambda uid, p: saved.append(uid) or True), \
+                mock.patch.object(AO, "audit"):
+            out2 = AO.disable_weak_password("adm", "root", "")
+        self.assertEqual(out2.get("disabled"), False)
+        self.assertEqual(out2.get("skipped"), "administrator")
+        self.assertEqual(saved, [])
+
+    def test_admin_reset_password_clears_weak_guard(self):
+        from app.services import admin_ops as AO
+        from app.services import weak_pw_guard as WPG
+        with mock.patch.object(AO, "resolve_user", return_value={"Id": "u1", "Name": "alice"}), \
+                mock.patch.object(AO, "audit"), \
+                mock.patch.object(AO.media_api, "post", return_value=mock.Mock(status_code=200)), \
+                mock.patch.object(WPG, "clear_weak") as cl:
+            AO.reset_password("alice", "Pulse2026!@")
+        self.assertEqual(cl.call_count, 1)

@@ -82,6 +82,14 @@ def init_db():
             try: c.execute("ALTER TABLE users_meta ADD COLUMN " + _col)
             except Exception: pass
         c.execute("""CREATE TABLE IF NOT EXISTS user_medals (user_id TEXT, medal_id TEXT, unlocked_at DATETIME DEFAULT CURRENT_TIMESTAMP, UNIQUE(user_id, medal_id))""")
+        # 弱密码绑定宽限管控：弱密码 /bind 先放行，3 天内未改强密码则自动封禁
+        c.execute("""CREATE TABLE IF NOT EXISTS weak_pw_guard (
+            user_id TEXT PRIMARY KEY, username TEXT, chat_id TEXT,
+            detected_at TEXT, dead_at TEXT, status TEXT DEFAULT 'pending',
+            notified INTEGER DEFAULT 0, reminded_at TEXT, banned_at TEXT, updated_at TEXT
+        )""")
+        try: c.execute("CREATE INDEX IF NOT EXISTS idx_weak_status ON weak_pw_guard(status)")
+        except Exception: pass
         # 连续错误计数与锁定截止时间（防爆破）
         try: c.execute("ALTER TABLE users_meta ADD COLUMN sec_fail INTEGER DEFAULT 0")
         except: pass

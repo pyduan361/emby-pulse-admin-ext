@@ -656,6 +656,12 @@ def cmd_rebind(bot, cid, args, platform):
         new_name = row.get("new_username") or ""
         approved = (code == "approved")
         notified = bot_user._send_rebind_result(bot, target, approved, old_name, new_name)
+        if approved and res.get("weak_rec"):
+            try:
+                from app.services import weak_pw_guard as _wpg
+                _say(bot, target, _wpg.warning_text(res["weak_rec"]), platform="tg")
+            except Exception:
+                pass
         try:
             from app.services import admin_ops as _ao
             _ao.audit(

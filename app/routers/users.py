@@ -395,6 +395,11 @@ def api_manage_user_update(data: UserUpdateModelEx, request: Request):
         
         if data.password:
             media_api.post(f"/Users/{data.user_id}/Password", json={"Id": data.user_id, "NewPw": data.password})
+            try:
+                from app.services import weak_pw_guard as _wpg
+                _wpg.clear_weak(data.user_id, "admin_legacy_update")
+            except Exception:
+                pass
 
         p_res = media_api.get(f"/Users/{data.user_id}")
         if p_res.status_code == 200:
