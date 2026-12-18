@@ -58,6 +58,7 @@ html.dark #ep-mobile-dock {
 }
 
 .ep-dock-items {
+    position: relative;
     flex: 1 1 auto;
     min-width: 0;
     display: flex;
@@ -66,8 +67,25 @@ html.dark #ep-mobile-dock {
     gap: 2px;
 }
 
+/* 胶囊高亮块：跟随当前入口滑动，切换页时是「滑过去」而不是硬切 */
+.ep-dock-ink {
+    position: absolute;
+    top: 4px;
+    bottom: 4px;
+    left: 0;
+    width: 0;
+    z-index: 0;
+    border-radius: 999px;
+    background: var(--ep-dock-active-bg);
+    pointer-events: none;
+    opacity: 1;
+    transition: transform .32s cubic-bezier(.4, 0, .2, 1), width .32s cubic-bezier(.4, 0, .2, 1), opacity .2s ease;
+}
+.ep-dock-ink.is-hide { opacity: 0; }
+
 .ep-dock-item {
     position: relative;
+    z-index: 1;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -113,7 +131,7 @@ button.ep-dock-item {
 
 .ep-dock-item.is-active {
     color: var(--ep-dock-active);
-    background: var(--ep-dock-active-bg);
+    background: transparent;
 }
 
 .ep-dock-item.is-active::after {
@@ -130,7 +148,8 @@ button.ep-dock-item {
 }
 
 .ep-dock-item:active {
-    transform: scale(.96);
+    transform: scale(.92);
+    transition: transform .1s ease-out;
 }
 
 .ep-dock-menu {

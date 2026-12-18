@@ -46,6 +46,20 @@
         </div>
     </div>
 
+    <!-- ============ 大家都在求（热度榜） ============ -->
+    <div class="p-card mb-4" id="req-hot-card">
+        <div class="p-card-head">
+            <div>
+                <div class="p-card-title"><i class="fa-solid fa-fire" style="color:#b97a1a"></i> 大家都在求</div>
+                <div class="p-card-sub">热门求片榜 · 点「+1 想看」给片名加一把火 · 累计满 5 部解锁成就</div>
+            </div>
+            <span class="p-badge brand shrink-0" id="req-want-badge">已想看 <b id="req-want-total">0</b>/5</span>
+        </div>
+        <div class="p-card-body" id="req-hot-list">
+            <div class="p-empty"><i class="fa-solid fa-fire"></i><span>热度榜加载中…</span></div>
+        </div>
+    </div>
+
     <!-- ============ 搜索结果 ============ -->
     <div class="p-card mb-4 hidden" id="req-results-card">
         <div class="p-card-head">
@@ -121,6 +135,114 @@
     </div>
 
 </div>
+
+
+<!-- ============ 求片票根 ============ -->
+<div id="req-ticket-overlay" class="req-tk-ov hidden" onclick="ticketOverlayTap(event)">
+    <div class="req-tk-wrap">
+        <div class="req-tk-card" id="req-ticket-card">
+            <div class="req-tk-top">
+                <span class="req-tk-brand"><i class="fa-solid fa-coins"></i> 茉莉 Emby · 求片票根</span>
+                <span class="req-tk-no">NO. <span id="req-tk-no">#000</span></span>
+            </div>
+            <div class="req-tk-body">
+                <div class="flex items-center gap-3">
+                    <div id="req-tk-poster" class="req-tk-poster"></div>
+                    <div class="flex-1 min-w-0">
+                        <div class="req-tk-title" id="req-tk-title">—</div>
+                        <div class="req-tk-meta" id="req-tk-meta">—</div>
+                    </div>
+                </div>
+                <div class="req-tk-quota-row">
+                    <div>
+                        <div class="req-tk-quota" id="req-tk-quota">#000</div>
+                        <div class="req-tk-quota-l">排队号</div>
+                    </div>
+                    <div class="req-tk-info">
+                        <div class="req-tk-info-row"><span>求片人</span><span id="req-tk-user">—</span></div>
+                        <div class="req-tk-info-row"><span>受理时间</span><span id="req-tk-time">—</span></div>
+                    </div>
+                </div>
+                <div class="req-tk-coin-row">
+                    <span>茉莉币 <span id="req-tk-cost">本次不扣币</span></span>
+                    <span class="req-tk-coin"><b class="old" id="req-tk-coin-old">—</b><i class="fa-solid fa-arrow-right"></i><b id="req-tk-coin-new">—</b></span>
+                </div>
+            </div>
+            <div class="req-tk-stamp" id="req-tk-stamp">已受理</div>
+            <svg class="req-tk-edge" viewBox="0 0 340 12" preserveAspectRation="none"><path d="M0 0 L10 12 L20 0 L30 12 L40 0 L50 12 L60 0 L70 12 L80 0 L90 12 L100 0 L110 12 L120 0 L130 12 L140 0 L150 12 L160 0 L170 12 L180 0 L190 12 L200 0 L210 12 L220 0 L230 12 L240 0 L250 12 L260 0 L270 12 L280 0 L290 12 L300 0 L310 12 L320 0 L330 12 L340 0 Z" fill="#ffffff"></path></svg>
+        </div>
+        <button type="button" class="req-tk-close" onclick="closeTicket()">收好票根</button>
+    </div>
+</div>
+
+<!-- ============ 成就提示 ============ -->
+<div id="req-ach-host" class="req-ach hidden"></div>
+
+<style>
+    /* ===== 求片页 · 移动端热度榜 / 票根 / 成就 ===== */
+    .req-hot-row { display: flex; align-items: center; gap: 10px; padding: 9px 0; transition: transform .26s cubic-bezier(.34, 1.56, .64, 1); }
+    .req-hot-row + .req-hot-row { border-top: 1px solid rgba(28, 43, 33, .06); }
+    .req-hot-row:active { transform: scale(.98); }
+    .req-hot-rank { width: 22px; flex: 0 0 auto; text-align: center; font-size: 14px; font-weight: 800; color: #9aa89e; font-variant-numeric: tabular-nums; }
+    .req-hot-rank.top { color: #b97a1a; }
+    .req-hot-poster { width: 40px; height: 54px; flex: 0 0 auto; border-radius: 8px; overflow: hidden; background: #eef6f0; }
+    .req-hot-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .req-hot-main { flex: 1 1 auto; min-width: 0; }
+    .req-hot-name { font-size: 14px; font-weight: 700; color: #1c2b21; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .req-hot-meta { margin-top: 4px; font-size: 12px; color: #7c8a80; }
+    .req-hot-meta b { color: #1a7a4a; font-variant-numeric: tabular-nums; }
+    .req-want-btn { flex: 0 0 auto; padding: 6px 11px; border: 1px solid #cfe3d4; border-radius: 999px; background: #fff; color: #1a7a4a; font-size: 12px; font-weight: 700; cursor: pointer; white-space: nowrap; transition: transform .24s cubic-bezier(.34, 1.56, .64, 1); }
+    .req-want-btn:active { transform: scale(.9); }
+    .req-want-btn.is-on { background: #eef6f0; border-color: #eef6f0; color: #1a7a4a; }
+    .req-want-btn.is-pop { animation: req-want-pop .36s cubic-bezier(.34, 1.56, .64, 1); }
+    @keyframes req-want-pop { 0% { transform: scale(1); } 45% { transform: scale(1.16); } 100% { transform: scale(1); } }
+    .p-badge.gold { background: linear-gradient(135deg, #f7d774, #eeb84a); color: #7a5410; }
+    .req-num-poping { animation: req-num-pop .34s cubic-bezier(.34, 1.56, .64, 1); }
+    @keyframes req-num-pop { 0% { transform: scale(1); } 45% { transform: scale(1.16); } 100% { transform: scale(1); } }
+
+    /* ---- 求片票根（锯齿撕边 + 已受理章） ---- */
+    .req-tk-ov { position: fixed; inset: 0; z-index: 125; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgba(6, 20, 13, .62); opacity: 0; transition: opacity .22s ease; }
+    .req-tk-ov.hidden { display: none !important; }
+    .req-tk-ov.is-show { opacity: 1; }
+    .req-tk-wrap { width: 100%; max-width: 340px; text-align: center; transform: translateY(42px) scale(.92); opacity: 0; transition: transform .38s cubic-bezier(.2, 1.15, .3, 1), opacity .28s ease; }
+    .req-tk-ov.is-show .req-tk-wrap { transform: translateY(0) scale(1); opacity: 1; }
+    .req-tk-card { position: relative; background: #ffffff; border-top-left-radius: 20px; border-top-right-radius: 20px; box-shadow: 0 24px 60px rgba(0, 0, 0, .32); color: #1c2b21; text-align: left; }
+    .req-tk-top { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px 10px; border-bottom: 1px dashed rgba(26, 122, 74, .25); }
+    .req-tk-brand { font-size: 12px; font-weight: 700; color: #1a7a4a; }
+    .req-tk-no { font-size: 11px; color: #7c8a80; font-variant-numeric: tabular-nums; }
+    .req-tk-body { padding: 14px 18px 8px; }
+    .req-tk-poster { width: 46px; height: 62px; flex: 0 0 auto; border-radius: 8px; overflow: hidden; background: #eef6f0; }
+    .req-tk-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .req-tk-title { font-size: 19px; font-weight: 800; color: #0e4d2e; line-height: 1.25; word-break: break-all; }
+    .req-tk-meta { margin-top: 4px; font-size: 12px; color: #7c8a80; }
+    .req-tk-quota-row { display: flex; align-items: center; gap: 12px; margin-top: 12px; padding: 10px 12px; border-radius: 14px; background: #eef6f0; }
+    .req-tk-quota { font-size: 26px; font-weight: 800; color: #1a7a4a; line-height: 1.05; font-variant-numeric: tabular-nums; }
+    .req-tk-quota-l { font-size: 11px; color: #7c8a80; margin-top: 3px; }
+    .req-tk-info { flex: 1 1 auto; min-width: 0; }
+    .req-tk-info-row { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; font-size: 12px; color: #1c2b21; }
+    .req-tk-info-row span:first-child { color: #7c8a80; }
+    .req-tk-coin-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; padding: 9px 12px; border-radius: 12px; background: #fbf6e6; font-size: 12px; color: #7a5410; }
+    .req-tk-coin { display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+    .req-tk-coin b { font-size: 15px; font-weight: 800; }
+    .req-tk-coin .old { color: #9a8a66; }
+    .req-tk-stamp { position: absolute; right: 16px; top: 48px; padding: 5px 11px; border: 2px solid #1a7a4a; border-radius: 10px; background: rgba(238, 246, 240, .78); color: #1a7a4a; font-size: 15px; font-weight: 800; letter-spacing: .12em; transform: rotate(-9deg); box-shadow: 0 4px 14px rgba(26, 122, 74, .16); }
+    .req-tk-stamp.is-in { animation: req-stamp-in .38s .28s cubic-bezier(.2, 1.5, .4, 1) both; }
+    @keyframes req-stamp-in { 0% { opacity: 0; transform: rotate(-18deg) scale(1.7); } 100% { opacity: 1; transform: rotate(-9deg) scale(1); } }
+    .req-tk-edge { display: block; width: 100%; height: 12px; margin-top: -1px; }
+    .req-tk-close { margin-top: 16px; padding: 10px 26px; border: 1px solid rgba(255, 255, 255, .35); border-radius: 999px; background: rgba(255, 255, 255, .12); color: #fff; font-size: 13px; font-weight: 600; cursor: pointer; }
+    .req-tk-close:active { transform: scale(.95); }
+
+    /* ---- 成就提示 ---- */
+    .req-ach { position: fixed; left: 0; right: 0; top: 16px; z-index: 140; display: flex; justify-content: center; pointer-events: none; padding: 0 16px; }
+    .req-ach.hidden { display: none !important; }
+    .req-ach-card { width: 100%; max-width: 340px; display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 18px; background: linear-gradient(135deg, #f7d774, #eeb84a); box-shadow: 0 12px 32px rgba(122, 84, 16, .28); opacity: 0; transform: translateY(-24px) scale(.94); transition: transform .38s cubic-bezier(.2, 1.3, .35, 1), opacity .24s ease; }
+    .req-ach.is-show .req-ach-card { opacity: 1; transform: translateY(0) scale(1); }
+    .req-ach-ic { width: 38px; height: 38px; flex: 0 0 auto; border-radius: 50%; background: rgba(255, 255, 255, .55); display: flex; align-items: center; justify-content: center; color: #7a5410; font-size: 18px; }
+    .req-ach-t { font-size: 14px; font-weight: 800; color: #7a5410; }
+    .req-ach-s { margin-top: 2px; font-size: 12px; color: rgba(122, 84, 16, .82); }
+
+</style>
+
 {% endblock %}
 
 {% block scripts %}
@@ -182,6 +304,177 @@ function posterUrl(p, w) {
             ? ('/api/proxy/tmdb_image?u=' + encodeURIComponent(s)) : s;
     }
     return '/api/proxy/tmdb_image?u=' + encodeURIComponent(s) + '&w=' + (w || 500);
+}
+
+/* ---------- 数字滚动 / 热度榜 / 票根 ---------- */
+function _numOf(el) {
+    if (!el) return 0;
+    const n = Number(String(el.textContent || '').replace(/[^0-9.-]/g, '') || 0);
+    return (n === n) ? Math.round(n) : 0;
+}
+
+function rollNumber(el, to, dur) {
+    if (!el) return;
+    to = Number(to == null ? 0 : to);
+    if (to !== to) to = 0;
+    const from = _numOf(el);
+    if (from === to) { el.textContent = String(to); return; }
+    const t0 = new Date().getTime();
+    const step = () => {
+        const p = Math.min(1, (new Date().getTime() - t0) / (dur || 420));
+        const e = 1 - Math.pow(1 - p, 3);
+        el.textContent = String(Math.round(from + (to - from) * e));
+        if (p < 1) { setTimeout(step, 16); } else { el.textContent = String(to); }
+    };
+    step();
+}
+
+let HOT_ROWS = [];
+let _wantTotal = 0;
+let _ticketTimers = [];
+
+function clearTicketTimers() {
+    _ticketTimers.forEach(t => clearTimeout(t));
+    _ticketTimers = [];
+}
+
+async function loadHot() {
+    const el = document.getElementById('req-hot-list');
+    if (!el) return;
+    const d = await getJSON('/api/requests/hot?limit=6');
+    if (!d || d.status != 'success') {
+        el.innerHTML = '<div class="p-empty"><i class="fa-solid fa-fire"></i><span>热门榜暂时取不到，稍后刷新再试</span></div>';
+        return;
+    }
+    HOT_ROWS = d.data || [];
+    _wantTotal = Number(d.my_total || 0);
+    const tEl = document.getElementById('req-want-total');
+    if (tEl) rollNumber(tEl, _wantTotal, 420);
+    const wb = document.getElementById('req-want-badge');
+    if (wb && _wantTotal >= 5) wb.classList.add('gold');
+    if (!HOT_ROWS.length) {
+        el.innerHTML = '<div class="p-empty"><i class="fa-solid fa-fire"></i><span>还没有人起头求片，你去搜一部当第一个</span></div>';
+        return;
+    }
+    el.innerHTML = HOT_ROWS.map((it, i) => {
+        const img = it.poster_path
+            ? '<img src="' + esc(posterUrl(it.poster_path, 200)) + '" loading="lazy" onerror="this.style.display=\'none\'">'
+            : '';
+        const tag = it.media_type === 'tv' ? '剧集' : '电影';
+        const meta = [it.year || '', tag].filter(x => x).join(' · ');
+        return '<div class="req-hot-row">'
+            + '<span class="req-hot-rank' + (i < 3 ? ' top' : '') + '">' + (i + 1) + '</span>'
+            + '<div class="req-hot-poster">' + img + '</div>'
+            + '<div class="req-hot-main">'
+            + '<div class="req-hot-name">' + esc(it.title || '—') + '</div>'
+            + '<div class="req-hot-meta">' + esc(meta) + ' · <b id="req-want-n-' + i + '">' + Number(it.wants || 0) + '</b> 人想看</div>'
+            + '</div>'
+            + '<button type="button" id="req-want-b-' + i + '" class="req-want-btn' + (it.mine ? ' is-on' : '') + '" onclick="wantHot(' + i + ')">'
+            + (it.mine ? '已想看' : '+1 想看') + '</button>'
+            + '</div>';
+    }).join('');
+}
+
+async function wantHot(i) {
+    const it = HOT_ROWS[i];
+    if (!it) return;
+    const btn = document.getElementById('req-want-b-' + i);
+    if (it.mine) return reqToast('这部已经记过想看了', true);
+    if (btn) { btn.classList.add('is-pop'); btn.classList.add('disabled'); }
+    const d = await postJSON('/api/requests/want', {
+        tmdb_id: it.tmdb_id, season: it.season || 0, title: it.title || '',
+        year: it.year || '', poster_path: it.poster_path || '',
+        media_type: it.media_type || 'movie'
+    });
+    if (btn) { btn.classList.remove('is-pop'); btn.classList.remove('disabled'); }
+    if (!d || d.status !== 'success') return reqToast((d && d.message) || '没记上，稍后再试', false);
+    it.mine = true;
+    it.wants = Number(d.wants == null ? it.wants : d.wants);
+    if (btn) { btn.classList.add('is-on'); btn.textContent = '已想看'; }
+    const n = document.getElementById('req-want-n-' + i);
+    if (n) { n.classList.add('req-num-poping'); rollNumber(n, it.wants, 420); }
+    _wantTotal = Number(d.my_total == null ? _wantTotal : d.my_total);
+    const tEl = document.getElementById('req-want-total');
+    if (tEl) rollNumber(tEl, _wantTotal, 460);
+    if (!d.already) reqToast('已 +1 想看，给片名加了一把火', true);
+    if (!d.already && d.achieve && _wantTotal === 5) reqAchive(_wantTotal);
+}
+
+function reqAchive(total) {
+    const host = document.getElementById('req-ach-host');
+    if (!host) return;
+    host.innerHTML = '<div class="req-ach-card">'
+        + '<div class="req-ach-ic"><i class="fa-solid fa-trophy"></i></div>'
+        + '<div class="flex-1 min-w-0"><div class="req-ach-t">成就解锁 · 茉莉寻片人</div>'
+        + '<div class="req-ach-s">已累计 +1 想看 ' + total + ' 部 · 好眼力，好片都被你认出来了</div></div>'
+        + '</div>';
+    host.classList.remove('hidden');
+    setTimeout(() => host.classList.add('is-show'), 20);
+    setTimeout(() => {
+        host.classList.remove('is-show');
+        setTimeout(() => host.classList.add('hidden'), 340);
+    }, 3600);
+}
+
+function _tkNo(n) {
+    n = Number(n || 1);
+    if (n < 10) return '00' + n;
+    if (n < 100) return '0' + n;
+    return String(n);
+}
+
+function showTicket(t) {
+    const ov = document.getElementById('req-ticket-overlay');
+    if (!ov || !t) return;
+    clearTicketTimers();
+    const no = _tkNo(t.queue_no);
+    document.getElementById('req-tk-no').textContent = '#' + no;
+    document.getElementById('req-tk-quota').textContent = '#' + no;
+    document.getElementById('req-tk-title').textContent = t.title || '—';
+    const meta = [t.year || '', t.media_type === 'tv' ? ('第 ' + (t.season || 1) + ' 季') : '电影'].filter(x => x).join(' · ');
+    document.getElementById('req-tk-meta').textContent = meta;
+    document.getElementById('req-tk-user').textContent = t.user || '—';
+    document.getElementById('req-tk-time').textContent = String(t.submitted_at || '').slice(5, 16);
+    const p = document.getElementById('req-tk-poster');
+    p.innerHTML = t.poster_path
+        ? '<img src="' + esc(posterUrl(t.poster_path, 200)) + '" onerror="this.style.display=\'none\'">' : '';
+    const cost = Number(t.cost || 0);
+    document.getElementById('req-tk-cost').textContent = cost > 0 ? ('- ' + cost) : '本次不扣币';
+    const before = Number(t.points_before == null ? 0 : t.points_before);
+    const after = Number(t.points_after == null ? before : t.points_after);
+    document.getElementById('req-tk-coin-old').textContent = String(before);
+    const newEl = document.getElementById('req-tk-coin-new');
+    newEl.textContent = cost > 0 ? String(before) : String(after);
+    const stamp = document.getElementById('req-tk-stamp');
+    stamp.classList.remove('is-in');
+    ov.classList.remove('hidden');
+    _ticketTimers.push(setTimeout(() => ov.classList.add('is-show'), 20));
+    _ticketTimers.push(setTimeout(() => stamp.classList.add('is-in'), 60));
+    if (cost > 0) {
+        _ticketTimers.push(setTimeout(() => {
+            const t0 = new Date().getTime();
+            const step = () => {
+                const pr = Math.min(1, (new Date().getTime() - t0) / 760);
+                const e = 1 - Math.pow(1 - pr, 3);
+                newEl.textContent = String(Math.round(before + (after - before) * e));
+                if (pr < 1) { setTimeout(step, 16); } else { newEl.textContent = String(after); }
+            };
+            step();
+        }, 520));
+    }
+}
+
+function ticketOverlayTap(ev) {
+    const ov = document.getElementById('req-ticket-overlay');
+    if (ov && ev && ev.target === ov) closeTicket();
+}
+
+function closeTicket() {
+    const ov = document.getElementById('req-ticket-overlay');
+    if (!ov) return;
+    clearTicketTimers();
+    ov.classList.remove('is-show');
+    _ticketTimers.push(setTimeout(() => ov.classList.add('hidden'), 280));
 }
 
 /* ---------- 搜索 ---------- */
@@ -271,9 +564,10 @@ async function submitPick() {
     });
     if (!d) return reqToast('网络异常，请重试', false);
     if (d.status === 'success') {
-        reqToast(d.message || '心愿已提交', true);
         cancelPick();
         loadMyReqs(true);
+        loadHot();
+        if (d.ticket) showTicket(d.ticket); else reqToast(d.message || '心愿已提交', true);
     } else {
         reqToast(d.message || '提交失败', false);
     }
@@ -333,7 +627,7 @@ async function loadLatest() {
 function loadAllReqs(force) {
     const ic = document.getElementById('req-refresh-icon');
     if (ic) ic.classList.add('fa-spin');
-    Promise.all([loadMyReqs(force), loadLatest()]).then(() => {
+    Promise.all([loadMyReqs(force), loadLatest(), loadHot()]).then(() => {
         if (ic) ic.classList.remove('fa-spin');
     });
 }

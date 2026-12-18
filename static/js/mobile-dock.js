@@ -99,10 +99,30 @@
                 '<span class="ep-dock-icon"><i class="fa-solid ' + item.icon + '"></i>' + badge + '</span>' +
                 '<span class="ep-dock-text">' + item.text + '</span></a>';
         });
-        container.innerHTML = html;
+        container.innerHTML = '<span class="ep-dock-ink" id="ep-dock-ink"></span>' + html;
         if (saved.indexOf('requests_admin') >= 0 && typeof fetchNotifications === 'function') {
             try { fetchNotifications(); } catch (e) {}
         }
+    }
+
+    function moveInk() {
+        try {
+            const items = document.getElementById('mobile-dynamic-nav-container');
+            const ink = document.getElementById('ep-dock-ink');
+            if (!items || !ink) return;
+            const nodes = items.querySelectorAll('.ep-dock-item.is-active');
+            const act = nodes && nodes.length ? nodes[0] : null;
+            if (!act || !act.getBoundingClientRect || !items.getBoundingClientRect) {
+                ink.classList.add('is-hide');
+                return;
+            }
+            const r = act.getBoundingClientRect();
+            const pr = items.getBoundingClientRect();
+            if (!r || !pr || r.width <= 0) { ink.classList.add('is-hide'); return; }
+            ink.classList.remove('is-hide');
+            ink.style.width = Math.round(r.width) + 'px';
+            ink.style.transform = 'translateX(' + Math.round(r.left - pr.left) + 'px)';
+        } catch (e) {}
     }
 
     function setActiveByKey(activeKey) {
@@ -114,6 +134,7 @@
             el.classList.toggle('is-active', on);
             el.setAttribute('aria-current', on ? 'page' : 'false');
         });
+        moveInk();
     }
 
     function syncActive(path) {
@@ -127,6 +148,7 @@
             el.classList.toggle('is-active', on);
             el.setAttribute('aria-current', on ? 'page' : 'false');
         });
+        moveInk();
     }
 
     function renderAndSync() {
@@ -271,6 +293,8 @@
             if (document.body) document.body.classList.add('has-mobile-dock');
             bindDockEvents();
             renderAndSync();
+            setTimeout(moveInk, 60);
+            setTimeout(moveInk, 320);
             injectSettingsButton();
             document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') closeConfig(); });
             document.addEventListener('pageshow', function () { syncActive(); });

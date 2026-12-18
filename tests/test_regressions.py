@@ -1762,3 +1762,114 @@ class StatsPushRetryTest(unittest.TestCase):
         with mock.patch.object(BS, "query_db", return_value=rows):
             got = nb._window_duration_seconds(S, E)
         self.assertEqual(got, 140 + 600 + 120)
+
+
+class MeMotionReqsApiTest(unittest.TestCase):
+    """签到花开 / 底栏胶囊滑动 / 求片票根 + 大家都在求 回归。"""
+
+    def _read(self, *parts):
+        with open(os.path.join(*parts), encoding="utf-8") as f:
+            return f.read()
+
+    def test_me_checkin_bloom_is_pure_page_drawing(self):
+        tpl = self._read(TEMPLATES_DIR, "me.html")
+        for k in ("me-bloom", "playCheckinBloom", "onCheckinTap", "me-moon-ring",
+                  ".me-petal.p1", ".me-leaf.l1", "me-drift", "@keyframes me-petal-open",
+                  "@keyframes me-ring-draw", "@keyframes me-leaf-open",
+                  "me-st-tappable", "看花开", "function rollNumber("):
+            self.assertIn(k, tpl)
+        self.assertNotIn("setTimout", tpl)
+
+    def test_dock_capsule_slides(self):
+        js = self._read("static", "js", "mobile-dock.js")
+        css = self._read("static", "css", "mobile-dock.css")
+        self.assertIn("ep-dock-ink", js)
+        self.assertIn("function moveInk()", js)
+        self.assertIn("translateX(", js)
+        self.assertIn(".ep-dock-ink", css)
+
+    def test_reqs_hot_ticket_markup(self):
+        tpl = self._read(TEMPLATES_DIR, "reqs.html")
+        for k in ("req-hot-card", "req-hot-list", "req-want-total",
+                  "req-ticket-overlay", "req-tk-stamp", "req-tk-edge",
+                  "已受理", "function showTicket(", "function loadHot(",
+                  "function wantHot(", "function reqAchive(",
+                  "function rollNumber(", "/api/requests/hot", "/api/requests/want",
+                  "req-stamp-in"):
+            self.assertIn(k, tpl)
+        self.assertNotIn("setTimout", tpl)
+
+    def test_want_records_and_reports_achivement(self):
+        import asyncio
+        from app.routers import media_request as M
+        M._API_CACHE.clear()
+        calls = []
+        seq = [None, (3,), (2,), (5,)]
+        class Cur:
+            def execute(self_inner, sql, *args, **kw):
+                calls.append(" ".join(str(sql).split()))
+            def fetchone(self_inner):
+                return seq.pop(0) if seq else None
+        class Conn:
+            def cursor(self_inner): return Cur()
+            def commit(self_inner): pass
+            def close(self_inner): pass
+        class FS:
+            Row = "row"
+            def connect(self_inner, *a, **kw): return Conn()
+        class Req:
+            session = {"req_user": {"Id": "u-want1", "Name": "alice"}}
+            async def json(self_inner):
+                return {"tmdb_id": 77, "season": 0, "title": "某片", "year": "2025",
+                        "poster_path": "/p.jpg", "media_type": "movie"}
+        with mock.patch.object(M, "sqlite3", FS()):
+            d = asyncio.run(M.want_media_request(Req()))
+        self.assertEqual(d.get("status"), "success")
+        self.assertEqual(d.get("already"), False)
+        self.assertEqual(d.get("wants"), 5)
+        self.assertEqual(d.get("my_total"), 5)
+        self.assertEqual(d.get("achieve"), True)
+        self.assertTrue(any("INSERT OR IGNORE INTO req_wants" in x for x in calls))
+
+    def test_hot_merges_requests_and_wants_order(self):
+        from app.routers import media_request as M
+        M._API_CACHE.clear()
+        class Cur:
+            def execute(self_inner, sql, *a, **kw):
+                self_inner.sql = " ".join(str(sql).split())
+            def fetchall(self_inner):
+                s = self_inner.sql
+                if "FROM media_requests" in s:
+                    return [
+                        {"tmdb_id": 11, "season": 0, "title": "稀有片", "year": "2024",
+                         "poster_path": "/a.jpg", "media_type": "movie"},
+                        {"tmdb_id": 12, "season": 0, "title": "小片", "year": "2023",
+                         "poster_path": "", "media_type": "tv"},
+                    ]
+                if "FROM request_users" in s:
+                    return [{"tmdb_id": 11, "season": 0, "cnt": 2}]
+                if "FROM req_wants" in s and "COUNT(DISTINCT user_id)" in s:
+                    return [{"tmdb_id": 12, "season": 0, "cnt": 4}]
+                if "SELECT tmdb_id, season FROM req_wants" in s:
+                    return [{"tmdb_id": 11, "season": 0}]
+                return []
+            def fetchone(self_inner):
+                return {"cnt": 2}
+        class Conn:
+            row_factory = None
+            def cursor(self_inner): return Cur()
+            def close(self_inner): pass
+        class FS:
+            Row = "row"
+            def connect(self_inner, *a, **kw): return Conn()
+        class Req:
+            session = {"req_user": {"Id": "u-hot9", "Name": "alice"}}
+        with mock.patch.object(M, "sqlite3", FS()):
+            d = M.get_hot_requests(Req(), limit="6")
+        self.assertEqual(d.get("status"), "success")
+        self.assertEqual(d.get("my_total"), 2)
+        items = d.get("data") or []
+        self.assertEqual(items[0].get("tmdb_id"), 12)
+        self.assertEqual(items[0].get("wants"), 4)
+        self.assertEqual(items[1].get("wants"), 2)
+        self.assertTrue(items[1].get("mine"))

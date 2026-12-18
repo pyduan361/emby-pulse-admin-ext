@@ -227,6 +227,122 @@
     .me-inp { width: 100%; padding: 10px 12px; border: 1px solid #dbe7de; border-radius: 12px; background: #f8fbf9; font-size: 14px; color: var(--me-ink); outline: none; }
     .me-btn-primary { margin-top: 12px; padding: 10px 18px; border: none; border-radius: 999px; background: var(--me-green); color: #fff; font-size: 14px; font-weight: 600; cursor: pointer; }
 
+    /* ---- 微交互：按压回弹 / 数字滚动 ---- */
+    .me-tile, .me-req, .me-st-act, .me-icon-ghost, .me-ava, .me-ava-btn, .me-save-btn,
+    .me-bell { transition: transform .26s cubic-bezier(.34, 1.56, .64, 1); }
+    .me-tile:active, .me-req:active, .me-st-act:active, .me-icon-ghost:active,
+    .me-ava:active, .me-ava-btn:active, .me-save-btn:active, .me-bell:active {
+        transform: scale(.94);
+        transition: transform .09s ease-out;
+    }
+    .me-req { cursor: pointer; }
+    .me-req-poster img { transition: transform .3s ease; }
+    .me-req:active .me-req-poster img { transform: scale(1.05); }
+    .me-st-tappable { cursor: pointer; display: inline-block; transition: transform .22s cubic-bezier(.34, 1.56, .64, 1); }
+    .me-st-tappable:active { transform: scale(.9); }
+    .me-st-act-ghost { background: #fff; color: var(--me-green); border: 1px solid #cfe3d4; }
+    .me-num-poping { animation: me-num-pop .34s cubic-bezier(.34, 1.56, .64, 1); }
+    @keyframes me-num-pop { 0% { transform: scale(1); } 45% { transform: scale(1.16); } 100% { transform: scale(1); } }
+
+    /* ---- 签到 · 茉莉夜绽（纯页面绘制，点一下立刻播） ---- */
+    .me-bloom {
+        position: fixed; inset: 0; z-index: 120; display: none; overflow: hidden;
+        background: linear-gradient(165deg, #051a11 0%, #0a2f1f 46%, #0e4d2e 100%);
+        color: #fff; opacity: 0; transition: opacity .26s ease;
+        text-align: center;
+    }
+    .me-bloom.is-open { display: block; }
+    .me-bloom.is-show { opacity: 1; }
+    .me-bloom-stage { position: absolute; left: 50%; top: 39%; width: 0; height: 0; }
+    .me-moon {
+        position: absolute; left: -106px; top: -106px; width: 212px; height: 212px; border-radius: 50%;
+        background-image: radial-gradient(circle at 50% 48%, rgba(247, 215, 116, .20) 0%, rgba(247, 215, 116, .06) 44%, rgba(247, 215, 116, 0) 70%);
+        box-shadow: 0 0 70px rgba(247, 215, 116, .18);
+        animation: me-moon-in 1s ease-out forwards;
+    }
+    .me-moon-ring {
+        position: absolute; inset: 8px; border-radius: 50%;
+        border: 1.5px solid rgba(247, 215, 116, .18);
+    }
+    .me-moon-ring::before {
+        content: ""; position: absolute; inset: -1.5px; border-radius: 50%;
+        border: 1.5px solid rgba(247, 215, 116, .82);
+        clip-path: polygon(50% 50%, 50% 0, 100% 0, 100% 50%);
+        transform-origin: 50% 50%;
+        animation: me-ring-draw 1.25s cubic-bezier(.4, 0, .2, 1) forwards;
+    }
+    .me-moon-ring2 {
+        position: absolute; inset: 22px; border-radius: 50%;
+        border: 1px solid rgba(255, 255, 255, .12);
+        animation: me-moon-in 1.4s .18s ease-out both;
+    }
+    .me-leafs { position: absolute; left: -128px; top: 28px; width: 256px; height: 170px; z-index: 2; }
+    .me-leaf {
+        position: absolute; width: 78px; height: 118px; bottom: 0;
+        background: linear-gradient(160deg, #3bb673 0%, #12643a 70%, #0b3f26 100%);
+        border-radius: 100% 0 100% 0;
+        transform-origin: 50% 100%;
+        box-shadow: 0 0 26px rgba(70, 200, 130, .22);
+        opacity: 0;
+        animation: me-leaf-open .95s cubic-bezier(.2, .9, .25, 1.2) forwards;
+    }
+    .me-leaf.l1 { left: 8px; --r0: -70deg; --r1: -34deg; animation: me-leaf-open .95s .12s cubic-bezier(.2, .9, .25, 1.2) forwards; }
+    .me-leaf.l2 { left: 96px; bottom: 4px; width: 64px; height: 96px; background: linear-gradient(160deg, #2da066 0%, #0c4d2c 100%); --r0: 26deg; --r1: 12deg; animation: me-leaf-open 1.05s .26s cubic-bezier(.2, .9, .25, 1.2) forwards; }
+    .me-leaf.l3 { left: -14px; bottom: 14px; width: 52px; height: 86px; background: linear-gradient(160deg, #37a86a 0%, #0d5432 100%); --r0: -100deg; --r1: -66deg; animation: me-leaf-open .95s .34s cubic-bezier(.2, .9, .25, 1.2) forwards; }
+    .me-bloom-ptals { position: absolute; inset: 0; pointer-events: none; z-index: 4; }
+    .me-drift {
+        position: absolute; width: 12px; height: 18px;
+        border-radius: 52% 52% 50% 50% / 62% 62% 42% 42%;
+        background: linear-gradient(180deg, #ffffff, #e4f4ea);
+        box-shadow: 0 0 10px rgba(255, 255, 255, .55);
+        opacity: 0; pointer-events: none;
+        animation: me-drift-fall var(--t, 2.2s) var(--d, 0s) cubic-bezier(.2, .6, .4, 1) forwards;
+    }
+    .me-flower-glow {
+        position: absolute; left: -94px; top: -94px; width: 188px; height: 188px; border-radius: 50%;
+        background-image: radial-gradient(circle, rgba(255, 255, 255, .30) 0%, rgba(255, 255, 255, .07) 42%, rgba(255, 255, 255, 0) 68%);
+        opacity: 0; animation: me-core-in .9s .8s ease-out forwards; pointer-events: none;
+    }
+    .me-flower { position: absolute; left: 0; top: 0; z-index: 3; }
+    .me-petal {
+        position: absolute; left: -21px; top: -62px; width: 42px; height: 64px;
+        border-radius: 52% 52% 50% 50% / 62% 62% 42% 42%;
+        background: linear-gradient(180deg, #ffffff 0%, #f4fbf6 52%, #d7eedf 100%);
+        box-shadow: 0 0 22px rgba(255, 255, 255, .55), 0 0 6px rgba(255, 255, 255, .8);
+        transform-origin: 50% 100%;
+        opacity: 0;
+        animation: me-petal-open .74s cubic-bezier(.2, .9, .3, 1.25) forwards;
+    }
+    .me-petal.p1 { --pt: 0deg; animation: me-petal-open .74s .30s cubic-bezier(.2, .9, .3, 1.25) forwards; }
+    .me-petal.p2 { --pt: 60deg; animation: me-petal-open .74s .38s cubic-bezier(.2, .9, .3, 1.25) forwards; }
+    .me-petal.p3 { --pt: 120deg; animation: me-petal-open .74s .46s cubic-bezier(.2, .9, .3, 1.25) forwards; }
+    .me-petal.p4 { --pt: 180deg; animation: me-petal-open .74s .54s cubic-bezier(.2, .9, .3, 1.25) forwards; }
+    .me-petal.p5 { --pt: 240deg; animation: me-petal-open .74s .62s cubic-bezier(.2, .9, .3, 1.25) forwards; }
+    .me-petal.p6 { --pt: 300deg; animation: me-petal-open .74s .70s cubic-bezier(.2, .9, .3, 1.25) forwards; }
+    .me-flower-core {
+        position: absolute; left: -15px; top: -15px; width: 30px; height: 30px; border-radius: 50%;
+        background: linear-gradient(145deg, #f9de85, #d9a73e);
+        box-shadow: 0 0 22px rgba(247, 215, 116, .8);
+        opacity: 0; animation: me-core-in .5s 1.0s cubic-bezier(.34, 1.56, .64, 1) forwards;
+    }
+    .me-bloom-tx { position: absolute; left: 0; right: 0; bottom: 12%; padding: 0 24px; z-index: 5; opacity: 0; animation: me-bl-move .7s .95s ease-out forwards; }
+    .me-bloom-t { font-size: 26px; font-weight: 800; color: #fff; letter-spacing: .04em; }
+    .me-bloom-s { margin-top: 8px; font-size: 14px; color: rgba(247, 215, 116, .92); }
+    .me-bloom-s b { font-size: 20px; color: #f7d774; margin: 0 3px; }
+    .me-bloom-tip { margin-top: 18px; font-size: 12px; color: rgba(255, 255, 255, .42); }
+
+    @keyframes me-moon-in { from { opacity: 0; transform: scale(.82); } to { opacity: 1; transform: scale(1); } }
+    @keyframes me-ring-draw { 0% { transform: rotate(-170deg); opacity: 0; } 30% { opacity: 1; } 100% { transform: rotate(0deg); opacity: 1; } }
+    @keyframes me-leaf-open { from { opacity: 0; transform: rotate(var(--r0)) scale(.15); } to { opacity: .96; transform: rotate(var(--r1)) scale(1); } }
+    @keyframes me-petal-open { from { opacity: 0; transform: rotate(var(--pt)) scale(.04); } 70% { opacity: 1; } to { opacity: 1; transform: rotate(var(--pt)) scale(1); } }
+    @keyframes me-core-in { from { opacity: 0; transform: scale(.4); } to { opacity: 1; transform: scale(1); } }
+    @keyframes me-drift-fall {
+        0% { opacity: 0; transform: translate(0, 0) rotate(0deg) scale(.5); }
+        14% { opacity: 1; }
+        100% { opacity: 0; transform: translate(var(--dx, 0px), var(--dy, 150px)) rotate(var(--rr, 180deg)) scale(1); }
+    }
+    @keyframes me-bl-move { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: translateY(0); } }
+
     /* ---- 移动端：隐藏 topbar，底栏改悬浮胶囊 ---- */
     @media (max-width: 767px) {
         .p-topbar { display: none; }
@@ -291,10 +407,10 @@
                 <div class="me-st-l">茉莉币</div>
             </div>
             <div class="me-st me-checkin-col">
-                <div class="me-st-v"><span id="me-checkin-state" class="p-num">—</span></div>
+                <div class="me-st-v"><span id="me-checkin-state" class="p-num me-st-tappable" onclick="onCheckinTap()" title="点这里签到，已签到可回放茉莉花开">—</span></div>
                 <div class="me-st-l">今日签到</div>
                 <button type="button" id="me-checkin-btn" onclick="doCheckin()" class="me-st-act">立即签到</button>
-                <span id="me-checkin-done" class="me-st-act hidden">明天再来</span>
+                <span id="me-checkin-done" class="me-st-act me-st-act-ghost hidden" onclick="onCheckinTap()">看花开</span>
             </div>
             <div class="me-st">
                 <div class="me-st-v"><span id="me-req-count" class="p-num">—</span></div>
@@ -399,6 +515,7 @@
         </div>
     </div>
 
+    <div id="me-bloom" class="me-bloom" aria-hidden="true"></div>
 </div>
 {% endblock %}
 
@@ -413,6 +530,8 @@
 const STATUS_TXT = { 0: '待处理', 1: '已通过', 2: '已入库', 3: '已拒绝', 4: '已接单' };
 const STATUS_CLS = { 0: 'warn', 1: 'info', 2: 'ok', 3: 'danger', 4: 'brand' };
 let _meQuotaZero = false;
+let _meCheckinDone = false;
+let _bloomTimer = null;
 
 function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({
@@ -452,6 +571,102 @@ async function postJSON(url, body) {
     } catch (e) { console.warn('[个人中心]', url, e.message); return null; }
 }
 
+/* ---------- 数字滚动 / 签到花开 ---------- */
+function _numOf(el) {
+    if (!el) return 0;
+    const n = Number(String(el.textContent || '').replace(/[^0-9.-]/g, '') || 0);
+    return (n === n) ? Math.round(n) : 0;
+}
+
+function rollNumber(el, to, dur) {
+    if (!el) return;
+    to = Number(to == null ? 0 : to);
+    if (to !== to) to = 0;
+    const from = _numOf(el);
+    if (from === to) { el.textContent = String(to); return; }
+    el.classList.add('me-num-poping');
+    const t0 = new Date().getTime();
+    const step = () => {
+        const p = Math.min(1, (new Date().getTime() - t0) / (dur || 520));
+        const e = 1 - Math.pow(1 - p, 3);
+        el.textContent = String(Math.round(from + (to - from) * e));
+        if (p < 1) {
+            setTimeout(step, 16);
+        } else {
+            el.textContent = String(to);
+            setTimeout(() => el.classList.remove('me-num-poping'), 90);
+        }
+    };
+    step();
+}
+
+function onCheckinTap() {
+    if (_meCheckinDone) return playCheckinBloom(0, true);
+    doCheckin();
+}
+
+function closeCheckinBloom() {
+    const box = document.getElementById('me-bloom');
+    if (!box) return;
+    box.classList.remove('is-show');
+    setTimeout(() => { box.classList.remove('is-open'); box.innerHTML = ''; }, 320);
+}
+
+function _bloomDriftSpals() {
+    const host = document.getElementById('me-bloom-petals');
+    if (!host) return;
+    let h = '';
+    for (let i = 0; i < 14; i++) {
+        const dx = Math.round((Math.random() - .5) * 300) + 'px';
+        const dy = Math.round(120 + Math.random() * 180) + 'px';
+        const rr = Math.round((Math.random() - .5) * 560) + 'deg';
+        const dd = (Math.random() * .55).toFixed(2) + 's';
+        const tt = (1.7 + Math.random() * 1.2).toFixed(2) + 's';
+        const lx = Math.round(46 + (Math.random() - .5) * 26);
+        const ly = Math.round(33 + (Math.random() - .5) * 12);
+        h += '<span class="me-drift" style="left:' + lx + '%; top:' + ly + '%; --dx:' + dx +
+            '; --dy:' + dy + '; --rr:' + rr + '; --t:' + tt + '; --d:' + dd + '"></span>';
+    }
+    host.innerHTML = h;
+}
+
+function playCheckinBloom(reward, replay) {
+    const box = document.getElementById('me-bloom');
+    if (!box) return;
+    if (_bloomTimer) { clearTimeout(_bloomTimer); _bloomTimer = null; }
+    let pts = '';
+    for (let i = 1; i <= 6; i++) pts += '<span class="me-petal p' + i + '"></span>';
+    box.innerHTML =
+        '<div class="me-bloom-stage">' +
+            '<div class="me-moon"><span class="me-moon-ring"></span><span class="me-moon-ring2"></span></div>' +
+            '<div class="me-leafs"><span class="me-leaf l1"></span><span class="me-leaf l2"></span><span class="me-leaf l3"></span></div>' +
+            '<div class="me-flower-glow"></div>' +
+            '<div class="me-flower">' + pts + '<span class="me-flower-core"></span></div>' +
+        '</div>' +
+        '<div class="me-bloom-tx">' +
+            '<div class="me-bloom-t">' + (replay ? '今日已签到' : '签到成功') + '</div>' +
+            '<div class="me-bloom-s">' + (replay ? '茉莉昨天开过，明天记得再来' : '茉莉花开 · 今天也会是好兆头') + '</div>' +
+            (replay ? '' : '<div class="me-bloom-s">+<b id="me-bloom-rew">0</b> 茉莉币</div>') +
+            '<div class="me-bloom-tip">点一下收下画面</div>' +
+        '</div>' +
+        '<div id="me-bloom-petals" class="me-bloom-ptals"></div>';
+    box.setAttribute('aria-hidden', 'false');
+    box.addEventListener('click', closeCheckinBloom);
+    box.classList.add('is-open');
+    setTimeout(() => box.classList.add('is-show'), 20);
+    setTimeout(() => {
+        _bloomDriftSpals();
+        if (!replay) {
+            const rw = document.getElementById('me-bloom-rew');
+            if (rw) rollNumber(rw, reward || 0, 680);
+        }
+    }, 1080);
+    _bloomTimer = setTimeout(() => {
+        box.classList.remove('is-show');
+        setTimeout(() => { box.classList.remove('is-open'); box.innerHTML = ''; box.setAttribute('aria-hidden', 'true'); }, 320);
+    }, 3900);
+}
+
 /* ---------- 资料 ---------- */
 async function loadProfile() {
     const d = await getJSON('/api/requests/check');
@@ -481,13 +696,14 @@ async function loadPoints() {
     const d = await getJSON('/api/user/points/info');
     if (!d || d.status != 'success') return;
     const info = d.data || {};
-    document.getElementById('me-points').textContent = String(info.points == null ? 0 : info.points);
+    rollNumber(document.getElementById('me-points'), info.points == null ? 0 : Number(info.points), 680);
     const q = info.req_quota;
     _meQuotaZero = (q != null && q === 0);
     document.getElementById('me-quota').textContent = (q == null || q < 0) ? '不限' : String(q);
     document.getElementById('me-quota-sub').textContent = (q == null || q < 0) ? '随便求，不限额' : (q === 0 ? '已用完，可找管理员追加' : '还能提交 ' + q + ' 次');
 
     const done = !!info.has_checked_in;
+    _meCheckinDone = done;
     document.getElementById('me-checkin-state').textContent = done ? '已签到' : '未签到';
     const btn = document.getElementById('me-checkin-btn');
     const tip = document.getElementById('me-checkin-done');
@@ -498,8 +714,14 @@ async function loadPoints() {
 async function doCheckin() {
     const d = await postJSON('/api/user/points/checkin', {});
     if (!d) return meToast('网络异常，请重试', false);
-    meToast(d.message || (d.status === 'success' ? '签到成功' : '签到失败'), d.status === 'success');
-    if (d.status === 'success') { loadPoints(); loadLogs(); }
+    if (d.status === 'success') {
+        _meCheckinDone = true;
+        if (d.balance != null) rollNumber(document.getElementById('me-points'), Number(d.balance), 820);
+        playCheckinBloom(d.reward == null ? 0 : Number(d.reward));
+        loadPoints(); loadLogs();
+    } else {
+        meToast(d.message || '签到失败', false);
+    }
 }
 
 async function loadLogs() {
@@ -620,7 +842,7 @@ async function loadReqs(force) {
     const d = await getJSON('/api/requests/my');
     const rows = (d && d.status == 'success' && d.data) || [];
     const cntEl = document.getElementById('me-req-count');
-    if (cntEl) cntEl.textContent = String(rows.length);
+    if (cntEl) rollNumber(cntEl, rows.length, 460);
     if (!rows.length) {
         el.innerHTML = '<div class="p-empty me-req-empty"><i class="fa-solid fa-clapperboard"></i><span>还没提交过求片，点上方「求片」开始' +
             (_meQuotaZero ? '（当前求片额度已用完，仅可查看进度）' : '') + '</span></div>';

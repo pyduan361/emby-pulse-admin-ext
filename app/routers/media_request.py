@@ -75,6 +75,15 @@ def ensure_db_schema():
             c.execute("DROP TABLE request_users_old")
 
     c.execute("""
+        CREATE TABLE IF NOT EXISTS req_wants (
+            tmdb_id INTEGER, season INTEGER DEFAULT 0, user_id TEXT, username TEXT,
+            title TEXT, year TEXT, poster_path TEXT, media_type TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(tmdb_id, season, user_id)
+        )
+    """)
+
+    c.execute("""
         CREATE TABLE IF NOT EXISTS media_feedback (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             item_name TEXT,
@@ -492,16 +501,17 @@ async def submit_media_request(request: Request):
         enable_cost_row = c.fetchone()
         enable_cost = (enable_cost_row[0] == "1") if enable_cost_row else False
         
-        req_cost = 0; current_points = 0
+        req_cost = 0
+        c.execute("SELECT points FROM users_meta WHERE user_id = ?", (uid,))
+        pt_row = c.fetchone()
+        points_before = pt_row[0] if pt_row else 0
+        current_points = points_before
+        charged = 0
         
         if enable_cost:
             c.execute("SELECT value FROM point_config WHERE key = 'req_cost'")
             cost_val = c.fetchone()
             req_cost = int(cost_val[0]) if cost_val else 50
-            
-            c.execute("SELECT points FROM users_meta WHERE user_id = ?", (uid,))
-            pt_row = c.fetchone()
-            current_points = pt_row[0] if pt_row else 0
             
             if current_points < req_cost:
                 conn.close()
@@ -526,6 +536,7 @@ async def submit_media_request(request: Request):
 
         if enable_cost and req_cost > 0:
             new_points = current_points - req_cost
+            charged = req_cost
             c.execute("UPDATE users_meta SET points = ? WHERE user_id = ?", (new_points, uid))
             c.execute("INSERT INTO point_logs (user_id, username, action, amount, balance) VALUES (?, ?, ?, ?, ?)",
                       (uid, uname, f"提交求片心愿: {title}", -req_cost, new_points))
@@ -539,7 +550,17 @@ async def submit_media_request(request: Request):
         # 扣一次额度（-1 表示不限，不扣）
         if quota > 0:
             c.execute("UPDATE users_meta SET req_quota = ? WHERE user_id = ?", (quota - 1, uid))
-        
+
+        # 票根信息：排队号取当前待处理/接单中的工单总数（含刚建这一张），
+        # 扣币前后余额一并回给前端做滚动扣减动画，不影响旧字段。
+        c.execute("SELECT COUNT(*) AS cnt FROM media_requests WHERE status IN (0, 4)")
+        q_row2 = c.fetchone()
+        queue_no = int(q_row2[0] or 0) if q_row2 else 1
+        c.execute("SELECT points FROM users_meta WHERE user_id = ?", (uid,))
+        pt2 = c.fetchone()
+        points_after = pt2[0] if pt2 else (points_before - charged)
+        submitted_at = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
         conn.commit()
         conn.close()
         
@@ -552,7 +573,16 @@ async def submit_media_request(request: Request):
         except Exception as e:
             logger.warning(f"[求片] 面板提交通知异常: {e}")
 
-        return {"status": "success", "message": "心愿已提交！系统将尽快处理您的请求。"}
+        ticket = {
+            "queue_no": queue_no, "title": title or "", "year": year or "",
+            "season": season, "media_type": media_type or "movie",
+            "poster_path": poster_path or "", "user": uname,
+            "cost": charged, "points_before": points_before, "points_after": points_after,
+            "submitted_at": submitted_at, "status": 0,
+        }
+        return {"status": "success", "message": "心愿已提交！系统将尽快处理您的请求。",
+                "ticket": ticket, "queue_no": queue_no, "cost": charged,
+                "balance": points_after}
         
     except Exception as e:
         return {"status": "error", "message": f"提交失败: {str(e)}"}
@@ -572,6 +602,88 @@ def get_my_requests(request: Request):
     for r in rows:
         results.append({"tmdb_id": r[0], "title": r[1] + (f" (S{r[5]})" if r[6]=='tv' else ""), "year": r[2], "poster_path": r[3], "status": r[4], "season": r[5], "requested_at": r[7], "reject_reason": r[8]})
     return {"status": "success", "data": results}
+
+
+@router.get("/api/requests/hot")
+def get_hot_requests(request: Request, limit: str = "6"):
+    """「大家都在求」热度榜：正式求片单 + 想看票合并，按想看人数倒序。"""
+    user = request.session.get("req_user")
+    if not user: return {"status": "error", "message": "未登录"}
+    uid = str(user.get("Id", ""))
+    try: lim = max(1, min(20, int(limit or 6)))
+    except Exception: lim = 6
+
+    def _work():
+        try:
+            conn = sqlite3.connect(DB_PATH); conn.row_factory = sqlite3.Row; c = conn.cursor()
+            c.execute("SELECT tmdb_id, season, title, year, poster_path, media_type FROM media_requests ORDER BY created_at DESC LIMIT 400")
+            mrows = c.fetchall()
+            c.execute("SELECT tmdb_id, season, COUNT(DISTINCT user_id) AS cnt FROM request_users GROUP BY tmdb_id, season")
+            rcnt = {(int(r["tmdb_id"]), int(r["season"] or 0)): int(r["cnt"] or 0) for r in c.fetchall()}
+            c.execute("SELECT tmdb_id, season, COUNT(DISTINCT user_id) AS cnt FROM req_wants GROUP BY tmdb_id, season")
+            wcnt = {(int(r["tmdb_id"]), int(r["season"] or 0)): int(r["cnt"] or 0) for r in c.fetchall()}
+            c.execute("SELECT tmdb_id, season FROM req_wants WHERE user_id = ?", (uid,))
+            mine = {(int(r["tmdb_id"]), int(r["season"] or 0)) for r in c.fetchall()}
+            c.execute("SELECT COUNT(*) AS cnt FROM req_wants WHERE user_id = ?", (uid,))
+            trow = c.fetchone()
+            my_total = int(trow["cnt"] or 0) if trow else 0
+            conn.close()
+        except Exception as e:
+            logger.warning(f"[求片热门] {type(e).__name__}: {e}")
+            return {"status": "error", "message": "热门榜取不到，稍后再试"}
+
+        merged = {}
+        for r in mrows:
+            k = (int(r["tmdb_id"]), int(r["season"] or 0))
+            if k in merged: continue
+            merged[k] = {
+                "tmdb_id": k[0], "season": k[1], "title": r["title"] or "未知",
+                "year": r["year"] or "", "poster_path": r["poster_path"] or "",
+                "media_type": r["media_type"] or "movie",
+                "wants": int(rcnt.get(k, 0)) + int(wcnt.get(k, 0)),
+            }
+        items = sorted(merged.values(), key=lambda x: (-x["wants"], x["title"]))[:lim]
+        for it in items:
+            it["mine"] = (it["tmdb_id"], it["season"]) in mine
+        return {"status": "success", "data": items, "my_total": my_total, "goal": 5}
+
+    return _cached_call(("hot", uid, lim), 20, _work)
+
+
+@router.post("/api/requests/want")
+async def want_media_request(request: Request):
+    """+1 想看：轻量记票，不占求片额度、不扣茉莉币；累计满 5 部由前端弹成就。"""
+    user = request.session.get("req_user")
+    if not user: return {"status": "error", "message": "未登录"}
+    uid = str(user.get("Id") or ""); uname = user.get("Name") or ""
+    try:
+        data = await request.json()
+        tmdb_id = int(data.get("tmdb_id") or 0); season = int(data.get("season") or 0)
+        title = data.get("title") or ""
+        if tmdb_id <= 0: return {"status": "error", "message": "缺少片名 id"}
+        if check_request_policy(title).get("blocked"):
+            return {"status": "error", "message": _req_policy_block_message(False)}
+        conn = sqlite3.connect(DB_PATH); c = conn.cursor()
+        c.execute("SELECT 1 FROM req_wants WHERE tmdb_id = ? AND season = ? AND user_id = ?", (tmdb_id, season, uid))
+        already = bool(c.fetchone())
+        if not already:
+            c.execute("INSERT OR IGNORE INTO req_wants (tmdb_id, season, user_id, username, title, year, poster_path, media_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                      (tmdb_id, season, uid, uname, title, data.get("year") or "",
+                       data.get("poster_path") or "", data.get("media_type") or "movie"))
+        c.execute("SELECT COUNT(DISTINCT user_id) AS cnt FROM req_wants WHERE tmdb_id = ? AND season = ?", (tmdb_id, season))
+        wrow = c.fetchone(); wants_w = int(wrow[0] or 0) if wrow else 0
+        c.execute("SELECT COUNT(DISTINCT user_id) AS cnt FROM request_users WHERE tmdb_id = ? AND season = ?", (tmdb_id, season))
+        rrow = c.fetchone(); wants_r = int(rrow[0] or 0) if rrow else 0
+        c.execute("SELECT COUNT(*) AS cnt FROM req_wants WHERE user_id = ?", (uid,))
+        trow = c.fetchone(); my_total = int(trow[0] or 0) if trow else 0
+        conn.commit(); conn.close()
+        try: _API_CACHE.clear()
+        except Exception: pass
+        return {"status": "success", "already": already, "wants": wants_r + wants_w,
+                "my_total": my_total, "goal": 5, "achieve": my_total >= 5,
+                "message": "已想看" if already else "已 +1 想看"}
+    except Exception as e:
+        return {"status": "error", "message": f"想看没记上：{str(e)}"}
 
 @router.get("/api/manage/requests")
 def get_all_requests(request: Request):
