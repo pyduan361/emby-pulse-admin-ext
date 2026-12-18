@@ -1037,13 +1037,13 @@ div.w-12.h-12.rounded-\[14px\].bg-gradient-to-br {
     width: 44px !important;
     height: 44px !important;
     border-radius: var(--p-r) !important;
-    background-image: linear-gradient(135deg, #3b82f6 0%, #4f46e5 100%) !important;
-    box-shadow: 0 6px 16px -6px rgba(37, 99, 235, .45) !important;
+    background-image: linear-gradient(135deg, #1a7a4a 0%, #14663d 100%) !important;
+    box-shadow: 0 6px 16px -6px rgba(20, 102, 61, .45) !important;
     font-size: 18px !important;
 }
 html.dark div.w-12.h-12.rounded-\[14px\].bg-gradient-to-br {
-    background-image: linear-gradient(135deg, #3b82f6 0%, #6366f1 100%) !important;
-    box-shadow: 0 6px 16px -6px rgba(59, 130, 246, .55) !important;
+    background-image: linear-gradient(135deg, #2f9e6b 0%, #1f7a53 100%) !important;
+    box-shadow: 0 6px 16px -6px rgba(46, 160, 104, .55) !important;
 }
 
 /* 2) 滚动条：全站同一套细滚动条（原先只有侧栏和 .p-scroll-x 有样式） */
@@ -1065,11 +1065,11 @@ html.dark div.w-12.h-12.rounded-\[14px\].bg-gradient-to-br {
 .p-card :where(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]), select, textarea):focus {
     outline: none !important;
     border-color: var(--p-brand) !important;
-    box-shadow: 0 0 0 4px rgba(37, 99, 235, .14) !important;
+    box-shadow: 0 0 0 4px rgba(20, 102, 61, .14) !important;
 }
 html.dark .apple-card :where(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]), select, textarea):focus,
 html.dark .p-card :where(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]), select, textarea):focus {
-    box-shadow: 0 0 0 4px rgba(96, 165, 250, .22) !important;
+    box-shadow: 0 0 0 4px rgba(46, 160, 104, .22) !important;
 }
 
 /* 4) 卡片反馈：hover 时边框加深 + 轻阴影，全站同一档（原先 .apple-card:hover 是空操作） */
@@ -1085,11 +1085,22 @@ html.dark .p-card :where(input:not([type=checkbox]):not([type=radio]):not([type=
 .p-page { max-width: 1600px; }
 
 
-/* 6) 两栏卡片不拉伸：内容多少就多高，避免另一侧出现大片空白
-      （请求频率「总览 vs 峰值 TOP 10」、播放报表「排行表 vs 时段热力」） */
-main[data-page="reqfreq"] .rf-grid2,
+/* 6) 两栏卡片对齐：
+      - 播放报表的「排行表 vs 时段热力」不整行拉伸（热力图卡用 align-self:stretch 单独铺满）；
+      - 请求频率的两栏（总览 vs 峰值 TOP10、播放器 vs 请求类型）改成默认拉伸等高，
+        矮卡卡身撑满，避免矮的一列下方在页面底露出大片空白。 */
 main[data-page="playreport"] .p-grid-12 {
     align-items: start;
+}
+main[data-page="reqfreq"] .rf-grid2 {
+    align-items: stretch;
+}
+main[data-page="reqfreq"] .rf-grid2 > .p-card {
+    display: flex;
+    flex-direction: column;
+}
+main[data-page="reqfreq"] .rf-grid2 > .p-card > .p-card-body {
+    flex: 1 1 auto;
 }
 
 /* 7) 表单控件统一：announce / cards 弹窗里的 .field 收到语义色，
@@ -1108,7 +1119,7 @@ main[data-page="playreport"] .p-grid-12 {
 .field:focus {
     outline: none;
     border-color: var(--p-brand);
-    box-shadow: 0 0 0 4px rgba(37, 99, 235, .14);
+    box-shadow: 0 0 0 4px rgba(20, 102, 61, .14);
 }
-html.dark .field:focus { box-shadow: 0 0 0 4px rgba(96, 165, 250, .22); }
+html.dark .field:focus { box-shadow: 0 0 0 4px rgba(46, 160, 104, .22); }
 .field[disabled] { opacity: .56; cursor: not-allowed; }
