@@ -38,7 +38,7 @@
     .pr-hm-axis span { font-size: 9.5px; text-align: center; opacity: .55; }
     /* 桌面端：右栏「时段偏好」卡被拉伸后不再留下大片空白 —— 热图行高铺满整张卡 */
     @media (min-width: 1101px) {
-        .pr-hm-card { display: flex; flex-direction: column; }
+        .pr-hm-card { display: flex; flex-direction: column; align-self: stretch; }
         .pr-hm-card > .p-card-body { flex: 1 1 auto; display: flex; flex-direction: column; }
         .pr-hm-card #hm-wrap { flex: 1 1 auto; display: flex; flex-direction: column; justify-content: stretch; }
         .pr-hm-card .pr-hm { flex: 1 1 auto; grid-auto-rows: 1fr; }
