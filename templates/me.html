@@ -361,6 +361,27 @@
         .me-tile-tx { font-size: 11.5px; }
         .me-tile-ic { width: 50px; height: 50px; }
     }
+
+    /* ---- 桌面端：宽屏两列铺开，手机单列 412 才居中 ---- */
+    @media (min-width: 768px) {
+        .me-page {
+            max-width: 1440px;
+            padding: 18px 24px 44px;
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 16px;
+            align-items: start;
+        }
+        .me-page > .me-hero { grid-column: 1 / 3; margin: 0; padding: 26px 28px 50px; }
+        .me-page > .me-profile { grid-column: 1 / 3; margin-top: -40px; }
+        .me-quick { margin-top: 0; }
+        .me-page > #my-reqs-card { grid-column: 2; margin-top: 0; }
+        .me-page > #me-logs-card { margin-top: 0; }
+        .me-page > #me-lines-card { grid-column: 2; margin-top: 0; }
+        .me-page > #me-security-card { grid-column: 1 / 3; margin-top: 0; }
+        .me-page > .me-card, .me-page > .me-quick { margin-top: 0; }
+    }
+
 </style>
 {% endblock %}
 
@@ -460,7 +481,7 @@
     </div>
 
     <!-- ============ 茉莉币流水 ============ -->
-    <div class="me-card">
+    <div class="me-card" id="me-logs-card">
         <div class="me-card-hd">
             <div class="me-card-t"><i class="fa-solid fa-coins"></i> 茉莉币流水</div>
             <span class="me-card-sub" style="margin-top: 0">最近 50 条</span>
@@ -471,7 +492,7 @@
     </div>
 
     <!-- ============ Emby 线路 ============ -->
-    <div class="me-card">
+    <div class="me-card" id="me-lines-card">
         <div class="me-card-hd">
             <div>
                 <div class="me-card-t"><i class="fa-solid fa-network-wired"></i> Emby 线路</div>
@@ -487,7 +508,7 @@
     </div>
 
     <!-- ============ 账号安全 ============ -->
-    <div class="me-card">
+    <div class="me-card" id="me-security-card">
         <div class="me-card-hd">
             <div>
                 <div class="me-card-t"><i class="fa-solid fa-lock"></i> 账号安全</div>
