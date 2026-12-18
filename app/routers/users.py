@@ -377,6 +377,11 @@ def api_manage_invites_batch(data: InviteBatchModelLocal, request: Request):
 def api_manage_user_update(data: UserUpdateModelEx, request: Request):
     if not request.session.get("user"): return {"status": "error"}
     try:
+        if data.password:
+            from app.core.password_policy import check_password
+            ok_pw, why_pw = check_password(data.password)
+            if not ok_pw:
+                return {"status": "error", "message": "密码强度不足：" + why_pw}
         exist = query_db("SELECT * FROM users_meta WHERE user_id = ?", (data.user_id,), one=True)
         v_exp = data.expire_date if data.expire_date else None
         v_max = data.max_concurrent
@@ -428,6 +433,11 @@ def api_manage_user_update(data: UserUpdateModelEx, request: Request):
 def api_manage_user_new(data: NewUserModelEx, request: Request):
     if not request.session.get("user"): return {"status": "error"}
     try:
+        if data.password:
+            from app.core.password_policy import check_password
+            ok_pw, why_pw = check_password(data.password, data.name)
+            if not ok_pw:
+                return {"status": "error", "message": "密码强度不足：" + why_pw}
         res = media_api.post("/Users/New", json={"Name": data.name})
         if res.status_code != 200: return {"status": "error", "message": f"创建失败: {res.text}"}
         new_id = res.json()['Id']

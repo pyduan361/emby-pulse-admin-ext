@@ -27,6 +27,7 @@ from typing import Any, Optional
 from app.core.config import cfg, DB_PATH
 from app.core.database import query_db
 from app.core.media_adapter import media_api
+from app.core.password_policy import check_password, describe_rules
 
 logger = logging.getLogger("uvicorn")
 
@@ -48,7 +49,20 @@ def _gen_password(length: int = 10) -> str:
     alphabet = string.ascii_letters + string.digits
     # 去掉容易看错的 0/O/1/l/I
     alphabet = "".join(c for c in alphabet if c not in "0O1lI")
-    return "".join(random.choice(alphabet) for _ in range(length))
+    pw = ""
+    for _ in range(50):
+        pw = "".join(random.choice(alphabet) for _ in range(length))
+        if check_password(pw)[0]:
+            return pw
+    return pw
+
+
+def _guard_new_password(pw: str, username: Optional[str] = None) -> str:
+    """改密/开户统一强密码校验：不通过直接抛 OpError（不写任何配置）。"""
+    ok, why = check_password(pw, username)
+    if not ok:
+        raise OpError("密码强度不足：" + why + "。" + describe_rules().replace("\n", "；"))
+    return pw
 
 
 def _today() -> datetime.date:
@@ -207,6 +221,10 @@ def create_user(
     # 模板先校验，避免建完号才发现模板名写错、留下没有元数据的孤儿账号
     tpl_user = resolve_user(template) if template else None
 
+    given_pw = bool((password or "").strip())
+    if given_pw:
+        # 管理员自填密码也必须过硬密码规则（与面板/bot 改密同一套）
+        _guard_new_password(password, name)
     password = password or _gen_password()
 
     try:
@@ -299,6 +317,9 @@ def _set_password(user_id: str, new_pw: str) -> bool:
 
 def reset_password(key: str, new_pw: Optional[str] = None) -> dict:
     user = resolve_user(key)
+    given_pw = bool((new_pw or "").strip())
+    if given_pw:
+        _guard_new_password(new_pw, user.get("Name") or key)
     pw = new_pw or _gen_password()
     _set_password(user["Id"], pw)
     audit("reset_password", user.get("Name", key))

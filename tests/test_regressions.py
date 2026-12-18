@@ -1899,3 +1899,125 @@ class MeMotionReqsApiTest(unittest.TestCase):
         self.assertEqual(items[0].get("wants"), 4)
         self.assertEqual(items[1].get("wants"), 2)
         self.assertTrue(items[1].get("mine"))
+
+
+class PasswordStrengthGuardTest(unittest.TestCase):
+    """强密码校验统一：管理端重置密码/开户、旧管理接口都必须过硬密码规则，
+    弱密码被拒且不调写密码接口，强密码正常成功。"""
+
+    def _raises_admin(self, fn):
+        from app.services import admin_ops
+        err = None
+        try:
+            fn()
+        except admin_ops.OpError as e:
+            err = e
+        return err
+
+    def test_policy_blocks_weak_and_allows_strong(self):
+        from app.core.password_policy import check_password
+        for bad in ("12345678", "short1", "password", "abcd1234", "alice2026", "aaaaaaaa"):
+            ok, why = check_password(bad, "alice")
+            self.assertTrue(not ok)
+            self.assertTrue(bool(why))
+        ok, why = check_password("Pulse2026!@", "alice")
+        self.assertTrue(ok)
+
+    def test_admin_reset_weak_password_rejected_without_api_call(self):
+        from app.services import admin_ops
+        user = {"Id": "u1", "Name": "alice"}
+        with mock.patch.object(admin_ops, "resolve_user", return_value=user), \
+                mock.patch.object(admin_ops.media_api, "post") as post:
+            err = self._raises_admin(lambda: admin_ops.reset_password("alice", "12345678"))
+        self.assertTrue(err is not None)
+        self.assertTrue("强度" in str(err))
+        self.assertEqual(post.call_count or 0, 0)
+
+    def test_admin_reset_strong_password_succeeds(self):
+        from app.services import admin_ops
+        user = {"Id": "u1", "Name": "alice"}
+        resp = mock.Mock(status_code=200)
+        with mock.patch.object(admin_ops, "resolve_user", return_value=user), \
+                mock.patch.object(admin_ops, "audit"), \
+                mock.patch.object(admin_ops.media_api, "post", return_value=resp) as post:
+            out = admin_ops.reset_password("alice", "Pulse2026!@")
+        self.assertEqual(out.get("password"), "Pulse2026!@")
+        self.assertTrue((post.call_count or 0) >= 1)
+
+    def test_admin_create_weak_password_rejected_before_create(self):
+        from app.services import admin_ops
+        with mock.patch.object(admin_ops, "list_emby_users", return_value=[]), \
+                mock.patch.object(admin_ops.media_api, "post") as post:
+            err = self._raises_admin(lambda: admin_ops.create_user("newbie", days=7, password="password"))
+        self.assertTrue(err is not None)
+        self.assertTrue("强度" in str(err))
+        self.assertEqual(post.call_count or 0, 0)
+
+    def test_generated_passwords_pass_policy(self):
+        from app.services import admin_ops
+        from app.core.password_policy import check_password
+        for _ in range(20):
+            ok, _why = check_password(admin_ops._gen_password())
+            self.assertTrue(ok)
+
+    def test_admin_ext_reset_route_weak_rejected(self):
+        from app.routers import admin_ext as AE
+        from app.services import admin_ops
+        class Req:
+            session = {"user": {"id": "adm1", "is_admin": True}}
+        with mock.patch.object(admin_ops, "resolve_user", return_value={"Id": "u1", "Name": "alice"}), \
+                mock.patch.object(admin_ops.media_api, "post") as post:
+            d = AE.ext_user_reset(AE.ResetBody(user="alice", password="12345678"), Req())
+        self.assertEqual((d or {}).get("status"), "error")
+        self.assertTrue("强度" in ((d or {}).get("message") or ""))
+        self.assertEqual(post.call_count or 0, 0)
+
+    def test_admin_ext_reset_route_strong_succeeds(self):
+        from app.routers import admin_ext as AE
+        from app.services import admin_ops
+        class Req:
+            session = {"user": {"id": "adm1", "is_admin": True}}
+        resp = mock.Mock(status_code=200)
+        with mock.patch.object(admin_ops, "resolve_user", return_value={"Id": "u1", "Name": "alice"}), \
+                mock.patch.object(admin_ops, "audit"), \
+                mock.patch.object(admin_ops.media_api, "post", return_value=resp) as post:
+            d = AE.ext_user_reset(AE.ResetBody(user="alice", password="Pulse2026!@"), Req())
+        self.assertEqual((d or {}).get("status"), "success")
+        self.assertEqual(((d or {}).get("data") or {}).get("password"), "Pulse2026!@")
+        self.assertTrue((post.call_count or 0) >= 1)
+
+    def test_old_admin_update_weak_password_rejected(self):
+        from app.routers import users as U
+        class Req:
+            session = {"user": {"id": "adm1", "is_admin": True}}
+        m = U.UserUpdateModelEx(user_id="u1", password="12345678")
+        with mock.patch.object(U, "media_api", "post") as post:
+            d = U.api_manage_user_update(m, Req())
+        self.assertEqual((d or {}).get("status"), "error")
+        self.assertTrue("强度" in ((d or {}).get("message") or ""))
+        self.assertEqual(post.call_count or 0, 0)
+
+    def test_old_admin_update_strong_password_posts(self):
+        from app.routers import users as U
+        class Req:
+            session = {"user": {"id": "adm1", "is_admin": True}}
+        m = U.UserUpdateModelEx(user_id="u1", password="Pulse2026!@")
+        gone = mock.Mock(status_code=404, content=[])
+        with mock.patch.object(U, "query_db", return_value=None), \
+                mock.patch.object(U, "invalidates_users"), \
+                mock.patch.object(U.media_api, "post", return_value=mock.Mock(status_code=200)) as post, \
+                mock.patch.object(U.media_api, "get", return_value=gone):
+            d = U.api_manage_user_update(m, Req())
+        self.assertEqual((d or {}).get("status"), "success")
+        self.assertTrue((post.call_count or 0) >= 1)
+
+    def test_old_admin_new_weak_password_rejected_before_create(self):
+        from app.routers import users as U
+        class Req:
+            session = {"user": {"id": "adm1", "is_admin": True}}
+        m = U.NewUserModelEx(name="newbie", password="weakpassword1")
+        with mock.patch.object(U, "media_api", "post") as post:
+            d = U.api_manage_user_new(m, Req())
+        self.assertEqual((d or {}).get("status"), "error")
+        self.assertTrue("强度" in ((d or {}).get("message") or ""))
+        self.assertEqual(post.call_count or 0, 0)
