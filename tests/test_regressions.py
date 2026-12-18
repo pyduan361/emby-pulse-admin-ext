@@ -1567,7 +1567,46 @@ class MyFreqUiApiTest(unittest.TestCase):
         self.assertEqual(top[0].get("share"), 93.8)   # 15 / 用户总量 16
         self.assertEqual(len(top[0].get("players") or []), 2)
         self.assertEqual(len(top[0].get("classes") or []), 2)
+        # 播放器单分钟峰值 = 该分钟该播放器各行累加（10+2=12），不是单行最大值 10
+        by_pl = {(c.get("ua") or "") + "\x00" + (c.get("ver") or ""): c
+                 for c in (d.get("clients") or [])}
+        self.assertEqual(by_pl.get("Hills Windows\x001.7.2", {}).get("peak"), 12)
+        self.assertEqual(by_pl.get("Rex-Standard\x001.3", {}).get("peak"), 3)
         self.assertIn("<th>", "<th>")
+
+    def test_myfreq_player_peak_sums_multiple_actors_same_minute(self):
+        """同一分钟同一播放器被拆成 u:/d:/i: 多行时，峰值要按分钟合计。"""
+        from app.routers import analytics as A
+        st = A.datetime.datetime.now() - A.datetime.timedelta(hours=24)
+        ed = st + A.datetime.timedelta(minutes=1)
+        m0 = st.strftime("%Y-%m-%d %H:%M")
+        base = {"ms_sum": 0, "ms_max": 0, "slow_cnt": 0, "err_cnt": 0, "un": ""}
+        rows = [
+            dict(base, minute=m0, actor="u:u1", ua="Hills Windows", ver="1.7.2",
+                 cls="进度上报", cnt=7),
+            dict(base, minute=m0, actor="d:dev1", ua="Hills Windows", ver="1.7.2",
+                 cls="进度上报", cnt=5),
+            dict(base, minute=m0, actor="i:fp", ua="Hills Windows", ver="1.7.2",
+                 cls="封面图", cnt=2),
+        ]
+
+        def fake_q(sql, args=()):
+            if "FROM req_min" in sql:
+                return rows
+            return []
+
+        with mock.patch.object(A, "_viewer", return_value=(False, "u1", "alice")), \
+                mock.patch.object(A, "_cache_get", return_value=None), \
+                mock.patch.object(A, "_cache_set", return_value=None), \
+                mock.patch.object(A, "_req2_window", return_value=(st, ed, None)), \
+                mock.patch.object(A, "_req2_init", return_value=None), \
+                mock.patch.object(A, "_actor_owns_user", return_value=True), \
+                mock.patch.object(A, "query_db", side_effect=fake_q):
+            res = A.api_my_freq(None, range="24h")
+        d = res.get("data") or {}
+        by_pl = {(c.get("ua") or "") + "\x00" + (c.get("ver") or ""): c
+                 for c in (d.get("clients") or [])}
+        self.assertEqual(by_pl.get("Hills Windows\x001.7.2", {}).get("peak"), 14)
 
     def test_myfreq_table_alignment_and_local_style_classes(self):
         tpl = self._read(TEMPLATES_DIR, "myfreq.html")

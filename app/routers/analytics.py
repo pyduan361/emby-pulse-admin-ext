@@ -2954,8 +2954,15 @@ def api_my_freq(request: Request, range: str = "24h",
                  "reqs": 0, "peak": 0}
             cli[k] = d
         d["reqs"] += cnt
-        if cnt > d["peak"]:
-            d["peak"] = cnt
+
+    # 播放器「单分钟峰值」= 该播放器在某一个自然分钟里的全部请求数：
+    # 同分钟同播放器常会拆成多行（进度上报/封面图/条目详情…，以及 u:/d:/i:
+    # 多种 actor），必须按分钟累加后再取最大；取单行 cnt 会系统性低估。
+    for _pm in per_min_cli.values():
+        for _k, _pd in _pm.items():
+            _d = cli.get(_k)
+            if _d is not None and _pd.get("cnt", 0) > _d.get("peak", 0):
+                _d["peak"] = _pd["cnt"]
 
     active_min = sum(1 for v in ser if v > 0)
     peak_i = max(_RANGE(total_min), key=lambda i: ser[i]) if total_min else 0
