@@ -1991,7 +1991,7 @@ class PasswordStrengthGuardTest(unittest.TestCase):
         class Req:
             session = {"user": {"id": "adm1", "is_admin": True}}
         m = U.UserUpdateModelEx(user_id="u1", password="12345678")
-        with mock.patch.object(U, "media_api", "post") as post:
+        with mock.patch.object(U.media_api, "post") as post:
             d = U.api_manage_user_update(m, Req())
         self.assertEqual((d or {}).get("status"), "error")
         self.assertTrue("强度" in ((d or {}).get("message") or ""))
@@ -2016,7 +2016,7 @@ class PasswordStrengthGuardTest(unittest.TestCase):
         class Req:
             session = {"user": {"id": "adm1", "is_admin": True}}
         m = U.NewUserModelEx(name="newbie", password="weakpassword1")
-        with mock.patch.object(U, "media_api", "post") as post:
+        with mock.patch.object(U.media_api, "post") as post:
             d = U.api_manage_user_new(m, Req())
         self.assertEqual((d or {}).get("status"), "error")
         self.assertTrue("强度" in ((d or {}).get("message") or ""))
