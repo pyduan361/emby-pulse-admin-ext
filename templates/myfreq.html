@@ -6,7 +6,7 @@
 <title>我的请求频率 - 茉莉 Emby</title>
 <link rel="stylesheet" href="/static/css/mobile-dock.css?v=4">
 <link rel="stylesheet" href="/static/vendor/fa/all.min.css">
-<meta name="theme-color" content="#2563eb">
+<meta name="theme-color" content="#14663d">
 <link rel="icon" href="/static/img/favicon-moli.png?v=4" type="image/png">
 <script src="/static/vendor/chart.umd.min.js"></script>
 <script>
@@ -20,14 +20,14 @@
 </script>
 <style>
 :root {
-    --bg: #f5f6f8; --card: #ffffff; --text: #111827; --text-2: #4b5563; --text-3: #9ca3af;
-    --border: #e5e7eb; --soft: #f3f4f6; --brand: #2563eb; --brand-soft: rgba(37,99,235,.08);
+    --bg: #f4f7f4; --card: #ffffff; --text: #111827; --text-2: #4b5563; --text-3: #9ca3af;
+    --border: #e5e7eb; --soft: #f3f4f6; --brand: #14663d; --brand-soft: rgba(20,102,61,.08);
     --warn: #d97706; --bad: #dc2626; --ok: #059669;
     --shadow: 0 1px 2px rgba(16,24,40,.04), 0 8px 24px -12px rgba(16,24,40,.12);
 }
 html.dark {
     --bg: #0b0b0d; --card: #16171a; --text: #f3f4f6; --text-2: #b3b8c2; --text-3: #7d838f;
-    --border: #2a2c31; --soft: #1f2126; --brand: #60a5fa; --brand-soft: rgba(96,165,250,.12);
+    --border: #2a2c31; --soft: #1f2126; --brand: #5ec48f; --brand-soft: rgba(46,160,104,.12);
     --warn: #fbbf24; --bad: #f87171; --ok: #34d399;
     --shadow: 0 1px 2px rgba(0,0,0,.4), 0 12px 32px -16px rgba(0,0,0,.8);
 }
@@ -538,8 +538,8 @@ const EP_IS_ADMEN = {% if is_admin %}true{% else %}false{% endif %};
             data: {
                 labels: se.labels || [],
                 datasets: [{
-                    label: '我的请求', data: se.me || [], borderColor: '#2563eb',
-                    backgroundColor: 'rgba(37,99,235,.12)', borderWidth: 2, fill: true,
+                    label: '我的请求', data: se.me || [], borderColor: '#14663d',
+                    backgroundColor: 'rgba(20,102,61,.12)', borderWidth: 2, fill: true,
                     tension: .3, pointRadius: 0, pointHoverRadius: 4
                 }, {
                     label: '慢请求', data: se.slow || [], borderColor: '#dc2626',

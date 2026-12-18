@@ -118,7 +118,7 @@ function URLSearchParams(input) {
                 extend: {
                     colors: {
                         apple: { bgLight: '#F2F2F7', bgDark: '#000000', cardLight: '#FFFFFF', cardDark: '#1C1C1E', hoverDark: '#2C2C2E', activeDark: '#3A3A3C', borderLight: '#E5E5EA', borderDark: '#38383A' },
-                        brand: { 50: '#eff6ff', 500: '#007AFF', 600: '#0056b3' }
+                        brand: { 50: '#eef6f0', 500: '#14663d', 600: '#0e4d2e' }
                     }
                 }
             }
@@ -168,11 +168,11 @@ function URLSearchParams(input) {
             content: ""; width: 0.65em; height: 0.65em; transform: scale(0); transition: 120ms transform ease-in-out;
             box-shadow: inset 1em 1em white; transform-origin: center; clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0%, 43% 62%);
         }
-        .ep-checkbox:checked { background-color: #007AFF; border-color: #007AFF; }
+        .ep-checkbox:checked { background-color: #14663d; border-color: #14663d; }
         .ep-checkbox:checked::before { transform: scale(1); }
         .ep-checkbox:disabled { opacity: 0.5; cursor: not-allowed; }
         button, a, input, select, textarea { -webkit-tap-highlight-color: transparent; }
-        button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--p-brand, #2563eb); outline-offset: 2px; }
+        button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--p-brand, #14663d); outline-offset: 2px; }
         @media (prefers-reduced-motion: reduce) {
             *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
         }
