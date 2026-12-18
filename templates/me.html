@@ -5,554 +5,550 @@
 
 {% block head %}
 <style>
-    /* ===== 个人中心 · 移动端改版（2026-12-18） ===== */
+    /* ===== 个人中心 · 新版（2026-12-18 设计稿） ===== */
     body { background: #f4f7f4; }
     .me-page {
-        --me-green: #1a7a4a;
-        --me-green-deep: #0e4d2e;
-        --me-green-soft: #eef6f0;
-        --me-green-icon: #e3f0e6;
-        --me-gold-a: #f7d774;
-        --me-gold-b: #eeb84a;
-        --me-gold-tx: #7a5410;
-        --me-ink: #1c2b21;
-        --me-muted: #7c8a80;
-        --me-card: #ffffff;
-        --me-pagebg: #f4f7f4;
-        --me-shadow: 0 6px 24px rgba(14, 77, 46, .07);
-        max-width: 412px;
-        margin: 0 auto;
-        padding: 0 16px 112px;
-        background: var(--me-pagebg);
-        color: var(--me-ink);
+        --green-900: #0e4d2e; --green-700: #14663d; --green-600: #1a7a4a;
+        --green-100: #e3f0e6; --green-50: #eef6f0; --green-line: #bcd8c4;
+        --ink: #1c2b21; --muted: #7c8a80; --faint: #a7b3aa; --line: #e7ede8;
+        --bg: #f4f7f4; --card: #ffffff;
+        --gold-1: #f7d774; --gold-2: #eeb84a; --gold-ink: #7a5410;
+        --amber-bg: #fdf0dc; --amber-ink: #b97a1a;
+        --shadow: 0 6px 24px rgba(14, 77, 46, .07);
+        max-width: 412px; margin: 0 auto; padding: 0 16px 116px;
+        background: var(--bg); color: var(--ink);
     }
     .me-page .hidden { display: none !important; }
-
-    /* ---- 头图 ---- */
     .me-hero {
-        position: relative;
-        margin: 0;
-        padding: 26px 18px 58px;
+        position: relative; overflow: hidden;
+        margin: 0 -16px; padding: 22px 18px 52px;
         background: linear-gradient(135deg, #0e4d2e 0%, #1a7a4a 100%);
-        color: #fff;
-        border-bottom-left-radius: 24px;
-        border-bottom-right-radius: 24px;
+        color: #fff; border-bottom-left-radius: 24px; border-bottom-right-radius: 24px;
     }
-    .me-hero h1 {
-        margin: 0;
-        font-size: 30px;
-        font-weight: 800;
-        color: #fff;
-        line-height: 1.12;
-        letter-spacing: -.01em;
-    }
-    .me-hero .me-sub { margin-top: 8px; font-size: 13px; color: rgba(255, 255, 255, .78); }
-    .me-bell {
-        position: absolute;
-        top: 20px;
-        right: 16px;
-        width: 40px;
-        height: 40px;
-        border-radius: 50%;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        background: rgba(255, 255, 255, .16);
-        color: #fff;
-        font-size: 17px;
-        border: none;
-        cursor: pointer;
-    }
-    .me-bell-dot {
-        position: absolute;
-        top: 7px;
-        right: 7px;
-        width: 10px;
-        height: 10px;
-        border-radius: 50%;
-        border: 2px solid #1a7a4a;
-        background: linear-gradient(135deg, #f7d774, #eeb84a);
-    }
+    .me-hero::before { content: ""; position: absolute; right: -40px; top: -46px; width: 140px; height: 140px; border-radius: 50%; background: rgba(255, 255, 255, .07); }
+    .me-hero::after { content: ""; position: absolute; right: 56px; top: 38px; width: 70px; height: 70px; border-radius: 50%; background: rgba(255, 255, 255, .05); }
+    .me-hero h1 { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 30px; font-weight: 700; line-height: 1.1; position: relative; z-index: 1; }
+    .me-hero p { margin: 8px 0 0; font-size: 13px; color: rgba(255, 255, 255, .8); position: relative; z-index: 1; }
+    .me-bell { position: relative; width: 32px; height: 32px; border: none; border-radius: 50%; background: rgba(255, 255, 255, .16); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 15px; cursor: pointer; }
+    .me-bell .dot { position: absolute; top: 5px; right: 5px; width: 8px; height: 8px; border-radius: 50%; background: linear-gradient(135deg, #f7d774, #eeb84a); border: 1.5px solid #1a7a4a; }
 
-    /* ---- 个人卡 ---- */
-    .me-profile {
-        position: relative;
-        margin-top: -40px;
-        padding: 16px 16px 14px;
-        background: var(--me-card);
-        border-radius: 20px;
-        box-shadow: var(--me-shadow);
-    }
-    .me-profile-row { display: flex; align-items: center; gap: 12px; }
-    .me-ava { width: 54px; height: 54px; flex: 0 0 auto; border-radius: 50%; overflow: hidden; }
-    .me-ava-letter {
-        position: absolute;
-        inset: 0;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        background: linear-gradient(135deg, #1a7a4a, #0e4d2e);
-        color: #fff;
-        font-size: 20px;
-        font-weight: 700;
-    }
-    .me-pname { font-size: 18px; font-weight: 800; color: var(--me-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 140px; }
-    .me-gold-badge {
-        display: inline-flex;
-        align-items: center;
-        padding: 2px 9px;
-        border-radius: 999px;
-        font-size: 11px;
-        font-weight: 700;
-        color: var(--me-gold-tx);
-        background: linear-gradient(135deg, #f7d774, #eeb84a);
-        white-space: nowrap;
-    }
-    .me-pmeta { display: flex; align-items: center; gap: 6px; margin-top: 5px; flex-wrap: wrap; }
-    .me-uid { font-size: 13px; color: var(--me-muted); }
-    .me-dotsep { color: var(--me-muted); }
-    .me-aged { font-size: 13px; color: var(--me-muted); }
-    .me-ava-btn {
-        flex: 0 0 auto;
-        margin-left: auto;
-        padding: 5px 11px;
-        border: 1px solid #cfe3d4;
-        border-radius: 999px;
-        background: #fff;
-        color: var(--me-green);
-        font-size: 12px;
-        font-weight: 600;
-        cursor: pointer;
-    }
-    .me-ava-tip-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
-    .me-ava-tip { font-size: 11px; color: var(--me-muted); }
-    .me-save-btn { padding: 4px 10px; border: none; border-radius: 999px; background: var(--me-green); color: #fff; font-size: 12px; }
+    /* 个人卡（压头图 -40px） */
+    .me-profile { position: relative; margin-top: -40px; padding: 14px 16px 12px; background: var(--card); border-radius: 20px; box-shadow: var(--shadow); }
+    .me-pr-top { display: flex; align-items: center; gap: 12px; }
+    .me-ava { position: relative; width: 54px; height: 54px; flex: 0 0 auto; border: none; border-radius: 50%; overflow: visible; padding: 0; background: transparent; cursor: pointer; }
+    .me-ava-box { width: 54px; height: 54px; border-radius: 50%; overflow: hidden; display: block; position: relative; background: linear-gradient(135deg, #1a7a4a, #0e4d2e); color: #fff; font-size: 20px; font-weight: 700; }
+    .me-ava-box .me-ava-letter { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+    .me-ava-box img { position: relative; z-index: 1; width: 100%; height: 100%; object-fit: cover; display: block; }
+    .me-ava-edit { position: absolute; right: -2px; bottom: -2px; width: 20px; height: 20px; border-radius: 50%; background: #fff; border: 1px solid var(--line); color: var(--green-700); display: flex; align-items: center; justify-content: center; font-size: 10px; box-shadow: 0 2px 6px rgba(14, 77, 46, .16); z-index: 2; }
+    .me-pr-main { flex: 1 1 auto; min-width: 0; }
+    .me-name-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .me-name { font-size: 16.5px; font-weight: 700; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 150px; }
+    .me-badge-gold { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; background: linear-gradient(135deg, #f7d774, #eeb84a); color: var(--gold-ink); font-size: 10.5px; font-weight: 700; white-space: nowrap; }
+    .me-medal-mini { width: 22px; height: 22px; flex: 0 0 auto; border: none; background: transparent; padding: 0; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+    .me-medal-mini svg { width: 22px; height: 24px; display: block; }
+    .me-title-badge { display: inline-flex; align-items: center; padding: 2px 9px; border: 1px solid #9fc7ab; border-radius: 999px; background: var(--green-50); color: var(--green-700); font-size: 10.5px; font-weight: 700; white-space: nowrap; cursor: pointer; }
+    .me-jasmine-line { display: flex; align-items: center; gap: 5px; margin-top: 6px; padding: 0; border: none; background: transparent; color: var(--muted); font-size: 12.5px; cursor: pointer; text-align: left; white-space: nowrap; overflow: hidden; max-width: 100%; }
+    .me-jasmine-line b { color: var(--green-900); font-size: 14px; font-weight: 800; font-variant-numeric: tabular-nums; }
+    .me-jasmine-line .pencil { width: 12px; height: 12px; color: var(--faint); flex: 0 0 auto; }
+    .me-jasmine-line .sub { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+    .me-flower-row { display: flex; align-items: center; gap: 7px; width: 100%; margin-top: 7px; padding: 0; border: none; background: transparent; cursor: pointer; text-align: left; }
+    .me-flower-stage { font-size: 12px; font-weight: 700; color: var(--green-700); white-space: nowrap; }
+    .me-flower-bar { flex: 1 1 auto; min-width: 40px; height: 5px; border-radius: 999px; background: #e6efe8; overflow: hidden; }
+    .me-flower-bar i { display: block; height: 100%; width: var(--w, 0%); border-radius: 999px; background: linear-gradient(90deg, #14663d, #3aa76c); transition: width .5s cubic-bezier(.2, .8, .2, 1); }
+    .me-flower-left { font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+    .me-flower-row .chev { color: var(--faint); font-size: 13px; }
 
-    /* ---- 状态条（三格，浅绿底，竖线分隔） ---- */
-    .me-status {
-        display: grid;
-        grid-template-columns: 1fr 1fr 1fr;
-        margin-top: 14px;
-        padding: 12px 4px;
-        background: var(--me-green-soft);
-        border-radius: 16px;
-    }
-    .me-st { min-width: 0; padding: 0 6px; text-align: center; display: flex; flex-direction: column; align-items: center; }
-    .me-st + .me-st { border-left: 1px solid rgba(26, 122, 74, .14); }
-    .me-st-v { font-size: 19px; font-weight: 800; color: var(--me-green); line-height: 1.2; }
-    .me-st-l { font-size: 13px; color: var(--me-muted); margin-top: 4px; }
-    .me-st-act {
-        margin-top: 6px;
-        padding: 3px 10px;
-        border: none;
-        border-radius: 999px;
-        background: var(--me-green);
-        color: #fff;
-        font-size: 11.5px;
-        font-weight: 600;
-        cursor: pointer;
-    }
-    .me-checkin-col .me-st-v { font-size: 16px; }
+    /* 状态条三格 */
+    .me-stats { display: grid; grid-template-columns: 1fr 1fr 1fr; margin-top: 12px; padding: 8px 0 2px; background: var(--green-50); border-radius: 16px; }
+    .me-stat { min-width: 0; padding: 6px 6px 8px; border: none; background: transparent; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 3px; cursor: default; }
+    .me-stat + .me-stat { border-left: 1px solid rgba(26, 122, 74, .14); }
+    .me-stat-v { font-size: 23px; font-weight: 700; color: var(--green-900); line-height: 1.15; font-variant-numeric: tabular-nums; }
+    .me-stat-k { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 4px; }
+    .me-signin-cell { cursor: pointer; }
+    .me-signin-v { font-size: 20px; }
+    .me-tap-hint { padding: 1px 6px; border-radius: 999px; background: #f6e3ae; color: var(--gold-ink); font-size: 10px; font-weight: 700; white-space: nowrap; }
 
-    /* ---- 快捷入口（四格） ---- */
-    .me-quick {
-        display: grid;
-        grid-template-columns: repeat(4, 1fr);
-        gap: 6px;
-        margin-top: 14px;
-        padding: 14px 6px;
-        background: var(--me-card);
-        border-radius: 20px;
-        box-shadow: var(--me-shadow);
-    }
-    .me-tile { display: flex; flex-direction: column; align-items: center; gap: 7px; text-decoration: none; color: var(--me-ink); min-width: 0; }
-    .me-tile-ic {
-        width: 56px;
-        height: 56px;
-        border-radius: 16px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        background: var(--me-green-icon);
-        color: var(--me-green);
-        font-size: 21px;
-    }
-    .me-tile-tx { font-size: 12.5px; color: var(--me-ink); text-align: center; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+    /* 快捷入口 */
+    .me-quick { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-top: 14px; padding: 12px 6px; background: var(--card); border-radius: 20px; box-shadow: var(--shadow); }
+    .me-tile-btn { display: flex; flex-direction: column; align-items: center; gap: 6px; border: none; background: transparent; padding: 4px 0; text-decoration: none; color: var(--ink); min-width: 0; cursor: pointer; }
+    .me-tile { width: 56px; height: 56px; border-radius: 16px; display: flex; align-items: center; justify-content: center; background: var(--green-100); color: var(--green-700); }
+    .me-tile svg { width: 26px; height: 26px; display: block; }
+    .me-tile-lbl { font-size: 12.5px; color: var(--ink); text-align: center; white-space: nowrap; }
 
-    /* ---- 通用卡片 ---- */
-    .me-card {
-        margin-top: 14px;
-        padding: 16px;
-        background: var(--me-card);
-        border-radius: 20px;
-        box-shadow: var(--me-shadow);
-    }
+    /* 卡片 / 勋章卡 */
+    .me-card { margin-top: 12px; padding: 16px; background: var(--card); border-radius: 20px; box-shadow: var(--shadow); }
     .me-card-hd { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-    .me-card-t { display: flex; align-items: center; gap: 8px; font-size: 19px; font-weight: 800; color: var(--me-ink); }
-    .me-card-t i { color: var(--me-green); font-size: 16px; }
-    .me-card-sub { margin-top: 4px; font-size: 13px; color: var(--me-muted); }
-    .me-card-right { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
-    .me-q-badge { padding: 3px 10px; border-radius: 999px; background: var(--me-green-soft); color: var(--me-green); font-size: 12px; font-weight: 700; white-space: nowrap; }
-    .me-q-sub { margin-top: 6px; font-size: 12px; color: var(--me-muted); }
-    .me-icon-ghost { width: 32px; height: 32px; border: none; border-radius: 50%; background: var(--me-green-soft); color: var(--me-green); display: flex; align-items: center; justify-content: center; cursor: pointer; }
-    .me-card-bd { margin-top: 10px; }
+    .me-card-t { font-size: 19px; font-weight: 700; color: var(--ink); display: flex; align-items: center; gap: 8px; }
+    .me-count { font-size: 12px; font-weight: 400; color: var(--muted); }
+    .me-all { border: none; background: transparent; padding: 4px 0; color: var(--muted); font-size: 12.5px; text-decoration: none; cursor: pointer; }
+    .me-medal-strip { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; margin-top: 10px; }
+    .me-medal-item { display: flex; flex-direction: column; align-items: center; gap: 3px; border: none; background: transparent; padding: 0; cursor: pointer; min-width: 0; }
+    .me-medal-item svg { width: 52px; height: 60px; display: block; }
+    .me-medal-item .m-name { font-size: 10.5px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; text-align: center; }
+    .me-medal-item .m-tier { font-size: 9.5px; color: var(--faint); white-space: nowrap; }
+    .me-medal-next-row { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+    .me-medal-next { flex: 1 1 auto; min-width: 0; }
+    .me-medal-next-r1 { display: flex; justify-content: space-between; gap: 6px; font-size: 12px; color: var(--muted); }
+    .me-medal-next-r1 b { color: var(--ink); }
+    .me-bar { height: 6px; margin-top: 6px; border-radius: 999px; background: #e6efe8; overflow: hidden; }
+    .me-bar i { display: block; height: 100%; width: var(--w, 0%); border-radius: 999px; background: linear-gradient(90deg, #14663d, #3aa76c); transition: width .5s ease; }
+    .me-exp-unlock { flex: 0 0 auto; padding: 8px 10px; border-radius: 12px; border: none; background: linear-gradient(135deg, #f7d774, #eeb84a); color: var(--gold-ink); font-size: 11px; font-weight: 700; line-height: 1.35; cursor: pointer; text-align: center; }
 
-    /* ---- 我的求片列表 ---- */
-    .me-req { display: flex; align-items: center; gap: 12px; padding: 10px 0; }
-    .me-req + .me-req { border-top: 1px solid rgba(28, 43, 33, .06); }
-    .me-req-poster { width: 52px; height: 68px; flex: 0 0 auto; border-radius: 10px; overflow: hidden; background: var(--me-green-soft); }
+    /* 我的求片列表 */
+    .me-req { display: flex; align-items: center; gap: 10px; padding: 9px 0; border: none; background: transparent; width: 100%; text-align: left; cursor: pointer; }
+    .me-req + .me-req { border-top: 1px solid var(--line); }
+    .me-req-poster { width: 54px; height: 72px; flex: 0 0 auto; border-radius: 10px; overflow: hidden; background: var(--green-100); display: flex; align-items: center; justify-content: center; box-shadow: 0 3px 10px rgba(14, 77, 46, .10); color: var(--green-700); font-size: 13px; font-weight: 700; }
     .me-req-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
     .me-req-main { flex: 1 1 auto; min-width: 0; }
-    .me-req-name { font-size: 15px; font-weight: 700; color: var(--me-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .me-req-date { margin-top: 4px; font-size: 13px; color: var(--me-muted); }
-    .me-req-reason { margin-top: 3px; font-size: 12px; color: #c0392f; }
-    .me-tag { display: inline-flex; flex: 0 0 auto; align-items: center; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
-    .me-tag-ok { background: #e2f2e6; color: #1a7a4a; }
-    .me-tag-wait { background: #fdf0dc; color: #b97a1a; }
-    .me-tag-reject { background: #fdeceb; color: #c0392f; }
-    .me-req-empty { padding: 18px 0; text-align: center; }
+    .me-req-title { font-size: 16.5px; font-weight: 700; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .me-req-sub { margin-top: 3px; font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .me-star { color: #d99a16; font-weight: 700; }
+    .me-req-meta { margin-top: 2px; font-size: 12px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .me-tag { display: inline-flex; flex: 0 0 auto; align-items: center; padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap; }
+    .me-tag-done { background: #e2f2e6; color: #1a7a4a; }
+    .me-tag-doing { background: var(--amber-bg); color: var(--amber-ink); }
 
-    /* ---- 茉莉币流水 / 线路 / 安全 ---- */
-    .me-logrow { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px solid rgba(28, 43, 33, .06); }
-    .me-log-a { font-size: 13px; font-weight: 600; color: var(--me-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .me-log-t { font-size: 11px; color: var(--me-muted); margin-top: 2px; }
-    .me-log-v { font-size: 14px; font-weight: 800; text-align: right; }
-    .me-log-v.plus { color: #1a7a4a; }
-    .me-log-v.minus { color: #c0392f; }
-    .me-line-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px solid rgba(28, 43, 33, .06); }
-    .me-line-name { font-size: 14px; font-weight: 600; }
-    .me-line-host { font-size: 12px; color: var(--me-muted); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .me-pw-grid { display: grid; grid-template-columns: 1fr; gap: 10px; }
-    .me-lab { display: block; margin-bottom: 4px; font-size: 12px; font-weight: 600; color: var(--me-muted); }
-    .me-inp { width: 100%; padding: 10px 12px; border: 1px solid #dbe7de; border-radius: 12px; background: #f8fbf9; font-size: 14px; color: var(--me-ink); outline: none; }
-    .me-btn-primary { margin-top: 12px; padding: 10px 18px; border: none; border-radius: 999px; background: var(--me-green); color: #fff; font-size: 14px; font-weight: 600; cursor: pointer; }
+    /* 底部两行入口 */
+    .me-rows { padding: 4px 16px; }
+    .me-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 15px 0; color: var(--ink); font-size: 15px; text-decoration: none; border: none; background: transparent; width: 100%; cursor: pointer; }
+    .me-row + .me-row { border-top: 1px solid var(--line); }
+    .me-row .chev { color: var(--faint); font-size: 16px; }
 
-    /* ---- 微交互：按压回弹 / 数字滚动 ---- */
-    .me-tile, .me-req, .me-st-act, .me-icon-ghost, .me-ava, .me-ava-btn, .me-save-btn,
-    .me-bell { transition: transform .26s cubic-bezier(.34, 1.56, .64, 1); }
-    .me-tile:active, .me-req:active, .me-st-act:active, .me-icon-ghost:active,
-    .me-ava:active, .me-ava-btn:active, .me-save-btn:active, .me-bell:active {
-        transform: scale(.94);
-        transition: transform .09s ease-out;
-    }
-    .me-req { cursor: pointer; }
-    .me-req-poster img { transition: transform .3s ease; }
-    .me-req:active .me-req-poster img { transform: scale(1.05); }
-    .me-st-tappable { cursor: pointer; display: inline-block; transition: transform .22s cubic-bezier(.34, 1.56, .64, 1); }
-    .me-st-tappable:active { transform: scale(.9); }
-    .me-st-act-ghost { background: #fff; color: var(--me-green); border: 1px solid #cfe3d4; }
-    .me-num-poping { animation: me-num-pop .34s cubic-bezier(.34, 1.56, .64, 1); }
-    @keyframes me-num-pop { 0% { transform: scale(1); } 45% { transform: scale(1.16); } 100% { transform: scale(1); } }
+    /* 通用：弹窗抽屉 / 输入 / 按钮 */
+    .sheet-overlay { position: fixed; inset: 0; z-index: 95; display: flex; align-items: flex-end; justify-content: center; background: rgba(6, 20, 13, .55); backdrop-filter: blur(5px); -webkit-backdrop-filter: blur(5px); }
+    .sheet-overlay.hidden { display: none !important; }
+    .sheet-card { position: relative; width: 100%; max-width: 430px; max-height: 88vh; overflow-y: auto; padding: 18px 18px 22px; background: #fff; border-radius: 24px 24px 0 0; box-shadow: 0 -12px 40px rgba(0, 0, 0, .22); transform: translateY(24px); opacity: 0; transition: transform .26s cubic-bezier(.2, 1, .3, 1), opacity .2s ease; }
+    .sheet-overlay.is-show .sheet-card { transform: translateY(0); opacity: 1; }
+    .sheet-grip { width: 42px; height: 4px; border-radius: 999px; background: #d9e1db; margin: 0 auto 10px; }
+    .sheet-x { position: absolute; right: 12px; top: 12px; width: 32px; height: 32px; border: none; border-radius: 50%; background: #f1f5f2; color: var(--muted); font-size: 13px; cursor: pointer; }
+    .sheet-title { margin: 0 0 4px; font-size: 19px; font-weight: 700; color: var(--ink); }
+    .sheet-desc { margin: 0 0 12px; font-size: 12.5px; color: var(--muted); }
+    .sheet-label { margin: 12px 0 6px; font-size: 12px; font-weight: 700; color: var(--muted); }
+    .inp { width: 100%; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: #fbfcfb; font-size: 15px; color: var(--ink); outline: none; box-sizing: border-box; }
+    .inp:focus { border-color: #7fb292; box-shadow: 0 4px 14px rgba(14, 77, 46, .08); }
+    .btn-main { width: 100%; height: 52px; margin-top: 12px; border: none; border-radius: 999px; background: var(--green-700); color: #fff; font-size: 15px; font-weight: 700; cursor: pointer; }
+    .btn-main.disabled { opacity: .45; }
 
-    /* ---- 签到 · 茉莉夜绽（纯页面绘制，点一下立刻播） ---- */
-    .me-bloom {
-        position: fixed; inset: 0; z-index: 120; display: none; overflow: hidden;
-        background: linear-gradient(165deg, #051a11 0%, #0a2f1f 46%, #0e4d2e 100%);
-        color: #fff; opacity: 0; transition: opacity .26s ease;
-        text-align: center;
-    }
+    /* 改号 */
+    .no-current { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; border-radius: 14px; background: var(--green-50); margin-bottom: 12px; }
+    .no-current b { color: var(--green-900); font-size: 20px; font-variant-numeric: tabular-nums; }
+    .try-row { display: flex; align-items: center; gap: 6px; margin-top: 8px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+    .try-chip { padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; background: #fff; color: var(--ink); font-size: 12px; cursor: pointer; }
+    .no-msg { margin-top: 8px; font-size: 12.5px; color: var(--muted); min-height: 18px; }
+    .no-msg.ok { color: #1a7a4a; font-weight: 700; }
+    .no-msg.err { color: #c0392b; }
+    .no-msg.warn { color: #b97a1a; }
+    .no-balance { margin-top: 8px; font-size: 12px; color: var(--muted); }
+    .no-balance.low { color: #c0392b; }
+    .fine { margin-top: 10px; font-size: 11.5px; color: var(--faint); line-height: 1.6; }
+
+    /* 花期 */
+    .fl-now { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border-radius: 14px; background: var(--green-50); margin-bottom: 10px; }
+    .fl-now b { color: var(--green-900); font-size: 18px; }
+    .fl-step { display: flex; gap: 10px; padding: 10px 10px; border-radius: 14px; }
+    .fl-step.cur { background: var(--green-50); }
+    .fl-gly { width: 34px; height: 34px; flex: 0 0 auto; border-radius: 50%; background: var(--green-100); color: var(--green-700); display: flex; align-items: center; justify-content: center; font-size: 15px; font-weight: 700; }
+    .fl-step.cur .fl-gly { background: var(--green-600); color: #fff; }
+    .fl-name { font-size: 15px; font-weight: 700; color: var(--ink); display: flex; align-items: center; gap: 6px; }
+    .fl-cur-tag { font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 999px; background: var(--green-600); color: #fff; }
+    .fl-desc { margin-top: 2px; font-size: 12.5px; color: var(--muted); }
+    .fl-min { margin-top: 2px; font-size: 11.5px; color: var(--faint); }
+    .fl-src { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; font-size: 12px; }
+    .fl-chip { padding: 5px 10px; border-radius: 999px; background: var(--green-50); color: var(--green-700); font-size: 12px; }
+
+    /* 称号墙 */
+    .ti-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+    .ti-card { text-align: left; padding: 10px 12px; border: 1px solid var(--line); border-radius: 14px; background: #fff; cursor: pointer; }
+    .ti-card.unlocked { border-color: #9fc7ab; background: var(--green-50); }
+    .ti-card.worn { border-color: var(--green-600); box-shadow: 0 4px 14px rgba(26, 122, 74, .12); }
+    .ti-card.locked { background: #f7f9f7; color: var(--muted); cursor: pointer; }
+    .ti-nm { font-size: 14px; font-weight: 700; color: var(--ink); display: flex; align-items: center; gap: 5px; }
+    .ti-card.locked .ti-nm { color: var(--muted); }
+    .ti-cond { margin-top: 3px; font-size: 11.5px; color: var(--muted); }
+    .ti-state { margin-top: 5px; font-size: 10.5px; font-weight: 700; color: var(--green-700); }
+    .ti-card.locked .ti-state { color: var(--faint); }
+
+    /* 勋章墙 / 详情 */
+    .md-sum { display: flex; align-items: center; gap: 12px; padding: 14px; border-radius: 16px; background: linear-gradient(135deg, #14663d, #0e4d2e); color: #fff; margin-bottom: 6px; }
+    .md-sum-ic { width: 56px; height: 64px; flex: 0 0 auto; }
+    .md-sum-ic svg { width: 56px; height: 64px; display: block; }
+    .md-sum-big { font-size: 15px; font-weight: 700; }
+    .md-sum-sub { margin-top: 4px; font-size: 11.5px; color: rgba(255, 255, 255, .78); line-height: 1.5; }
+    .md-cat { margin: 14px 0 6px; font-size: 14px; font-weight: 700; color: var(--ink); display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+    .md-cat span { font-size: 11px; font-weight: 400; color: var(--muted); }
+    .md-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+    .md-cell { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; }
+    .md-cell-main { display: flex; flex-direction: column; align-items: center; gap: 2px; border: none; background: transparent; padding: 2px 0; cursor: pointer; min-width: 0; width: 100%; }
+    .md-cell-main svg { width: 46px; height: 54px; display: block; }
+    .md-cell.locked .md-cell-main svg { filter: gray(1); opacity: .82; }
+    .md-nm { font-size: 10.5px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+    .md-got { font-size: 9.5px; color: #b97a1a; font-weight: 700; }
+    .md-cond { font-size: 9.5px; color: var(--faint); white-space: nowrap; }
+    .md-bar { display: block; width: 86%; height: 4px; border-radius: 999px; background: #e6efe8; overflow: hidden; }
+    .md-bar i { display: block; height: 100%; border-radius: 999px; background: var(--green-600); }
+    .sim-btn { padding: 2px 8px; border: 1px solid var(--line); border-radius: 999px; background: #fff; color: var(--muted); font-size: 9.5px; cursor: pointer; }
+    .md-detail-ic { width: 112px; height: 128px; margin: 2px auto 6px; }
+    .md-detail-ic svg { width: 112px; height: 128px; display: block; }
+    .md-detail-nm { text-align: center; font-size: 20px; font-weight: 700; color: var(--ink); }
+    .md-detail-ti { text-align: center; margin-top: 4px; font-size: 12px; color: #b97a1a; font-weight: 700; }
+    .md-detail-ti.locked { color: var(--faint); }
+    .md-detail-cond { margin-top: 10px; font-size: 13px; color: var(--muted); text-align: center; line-height: 1.6; }
+    .md-prog { margin-top: 12px; }
+    .md-prog-r1 { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); }
+    .md-next { margin-top: 10px; padding: 9px 10px; border-radius: 12px; background: var(--green-50); font-size: 12px; color: var(--green-700); line-height: 1.5; }
+
+    /* 签到花开（纯页面绘制） */
+    .me-bloom { position: fixed; inset: 0; z-index: 120; display: none; overflow: hidden; background: radial-gradient(circle at 50% 40%, #0c3b26 0%, #072418 55%, #04150d 100%); color: #fff; text-align: center; opacity: 0; transition: opacity .26s ease; }
     .me-bloom.is-open { display: block; }
     .me-bloom.is-show { opacity: 1; }
-    .me-bloom-stage { position: absolute; left: 50%; top: 39%; width: 0; height: 0; }
-    .me-moon {
-        position: absolute; left: -106px; top: -106px; width: 212px; height: 212px; border-radius: 50%;
-        background-image: radial-gradient(circle at 50% 48%, rgba(247, 215, 116, .20) 0%, rgba(247, 215, 116, .06) 44%, rgba(247, 215, 116, 0) 70%);
-        box-shadow: 0 0 70px rgba(247, 215, 116, .18);
-        animation: me-moon-in 1s ease-out forwards;
-    }
-    .me-moon-ring {
-        position: absolute; inset: 8px; border-radius: 50%;
-        border: 1.5px solid rgba(247, 215, 116, .18);
-    }
-    .me-moon-ring::before {
-        content: ""; position: absolute; inset: -1.5px; border-radius: 50%;
-        border: 1.5px solid rgba(247, 215, 116, .82);
-        clip-path: polygon(50% 50%, 50% 0, 100% 0, 100% 50%);
-        transform-origin: 50% 50%;
-        animation: me-ring-draw 1.25s cubic-bezier(.4, 0, .2, 1) forwards;
-    }
-    .me-moon-ring2 {
-        position: absolute; inset: 22px; border-radius: 50%;
-        border: 1px solid rgba(255, 255, 255, .12);
-        animation: me-moon-in 1.4s .18s ease-out both;
-    }
-    .me-leafs { position: absolute; left: -128px; top: 28px; width: 256px; height: 170px; z-index: 2; }
-    .me-leaf {
-        position: absolute; width: 78px; height: 118px; bottom: 0;
-        background: linear-gradient(160deg, #3bb673 0%, #12643a 70%, #0b3f26 100%);
-        border-radius: 100% 0 100% 0;
-        transform-origin: 50% 100%;
-        box-shadow: 0 0 26px rgba(70, 200, 130, .22);
-        opacity: 0;
-        animation: me-leaf-open .95s cubic-bezier(.2, .9, .25, 1.2) forwards;
-    }
-    .me-leaf.l1 { left: 8px; --r0: -70deg; --r1: -34deg; animation: me-leaf-open .95s .12s cubic-bezier(.2, .9, .25, 1.2) forwards; }
-    .me-leaf.l2 { left: 96px; bottom: 4px; width: 64px; height: 96px; background: linear-gradient(160deg, #2da066 0%, #0c4d2c 100%); --r0: 26deg; --r1: 12deg; animation: me-leaf-open 1.05s .26s cubic-bezier(.2, .9, .25, 1.2) forwards; }
-    .me-leaf.l3 { left: -14px; bottom: 14px; width: 52px; height: 86px; background: linear-gradient(160deg, #37a86a 0%, #0d5432 100%); --r0: -100deg; --r1: -66deg; animation: me-leaf-open .95s .34s cubic-bezier(.2, .9, .25, 1.2) forwards; }
+    .me-bloom-stage { position: absolute; left: 50%; top: 38%; width: 0; height: 0; }
+    .me-moon { position: absolute; left: -148px; top: -148px; width: 296px; height: 296px; border-radius: 50%; background-image: radial-gradient(circle at 50% 48%, rgba(247, 215, 116, .20) 0%, rgba(247, 215, 116, .06) 44%, rgba(247, 215, 116, 0) 70%); box-shadow: 0 0 70px rgba(247, 215, 116, .18); animation: me-moon-in 1s ease-out forwards; }
+    .me-moon-ring { position: absolute; inset: 10px; border-radius: 50%; border: 1.5px solid rgba(247, 215, 116, .2); }
+    .me-moon-ring::before { content: ""; position: absolute; inset: -1.5px; border-radius: 50%; border: 1.5px solid rgba(247, 215, 116, .82); clip-path: polygon(50% 50%, 50% 0, 100% 0, 100% 50%); transform-origin: 50% 50%; animation: me-ring-draw 1.25s cubic-bezier(.4, 0, .2, 1) forwards; }
+    .me-leafs { position: absolute; left: -150px; top: 30px; width: 300px; height: 190px; z-index: 2; }
+    .me-leaf { position: absolute; width: 88px; height: 128px; bottom: 0; background: linear-gradient(160deg, #3bb673 0%, #12643a 70%, #0b3f26 100%); border-radius: 100% 0 100% 0; transform-origin: 50% 100%; box-shadow: 0 0 26px rgba(70, 200, 130, .22); opacity: 0; animation: me-leaf-open .95s cubic-bezier(.2, .9, .25, 1.2) forwards; }
+    .me-leaf.l1 { left: 6px; --r0: -70deg; --r1: -34deg; animation: me-leaf-open .95s .12s cubic-bezier(.2, .9, .25, 1.2) forwards; }
+    .me-leaf.l2 { left: 114px; bottom: 4px; width: 72px; height: 104px; background: linear-gradient(160deg, #2da066 0%, #0c4d2c 100%); --r0: 26deg; --r1: 14deg; animation: me-leaf-open 1.05s .26s cubic-bezier(.2, .9, .25, 1.2) forwards; }
     .me-bloom-ptals { position: absolute; inset: 0; pointer-events: none; z-index: 4; }
-    .me-drift {
-        position: absolute; width: 12px; height: 18px;
-        border-radius: 52% 52% 50% 50% / 62% 62% 42% 42%;
-        background: linear-gradient(180deg, #ffffff, #e4f4ea);
-        box-shadow: 0 0 10px rgba(255, 255, 255, .55);
-        opacity: 0; pointer-events: none;
-        animation: me-drift-fall var(--t, 2.2s) var(--d, 0s) cubic-bezier(.2, .6, .4, 1) forwards;
-    }
-    .me-flower-glow {
-        position: absolute; left: -94px; top: -94px; width: 188px; height: 188px; border-radius: 50%;
-        background-image: radial-gradient(circle, rgba(255, 255, 255, .30) 0%, rgba(255, 255, 255, .07) 42%, rgba(255, 255, 255, 0) 68%);
-        opacity: 0; animation: me-core-in .9s .8s ease-out forwards; pointer-events: none;
-    }
+    .me-drift { position: absolute; width: 12px; height: 18px; border-radius: 52% 52% 50% 50% / 62% 62% 42% 42%; background: linear-gradient(180deg, #ffffff, #e4f4ea); box-shadow: 0 0 10px rgba(255, 255, 255, .55); opacity: 0; pointer-events: none; animation: me-drift-fall var(--t, 2.4s) var(--d, 0s) cubic-bezier(.2, .6, .4, 1) forwards; }
+    .me-flower-glow { position: absolute; left: -110px; top: -110px; width: 220px; height: 220px; border-radius: 50%; background-image: radial-gradient(circle, rgba(255, 255, 255, .30) 0%, rgba(255, 255, 255, .07) 42%, rgba(255, 255, 255, 0) 68%); opacity: 0; animation: me-core-in .9s .8s ease-out forwards; pointer-events: none; }
     .me-flower { position: absolute; left: 0; top: 0; z-index: 3; }
-    .me-petal {
-        position: absolute; left: -21px; top: -62px; width: 42px; height: 64px;
-        border-radius: 52% 52% 50% 50% / 62% 62% 42% 42%;
-        background: linear-gradient(180deg, #ffffff 0%, #f4fbf6 52%, #d7eedf 100%);
-        box-shadow: 0 0 22px rgba(255, 255, 255, .55), 0 0 6px rgba(255, 255, 255, .8);
-        transform-origin: 50% 100%;
-        opacity: 0;
-        animation: me-petal-open .74s cubic-bezier(.2, .9, .3, 1.25) forwards;
-    }
-    .me-petal.p1 { --pt: 0deg; animation: me-petal-open .74s .30s cubic-bezier(.2, .9, .3, 1.25) forwards; }
-    .me-petal.p2 { --pt: 60deg; animation: me-petal-open .74s .38s cubic-bezier(.2, .9, .3, 1.25) forwards; }
-    .me-petal.p3 { --pt: 120deg; animation: me-petal-open .74s .46s cubic-bezier(.2, .9, .3, 1.25) forwards; }
-    .me-petal.p4 { --pt: 180deg; animation: me-petal-open .74s .54s cubic-bezier(.2, .9, .3, 1.25) forwards; }
-    .me-petal.p5 { --pt: 240deg; animation: me-petal-open .74s .62s cubic-bezier(.2, .9, .3, 1.25) forwards; }
-    .me-petal.p6 { --pt: 300deg; animation: me-petal-open .74s .70s cubic-bezier(.2, .9, .3, 1.25) forwards; }
-    .me-flower-core {
-        position: absolute; left: -15px; top: -15px; width: 30px; height: 30px; border-radius: 50%;
-        background: linear-gradient(145deg, #f9de85, #d9a73e);
-        box-shadow: 0 0 22px rgba(247, 215, 116, .8);
-        opacity: 0; animation: me-core-in .5s 1.0s cubic-bezier(.34, 1.56, .64, 1) forwards;
-    }
-    .me-bloom-tx { position: absolute; left: 0; right: 0; bottom: 12%; padding: 0 24px; z-index: 5; opacity: 0; animation: me-bl-move .7s .95s ease-out forwards; }
+    .me-petal { position: absolute; left: -27px; top: -80px; width: 54px; height: 82px; border-radius: 52% 52% 50% 50% / 62% 62% 42% 42%; background: linear-gradient(180deg, #ffffff 0%, #f7fcf9 52%, #dcf0e4 100%); box-shadow: 0 0 24px rgba(255, 255, 255, .55), 0 0 6px rgba(255, 255, 255, .8); transform-origin: 50% 100%; opacity: 0; animation: me-petal-open .74s cubic-bezier(.34, 1.45, .5, 1) forwards; }
+    .me-petal.p1 { --pt: 0deg; animation: me-petal-open .74s .15s cubic-bezier(.34, 1.45, .5, 1) forwards; }
+    .me-petal.p2 { --pt: 72deg; animation: me-petal-open .74s .30s cubic-bezier(.34, 1.45, .5, 1) forwards; }
+    .me-petal.p3 { --pt: 144deg; animation: me-petal-open .74s .45s cubic-bezier(.34, 1.45, .5, 1) forwards; }
+    .me-petal.p4 { --pt: 216deg; animation: me-petal-open .74s .60s cubic-bezier(.34, 1.45, .5, 1) forwards; }
+    .me-petal.p5 { --pt: 288deg; animation: me-petal-open .74s .75s cubic-bezier(.34, 1.45, .5, 1) forwards; }
+    .me-flower-core { position: absolute; left: -17px; top: -17px; width: 34px; height: 34px; border-radius: 50%; background: linear-gradient(145deg, #f9de85, #d9a73e); box-shadow: 0 0 24px rgba(247, 215, 116, .8); opacity: 0; animation: me-core-in .5s 1.05s cubic-bezier(.34, 1.56, .64, 1) forwards; }
+    .me-bloom-tx { position: absolute; left: 0; right: 0; bottom: 10%; padding: 0 24px; z-index: 5; opacity: 0; animation: me-bl-move .7s 1.1s ease-out forwards; }
     .me-bloom-t { font-size: 26px; font-weight: 800; color: #fff; letter-spacing: .04em; }
     .me-bloom-s { margin-top: 8px; font-size: 14px; color: rgba(247, 215, 116, .92); }
     .me-bloom-s b { font-size: 20px; color: #f7d774; margin: 0 3px; }
-    .me-bloom-tip { margin-top: 18px; font-size: 12px; color: rgba(255, 255, 255, .42); }
+    .me-bloom-tip { margin-top: 16px; font-size: 12px; color: rgba(255, 255, 255, .42); }
+
+    /* 勋章解锁全屏 */
+    .unlock { position: fixed; inset: 0; z-index: 130; display: none; overflow: hidden; background: radial-gradient(circle at 50% 36%, #0c3b26 0%, #072418 55%, #04150d 100%); color: #fff; text-align: center; }
+    .unlock.is-open { display: block; }
+    .unlock-rays { position: absolute; left: 50%; top: 33%; width: 360px; height: 360px; margin: -180px 0 0 -180px; border-radius: 50%; background: conic-gradient(from 0deg at 50% 50%, transparent 0deg, rgba(247, 215, 116, .28) 22deg, transparent 44deg, transparent 68deg, rgba(247, 215, 116, .22) 90deg, transparent 112deg, transparent 136deg, rgba(247, 215, 116, .25) 158deg, transparent 180deg, transparent 204deg, rgba(247, 215, 116, .22) 226deg, transparent 248deg, transparent 272deg, rgba(247, 215, 116, .25) 294deg, transparent 316deg, transparent 340deg, rgba(247, 215, 116, .22) 360deg); animation: unlock-raws 16s linear infinite; opacity: .85; }
+    .unlock-icon { position: absolute; left: 50%; top: 33%; width: 158px; height: 182px; margin: -91px 0 0 -79px; perspective: 900px; }
+    .unlock-icon svg { width: 158px; height: 182px; display: block; transform-origin: 50% 50%; }
+    .unlock.is-open .unlock-icon svg { animation: unlock-flip 1.2s cubic-bezier(.22, 1, .36, 1) forwards; }
+    .unlock-tx { position: absolute; left: 0; right: 0; top: 60%; padding: 0 22px; }
+    .unlock-k { font-size: 12px; color: rgba(247, 215, 116, .85); letter-spacing: .24em; opacity: 0; animation: unlock-fade .5s .95s ease-out forwards; }
+    .unlock-nm { margin-top: 8px; font-size: 30px; font-weight: 800; opacity: 0; animation: unlock-fade .55s 1.1s ease-out forwards; }
+    .unlock-cd { margin-top: 8px; font-size: 13px; color: rgba(255, 255, 255, .72); opacity: 0; animation: unlock-fade .55s 1.32s ease-out forwards; }
+    .unlock-rw { display: inline-flex; margin-top: 14px; padding: 8px 16px; border-radius: 999px; background: linear-gradient(135deg, #f7d774, #eeb84a); color: var(--gold-ink); font-size: 13px; font-weight: 700; opacity: 0; animation: unlock-pop .5s 1.52s cubic-bezier(.34, 1.56, .64, 1) forwards; }
+    .unlock-btn { display: block; margin: 22px auto 0; padding: 11px 34px; border: none; border-radius: 999px; background: linear-gradient(135deg, #f7d774, #eeb84a); color: var(--gold-ink); font-size: 15px; font-weight: 800; cursor: pointer; opacity: 0; animation: unlock-fade .5s 1.75s ease-out forwards; }
+    .unlock-ptals { position: absolute; inset: 0; pointer-events: none; z-index: 4; }
+    .unlock-dust { position: absolute; border-radius: 50%; background: #f7d774; box-shadow: 0 0 8px rgba(247, 215, 116, .85); opacity: 0; pointer-events: none; animation: unlock-dust-fall var(--t, 2.6s) var(--d, 0s) linear forwards; }
+
+    /* Toast */
+    .me-toast { position: fixed; left: 50%; bottom: 96px; z-index: 150; transform: translate(-50%, 16px); max-width: 86vw; padding: 10px 16px; border-radius: 14px; background: rgba(20, 38, 27, .94); color: #fff; font-size: 13px; font-weight: 600; box-shadow: 0 10px 26px rgba(0, 0, 0, .3); opacity: 0; pointer-events: none; transition: transform .26s cubic-bezier(.34, 1.3, .64, 1), opacity .2s ease; text-align: center; }
+    .me-toast.show { transform: translate(-50%, 0); opacity: 1; }
+
+    /* 微交互 */
+    .me-tile-btn, .me-medal-item, .me-req, .me-row, .me-medal-mini, .me-title-badge, .me-bell, .btn-main, .me-exp-unlock, .md-cell-main, .ti-card, .try-chip { transition: transform .24s cubic-bezier(.34, 1.56, .64, 1); }
+    .me-tile-btn:active, .me-medal-item:active, .me-req:active, .me-row:active, .me-medal-mini:active, .me-title-badge:active, .me-bell:active, .btn-main:active, .me-exp-unlock:active, .md-cell-main:active, .ti-card:active, .try-chip:active { transform: scale(.95); transition: transform .09s ease-out; }
+    .me-stat.me-signin-cell:active .me-stat-v { transform: scale(.9); }
+    .me-signin-cell .me-stat-v { transition: transform .22s cubic-bezier(.34, 1.56, .64, 1); }
+    .me-num-tick { animation: me-num-pop .34s cubic-bezier(.34, 1.56, .64, 1); }
 
     @keyframes me-moon-in { from { opacity: 0; transform: scale(.82); } to { opacity: 1; transform: scale(1); } }
     @keyframes me-ring-draw { 0% { transform: rotate(-170deg); opacity: 0; } 30% { opacity: 1; } 100% { transform: rotate(0deg); opacity: 1; } }
     @keyframes me-leaf-open { from { opacity: 0; transform: rotate(var(--r0)) scale(.15); } to { opacity: .96; transform: rotate(var(--r1)) scale(1); } }
     @keyframes me-petal-open { from { opacity: 0; transform: rotate(var(--pt)) scale(.04); } 70% { opacity: 1; } to { opacity: 1; transform: rotate(var(--pt)) scale(1); } }
     @keyframes me-core-in { from { opacity: 0; transform: scale(.4); } to { opacity: 1; transform: scale(1); } }
-    @keyframes me-drift-fall {
-        0% { opacity: 0; transform: translate(0, 0) rotate(0deg) scale(.5); }
-        14% { opacity: 1; }
-        100% { opacity: 0; transform: translate(var(--dx, 0px), var(--dy, 150px)) rotate(var(--rr, 180deg)) scale(1); }
-    }
+    @keyframes me-drift-fall { 0% { opacity: 0; transform: translate(0, 0) rotate(0deg) scale(.5); } 14% { opacity: 1; } 100% { opacity: 0; transform: translate(var(--dx, 0px), var(--dy, 160px)) rotate(var(--rr, 180deg)) scale(1); } }
     @keyframes me-bl-move { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: translateY(0); } }
+    @keyframes me-num-pop { 0% { transform: scale(1); } 45% { transform: scale(1.16); } 100% { transform: scale(1); } }
+    @keyframes unlock-flip { 0% { transform: rotateY(0deg) scale(.25); } 58% { transform: rotateY(420deg) scale(1.14); } 80% { transform: rotateY(660deg) scale(.97); } 100% { transform: rotateY(720deg) scale(1); } }
+    @keyframes unlock-raws { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+    @keyframes unlock-fade { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
+    @keyframes unlock-pop { from { opacity: 0; transform: scale(.7); } to { opacity: 1; transform: scale(1); } }
+    @keyframes unlock-dust-fall { 0% { opacity: 0; transform: translate(0, 0); } 12% { opacity: 1; } 100% { opacity: 0; transform: translate(var(--dx, 0px), 72vh); } }
 
-    /* ---- 移动端：隐藏 topbar，底栏改悬浮胶囊 ---- */
-    @media (max-width: 767px) {
-        .p-topbar { display: none; }
-        #ep-mobile-dock { --ep-dock-text: #7c8a80; --ep-dock-active: #1a7a4a; --ep-dock-active-bg: #eef6f0; }
-        #ep-mobile-dock .ep-dock-inner {
-            margin: 0 auto 14px;
-            background: #ffffff;
-            border: none;
-            box-shadow: 0 8px 26px rgba(14, 77, 46, .14);
-        }
-        #ep-mobile-dock .ep-dock-item { border-radius: 999px; }
-        #ep-mobile-dock .ep-dock-item.is-active { background: #eef6f0; color: #1a7a4a; }
-        #ep-mobile-dock .ep-dock-item.is-active::after { display: none; }
-    }
-    @media (max-width: 380px) {
-        .me-tile-tx { font-size: 11.5px; }
-        .me-tile-ic { width: 50px; height: 50px; }
-    }
-
-    /* ---- 桌面端：宽屏两列铺开，手机单列 412 才居中 ---- */
+    /* 桌面端：两列 1440 铺开 */
     @media (min-width: 768px) {
-        .me-page {
-            max-width: 1440px;
-            padding: 18px 24px 44px;
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 16px;
-            align-items: start;
-        }
-        .me-page > .me-hero { grid-column: 1 / 3; margin: 0; padding: 26px 28px 50px; }
+        .me-page { max-width: 1440px; padding: 18px 24px 44px; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+        .me-page > .me-hero { grid-column: 1 / 3; margin: 0; padding: 24px 28px 50px; }
         .me-page > .me-profile { grid-column: 1 / 3; margin-top: -40px; }
-        .me-quick { margin-top: 0; }
-        .me-page > #my-reqs-card { grid-column: 2; margin-top: 0; }
-        .me-page > #me-logs-card { margin-top: 0; }
-        .me-page > #me-lines-card { grid-column: 2; margin-top: 0; }
-        .me-page > #me-security-card { grid-column: 1 / 3; margin-top: 0; }
-        .me-page > .me-card, .me-page > .me-quick { margin-top: 0; }
+        .me-page > .me-quick { margin-top: 0; }
+        .me-page > #me-medal-card { grid-column: 2; margin-top: 0; }
+        .me-page > #myReqCard { grid-column: 2; margin-top: 0; }
+        .me-page > .me-quick { grid-row: span 1; }
+        .me-page > .me-rows { grid-column: 1 / 3; margin-top: 0; }
+        .me-card { margin-top: 0; }
+        .sheet-overlay { align-items: center; }
+        .sheet-card { border-radius: 24px; max-width: 430px; margin: 0 auto; }
     }
-
+    @media (max-width: 355px) {
+        .me-ava, .me-ava-box { width: 48px; height: 48px; }
+        .me-badge-gold, .me-title-badge { font-size: 10px; }
+        .me-tile { width: 50px; height: 50px; }
+        .me-name { max-width: 120px; }
+    }
 </style>
 {% endblock %}
 
 {% block content %}
 <div class="p-page me-page">
 
-    <!-- ============ 头图 ============ -->
     <div class="me-hero">
-        <h1>个人中心</h1>
-        <div class="me-sub">茉莉 Emby · 账号、茉莉币与我的求片</div>
-        <button type="button" class="me-bell" onclick="toggleNotifyDropdown()" title="通知" aria-label="通知">
-            <i class="fa-regular fa-bell"></i>
-            <span class="me-bell-dot" id="me-bell-dot"></span>
-        </button>
+        <h1>个人中心
+            <button type="button" class="me-bell" id="bellBtn" onclick="bellTap()" aria-label="通知">
+                <i class="fa-solid fa-bell"></i><span class="dot"></span>
+            </button>
+        </h1>
+        <p>茉莉 Emby · 账号与求片都在这里</p>
     </div>
 
-    <!-- ============ 个人卡 ============ -->
     <div class="me-profile">
-        <div class="me-profile-row">
-            <div id="me-avatar-box" class="me-ava relative rounded-full overflow-hidden shrink-0"></div>
-            <div class="flex-1 min-w-0">
-                <div class="flex items-center gap-2 flex-wrap">
-                    <div id="me-name" class="me-pname">—</div>
-                    <span id="me-exp" class="me-gold-badge">永久有效</span>
+        <div class="me-pr-top">
+            <button type="button" class="me-ava" onclick="pickAvatar()" aria-label="点击更换头像">
+                <span class="me-ava-box" id="me-avatar-box"><span class="me-ava-letter">·</span></span>
+                <span class="me-ava-edit"><i class="fa-solid fa-pen"></i></span>
+            </button>
+            <div class="me-pr-main">
+                <div class="me-name-row">
+                    <span class="me-name" id="me-name">—</span>
+                    <span class="me-badge-gold" id="me-exp">永久有效</span>
+                    <button type="button" class="me-medal-mini" id="me-medal-mini" onclick="medalMiniTap()" aria-label="最高荣誉勋章"></button>
+                    <button type="button" class="me-title-badge hidden" id="me-title-badge" onclick="openSheet('sheetTitles')">—</button>
                 </div>
-                <div class="me-pmeta">
-                    <span id="me-uid" class="me-uid">—</span>
-                    <span class="me-dotsep">·</span>
-                    <span class="me-aged">入驻 <span id="me-age">—</span></span>
-                </div>
-            </div>
-            <button type="button" onclick="document.getElementById('me-avatar-file').click()" class="me-ava-btn">改头像</button>
-            <input type="file" id="me-avatar-file" accept="image/*" class="hidden" onchange="pickAvatar()">
-        </div>
-        <div class="me-ava-tip-row">
-            <span id="me-avatar-tip" class="me-ava-tip">支持 JPG / Png / GIF</span>
-            <button type="button" id="me-avatar-save" onclick="saveAvatar()" class="me-save-btn hidden">保存头像</button>
-        </div>
-
-        <!-- 状态条：茉莉币 / 今日签到 / 我的求片数 -->
-        <div class="me-wallet-grid me-status">
-            <div class="me-st">
-                <div class="me-st-v"><span id="me-points" class="p-num">—</span></div>
-                <div class="me-st-l">茉莉币</div>
-            </div>
-            <div class="me-st me-checkin-col">
-                <div class="me-st-v"><span id="me-checkin-state" class="p-num me-st-tappable" onclick="onCheckinTap()" title="点这里签到，已签到可回放茉莉花开">—</span></div>
-                <div class="me-st-l">今日签到</div>
-                <button type="button" id="me-checkin-btn" onclick="doCheckin()" class="me-st-act">立即签到</button>
-                <span id="me-checkin-done" class="me-st-act me-st-act-ghost hidden" onclick="onCheckinTap()">看花开</span>
-            </div>
-            <div class="me-st">
-                <div class="me-st-v"><span id="me-req-count" class="p-num">—</span></div>
-                <div class="me-st-l">我的求片</div>
-            </div>
-        </div>
-    </div>
-
-    <!-- ============ 快捷入口（四格） ============ -->
-    <div class="me-quick">
-        <a href="/reqs" class="me-tile">
-            <span class="me-tile-ic"><i class="fa-solid fa-clapperboard"></i></span>
-            <span class="me-tile-tx">求片</span>
-        </a>
-        <a href="/myfreq" class="me-tile">
-            <span class="me-tile-ic"><i class="fa-solid fa-wave-square"></i></span>
-            <span class="me-tile-tx">请求频率</span>
-        </a>
-        <a href="#my-reqs-card" class="me-tile">
-            <span class="me-tile-ic"><i class="fa-solid fa-film"></i></span>
-            <span class="me-tile-tx">我的求片</span>
-        </a>
-        <a href="/logout" class="me-tile">
-            <span class="me-tile-ic"><i class="fa-solid fa-arrow-right-from-bracket"></i></span>
-            <span class="me-tile-tx">退出登录</span>
-        </a>
-    </div>
-
-    <!-- ============ 我的求片 ============ -->
-    <div class="me-card" id="my-reqs-card">
-        <div class="me-card-hd">
-            <div>
-                <div class="me-card-t"><i class="fa-solid fa-clapperboard"></i> 我的求片</div>
-                <div class="me-card-sub">状态变化会在 Telegram 里同步通知，不用守着刷新</div>
-            </div>
-            <div class="me-card-right">
-                <span class="me-q-badge">额度 <b id="me-quota" class="p-num">—</b></span>
-                <button type="button" onclick="loadMe(true)" class="me-icon-ghost" title="刷新">
-                    <i class="fa-solid fa-rotate" id="me-refresh-icon"></i>
+                <button type="button" class="me-jasmine-line" id="me-jasmine-btn" onclick="openSheet('sheetJasmine')">
+                    <span>茉莉号</span><b id="me-jasmine-no">—</b>
+                    <svg class="pencil" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3.5a2.8 2.8 0 0 1 4 4L8.5 20 3.5 21.5 5 16.5z"/></svg>
+                    <span class="sub" id="me-jasmine-sub">· 第 — 位花友 · 入驻 — 天</span>
+                </button>
+                <button type="button" class="me-flower-row" id="me-flower-row" onclick="openSheet('sheetFlower')">
+                    <span class="me-flower-stage" id="me-flower-stage">—</span>
+                    <span class="me-flower-bar"><i id="me-flower-fill" style="--w:0%"></i></span>
+                    <span class="me-flower-left" id="me-flower-left">—</span>
+                    <span class="chev">›</span>
                 </button>
             </div>
+            <input type="file" id="me-avatar-file" accept="image/*" class="hidden" onchange="onAvatarPicked()">
         </div>
-        <div class="me-q-sub" id="me-quota-sub">—</div>
-        <div class="me-card-bd" id="my-reqs">
-            <div class="p-empty"><i class="fa-solid fa-clapperboard"></i><span>加载中…</span></div>
-        </div>
-    </div>
-
-    <!-- ============ 茉莉币流水 ============ -->
-    <div class="me-card" id="me-logs-card">
-        <div class="me-card-hd">
-            <div class="me-card-t"><i class="fa-solid fa-coins"></i> 茉莉币流水</div>
-            <span class="me-card-sub" style="margin-top: 0">最近 50 条</span>
-        </div>
-        <div class="me-card-bd" style="max-height: 300px; overflow-y: auto;" id="me-logs">
-            <div class="p-empty"><i class="fa-solid fa-chart-simple"></i><span>加载中…</span></div>
-        </div>
-    </div>
-
-    <!-- ============ Emby 线路 ============ -->
-    <div class="me-card" id="me-lines-card">
-        <div class="me-card-hd">
-            <div>
-                <div class="me-card-t"><i class="fa-solid fa-network-wired"></i> Emby 线路</div>
-                <div class="me-card-sub">首项为主线路</div>
-            </div>
-            <button type="button" onclick="loadLines(true)" class="me-icon-ghost" title="重新测速">
-                <i class="fa-solid fa-rotate" id="me-lines-refresh"></i>
+        <div class="me-stats">
+            <div class="me-stat"><div class="me-stat-v" id="coinVal">—</div><div class="me-stat-k">茉莉币</div></div>
+            <button type="button" class="me-stat me-signin-cell" id="signinBtn" onclick="onCheckinTap()">
+                <div class="me-stat-v me-signin-v" id="me-checkin-state">—</div>
+                <div class="me-stat-k">今日签到 <span class="me-tap-hint">看花开</span></div>
             </button>
-        </div>
-        <div class="me-card-bd" id="me-lines">
-            <div class="p-empty"><i class="fa-solid fa-network-wired"></i><span>加载中…</span></div>
+            <div class="me-stat"><div class="me-stat-v" id="reqCount">—</div><div class="me-stat-k">我的求片</div></div>
         </div>
     </div>
 
-    <!-- ============ 账号安全 ============ -->
-    <div class="me-card" id="me-security-card">
+    <div class="me-quick">
+        <a class="me-tile-btn" href="/reqs"><span class="me-tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18M7 5v14M17 5v14"/></svg></span><span class="me-tile-lbl">求片</span></a>
+        <button type="button" class="me-tile-btn" onclick="scrollToReqs()"><span class="me-tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12v18l-6-4.5L6 21z"/></svg></span><span class="me-tile-lbl">我的求片</span></button>
+        <a class="me-tile-btn" href="/playreport"><span class="me-tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l6-3.5z"/></svg></span><span class="me-tile-lbl">播放记录</span></a>
+        <button type="button" class="me-tile-btn" onclick="soonToast('收藏')"><span class="me-tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20.5C7 16.5 3.5 13.3 3.5 9.6A4.6 4.6 0 0 1 12 6.7a4.6 4.6 0 0 1 8.5 2.9c0 3.7-3.5 6.9-8.5 10.9z"/></svg></span><span class="me-tile-lbl">收藏</span></button>
+    </div>
+
+    <div class="me-card me-medal-card" id="me-medal-card">
         <div class="me-card-hd">
-            <div>
-                <div class="me-card-t"><i class="fa-solid fa-lock"></i> 账号安全</div>
-                <div class="me-card-sub">修改后，面板登录与 Emby 登录用的是同一份新密码</div>
-            </div>
+            <div class="me-card-t">我的勋章 <span class="me-count" id="medalCount"></span></div>
+            <button type="button" class="me-all" onclick="openSheet('sheetMedals')">全部 ›</button>
         </div>
-        <div class="me-card-bd">
-            <div class="me-pw-grid">
-                <div>
-                    <label class="me-lab">当前密码</label>
-                    <input type="password" id="me-oldpw" class="me-inp" placeholder="输入当前密码">
-                </div>
-                <div>
-                    <label class="me-lab">新密码</label>
-                    <input type="password" id="me-newpw" class="me-inp" placeholder="输入新密码">
-                </div>
-                <div>
-                    <label class="me-lab">确认新密码</label>
-                    <input type="password" id="me-newpw2" class="me-inp" placeholder="再输一次新密码">
-                </div>
+        <div class="me-medal-strip" id="medalStrip"></div>
+        <div class="me-medal-next-row">
+            <div class="me-medal-next">
+                <div class="me-medal-next-r1"><span id="medalNextLabel">下一枚</span><span id="medalNextVal">—</span></div>
+                <div class="me-bar"><i id="medalNextBar" style="--w:0%"></i></div>
             </div>
-            <button type="button" id="me-pw-btn" onclick="savePassword()" class="me-btn-primary">
-                <i class="fa-solid fa-key"></i> 修改密码
-            </button>
+            <button type="button" class="me-exp-unlock" id="expUnlock" onclick="expUnlockTap()">体验解锁动画<br>模拟达成下一枚</button>
         </div>
     </div>
 
-    <div id="me-bloom" class="me-bloom" aria-hidden="true"></div>
+    <div class="me-card me-list-card" id="myReqCard">
+        <div class="me-card-hd">
+            <div class="me-card-t">我的求片</div>
+            <a class="me-all" href="/reqs">全部 ›</a>
+        </div>
+        <div id="reqList"><div class="p-empty"><i class="fa-solid fa-rotate fa-spin"></i><span>加载中…</span></div></div>
+    </div>
+
+    <div class="me-card me-rows">
+        <a class="me-row" href="/rank"><span>频率排行</span><span class="chev">›</span></a>
+        <a class="me-row" href="/menu"><span>账号设置</span><span class="chev">›</span></a>
+    </div>
+
+    <!-- 签到花开 -->
+    <div id="me-bloom" class="me-bloom" onclick="closeBloom()" aria-hidden="true"></div>
+
+    <!-- 改号抽屉 -->
+    <div id="sheetJasmine" class="sheet-overlay hidden" onclick="sheetTap(event)">
+        <div class="sheet-card">
+            <div class="sheet-grip"></div>
+            <button type="button" class="sheet-x" onclick="closeSheet('sheetJasmine')">✕</button>
+            <h3 class="sheet-title">更换茉莉号</h3>
+            <p class="sheet-desc">茉莉号是你在茉莉 Emby 的专属数字身份，朋友可以凭号找到你。</p>
+            <div class="no-current"><span>当前茉莉号 · <span id="noCurrentSeq">第 — 位花友</span></span><b id="noCurrent">—</b></div>
+            <input type="text" id="newNoInput" class="inp" placeholder="输入 4–8 位数字，实时校验是否可用" autocomplete="off" maxlength="8" oninput="validateNo()">
+            <div class="try-row">试填
+                <button type="button" class="try-chip" onclick="tryNo('888888')">888888</button>
+                <button type="button" class="try-chip" onclick="tryNo('123456')">123456</button>
+                <button type="button" class="try-chip" onclick="tryNo('202612')">202612</button>
+            </div>
+            <div class="no-msg" id="newNoMsg">输入 4–8 位数字，实时校验是否可用</div>
+            <div class="no-balance" id="noBalance">—</div>
+            <button type="button" id="confirmNoBtn" class="btn-main disabled" onclick="confirmChangeNo()">确认改号 · 20 茉莉币</button>
+            <div class="fine">号码全站唯一，先到先得；更换后旧号码释放，他人可以申请。<br>每次改号消耗 20 茉莉币；入驻顺序不变。<br>靓号（顺子、豹子等）另行定价，需联系站长，不能直接更换。</div>
+        </div>
+    </div>
+
+    <!-- 花期抽屉 -->
+    <div id="sheetFlower" class="sheet-overlay hidden" onclick="sheetTap(event)">
+        <div class="sheet-card">
+            <div class="sheet-grip"></div>
+            <button type="button" class="sheet-x" onclick="closeSheet('sheetFlower')">✕</button>
+            <h3 class="sheet-title">花期等级</h3>
+            <p class="sheet-desc">签到、求片、观影都会让花期成长，从花苞一路开到花王。</p>
+            <div class="fl-now"><span>当前 <b id="flNowName">—</b> · 成长值 <b id="flNowGrowth">—</b></span><span id="flNowLeft" style="font-size:12px;color:var(--muted)">—</span></div>
+            <div id="flSteps"></div>
+            <div class="sheet-label">成长值来源</div>
+            <div class="fl-src"><span class="fl-chip">每日签到 +5</span><span class="fl-chip">提交求片 +10</span><span class="fl-chip">观影 +1 / 部</span><span class="fl-chip">求片入库 +20</span></div>
+        </div>
+    </div>
+
+    <!-- 称号墙 -->
+    <div id="sheetTitles" class="sheet-overlay hidden" onclick="sheetTap(event)">
+        <div class="sheet-card">
+            <div class="sheet-grip"></div>
+            <button type="button" class="sheet-x" onclick="closeSheet('sheetTitles')">✕</button>
+            <h3 class="sheet-title">我的称号</h3>
+            <p class="sheet-desc">点已获得的称号即可佩戴到名字旁，再点一次卸下。</p>
+            <div class="sheet-label" id="tiOwnedLabel">已获得</div>
+            <div class="ti-grid" id="ownedTitles"></div>
+            <div class="sheet-label">未获得</div>
+            <div class="ti-grid" id="lockedTitles"></div>
+        </div>
+    </div>
+
+    <!-- 勋章墙 -->
+    <div id="sheetMedals" class="sheet-overlay hidden" onclick="sheetTap(event)">
+        <div class="sheet-card">
+            <div class="sheet-grip"></div>
+            <button type="button" class="sheet-x" onclick="closeSheet('sheetMedals')">✕</button>
+            <h3 class="sheet-title">我的勋章</h3>
+            <p class="sheet-desc">观影、签到、求片都会点亮勋章，一阶一阶往上开。点任意一枚看详情。</p>
+            <div class="md-sum">
+                <div class="md-sum-ic" id="medalSummaryIcon"></div>
+                <div><div class="md-sum-big" id="medalSummaryBig">—</div><div class="md-sum-sub" id="medalSummarySub">—</div></div>
+            </div>
+            <div id="medalWall"></div>
+            <p class="sheet-desc" style="margin-top:10px">未获得勋章下的「模拟达成」仅供体验：点后播放解锁动画并变为已获得。</p>
+        </div>
+    </div>
+
+    <!-- 勋章详情 -->
+    <div id="sheetMedalDetail" class="sheet-overlay hidden" onclick="sheetTap(event)">
+        <div class="sheet-card">
+            <div class="sheet-grip"></div>
+            <button type="button" class="sheet-x" onclick="closeSheet('sheetMedalDetail')">✕</button>
+            <div class="md-detail-ic" id="detailMedalIcon"></div>
+            <div class="md-detail-nm" id="detailName">—</div>
+            <div class="md-detail-ti" id="detailTier">—</div>
+            <div class="md-detail-cond" id="detailCond">—</div>
+            <div class="md-prog">
+                <div class="md-prog-r1"><span id="detailProgLabel">当前进度</span><span id="detailProgVal">—</span></div>
+                <div class="me-bar" style="margin-top:8px"><i id="detailProgBar" style="--w:0%"></i></div>
+            </div>
+            <div class="md-next" id="detailNext">—</div>
+        </div>
+    </div>
+
+    <!-- 勋章解锁全屏 -->
+    <div id="unlockOverlay" class="unlock" onclick="closeUnlock()">
+        <div class="unlock-rays"></div>
+        <div class="unlock-ptals" id="unlockPetals"></div>
+        <div class="unlock-icon" id="unlockMedalIcon"></div>
+        <div class="unlock-tx">
+            <div class="unlock-k">勋章解锁</div>
+            <div class="unlock-nm" id="unlockName">—</div>
+            <div class="unlock-cd" id="unlockCond">—</div>
+            <div><span class="unlock-rw" id="unlockReward">奖励 · 茉莉币 +0</span></div>
+            <button type="button" class="unlock-btn" id="unlockBtn" onclick="closeUnlock()">太棒了</button>
+        </div>
+    </div>
+
+    <div class="me-toast" id="toast"></div>
 </div>
 {% endblock %}
 
 {% block scripts %}
 <script>
-/* ============================================================
-   个人中心
-   数据源：/api/requests/check（资料+有效期）
-          /api/user/points/info | /logs | /checkin
-          /api/requests/my
+/* ===========================================================
+   个人中心 · 新版 数据：/api/requests/check | /api/user/points/identity
+   /api/requests/app_my | /api/user/points/checkin | jasmine/change
+   title/wear | medal/claim
    =========================================================== */
-const STATUS_TXT = { 0: '待处理', 1: '已通过', 2: '已入库', 3: '已拒绝', 4: '已接单' };
-const STATUS_CLS = { 0: 'warn', 1: 'info', 2: 'ok', 3: 'danger', 4: 'brand' };
-let _meQuotaZero = false;
-let _meCheckinDone = false;
+const STATUS_TXT = { 0: '处理中', 1: '处理中', 2: '已入库', 3: '已拒绝', 4: '处理中' };
+let ID = null;
+let _meUid = '';
 let _bloomTimer = null;
+let _simulatedGot = {};
+let _awardedMedals = {};
+let _pendingAward = 0;
+let _pendingMedal = null;
+const TIER_REWARD = { copper: 10, silver: 20, gold: 50, diamond: 100 };
+const TIER_CN = { copper: '铜阶', silver: '银阶', gold: '金阶', diamond: '钻石阶' };
+const TIER_COLORS = {
+    copper: { outer: '#c97e45', inner: '#f6ddc6', ring: '#a05f2c', icon: '#8c5224', ribbon1: '#14663d', ribbon2: '#0e4d2e' },
+    silver: { outer: '#aebfca', inner: '#eef3f6', ring: '#8499a8', icon: '#5d7484', ribbon1: '#14663d', ribbon2: '#0e4d2e' },
+    gold: { outer: '#eeb84a', inner: '#fdf0cd', ring: '#c98f1d', icon: '#9a6b10', ribbon1: '#b03a2e', ribbon2: '#8c2b20' },
+    diamond: { outer: '#7fc8e8', inner: '#e2f4fd', ring: '#4aa3cc', icon: '#2b7ba8', ribbon1: '#14663d', ribbon2: '#0e4d2e' },
+    locked: { outer: '#c3ccc5', inner: '#eef1ee', ring: '#a7b3aa', icon: '#9aa79e', ribbon1: '#c3ccc5', ribbon2: '#a7b3aa' }
+};
+const MOTIFS = {
+    crown: '<path d="M4 16.5L3 7l5.5 3.8L12 4.5l3.5 6.3L21 7l-1 9.5z"/><path d="M5.5 20h13"/>',
+    clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3.2 2"/>',
+    film: '<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M8 5v14M16 5v14M4 9.5h4M4 14.5h4M16 9.5h4M16 14.5h4"/>',
+    flame: '<path d="M12 3.5c1 3.2 4.5 5 4.5 9a4.5 4.5 0 0 1-9 0c0-1.8.8-3 1.8-4.4.3 1 .9 1.8 1.9 2.2-.4-2.4.1-4.8.8-6.8z"/>',
+    ticket: '<path d="M4 8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2.2a2.3 2.3 0 0 0 0 4.6V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2.2a2.3 2.3 0 0 0 0-4.6z"/><path d="M14.5 6v2M14.5 11v2M14.5 16v2"/>',
+    star: '<path d="M12 4l2.3 4.9 5.4.7-3.9 3.7 1 5.3L12 16l-4.8 2.6 1-5.3-3.9-3.7 5.4-.7z"/>',
+    heart: '<path d="M12 20C7.5 16.4 4.5 13.4 4.5 10A4.3 4.3 0 0 1 12 7.2 4.3 4.3 0 0 1 19.5 10c0 3.4-3 6.4-7.5 10z"/>',
+    flower: '<circle cx="12" cy="7" r="3.1"/><circle cx="16.8" cy="10.5" r="3.1"/><circle cx="15" cy="15.8" r="3.1"/><circle cx="9" cy="15.8" r="3.1"/><circle cx="7.2" cy="10.5" r="3.1"/><circle cx="12" cy="11.6" r="1.7" fill="currentColor" stroke="none"/>'
+};
+const MEDAL_CATS = [
+    { key: 'honor', name: '排名荣誉', note: '月度结算 · 限时荣誉', items: [
+        { id: 'honor-first', name: '茉莉观影第一', tier: 'gold', motif: 'crown', honor: true, cond: '本月观影时长全站第一', progLabel: '本月观影时长', progVal: '全站前 50 小时', pct: 100, desc: '本月观影时长榜首专属荣誉，金色皇冠茉莉。每月 1 日按上月观影时长结算，守住榜首即可连任。' },
+        { id: 'honor-request', name: '求片之星', tier: 'gold', motif: 'star', honor: true, cond: '当月求片被入库最多', progLabel: '本月求片入库', progVal: '1 / 3 部', pct: 33, desc: '当月求片被入库数量全站第一时点亮，每月结算一次。' },
+        { id: 'honor-help', name: '热心推荐官', tier: 'silver', motif: 'heart', honor: true, cond: '为他人求片点「+1 想看」满 50 次', progLabel: '累计 +1 想看', progVal: '0 / 50 次', pct: 0, desc: '帮大家的好片子顶上热度榜，累计为他人求片点「+1 想看」满 50 次点亮。' }
+    ]},
+    { key: 'hours', name: '观影时长', note: '按 Emby 实际播放时长累计', unit: '小时', items: [
+        { id: 'hours-10', name: '初入影院', tier: 'copper', motif: 'clock', target: 10 },
+        { id: 'hours-50', name: '影迷进阶', tier: 'silver', motif: 'clock', target: 50 },
+        { id: 'hours-100', name: '观影达人', tier: 'gold', motif: 'clock', target: 100 },
+        { id: 'hours-300', name: '影院常客', tier: 'gold', motif: 'clock', target: 300 },
+        { id: 'hours-500', name: '茉莉影痴', tier: 'diamond', motif: 'flower', target: 500 }
+    ]},
+    { key: 'count', name: '观影部数', note: '看完一整部计 1 部', unit: '部', items: [
+        { id: 'count-10', name: '初尝银幕', tier: 'copper', motif: 'film', target: 10 },
+        { id: 'count-50', name: '阅片进阶', tier: 'silver', motif: 'film', target: 50 },
+        { id: 'count-100', name: '阅片达人', tier: 'gold', motif: 'film', target: 100 },
+        { id: 'count-300', name: '影库行家', tier: 'diamond', motif: 'film', target: 300 }
+    ]},
+    { key: 'streak', name: '连续签到', note: '断签重新计数', unit: '天', items: [
+        { id: 'streak-7', name: '七日全勤', tier: 'copper', motif: 'flame', target: 7 },
+        { id: 'streak-30', name: '月度全勤', tier: 'silver', motif: 'flame', target: 30 },
+        { id: 'streak-100', name: '百日不辍', tier: 'gold', motif: 'flame', target: 100 },
+        { id: 'streak-365', name: '全年守花', tier: 'diamond', motif: 'flower', target: 365 }
+    ]},
+    { key: 'requests', name: '求片贡献', note: '提交求片累计', unit: '部', items: [
+        { id: 'request-1', name: '初次求片', tier: 'copper', motif: 'ticket', target: 1 },
+        { id: 'request-5', name: '求片达人', tier: 'silver', motif: 'ticket', target: 5 },
+        { id: 'request-20', name: '求片主力', tier: 'gold', motif: 'ticket', target: 20 },
+        { id: 'request-50', name: '求片大户', tier: 'diamond', motif: 'ticket', target: 50 }
+    ]}
+];
+const FLOWER_STAGES = [
+    { gy: '苞', name: '花苞', min: 0, desc: '基础求片与签到，开启茉莉号' },
+    { gy: '绽', name: '初绽', min: 100, desc: '开启称号墙与改号功能' },
+    { gy: '放', name: '盛放', min: 300, desc: '求片优先处理，解锁「盛放」专属称号' },
+    { gy: '王', name: '花王', min: 800, desc: '「花王」专属称号，靓号优先选号，求片免茉莉币' }
+];
 
 function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({
@@ -560,18 +556,17 @@ function esc(s) {
     }[c]));
 }
 
-function meToast(msg, ok) {
-    try {
-        const box = document.getElementById('global-toast-container');
-        const t = document.createElement('div');
-        t.className = 'flex items-center gap-3 bg-white/95 dark:bg-apple-cardDark/95 backdrop-blur-2xl border border-gray-100 dark:border-white/5 p-3 rounded-2xl shadow-xl transform translate-x-full opacity-0 transition-all duration-400 pointer-events-auto w-[280px] md:w-80';
-        t.innerHTML = '<div class="w-10 h-10 rounded-full ' + (ok ? 'bg-brand-500' : 'bg-red-500') + ' flex items-center justify-center shrink-0"><i class="fa-solid ' + (ok ? 'fa-check' : 'fa-xmark') + ' text-white"></i></div>'
-            + '<div class="flex-1 min-w-0"><div class="text-[10px] font-bold text-gray-500 mb-0.5">个人中心</div><div class="text-[13px] font-medium truncate">' + esc(msg) + '</div></div>';
-        box.appendChild(t);
-        setTimeout(() => { t.classList.remove('translate-x-full', 'opacity-0'); t.classList.add('translate-x-0', 'opacity-100'); }, 50);
-        setTimeout(() => { t.classList.remove('translate-x-0', 'opacity-100'); t.classList.add('translate-x-full', 'opacity-0'); setTimeout(() => t.remove(), 400); }, 3200);
-    } catch (e) { }
+let _toastTimer = null;
+function toast(msg) {
+    const el = document.getElementById('toast');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.add('show');
+    if (_toastTimer) clearTimeout(_toastTimer);
+    _toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
 }
+function soonToast(name) { toast(name + '：暂未接入，后续开放'); }
+function bellTap() { toast('暂无新通知'); }
 
 async function getJSON(url) {
     try {
@@ -580,266 +575,12 @@ async function getJSON(url) {
         return await r.json();
     } catch (e) { console.warn('[个人中心]', url, e.message); return null; }
 }
-
 async function postJSON(url, body) {
     try {
-        const r = await fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(body || {})
-        });
+        const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
         return await r.json();
     } catch (e) { console.warn('[个人中心]', url, e.message); return null; }
 }
-
-/* ---------- 数字滚动 / 签到花开 ---------- */
-function _numOf(el) {
-    if (!el) return 0;
-    const n = Number(String(el.textContent || '').replace(/[^0-9.-]/g, '') || 0);
-    return (n === n) ? Math.round(n) : 0;
-}
-
-function rollNumber(el, to, dur) {
-    if (!el) return;
-    to = Number(to == null ? 0 : to);
-    if (to !== to) to = 0;
-    const from = _numOf(el);
-    if (from === to) { el.textContent = String(to); return; }
-    el.classList.add('me-num-poping');
-    const t0 = new Date().getTime();
-    const step = () => {
-        const p = Math.min(1, (new Date().getTime() - t0) / (dur || 520));
-        const e = 1 - Math.pow(1 - p, 3);
-        el.textContent = String(Math.round(from + (to - from) * e));
-        if (p < 1) {
-            setTimeout(step, 16);
-        } else {
-            el.textContent = String(to);
-            setTimeout(() => el.classList.remove('me-num-poping'), 90);
-        }
-    };
-    step();
-}
-
-function onCheckinTap() {
-    if (_meCheckinDone) return playCheckinBloom(0, true);
-    doCheckin();
-}
-
-function closeCheckinBloom() {
-    const box = document.getElementById('me-bloom');
-    if (!box) return;
-    box.classList.remove('is-show');
-    setTimeout(() => { box.classList.remove('is-open'); box.innerHTML = ''; }, 320);
-}
-
-function _bloomDriftSpals() {
-    const host = document.getElementById('me-bloom-petals');
-    if (!host) return;
-    let h = '';
-    for (let i = 0; i < 14; i++) {
-        const dx = Math.round((Math.random() - .5) * 300) + 'px';
-        const dy = Math.round(120 + Math.random() * 180) + 'px';
-        const rr = Math.round((Math.random() - .5) * 560) + 'deg';
-        const dd = (Math.random() * .55).toFixed(2) + 's';
-        const tt = (1.7 + Math.random() * 1.2).toFixed(2) + 's';
-        const lx = Math.round(46 + (Math.random() - .5) * 26);
-        const ly = Math.round(33 + (Math.random() - .5) * 12);
-        h += '<span class="me-drift" style="left:' + lx + '%; top:' + ly + '%; --dx:' + dx +
-            '; --dy:' + dy + '; --rr:' + rr + '; --t:' + tt + '; --d:' + dd + '"></span>';
-    }
-    host.innerHTML = h;
-}
-
-function playCheckinBloom(reward, replay) {
-    const box = document.getElementById('me-bloom');
-    if (!box) return;
-    if (_bloomTimer) { clearTimeout(_bloomTimer); _bloomTimer = null; }
-    let pts = '';
-    for (let i = 1; i <= 6; i++) pts += '<span class="me-petal p' + i + '"></span>';
-    box.innerHTML =
-        '<div class="me-bloom-stage">' +
-            '<div class="me-moon"><span class="me-moon-ring"></span><span class="me-moon-ring2"></span></div>' +
-            '<div class="me-leafs"><span class="me-leaf l1"></span><span class="me-leaf l2"></span><span class="me-leaf l3"></span></div>' +
-            '<div class="me-flower-glow"></div>' +
-            '<div class="me-flower">' + pts + '<span class="me-flower-core"></span></div>' +
-        '</div>' +
-        '<div class="me-bloom-tx">' +
-            '<div class="me-bloom-t">' + (replay ? '今日已签到' : '签到成功') + '</div>' +
-            '<div class="me-bloom-s">' + (replay ? '茉莉昨天开过，明天记得再来' : '茉莉花开 · 今天也会是好兆头') + '</div>' +
-            (replay ? '' : '<div class="me-bloom-s">+<b id="me-bloom-rew">0</b> 茉莉币</div>') +
-            '<div class="me-bloom-tip">点一下收下画面</div>' +
-        '</div>' +
-        '<div id="me-bloom-petals" class="me-bloom-ptals"></div>';
-    box.setAttribute('aria-hidden', 'false');
-    box.addEventListener('click', closeCheckinBloom);
-    box.classList.add('is-open');
-    setTimeout(() => box.classList.add('is-show'), 20);
-    setTimeout(() => {
-        _bloomDriftSpals();
-        if (!replay) {
-            const rw = document.getElementById('me-bloom-rew');
-            if (rw) rollNumber(rw, reward || 0, 680);
-        }
-    }, 1080);
-    _bloomTimer = setTimeout(() => {
-        box.classList.remove('is-show');
-        setTimeout(() => { box.classList.remove('is-open'); box.innerHTML = ''; box.setAttribute('aria-hidden', 'true'); }, 320);
-    }, 3900);
-}
-
-/* ---------- 资料 ---------- */
-async function loadProfile() {
-    const d = await getJSON('/api/requests/check');
-    if (!d || d.status != 'success' || !d.user) {
-        document.getElementById('me-name').textContent = '未登录或会话已过期';
-        return;
-    }
-    const u = d.user;
-    _meUid = String(u.Id || '');
-    const initial = String(u.Name || '?').slice(0, 1);
-    const avatarTag = String(u.PrimaryImageTag || '');
-    let avatarHtml = '<div class="me-ava-letter">' + esc(initial) + '</div>';
-    if (u.Id && avatarTag) {
-        avatarHtml += '<img src="/api/user/image/' + encodeURIComponent(String(u.Id)) + '?v=' + encodeURIComponent(avatarTag) + '" alt="头像" class="relative z-1 w-full h-full object-cover" onerror="this.style.display=\'none\'">';
-    }
-    document.getElementById('me-avatar-box').innerHTML = avatarHtml;
-    document.getElementById('me-name').textContent = u.Name || '—';
-    document.getElementById('me-uid').textContent = 'ID ' + (u.Id ? '····' + String(u.Id).slice(-4) : '—');
-    const exp = String(u.expire_date || '');
-    const per = exp.includes('2099') || exp.includes('3000') || exp.includes('永久') || !exp;
-    document.getElementById('me-exp').textContent = per ? '永久有效' : exp;
-    document.getElementById('me-age').textContent = (u.account_age_days == null ? '—' : (u.account_age_days + ' 天'));
-}
-
-/* ---------- 资产 / 签到 ---------- */
-async function loadPoints() {
-    const d = await getJSON('/api/user/points/info');
-    if (!d || d.status != 'success') return;
-    const info = d.data || {};
-    rollNumber(document.getElementById('me-points'), info.points == null ? 0 : Number(info.points), 680);
-    const q = info.req_quota;
-    _meQuotaZero = (q != null && q === 0);
-    document.getElementById('me-quota').textContent = (q == null || q < 0) ? '不限' : String(q);
-    document.getElementById('me-quota-sub').textContent = (q == null || q < 0) ? '随便求，不限额' : (q === 0 ? '已用完，可找管理员追加' : '还能提交 ' + q + ' 次');
-
-    const done = !!info.has_checked_in;
-    _meCheckinDone = done;
-    document.getElementById('me-checkin-state').textContent = done ? '已签到' : '未签到';
-    const btn = document.getElementById('me-checkin-btn');
-    const tip = document.getElementById('me-checkin-done');
-    if (done) { btn.classList.add('hidden'); tip.classList.remove('hidden'); }
-    else { btn.classList.remove('hidden'); tip.classList.add('hidden'); }
-}
-
-async function doCheckin() {
-    const d = await postJSON('/api/user/points/checkin', {});
-    if (!d) return meToast('网络异常，请重试', false);
-    if (d.status === 'success') {
-        _meCheckinDone = true;
-        if (d.balance != null) rollNumber(document.getElementById('me-points'), Number(d.balance), 820);
-        playCheckinBloom(d.reward == null ? 0 : Number(d.reward));
-        loadPoints(); loadLogs();
-    } else {
-        meToast(d.message || '签到失败', false);
-    }
-}
-
-async function loadLogs() {
-    const el = document.getElementById('me-logs');
-    const d = await getJSON('/api/user/points/logs');
-    const rows = (d && d.status == 'success' && d.data) || [];
-    if (!rows.length) {
-        el.innerHTML = '<div class="p-empty"><i class="fa-solid fa-chart-simple"></i><span>还没有茉莉币记录</span></div>';
-        return;
-    }
-    el.innerHTML = rows.map(r => {
-        const amt = Number(r.amount || 0);
-        const sign = amt > 0 ? '+' : '';
-        const cls = amt > 0 ? 'text-green-600 dark:text-green-400' : 'text-red-500';
-        const when = String(r.created_at || '').slice(0, 16);
-        return '<div class="me-logrow">'
-            + '<div class="min-w-0 flex-1"><div class="me-log-a">' + esc(r.action || '—') + '</div>'
-            + '<div class="me-log-t">' + esc(when) + '</div></div>'
-            + '<div class="text-right shrink-0"><div class="me-log-v ' + (amt > 0 ? 'plus' : 'minus') + '">' + sign + amt + '</div>'
-            + '<div class="me-log-t">余 ' + esc(r.balance == null ? '—' : r.balance) + '</div></div></div>';
-    }).join('');
-}
-
-/* ---------- Emby 线路 ---------- */
-async function loadLines(doPing) {
-    const el = document.getElementById('me-lines');
-    const ic = document.getElementById('me-lines-refresh');
-    if (ic) ic.classList.add('fa-spin');
-    const d = await getJSON('/api/user/lines');
-    if (!d || d.status != 'success') {
-        el.innerHTML = '<div class="p-empty p-state-error"><i class="fa-solid fa-network-wired"></i><span>线路列表取不到，稍后重试</span></div>';
-        if (ic) ic.classList.remove('fa-spin');
-        return;
-    }
-    const rows = d.data || [];
-    if (!rows.length) {
-        el.innerHTML = '<div class="p-empty"><i class="fa-solid fa-network-wired"></i><span>后台还没配置公网访问入口</span></div>';
-        if (ic) ic.classList.remove('fa-spin');
-        return;
-    }
-    el.innerHTML = rows.map(r => {
-        const idx = Number(r.index == null ? 0 : r.index);
-        const mainTag = r.main ? '<span class="p-badge brand shrink-0">主线路</span>' : '<span class="p-badge mute shrink-0">备用</span>';
-        return '<div class="me-line-row">'
-            + '<div class="flex items-center gap-3 min-w-0 flex-1">'
-            + '<div class="w-8 h-8 rounded-lg bg-blue-50 dark:bg-blue-500/10 text-brand-500 flex items-center justify-center shrink-0"><i class="fa-solid fa-network-wired"></i></div>'
-            + '<div class="min-w-0"><div class="me-line-name">' + esc(r.name || '未命名线路') + '</div>'
-            + '<div class="me-line-host">' + esc(r.host || '') + '</div></div>'
-            + '</div>'
-            + '<div class="flex items-center gap-2 shrink-0">' + mainTag
-            + '<button type="button" class="p-btn p-btn-ghost p-btn-sm" title="复制线路信息" onclick="copyLineInfo(' + idx + ')"><i class="fa-solid fa-copy"></i><span class="hidden sm:inline">复制</span></button>'
-            + '<span id="me-line-st-' + idx + '" class="text-[11px] p-muted font-mono">待测速</span></div></div>';
-    }).join('');
-    if (doPing !== false) {
-        rows.forEach(r => pingLine(Number(r.index == null ? 0 : r.index)));
-    }
-    if (ic) ic.classList.remove('fa-spin');
-}
-
-async function copyLineInfo(i) {
-    try {
-        const d = await getJSON('/api/user/lines');
-        const rows = d && d.status === 'success' && Array.isArray(d.data) ? d.data : [];
-        const r = rows.find(x => Number(x.index) === Number(i));
-        if (!r) return meToast('线路信息不可用，请刷新后重试', false);
-        const text = [r.name || '未命名线路', r.host || ''].filter(Boolean).join('\n');
-        if (navigator.clipboard && window.isSecureContext) {
-            await navigator.clipboard.writeText(text);
-        } else {
-            const input = document.createElement('textarea');
-            input.value = text; input.setAttribute('readonly', '');
-            input.style.position = 'fixed'; input.style.opacity = '0';
-            document.body.appendChild(input); input.select();
-            const ok = document.execCommand('copy'); input.remove();
-            if (!ok) throw new Error('clipboard unavailable');
-        }
-        meToast('线路信息已复制', true);
-    } catch (e) {
-        meToast('复制失败，请检查浏览器剪贴板权限', false);
-    }
-}
-
-async function pingLine(i) {
-    const el = document.getElementById('me-line-st-' + i);
-    if (!el) return;
-    el.textContent = '测速中…';
-    const d = await postJSON('/api/user/lines/test', { index: i });
-    if (!d || d.status !== 'success') { el.textContent = '测速失败'; el.className = 'text-[11px] font-mono text-gray-500'; return; }
-    if (d.ok) {
-        el.textContent = '可达 · ' + (d.ms == null ? '?' : d.ms) + ' ms';
-        el.className = 'text-[11px] font-mono font-bold text-green-600 dark:text-green-400';
-    } else {
-        el.textContent = '不可达';
-        el.className = 'text-[11px] font-mono font-bold text-red-500';
-    }
-}
-
 function posterSrc(p, w) {
     const s = String(p || '');
     if (!s) return '';
@@ -850,115 +591,630 @@ function posterSrc(p, w) {
     }
     return '/api/proxy/tmdb_image?u=' + encodeURIComponent(s) + '&w=' + (w || 200);
 }
-
-/* ---------- 我的求片 ---------- */
-async function refreshReqs() {
-    await loadPoints();
-    await loadReqs(true);
+function _numOf(el) {
+    if (!el) return 0;
+    const n = Number(String(el.textContent || '').replace(/[^0-9.-]/g, '') || 0);
+    return (n === n) ? Math.round(n) : 0;
+}
+function rollNumber(el, to, dur) {
+    if (!el) return;
+    to = Number(to == null ? 0 : to);
+    if (to !== to) to = 0;
+    const from = _numOf(el);
+    if (from === to) { el.textContent = String(to); return; }
+    const t0 = new Date().getTime();
+    el.classList.add('me-num-tick');
+    const step = () => {
+        const p = Math.min(1, (new Date().getTime() - t0) / (dur || 650));
+        const e = 1 - Math.pow(1 - p, 3);
+        el.textContent = String(Math.round(from + (to - from) * e));
+        if (p < 1) setTimeout(step, 16);
+        else { el.textContent = String(to); setTimeout(() => el.classList.remove('me-num-tick'), 120); }
+    };
+    step();
 }
 
-async function loadReqs(force) {
-    const el = document.getElementById('my-reqs');
-    if (force) el.innerHTML = '<div class="p-empty"><i class="fa-solid fa-rotate fa-spin"></i><span>加载中…</span></div>';
-    const d = await getJSON('/api/requests/my');
+/* ---------- 资料 ---------- */
+async function loadProfile() {
+    const d = await getJSON('/api/requests/check');
+    if (!d || d.status != 'success' || !d.user) { document.getElementById('me-name').textContent = '未登录或会话已过期'; return; }
+    const u = d.user;
+    _meUid = String(u.Id || '');
+    document.getElementById('me-name').textContent = u.Name || '—';
+    const exp = String(u.expire_date || '');
+    const per = exp.includes('2099') || exp.includes('3000') || exp.includes('永久') || !exp;
+    document.getElementById('me-exp').textContent = per ? '永久有效' : exp;
+    const initial = String(u.Name || '?').slice(0, 1);
+    const avatarTag = String(u.PrimaryImageTag || '');
+    let avatarHtml = '<span class="me-ava-letter">' + esc(initial) + '</span>';
+    if (u.Id && avatarTag) avatarHtml += '<img src="/api/user/image/' + encodeURIComponent(String(u.Id)) + '?v=' + encodeURIComponent(avatarTag) + '" alt="头像" onerror="this.style.display=\'none\'">';
+    document.getElementById('me-avatar-box').innerHTML = avatarHtml;
+}
+
+/* ---------- 数字身份 ---------- */
+function flowerStageOf(g) {
+    let idx = 0;
+    for (let i = 0; i < FLOWER_STAGES.length; i++) { if (g >= FLOWER_STAGES[i].min) idx = i; }
+    const cur = FLOWER_STAGES[idx];
+    const next = FLOWER_STAGES[idx + 1];
+    let pct = 100, left = '已满级';
+    if (next) {
+        pct = Math.round((g - cur.min) / (next.min - cur.min) * 100);
+        left = '距' + next.name + '还差 ' + (next.min - g) + ' 成长值';
+    }
+    return { idx: idx, cur: cur, next: next, pct: pct, left: left };
+}
+function renderIdentity() {
+    if (!ID) return;
+    const no = ID.jasmine_no || '—';
+    document.getElementById('me-jasmine-no').textContent = no;
+    document.getElementById('me-jasmine-sub').textContent = '· 第' + (ID.join_seq || 0) + '位花友 · 入驻 ' + (ID.join_days || 0) + ' 天';
+    document.getElementById('noCurrent').textContent = no;
+    document.getElementById('noCurrentSeq').textContent = '第' + (ID.join_seq || 0) + ' 位花友';
+    rollNumber(document.getElementById('coinVal'), ID.coins == null ? 0 : Number(ID.coins), 650);
+    document.getElementById('me-checkin-state').textContent = ID.signed ? '已签到' : '未签到';
+    const f = flowerStageOf(Number(ID.growth || 0));
+    document.getElementById('me-flower-stage').textContent = f.cur.name;
+    document.getElementById('me-flower-fill').style.setProperty('--w', f.pct + '%');
+    document.getElementById('me-flower-left').textContent = f.left;
+    /* 称号 */
+    const worn = (ID.titles || []).find(t => t.worn);
+    const tb = document.getElementById('me-title-badge');
+    if (worn) { tb.textContent = worn.name; tb.classList.remove('hidden'); }
+    else { tb.classList.add('hidden'); }
+    renderTitles();
+    renderFlowerSheet();
+    renderMedals();
+}
+async function loadIdentity() {
+    const d = await getJSON('/api/user/points/identity');
+    if (!d || d.status != 'success') return;
+    ID = d.data || {};
+    renderIdentity();
+}
+
+/* ---------- 我的求片 ---------- */
+async function loadReqs() {
+    const el = document.getElementById('reqList');
+    const d = await getJSON('/api/requests/app_my');
     const rows = (d && d.status == 'success' && d.data) || [];
-    const cntEl = document.getElementById('me-req-count');
-    if (cntEl) rollNumber(cntEl, rows.length, 460);
+    rollNumber(document.getElementById('reqCount'), rows.length, 650);
+    if (d && d.total != null) rollNumber(document.getElementById('reqCount'), Number(d.total), 650);
     if (!rows.length) {
-        el.innerHTML = '<div class="p-empty me-req-empty"><i class="fa-solid fa-clapperboard"></i><span>还没提交过求片，点上方「求片」开始' +
-            (_meQuotaZero ? '（当前求片额度已用完，仅可查看进度）' : '') + '</span></div>';
+        el.innerHTML = '<div class="p-empty"><i class="fa-solid fa-clapperboard"></i><span>还没有求片，点上方「求片」开始</span><a href="/reqs" class="p-btn p-btn-primary" style="margin-left:8px;padding:6px 14px">去求片</a></div>';
         return;
     }
-    el.innerHTML = rows.map(r => {
+    el.innerHTML = rows.slice(0, 6).map(r => {
         const st = Number(r.status == null ? 0 : r.status);
-        const txt = STATUS_TXT[st] || '处理中';
-        const tagCls = st === 2 ? 'me-tag-ok' : (st === 3 ? 'me-tag-reject' : 'me-tag-wait');
-        const img = r.poster_path
-            ? '<img src="' + esc(posterSrc(r.poster_path, 200)) + '" loading="lazy" onerror="this.style.display=\'none\'">'
-            : '';
-        const reason = (st === 3 && r.reject_reason)
-            ? '<div class="me-req-reason">拒绝原因：' + esc(r.reject_reason) + '</div>' : '';
-        return '<div class="me-req">'
-            + '<div class="me-req-poster">' + img + '</div>'
-            + '<div class="me-req-main"><div class="me-req-name">' + esc(r.title || '—') + ' <span class="me-uid">(' + esc(r.year || '') + ')</span></div>'
-            + '<div class="me-req-date">提交于 ' + esc(String(r.requested_at || '').slice(0, 16)) + '</div>'
-            + reason + '</div>'
-            + '<span class="me-tag ' + tagCls + '">' + txt + '</span></div>';
+        const done = st === 2;
+        const tag = '<span class="me-tag ' + (done ? 'me-tag-done' : 'me-tag-doing') + '">' + (done ? '已入库' : '处理中') + '</span>';
+        const title = String(r.title || '—');
+        const subParts = [];
+        if (r.year) subParts.push(String(r.year));
+        subParts.push(String(r.type || '电影'));
+        if (r.rating) subParts.push('<span class="me-star">★ ' + esc(r.rating) + '</span>');
+        let poster = '';
+        if (r.poster_path) poster = '<img src="' + esc(posterSrc(r.poster_path, 200)) + '" loading="lazy" onerror="this.style.display=\'none\'">';
+        else poster = '<span>' + esc(title.length > 4 ? title.slice(0, 4) : title) + '</span>';
+        const date = String(r.created_at || '').slice(5, 10).replace('-', ' 月 ') + ' 日提交';
+        const note = r.note ? ' · ' + esc(r.note) : '';
+        return '<button type="button" class="me-req" onclick="reqTap(' + st + ', \'' + esc(title).replace(/'/g, '') + '\')">'
+            + '<span class="me-req-poster">' + poster + '</span>'
+            + '<span class="me-req-main"><span class="me-req-title">' + esc(title) + '</span>'
+            + '<span class="me-req-sub">' + subParts.join(' · ') + '</span>'
+            + '<span class="me-req-meta">' + date + note + '</span></span>'
+            + tag + '</button>';
+    }).join('');
+}
+function reqTap(st, title) {
+    toast('《' + title + '》' + (st === 2 ? '已入库，去 Emby 里看吧' : '正在处理中，入库后会通知你'));
+}
+function scrollToReqs() {
+    const el = document.getElementById('myReqCard');
+    if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    else if (el) el.scrollIntoView && el.scrollIntoView();
+}
+
+/* ---------- 改号 ---------- */
+let _noValid = false;
+let _noCheckSeq = 0;
+function _noMsgSet(text, cls) {
+    const el = document.getElementById('newNoMsg');
+    el.textContent = text;
+    el.className = 'no-msg' + (cls ? ' ' + cls : '');
+}
+function refreshNoSheet() {
+    const inp = document.getElementById('newNoInput');
+    inp.value = '';
+    _noValid = false;
+    _noMsgSet('输入 4–8 位数字，实时校验是否可用', '');
+    const bal = ID && ID.coins != null ? Number(ID.coins) : _numOf(document.getElementById('coinVal'));
+    const el = document.getElementById('noBalance');
+    if (bal < 20) { el.className = 'no-balance low'; el.textContent = '当前余额 ' + bal + ' 茉莉币，不足 20，签到可得茉莉币'; }
+    else { el.className = 'no-balance'; el.innerHTML = '改号消耗 <b>20 茉莉币</b> · 当前余额 <b>' + bal + '</b>'; }
+    updateConfirmNo();
+    setTimeout(() => { try { inp.focus(); } catch (e) {} }, 360);
+}
+function updateConfirmNo() {
+    const bal = ID && ID.coins != null ? Number(ID.coins) : 0;
+    const btn = document.getElementById('confirmNoBtn');
+    btn.classList.toggle('disabled', !(_noValid && bal >= 20));
+}
+async function validateNo() {
+    const v = String(document.getElementById('newNoInput').value || '').trim();
+    const seq = ++_noCheckSeq;
+    _noValid = false;
+    if (!v) { _noMsgSet('输入 4–8 位数字，实时校验是否可用', ''); updateConfirmNo(); return; }
+    if (!/^[0-9]+$/.test(v) || v.length < 4 || v.length > 8) { _noMsgSet('号码需为 4–8 位纯数字', 'err'); updateConfirmNo(); return; }
+    if (ID && v === ID.jasmine_no) { _noMsgSet('这已经是你的当前号码', 'warn'); updateConfirmNo(); return; }
+    _noMsgSet('校验中…', '');
+    const d = await postJSON('/api/user/points/jasmine/check', { no: v });
+    if (seq !== _noCheckSeq) return;
+    if (!d || d.status != 'success') { _noMsgSet((d && d.message) || '校验失败，稍后再试', 'err'); updateConfirmNo(); return; }
+    const code = d.code || '';
+    _noValid = code === 'ok';
+    const cls = code === 'ok' ? 'ok' : (code === 'format' || code === 'taken' ? 'err' : (code === 'current' || code === 'pretty' ? 'warn' : ''));
+    _noMsgSet(d.message || '', cls);
+    updateConfirmNo();
+}
+function tryNo(v) {
+    document.getElementById('newNoInput').value = v;
+    validateNo();
+}
+async function confirmChangeNo() {
+    if (!_noValid) return;
+    const v = String(document.getElementById('newNoInput').value || '').trim();
+    const btn = document.getElementById('confirmNoBtn');
+    btn.classList.add('disabled');
+    const d = await postJSON('/api/user/points/jasmine/change', { no: v });
+    btn.classList.remove('disabled');
+    if (!d || d.status != 'success') { toast((d && d.message) || '改号失败'); return; }
+    closeSheet('sheetJasmine');
+    if (ID) { ID.jasmine_no = d.jasmine_no || v; ID.coins = d.balance == null ? ID.coins : d.balance; }
+    renderIdentity();
+    const pn = document.getElementById('me-jasmine-no');
+    pn.classList.remove('flip');
+    toast(d.message || ('茉莉号已更换为 ' + v));
+    loadIdentity();
+}
+
+/* ---------- 花期抽屉 ---------- */
+function renderFlowerSheet() {
+    if (!ID) return;
+    const g = Number(ID.growth || 0);
+    const f = flowerStageOf(g);
+    document.getElementById('flNowName').textContent = f.cur.name;
+    document.getElementById('flNowGrowth').textContent = String(g);
+    document.getElementById('flNowLeft').textContent = f.left;
+    document.getElementById('flSteps').innerHTML = FLOWER_STAGES.map((s, i) => {
+        const cur = i === f.idx ? ' cur' : '';
+        return '<div class="fl-step' + cur + '"><div class="fl-gly">' + s.gy + '</div><div class="flex-1 min-w-0">'
+            + '<div class="fl-name">' + s.name + (i === f.idx ? '<span class="fl-cur-tag">当前阶段</span>' : '') + '</div>'
+            + '<div class="fl-desc">' + s.desc + '</div>'
+            + '<div class="fl-min">成长值 ' + s.min + '</div></div></div>';
     }).join('');
 }
 
-/* ---------- 修改头像 ---------- */
-let _avatarFile = null;
-let _meUid = '';
-
-function pickAvatar() {
-    const inp = document.getElementById('me-avatar-file');
-    if (!inp.files || !inp.files[0]) return;
-    _avatarFile = inp.files[0];
-    document.getElementById('me-avatar-tip').textContent = '已选择：' + _avatarFile.name;
-    const box = document.getElementById('me-avatar-box');
-    try {
-        const reader = new FileReader();
-        reader.onload = e => { box.innerHTML = '<img src="' + e.target.result + '" alt="头像预览" class="w-full h-full object-cover">'; };
-        reader.readAsDataURL(_avatarFile);
-    } catch (e) { }
-    document.getElementById('me-avatar-save').classList.remove('hidden');
+/* ---------- 称号墙 ---------- */
+function renderTitles() {
+    if (!ID) return;
+    const titles = ID.titles || [];
+    const owned = titles.filter(t => t.unlocked);
+    const locked = titles.filter(t => !t.unlocked);
+    document.getElementById('tiOwnedLabel').textContent = '已获得 · ' + owned.length;
+    document.getElementById('ownedTitles').innerHTML = owned.map(t =>
+        '<button type="button" class="ti-card unlocked' + (t.worn ? ' worn' : '') + '" onclick="wearTitle(\'' + t.id + '\')">'
+        + '<div class="ti-nm">' + esc(t.name) + '</div>'
+        + '<div class="ti-cond">' + esc(t.cond) + '</div>'
+        + '<div class="ti-state">' + (t.worn ? '佩戴中' : '可佩戴') + '</div></button>').join('') || '<div class="sheet-desc">还没有可佩戴称号</div>';
+    document.getElementById('lockedTitles').innerHTML = locked.map(t =>
+        '<button type="button" class="ti-card locked" onclick="toast(\'还未解锁：' + esc(t.name) + '\')">'
+        + '<div class="ti-nm">' + esc(t.name) + '</div>'
+        + '<div class="ti-cond">' + esc(t.cond) + '</div>'
+        + '<div class="ti-state">未解锁</div></button>').join('') || '<div class="sheet-desc">全部已解锁</div>';
+}
+async function wearTitle(id) {
+    if (!ID) return;
+    const cur = (ID.titles || []).find(t => t.worn);
+    const nextId = cur && cur.id === id ? '' : id;
+    const d = await postJSON('/api/user/points/title/wear', { title_id: nextId });
+    if (!d || d.status != 'success') { toast((d && d.message) || '佩戴失败'); return; }
+    (ID.titles || []).forEach(t => { t.worn = (t.id === (d.worn_title_id || '')); });
+    ID.worn_title_id = d.worn_title_id || '';
+    renderIdentity();
+    const tb = document.getElementById('me-title-badge');
+    tb.classList.remove('pop');
+    toast(d.message || '称号已更新');
 }
 
-async function saveAvatar() {
-    if (!_avatarFile) return meToast('请先选择图片', false);
-    const btn = document.getElementById('me-avatar-save');
-    btn.classList.add('disabled');
+/* ---------- 勋章 ---------- */
+let _medalUid = 0;
+function medalSVG(m, got) {
+    const c = TIER_COLORS[got ? m.tier : 'locked'];
+    _medalUid += 1;
+    const clip = 'mclip' + _medalUid;
+    const sp = (got && m.tier === 'diamond')
+        ? '<path d="M62 12l1.6 4 4 1.6-4 1.6L62 23l-1.6-3.8-4-1.6 4-1.6z" fill="#bfe9fb"/><path d="M16 20l1.1 2.8 2.8 1.1-2.8 1.1L16 27.8l-1.1-2.8-2.8-1.1 2.8-1.1z" fill="#dff4fd"/>' : '';
+    return '<svg viewBox="0 0 80 92" role="img" aria-label="' + esc(m.name) + '勋章">'
+        + '<defs><clipPath id="' + clip + '"><circle cx="40" cy="38" r="27"/></clipPath></defs>'
+        + '<polygon points="26,58 38,66 34,90 27,82 20,88" fill="' + c.ribbon2 + '"/>'
+        + '<polygon points="54,58 42,66 46,90 53,82 60,88" fill="' + c.ribbon1 + '"/>'
+        + '<circle cx="40" cy="38" r="34" fill="' + c.outer + '"/>'
+        + '<circle cx="40" cy="38" r="30.5" fill="none" stroke="' + c.ring + '" stroke-width="1.6" stroke-dasharray="3 4"/>'
+        + '<circle cx="40" cy="38" r="27" fill="' + c.inner + '"/>'
+        + (got ? '<g clip-path="url(#' + clip + ')"><ellipse cx="29" cy="20" rx="20" ry="10" fill="#ffffff" opacity=".45" transform="rotate(-24 29 20)"/></g>' : '')
+        + '<g transform="translate(28 26)" fill="none" stroke="' + c.icon + '" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" color="' + c.icon + '">' + (MOTIFS[m.motif] || MOTIFS.star) + '</g>'
+        + sp + '</svg>';
+}
+function _statOf(cat) {
+    const s = (ID && ID.stats) || {};
+    if (cat.key === 'hours') return Number(s.hours || 0);
+    if (cat.key === 'count') return Number(s.count || 0);
+    if (cat.key === 'streak') return Number(s.streak || 0);
+    if (cat.key === 'requests') return Number(s.requests || 0);
+    if (cat.key === 'help') return Number(s.help || 0);
+    return 0;
+}
+function medallGot(cat, m) {
+    if (_simulatedGot[m.id]) return true;
+    if (m.honor) {
+        const h = (ID && ID.honor) || {};
+        if (m.id === 'honor-first') return !!h.first;
+        if (m.id === 'honor-request') return !!h.request;
+        if (m.id === 'honor-help') return !!h.help;
+        return false;
+    }
+    return _statOf(cat) >= Number(m.target || 0);
+}
+function medalCounts() {
+    let got = 0, total = 0;
+    MEDAL_CATS.forEach(cat => cat.items.forEach(m => { total += 1; if (medallGot(cat, m)) got += 1; }));
+    return { got: got, total: total };
+}
+function findMedal(id) {
+    for (let i = 0; i < MEDAL_CATS.length; i++) {
+        const items = MEDAL_CATS[i].items;
+        for (let j = 0; j < items.length; j++) if (items[j].id === id) return { cat: MEDAL_CATS[i], m: items[j], idx: j };
+    }
+    return null;
+}
+function nextHomeMedal() {
+    const hours = MEDAL_CATS[1];
+    for (let i = 0; i < hours.items.length; i++) if (!medallGot(hours, hours.items[i])) return { cat: hours, m: hours.items[i], idx: i };
+    let best = null, bestPct = -1;
+    MEDAL_CATS.slice(1).forEach(cat => {
+        for (let j = 0; j < cat.items.length; j++) {
+            if (!medallGot(cat, cat.items[j])) {
+                const pct = _statOf(cat) / cat.items[j].target;
+                if (pct > bestPct) { bestPct = pct; best = { cat: cat, m: cat.items[j], idx: j }; }
+                break;
+            }
+        }
+    });
+    return best;
+}
+function medalCondText(found) {
+    const cat = found.cat, m = found.m;
+    if (m.honor) return m.cond;
+    const verb = { hours: '观影时长达到', count: '观影部数达到', streak: '连续签到达到', requests: '累计求片达到' }[cat.key] || '累计达到';
+    return verb + ' ' + m.target + ' ' + cat.unit;
+}
+function renderMedals() {
+    if (!ID) return;
+    const counts = medalCounts();
+    document.getElementById('medalCount').textContent = '已获得 ' + counts.got + ' / ' + counts.total + ' 枚';
+    const honor = findMedal('honor-first');
+    document.getElementById('medalSummaryIcon').innerHTML = medalSVG(honor.m, true);
+    document.getElementById('medalSummaryBig').textContent = '已获得 ' + counts.got + ' / ' + counts.total + ' 枚勋章';
+    const s = ID.stats || {};
+    document.getElementById('medalSummarySub').innerHTML = '累计观影 ' + (s.hours || 0) + ' 小时 · ' + (s.count || 0) + ' 部 · 连续签到 ' + (s.streak || 0) + ' 天<br>' + (medallGot(honor.cat, honor.m) ? '本月观影时长全站第一，荣誉勋章已点亮' : '本月观影时长榜首可点亮荣誉勋章');
+    const nextM = nextHomeMedal();
+    const expBtn = document.getElementById('expUnlock');
+    if (nextM) {
+        document.getElementById('medalNextLabel').innerHTML = '下一枚 <b>' + nextM.m.name + '</b>';
+        document.getElementById('medalNextVal').innerHTML = '<b>' + Math.min(_statOf(nextM.cat), nextM.m.target) + '</b> / ' + nextM.m.target + ' ' + nextM.cat.unit;
+        document.getElementById('medalNextBar').style.setProperty('--w', Math.min(100, Math.round(_statOf(nextM.cat) / nextM.m.target * 100)) + '%');
+        expBtn.innerHTML = '体验解锁动画<br>模拟达成「' + nextM.m.name + '」';
+    } else {
+        document.getElementById('medalNextLabel').textContent = '阶梯勋章已全部点亮';
+        document.getElementById('medalNextVal').textContent = counts.got + ' / ' + counts.total;
+        document.getElementById('medalNextBar').style.setProperty('--w', '100%');
+        expBtn.innerHTML = '体验解锁动画<br>重播「茉莉观影第一」';
+    }
+    document.getElementById('me-medal-mini').innerHTML = medalSVG(honor.m, true);
+    const strip = document.getElementById('medalStrip');
+    const picks = [honor];
+    MEDAL_CATS.slice(1).forEach(cat => {
+        let best = null;
+        cat.items.forEach((m, idx) => { if (medallGot(cat, m)) best = { cat: cat, m: m, idx: idx }; });
+        if (best) picks.push(best);
+    });
+    strip.innerHTML = picks.map(found => {
+        const got = medallGot(found.cat, found.m);
+        return '<button type="button" class="me-medal-item" onclick="openMedalDetail(findMedal(\'' + found.m.id + '\'))">'
+            + medalSVG(found.m, got)
+            + '<span class="m-name">' + esc(found.m.name) + '</span>'
+            + '<span class="m-tier">' + (found.m.honor ? '本月荣誉' : TIER_CN[found.m.tier]) + '</span></button>';
+    }).join('');
+    /* wall */
+    const wall = document.getElementById('medalWall');
+    wall.innerHTML = MEDAL_CATS.map(cat => {
+        const gotN = cat.items.filter(m => medallGot(cat, m)).length;
+        const cells = cat.items.map((m, idx) => {
+            const got = medallGot(cat, m);
+            let foot = '';
+            if (got) foot = '<span class="md-got">' + (m.honor ? '本月荣誉' : '已获得') + '</span>';
+            else if (m.honor) foot = '<span class="md-cond">' + esc(m.progVal) + '</span><span class="md-bar"><i style="width:' + m.pct + '%"></i></span>';
+            else {
+                const cur = _statOf(cat);
+                foot = '<span class="md-cond">' + Math.min(cur, m.target) + ' / ' + m.target + ' ' + cat.unit + '</span><span class="md-bar"><i style="width:' + Math.min(100, Math.round(cur / m.target * 100)) + '%"></i></span>';
+            }
+            let sim = '';
+            if (!got) sim = '<button type="button" class="sim-btn" onclick="event.stopPropagation();simMedal(\'' + m.id + '\')">模拟达成</button>';
+            return '<div class="md-cell ' + (got ? 'got' : 'locked') + '">'
+                + '<button type="button" class="md-cell-main" onclick="openMedalDetail(findMedal(\'' + m.id + '\'))">' + medalSVG(m, got)
+                + '<span class="md-nm">' + esc(m.name) + '</span>' + foot + '</button>' + sim + '</div>';
+        }).join('');
+        return '<div class="md-cat">' + cat.name + '<span>' + cat.note + ' · 已获得 ' + gotN + ' / ' + cat.items.length + '</span></div><div class="md-grid">' + cells + '</div>';
+    }).join('');
+}
+function openMedalDetail(found) {
+    if (!found) return;
+    const cat = found.cat, m = found.m;
+    const got = medallGot(cat, m);
+    document.getElementById('detailMedalIcon').innerHTML = medalSVG(m, got);
+    document.getElementById('detailName').textContent = m.name;
+    const ti = document.getElementById('detailTier');
+    ti.textContent = (m.honor ? '排名荣誉' : cat.name + ' · ' + TIER_CN[m.tier]) + (got ? ' · 已获得' : ' · 未获得');
+    ti.classList.toggle('locked', !got);
+    if (m.honor) {
+        document.getElementById('detailCond').textContent = m.desc;
+        document.getElementById('detailProgLabel').textContent = m.progLabel;
+        document.getElementById('detailProgVal').innerHTML = '<b>' + esc(m.progVal) + '</b>';
+        document.getElementById('detailProgBar').style.setProperty('--w', m.pct + '%');
+    } else {
+        const cur = _statOf(cat);
+        document.getElementById('detailCond').textContent = '累计' + cat.name + '满 ' + m.target + ' ' + cat.unit + '点亮' + (got ? '，你已获得。' : '。');
+        document.getElementById('detailProgLabel').textContent = '当前进度';
+        document.getElementById('detailProgVal').innerHTML = '<b>' + Math.min(cur, m.target) + '</b> / ' + m.target + ' ' + cat.unit;
+        document.getElementById('detailProgBar').style.setProperty('--w', Math.min(100, Math.round(cur / m.target * 100)) + '%');
+    }
+    const next = cat.items[found.idx + 1];
+    if (next) {
+        document.getElementById('detailNext').innerHTML = '下一阶：<b>' + next.name + '</b>' + (next.honor ? '（' + esc(next.cond) + '）' : '，累计满 ' + next.target + ' ' + cat.unit + '点亮');
+    } else if (!m.honor) {
+        document.getElementById('detailNext').innerHTML = '这是<b>' + cat.name + '</b>的最高阶勋章。';
+    } else {
+        document.getElementById('detailNext').textContent = '';
+    }
+    openSheet('sheetMedalDetail');
+}
+function medalMiniTap() { openMedalDetail(findMedal('honor-first')); }
+
+/* 解锁全屏 */
+function makeUnlockPetals() {
+    const box = document.getElementById('unlockPetals');
+    if (!box) return;
+    let h = '';
+    for (let i = 0; i < 16; i++) {
+        const w = 8 + Math.random() * 9;
+        const lx = Math.round(Math.random() * 96);
+        const dd = (0.5 + Math.random() * 1.2).toFixed(2) + 's';
+        const tt = (2.8 + Math.random() * 1.6).toFixed(2) + 's';
+        const dx = Math.round(Math.random() * 100 - 50) + 'px';
+        h += '<span class="me-drift" style="left:' + lx + '%;top:-4vh;width:' + Math.round(w) + 'px;height:' + Math.round(w * 1.35) + 'px;--dx:' + dx + ';--dy:80vh;--rr:220deg;--t:' + tt + ';--d:' + dd + '"></span>';
+    }
+    for (let i = 0; i < 26; i++) {
+        const w = 4 + Math.random() * 7;
+        const lx = Math.round(Math.random() * 97);
+        const dd = (0.35 + Math.random() * 1.4).toFixed(2) + 's';
+        const tt = (2.4 + Math.random() * 1.8).toFixed(2) + 's';
+        h += '<span class="unlock-dust" style="left:' + lx + '%;top:-3vh;width:' + Math.round(w) + 'px;height:' + Math.round(w) + 'px;--dx:' + Math.round(Math.random() * 90 - 45) + 'px;--t:' + tt + ';--d:' + dd + '"></span>';
+    }
+    box.innerHTML = h;
+}
+function showMedalUnlock(found, award) {
+    if (!found) return;
+    document.getElementById('unlockMedalIcon').innerHTML = medalSVG(found.m, true);
+    document.getElementById('unlockName').textContent = found.m.name;
+    document.getElementById('unlockCond').textContent = medalCondText(found);
+    const rw = document.getElementById('unlockReward');
+    if (award > 0) { rw.textContent = '奖励 · 茉莉币 +' + award; rw.style.display = ''; }
+    else { rw.style.display = 'none'; }
+    makeUnlockPetals();
+    const ov = document.getElementById('unlockOverlay');
+    ov.classList.remove('is-open');
+    ov.classList.add('is-open');
+    setTimeout(() => { ov.classList.add('is-open'); }, 20);
+}
+async function unlockMedal(found) {
+    if (!found) return;
+    const cat = found.cat, m = found.m;
+    _simulatedGot[m.id] = 1;
+    if (m.honor && ID && ID.honor) {
+        if (m.id === 'honor-first') ID.honor.first = true;
+        if (m.id === 'honor-request') ID.honor.request = true;
+        if (m.id === 'honor-help') ID.honor.help = true;
+    }
+    _awardedMedals[m.id] = 1;
+    let award = 0;
+    try {
+        const d = await postJSON('/api/user/points/medal/claim', { medal_id: m.id, tier: m.tier });
+        if (d && d.status === 'success') {
+            award = Number(d.reward || 0);
+            if (ID && d.balance != null) ID.coins = d.balance;
+        }
+    } catch (e) {}
+    _pendingAward = award;
+    renderMedals();
+    showMedalUnlock(found, award);
+}
+function closeUnlock() {
+    const ov = document.getElementById('unlockOverlay');
+    if (!ov || !ov.classList.contains('is-open')) return;
+    ov.classList.remove('is-open');
+    if (_pendingAward > 0) {
+        const award = _pendingAward;
+        _pendingAward = 0;
+        if (ID) ID.coins = Number(ID.coins || 0) + 0;
+        renderIdentity();
+        toast('茉莉币 +' + award + ' 已到账 · 当前余额 ' + (ID ? ID.coins : ''));
+        loadIdentity();
+    }
+}
+function expUnlockTap() {
+    const nextM = nextHomeMedal();
+    if (nextM) unlockMedal(nextM);
+    else showMedalUnlock(findMedal('honor-first'), 0);
+}
+function simMedal(id) {
+    const found = findMedal(id);
+    if (found) { closeSheet('sheetMedals'); setTimeout(() => unlockMedal(found), 240); }
+}
+
+/* ---------- 抽屉 ---------- */
+function openSheet(id) {
+    const ov = document.getElementById(id);
+    if (!ov) return;
+    if (id === 'sheetJasmine') refreshNoSheet();
+    ov.classList.remove('hidden');
+    setTimeout(() => ov.classList.add('is-show'), 20);
+    if (id === 'sheetTitles') renderTitles();
+    if (id === 'sheetMedals') renderMedals();
+}
+function closeSheet(id) {
+    const ov = document.getElementById(id);
+    if (!ov) return;
+    ov.classList.remove('is-show');
+    setTimeout(() => ov.classList.add('hidden'), 260);
+}
+function sheetTap(ev) {
+    const id = ev && ev.currentTarget ? ev.currentTarget.id : '';
+    if (ev && ev.target && ev.target.classList && ev.target.classList.contains('sheet-overlay')) closeSheet(ev.target.id);
+}
+
+/* ---------- 签到 / 花开 ---------- */
+let _bloomPats = '';
+function makeBloomPetals() {
+    const host = document.getElementById('me-bloom-petals');
+    if (!host) return;
+    let h = '';
+    for (let i = 0; i < 18; i++) {
+        const w = 9 + Math.random() * 10;
+        const lx = Math.round(Math.random() * 96);
+        const dd = (1.1 + Math.random() * 1.6).toFixed(2) + 's';
+        const tt = (3.6 + Math.random() * 1.8).toFixed(2) + 's';
+        const dx = Math.round(Math.random() * 110 - 55) + 'px';
+        h += '<span class="me-drift" style="left:' + lx + '%;top:-3vh;width:' + Math.round(w) + 'px;height:' + Math.round(w * 1.35) + 'px;--dx:' + dx + ';--dy:100vh;--rr:' + Math.round(Math.random() * 360) + 'deg;--t:' + tt + ';--d:' + dd + '</span>';
+    }
+    host.innerHTML = h;
+}
+function playBloom(reward, replay) {
+    const box = document.getElementById('me-bloom');
+    if (!box) return;
+    if (_bloomTimer) { clearTimeout(_bloomTimer); _bloomTimer = null; }
+    let pts = '';
+    for (let i = 1; i <= 5; i++) pts += '<span class="me-petal p' + i + '"></span>';
+    box.innerHTML = '<div class="me-bloom-stage">'
+        + '<div class="me-moon"><span class="me-moon-ring"></span></div>'
+        + '<div class="me-leafs"><span class="me-leaf l1"></span><span class="me-leaf l2"></span></div>'
+        + '<div class="me-flower-glow"></div>'
+        + '<div class="me-flower">' + pts + '<span class="me-flower-core"></span></div></div>'
+        + '<div class="me-bloom-tx"><div class="me-bloom-t">签到成功</div>'
+        + '<div class="me-bloom-s">' + (replay ? '茉莉开了 · 明天再来' : '茉莉币 +<b id="me-bloom-rew">0</b> · 明天再来') + '</div>'
+        + '<div class="me-bloom-tip">点击任意处关闭</div></div>'
+        + '<div id="me-bloom-petals" class="me-bloom-ptals"></div>';
+    box.setAttribute('aria-hidden', 'false');
+    box.classList.add('is-open');
+    setTimeout(() => box.classList.add('is-show'), 20);
+    setTimeout(() => {
+        try { makeBloomPetals(); } catch (e) {}
+        if (!replay) {
+            const rw = document.getElementById('me-bloom-rew');
+            if (rw) rollNumber(rw, reward || 0, 680);
+        }
+    }, 1150);
+    _bloomTimer = setTimeout(closeBloom, 4200);
+}
+function closeBloom() {
+    const box = document.getElementById('me-bloom');
+    if (!box || !box.classList.contains('is-open')) return;
+    if (_bloomTimer) { clearTimeout(_bloomTimer); _bloomTimer = null; }
+    box.classList.remove('is-show');
+    setTimeout(() => { box.classList.remove('is-open'); box.innerHTML = ''; box.setAttribute('aria-hidden', 'true'); }, 280);
+}
+async function onCheckinTap() {
+    if (ID && ID.signed) return playBloom(0, true);
+    const d = await postJSON('/api/user/points/checkin', {});
+    if (!d || d.status != 'success') { toast((d && d.message) || '签到失败'); return; }
+    if (ID) {
+        ID.signed = true;
+        ID.growth = Number(d.growth == null ? ID.growth : d.growth);
+        ID.sign_streak = Number(d.streak == null ? ID.sign_streak : d.streak);
+        if (d.balance != null) ID.coins = d.balance;
+    }
+    renderIdentity();
+    playBloom(Number(d.reward || 0), false);
+}
+
+/* ---------- 头像 ---------- */
+function pickAvatar() {
+    const inp = document.getElementById('me-avatar-file');
+    if (inp) inp.click();
+}
+let _avatarFile = null;
+function onAvatarPicked() {
+    const inp = document.getElementById('me-avatar-file');
+    const f = inp && inp.files && inp.files[0];
+    if (!f) return;
+    if (!/^image\//.test(f.type || '')) { toast('请选择图片文件（JPG / PNG / GIF）'); return; }
+    _avatarFile = f;
+    try {
+        const reader = new FileReader();
+        reader.onload = e => { document.getElementById('me-avatar-box').innerHTML = '<img src="' + e.target.result + '" alt="头像预览">'; };
+        reader.readAsDataURL(f);
+    } catch (e) {}
+    uploadAvatar();
+}
+async function uploadAvatar() {
+    if (!_avatarFile) return;
     try {
         const formData = new FormData();
         formData.append('file', _avatarFile);
         const r = await fetch('/api/user/avatar', { method: 'POST', body: formData });
         const d = await r.json();
         if (d && d.status === 'success') {
-            meToast('头像已更新', true);
-            _avatarFile = null;
-            document.getElementById('me-avatar-file').value = '';
-            document.getElementById('me-avatar-save').classList.add('hidden');
-            document.getElementById('me-avatar-tip').textContent = '支持 JPG / Png / GIF';
-            if (typeof refreshTopbarAvatar === 'function' && _meUid) {
-                refreshTopbarAvatar(_meUid, (d && d.PrimaryImageTag) || '');
-            }
+            toast('头像已更新');
+            if (typeof refreshTopbarAvatar === 'function' && _meUid) refreshTopbarAvatar(_meUid, (d && d.PrimaryImageTag) || '');
             loadProfile();
-        } else {
-            meToast((d && d.message) || '头像上传失败', false);
-        }
-    } catch (e) { meToast('网络异常，请重试', false); }
-    btn.classList.remove('disabled');
+        } else toast((d && d.message) || '头像上传失败');
+    } catch (e) { toast('网络异常，请重试'); }
 }
 
-/* ---------- 修改密码 ---------- */
-async function savePassword() {
-    const oldpw = document.getElementById('me-oldpw').value || '';
-    const pw1 = document.getElementById('me-newpw').value || '';
-    const pw2 = document.getElementById('me-newpw2').value || '';
-    if (!oldpw || !pw1) return meToast('请填写当前密码和新密码', false);
-    if (pw1 !== pw2) return meToast('两次输入的新密码不一致', false);
-    const btn = document.getElementById('me-pw-btn');
-    btn.classList.add('disabled');
-    const d = await postJSON('/api/user/password', { old_password: oldpw, new_password: pw1 });
-    btn.classList.remove('disabled');
-    if (!d) return meToast('网络异常，请重试', false);
-    meToast(d.message || (d.status === 'success' ? '密码已修改' : '修改失败'), d.status === 'success');
-    if (d.status === 'success') {
-        document.getElementById('me-oldpw').value = '';
-        document.getElementById('me-newpw').value = '';
-        document.getElementById('me-newpw2').value = '';
-    }
-}
-
-function loadMe(force) {
-    const ic = document.getElementById('me-refresh-icon');
-    if (ic) ic.classList.add('fa-spin');
-    Promise.all([loadProfile(), loadPoints().then(() => loadReqs(force)), loadLogs(), loadLines(true)]).then(() => {
-        if (ic) ic.classList.remove('fa-spin');
+/* ---------- 启动 ---------- */
+function loadMe() {
+    Promise.all([loadProfile(), loadIdentity(), loadReqs()]).then(() => {
+        try {
+            const pm = localStorage.getItem('ml_pending_medal');
+            if (pm) {
+                localStorage.setItem('ml_pending_medal', '');
+                const f = findMedal(pm);
+                if (f) setTimeout(() => unlockMedal(f), 520);
+            }
+            const op = localStorage.getItem('ml_open_sheet');
+            if (op) { localStorage.setItem('ml_open_sheet', ''); setTimeout(() => openSheet(op), 360); }
+        } catch (e) {}
     });
 }
-
-loadMe(false);
+loadMe();
+document.addEventListener('keydown', function (ev) {
+    if (!ev || ev.key !== 'Escape') return;
+    if (document.getElementById('me-bloom').classList.contains('is-open')) return closeBloom();
+    if (document.getElementById('unlockOverlay').classList.contains('is-open')) return closeUnlock();
+    ['sheetMedalDetail', 'sheetMedals', 'sheetTitles', 'sheetFlower', 'sheetJasmine'].forEach(id => {
+        const ov = document.getElementById(id);
+        if (ov && !ov.classList.contains('hidden')) closeSheet(id);
+    });
+});
 </script>
 {% endblock %}

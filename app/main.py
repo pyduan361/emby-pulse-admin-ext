@@ -154,6 +154,8 @@ def _path_in(path: str, prefixes) -> bool:
 _MEMBER_PATHS = (
     "/me",
     "/reqs",
+    "/rank",
+    "/menu",
     "/request",
     "/requests",
     # 会员个人功能：请求频率接口只按会话里的 uid 取数。

@@ -378,6 +378,20 @@ async def reqs_page(request: Request):
         return RedirectResponse("/login")
     return templates.TemplateResponse("reqs.html", get_common_vars(request, "reqs"))
 
+@router.get("/rank", response_class=HTMLResponse)
+async def rank_page(request: Request):
+    """频率排行：本周大家求得最多的片子。"""
+    if not (request.session.get("user") or request.session.get("req_user")):
+        return RedirectResponse("/login")
+    return templates.TemplateResponse("rank.html", get_common_vars(request, "rank"))
+
+@router.get("/menu", response_class=HTMLResponse)
+async def menu_page(request: Request):
+    """菜单：数字身份、称号、勋章、账号 ID 与偏好。"""
+    if not (request.session.get("user") or request.session.get("req_user")):
+        return RedirectResponse("/login")
+    return templates.TemplateResponse("menu.html", get_common_vars(request, "menu"))
+
 @router.get("/requests_admin", response_class=HTMLResponse)
 async def requests_admin_page(request: Request):
     if not check_login(request): return RedirectResponse("/login")

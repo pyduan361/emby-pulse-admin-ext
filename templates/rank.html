@@ -1,0 +1,83 @@
+{% extends "layout.html" %}
+{% set active_page = 'rank' %}
+
+{% block title %}频率排行 - 茉莉 Emby{% endblock %}
+
+{% block head %}
+<style>
+    body { background: #f4f7f4; }
+    .rank-page { max-width: 412px; margin: 0 auto; padding: 0 16px 116px; color: #1c2b21; }
+    .rank-hero { position: relative; overflow: hidden; margin: 0 -16px; padding: 22px 18px 24px; background: linear-gradient(135deg, #0e4d2e 0%, #1a7a4a 100%); color: #fff; border-bottom-left-radius: 24px; border-bottom-right-radius: 24px; }
+    .rank-hero h1 { margin: 0; font-size: 30px; font-weight: 700; line-height: 1.1; }
+    .rank-hero p { margin: 8px 0 0; font-size: 13px; color: rgba(255, 255, 255, .8); }
+    .rank-card { margin-top: 14px; padding: 8px 16px; background: #fff; border-radius: 20px; box-shadow: 0 6px 24px rgba(14, 77, 46, .07); }
+    .rank-row { display: flex; align-items: center; gap: 10px; padding: 11px 0; border-bottom: 1px solid #e7ede8; }
+    .rank-row:last-child { border-bottom: none; }
+    .rank-no { width: 22px; flex: 0 0 auto; text-align: center; font-size: 16px; font-weight: 800; color: #a7b3aa; font-variant-numeric: tabular-nums; }
+    .rank-no.n1 { color: #d99a16; } .rank-no.n2 { color: #93a5b5; } .rank-no.n3 { color: #c07a45; }
+    .rank-poster { width: 40px; height: 54px; flex: 0 0 auto; border-radius: 8px; overflow: hidden; background: #e3f0e6; display: flex; align-items: center; justify-content: center; color: #14663d; font-size: 13px; font-weight: 700; box-shadow: 0 3px 10px rgba(14, 77, 46, .10); }
+    .rank-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .rank-main { flex: 1 1 auto; min-width: 0; }
+    .rank-title { font-size: 15px; font-weight: 700; color: #1c2b21; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .rank-sub { margin-top: 2px; font-size: 11.5px; color: #7c8a80; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .rank-star { color: #d99a16; font-weight: 700; }
+    .rank-bar { height: 6px; margin-top: 6px; border-radius: 999px; background: #e6efe8; overflow: hidden; }
+    .rank-bar i { display: block; height: 100%; width: var(--w, 0%); border-radius: 999px; background: linear-gradient(90deg, #14663d, #3aa76c); transition: width .6s cubic-bezier(.2, .8, .2, 1); }
+    .rank-cnt { flex: 0 0 auto; font-size: 12px; color: #7c8a80; text-align: right; font-variant-numeric: tabular-nums; }
+    .rank-cnt b { display: block; font-size: 17px; font-weight: 800; color: #0e4d2e; }
+    .rank-note { margin: 10px 0 0; text-align: center; font-size: 11.5px; color: #a7b3aa; }
+    .p-empty { padding: 18px 0; text-align: center; color: #7c8a80; font-size: 13px; }
+    @media (min-width: 768px) { .rank-page { max-width: 1080px; padding: 18px 24px 44px; } .rank-hero { margin: 0; } }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="p-page rank-page">
+    <header class="rank-hero">
+        <h1>频率排行</h1>
+        <p>本周大家求得最多的片子</p>
+    </header>
+    <div class="rank-card" id="rankList">
+        <div class="p-empty"><i class="fa-solid fa-rotate fa-spin"></i><span>排行加载中…</span></div>
+    </div>
+    <p class="rank-note">按真实求片与想看人数统计</p>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function erankEsc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function rankPoster(p, w) {
+    const s = String(p || '');
+    if (!s) return '';
+    if (s.startsWith('/api/') || s.startsWith('/static/')) return s;
+    if (s.startsWith('http')) return s.indexOf('tmdb.org') >= 0 ? ('/api/proxy/tmdb_image?u=' + encodeURIComponent(s)) : s;
+    return '/api/proxy/tmdb_image?u=' + encodeURIComponent(s) + '&w=' + (w || 200);
+}
+async function loadRank() {
+    const el = document.getElementById('rankList');
+    let d = null;
+    try { const r = await fetch('/api/requests/hot?limit=6'); d = await r.json(); } catch (e) { d = null; }
+    const rows = (d && d.status == 'success' && d.data) || [];
+    if (!rows.length) { el.innerHTML = '<div class="p-empty">暂无排行数据</div>'; return; }
+    const maxC = Math.max(1, Number(rows[0].wants || 1));
+    el.innerHTML = rows.map((r, i) => {
+        const title = String(r.title || '—');
+        const poster = r.poster_path
+            ? '<img src="' + erankEsc(rankPoster(r.poster_path, 200)) + '" alt="' + erankEsc(title) + '海报" loading="lazy" onerror="this.style.display=\'none\'">'
+            : '<span>' + erankEsc(title.slice(0, 1)) + '</span>';
+        const meta = [r.year || '', r.genre || (r.media_type === 'tv' ? '剧集' : '电影'), r.rating ? ('<span class="rank-star">★ ' + erankEsc(r.rating) + '</span>') : ''].filter(x => x).join(' · ');
+        return '<div class="rank-row">'
+            + '<div class="rank-no' + (i < 3 ? (' n' + (i + 1)) : '') + '">' + (i + 1) + '</div>'
+            + '<div class="rank-poster">' + poster + '</div>'
+            + '<div class="rank-main"><div class="rank-title">' + erankEsc(title) + '</div>'
+            + '<div class="rank-sub">' + meta + '</div>'
+            + '<div class="rank-bar"><i style="--w:' + Math.round(Number(r.wants || 0) / maxC * 100) + '%"></i></div></div>'
+            + '<div class="rank-cnt"><b>' + Number(r.wants || 0) + '</b> 次</div></div>';
+    }).join('');
+}
+loadRank();
+</script>
+{% endblock %}

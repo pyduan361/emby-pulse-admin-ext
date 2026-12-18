@@ -68,6 +68,12 @@ def init_db():
         except: pass
         try: c.execute("ALTER TABLE users_meta ADD COLUMN sec_set_at TEXT")
         except: pass
+        # 数字身份 / 花期 / 称号 / 连续签到
+        for _col in ("jasmine_no TEXT", "growth INTEGER DEFAULT 0", "worn_title_id TEXT DEFAULT ''",
+                     "sign_streak INTEGER DEFAULT 0", "last_checkin_date TEXT DEFAULT ''"):
+            try: c.execute("ALTER TABLE users_meta ADD COLUMN " + _col)
+            except Exception: pass
+        c.execute("""CREATE TABLE IF NOT EXISTS user_medals (user_id TEXT, medal_id TEXT, unlocked_at DATETIME DEFAULT CURRENT_TIMESTAMP, UNIQUE(user_id, medal_id))""")
         # 连续错误计数与锁定截止时间（防爆破）
         try: c.execute("ALTER TABLE users_meta ADD COLUMN sec_fail INTEGER DEFAULT 0")
         except: pass

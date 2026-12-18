@@ -103,6 +103,21 @@ def ensure_db_schema():
         try: c.execute("ALTER TABLE media_feedback ADD COLUMN poster_path TEXT")
         except: pass
 
+    # 新版求片表单：评分 / 类型 / 备注 与 app 免费文本求片单
+    for _col in ("rating TEXT DEFAULT ''", "genre TEXT DEFAULT ''", "note TEXT DEFAULT ''"):
+        try: c.execute("ALTER TABLE media_requests ADD COLUMN " + _col)
+        except Exception: pass
+    c.execute("""
+        CREATE TABLE IF NOT EXISTS app_requests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            tmdb_id INTEGER,
+            user_id TEXT, username TEXT,
+            title TEXT, type TEXT, note TEXT,
+            season INTEGER DEFAULT 0,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+
     conn.commit()
     conn.close()
 
@@ -604,6 +619,137 @@ def get_my_requests(request: Request):
     return {"status": "success", "data": results}
 
 
+_APP_TYPE_MAP = {"电影": "movie", "剧集": "tv", "动漫": "anime", "纪录片": "documentary"}
+
+
+@router.post("/api/requests/app_submit")
+async def app_submit_request(request: Request):
+    """新版求片表单（片名 + 类型四选一 + 备注）：扣 5 茉莉币、成长 +10。"""
+    user = request.session.get("req_user")
+    if not user: return {"status": "error", "message": "请先绑定 Emby 账号"}
+    uid = user.get("Id"); uname = user.get("Name") or ""
+    try:
+        data = await request.json()
+        title = " ".join(str(data.get("title") or "").split()).strip()
+        typ = str(data.get("type") or "电影").strip() or "电影"
+        note = " ".join(str(data.get("note") or "").split()).strip()
+        if not title:
+            return {"status": "error", "message": "请先填写片名"}
+        if len(title) > 40:
+            title = title[:40]
+        if typ not in _APP_TYPE_MAP:
+            typ = "电影"
+        vres = check_request_policy(title, note)
+        if vres.get("blocked"):
+            return {"status": "error", "message": _req_policy_block_message(False)}
+
+        conn = sqlite3.connect(DB_PATH); c = conn.cursor()
+        cost = 5
+        c.execute("SELECT value FROM point_config WHERE key = 'req_form_cost'")
+        cf = c.fetchone()
+        if cf and cf[0] is not None:
+            try: cost = max(0, int(cf[0]))
+            except Exception: cost = 5
+        c.execute("SELECT points, req_quota, growth FROM users_meta WHERE user_id = ?", (uid,))
+        prow = c.fetchone()
+        points_before = int(prow[0] or 0) if prow else 0
+        quota = -1 if (not prow or prow[1] is None) else int(prow[1])
+        growth = int(prow[2] or 0) if prow else 0
+        if cost > 0 and points_before < cost:
+            conn.close()
+            return {"status": "error", "message": "茉莉币不足，明天签到再来求片"}
+
+        c.execute("SELECT MIN(tmdb_id) AS m FROM media_requests")
+        mn = c.fetchone()
+        min_id = mn[0] if mn else None
+        new_id = (int(min_id) if min_id is not None else 0) - 1
+        if new_id >= 0: new_id = -1
+        mtype = _APP_TYPE_MAP.get(typ, "movie")
+        c.execute("INSERT OR IGNORE INTO media_requests (tmdb_id, media_type, title, year, poster_path, status, season, rating, genre, note) VALUES (?, ?, ?, '', '', 0, 0, '', ?, ?)",
+                  (new_id, mtype, title, typ, note))
+        c.execute("INSERT OR IGNORE INTO request_users (tmdb_id, user_id, username, season) VALUES (?, ?, ?, 0)",
+                  (new_id, uid, uname))
+        c.execute("INSERT INTO app_requests (tmdb_id, user_id, username, title, type, note) VALUES (?, ?, ?, ?, ?, ?)",
+                  (new_id, uid, uname, title, typ, note))
+
+        points_after = points_before
+        if cost > 0:
+            points_after = points_before - cost
+            c.execute("UPDATE users_meta SET points = ?, growth = ? WHERE user_id = ?",
+                      (points_after, growth + 10, uid))
+            c.execute("INSERT INTO point_logs (user_id, username, action, amount, balance) VALUES (?, ?, ?, ?, ?)",
+                      (uid, uname, "提交求片: " + title, -cost, points_after))
+        else:
+            c.execute("UPDATE users_meta SET growth = ? WHERE user_id = ?", (growth + 10, uid))
+        if quota > 0:
+            c.execute("UPDATE users_meta SET req_quota = ? WHERE user_id = ?", (quota - 1, uid))
+
+        c.execute("SELECT COUNT(*) AS cnt FROM media_requests WHERE status IN (0, 4)")
+        qc = c.fetchone(); queue_no = int(qc[0] or 0) if qc else 1
+        c.execute("SELECT COUNT(*) AS cnt FROM request_users WHERE user_id = ?", (uid,))
+        tc = c.fetchone(); total = int(tc[0] or 0) if tc else 1
+        submitted_at = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        conn.commit(); conn.close()
+
+        try:
+            add_sys_notification("request", "收到新求片: " + title, "用户 " + uname + " 提交了新的求片", "/requests_admin")
+            bot_user._notify_new_request(new_id, 0, title, uname, mtype)
+        except Exception as e:
+            logger.warning(f"[求片] 新表单通知异常: {e}")
+
+        medall = ''
+        if total == 5: medall = "request-5"
+        elif total == 20: medall = "request-20"
+        elif total == 50: medall = "request-50"
+        ticket = {
+            "id": new_id, "queue_no": queue_no, "title": title, "type": typ,
+            "note": note, "poster_path": "", "year": "", "rating": "",
+            "status": 0, "user": uname, "cost": cost, "points_before": points_before,
+            "points_after": points_after, "growth": growth + 10, "growth_before": growth,
+            "submitted_at": submitted_at, "total": total,
+            "achive": total in (5, 10), "medal": medall,
+        }
+        return {"status": "success", "message": "求片已提交", "ticket": ticket,
+                "coins": points_after, "growth": growth + 10, "total": total}
+    except Exception as e:
+        return {"status": "error", "message": "提交失败: " + str(e)}
+
+
+@router.get("/api/requests/app_my")
+def get_app_my_requests(request: Request):
+    """新版「我的求片」：新表单单 + 旧链路单合并，统一给新版排版。"""
+    user = request.session.get("req_user")
+    if not user: return {"status": "error", "message": "未登录"}
+    uid = str(user.get("Id", ""))
+    try:
+        conn = sqlite3.connect(DB_PATH); conn.row_factory = sqlite3.Row; c = conn.cursor()
+        c.execute("SELECT a.tmdb_id AS id, a.title, a.type, a.note, a.created_at, COALESCE(m.status, 0) AS status, COALESCE(m.poster_path, '') AS poster_path, COALESCE(m.rating, '') AS rating, COALESCE(m.genre, a.type) AS genre FROM app_requests a LEFT JOIN media_requests m ON a.tmdb_id = m.tmdb_id AND m.season = 0 WHERE a.user_id = ? ORDER BY a.created_at DESC LIMIT 60", (uid,))
+        rows = [dict(r) for r in c.fetchall()]
+        seen = {int(r["id"]) for r in rows}
+        c.execute("SELECT r.tmdb_id AS id, m.title, m.media_type AS media_type, m.season, r.requested_at AS created_at, COALESCE(m.status, 0) AS status, COALESCE(m.poster_path, '') AS poster_path, COALESCE(m.rating, '') AS rating, COALESCE(m.genre, '') AS genre FROM request_users r JOIN media_requests m ON r.tmdb_id = m.tmdb_id AND r.season = m.season WHERE r.user_id = ? ORDER BY r.requested_at DESC LIMIT 60", (uid,))
+        for r in [dict(x) for x in c.fetchall()]:
+            if int(r["id"]) in seen: continue
+            typ = "剧集" if (r.get("media_type") == "tv") else ("动漫" if r.get("media_type") == "anime" else ("纪录片" if r.get("media_type") == "documentary" else "电影"))
+            if r.get("season") is not None and int(r.get("season") or 0) > 0 and typ == "剧集":
+                r["title"] = (r.get("title") or "") + " 第 " + str(r.get("season")) + " 季"
+            r["type"] = typ; r["note"] = r.get("note") or ""
+            rows.append(r)
+        conn.close()
+        rows.sort(key=lambda x: str(x.get("created_at") or ""), reverse=True)
+        return {"status": "success", "data": rows, "total": len(rows)}
+    except Exception as e:
+        logger.warning(f"[我的求片] {type(e).__name__}: {e}")
+        return {"status": "error", "message": "我的求片取不到"}
+
+
+def _rowget(r, key):
+    try: return r[key] or ""
+    except Exception: pass
+    try: return r.get(key) or ""
+    except Exception: pass
+    return ""
+
+
 @router.get("/api/requests/hot")
 def get_hot_requests(request: Request, limit: str = "6"):
     """「大家都在求」热度榜：正式求片单 + 想看票合并，按想看人数倒序。"""
@@ -616,7 +762,7 @@ def get_hot_requests(request: Request, limit: str = "6"):
     def _work():
         try:
             conn = sqlite3.connect(DB_PATH); conn.row_factory = sqlite3.Row; c = conn.cursor()
-            c.execute("SELECT tmdb_id, season, title, year, poster_path, media_type FROM media_requests ORDER BY created_at DESC LIMIT 400")
+            c.execute("SELECT tmdb_id, season, title, year, poster_path, media_type, rating, genre FROM media_requests ORDER BY created_at DESC LIMIT 400")
             mrows = c.fetchall()
             c.execute("SELECT tmdb_id, season, COUNT(DISTINCT user_id) AS cnt FROM request_users GROUP BY tmdb_id, season")
             rcnt = {(int(r["tmdb_id"]), int(r["season"] or 0)): int(r["cnt"] or 0) for r in c.fetchall()}
@@ -640,6 +786,7 @@ def get_hot_requests(request: Request, limit: str = "6"):
                 "tmdb_id": k[0], "season": k[1], "title": r["title"] or "未知",
                 "year": r["year"] or "", "poster_path": r["poster_path"] or "",
                 "media_type": r["media_type"] or "movie",
+                "rating": _rowget(r, "rating"), "genre": _rowget(r, "genre"),
                 "wants": int(rcnt.get(k, 0)) + int(wcnt.get(k, 0)),
             }
         items = sorted(merged.values(), key=lambda x: (-x["wants"], x["title"]))[:lim]
@@ -652,7 +799,7 @@ def get_hot_requests(request: Request, limit: str = "6"):
 
 @router.post("/api/requests/want")
 async def want_media_request(request: Request):
-    """+1 想看：轻量记票，不占求片额度、不扣茉莉币；累计满 5 部由前端弹成就。"""
+    """+1 想看（可取消）：点一次加票，再点一次收回；不占求片额度、不扣币。"""
     user = request.session.get("req_user")
     if not user: return {"status": "error", "message": "未登录"}
     uid = str(user.get("Id") or ""); uname = user.get("Name") or ""
@@ -661,15 +808,20 @@ async def want_media_request(request: Request):
         tmdb_id = int(data.get("tmdb_id") or 0); season = int(data.get("season") or 0)
         title = data.get("title") or ""
         if tmdb_id <= 0: return {"status": "error", "message": "缺少片名 id"}
-        if check_request_policy(title).get("blocked"):
-            return {"status": "error", "message": _req_policy_block_message(False)}
         conn = sqlite3.connect(DB_PATH); c = conn.cursor()
         c.execute("SELECT 1 FROM req_wants WHERE tmdb_id = ? AND season = ? AND user_id = ?", (tmdb_id, season, uid))
-        already = bool(c.fetchone())
-        if not already:
+        exists = bool(c.fetchone())
+        if exists:
+            c.execute("DELETE FROM req_wants WHERE tmdb_id = ? AND season = ? AND user_id = ?", (tmdb_id, season, uid))
+            wanted = False
+        else:
+            if check_request_policy(title).get("blocked"):
+                conn.close()
+                return {"status": "error", "message": _req_policy_block_message(False)}
             c.execute("INSERT OR IGNORE INTO req_wants (tmdb_id, season, user_id, username, title, year, poster_path, media_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                       (tmdb_id, season, uid, uname, title, data.get("year") or "",
                        data.get("poster_path") or "", data.get("media_type") or "movie"))
+            wanted = True
         c.execute("SELECT COUNT(DISTINCT user_id) AS cnt FROM req_wants WHERE tmdb_id = ? AND season = ?", (tmdb_id, season))
         wrow = c.fetchone(); wants_w = int(wrow[0] or 0) if wrow else 0
         c.execute("SELECT COUNT(DISTINCT user_id) AS cnt FROM request_users WHERE tmdb_id = ? AND season = ?", (tmdb_id, season))
@@ -679,11 +831,12 @@ async def want_media_request(request: Request):
         conn.commit(); conn.close()
         try: _API_CACHE.clear()
         except Exception: pass
-        return {"status": "success", "already": already, "wants": wants_r + wants_w,
-                "my_total": my_total, "goal": 5, "achieve": my_total >= 5,
-                "message": "已想看" if already else "已 +1 想看"}
+        return {"status": "success", "wanted": wanted, "already": not wanted,
+                "wants": wants_r + wants_w, "my_total": my_total, "goal": 5,
+                "achieve": wanted and my_total >= 5,
+                "message": "已 +1 想看" if wanted else "已取消想看"}
     except Exception as e:
-        return {"status": "error", "message": f"想看没记上：{str(e)}"}
+        return {"status": "error", "message": "想看没记上：" + str(e)}
 
 @router.get("/api/manage/requests")
 def get_all_requests(request: Request):

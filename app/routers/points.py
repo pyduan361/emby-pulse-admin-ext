@@ -1,5 +1,6 @@
 import sqlite3
 import datetime
+import time
 import random
 import json
 import os
@@ -191,8 +192,19 @@ def user_checkin(request: Request):
         if row: c.execute("UPDATE users_meta SET points = ? WHERE user_id = ?", (new_points, user['Id']))
         else: c.execute("INSERT INTO users_meta (user_id, points) VALUES (?, ?)", (user['Id'], new_points))
         c.execute("INSERT INTO point_logs (user_id, username, action, amount, balance) VALUES (?, ?, ?, ?, ?)", (user['Id'], user['Name'], "每日签到", reward, new_points))
+        # 花期成长 + 连续签到
+        today = datetime.datetime.now().strftime("%Y-%m-%d")
+        yday = (datetime.datetime.now() - datetime.timedelta(days=1)).strftime("%Y-%m-%d")
+        c.execute("SELECT sign_streak, last_checkin_date, growth FROM users_meta WHERE user_id = ?", (user['Id'],))
+        ir = c.fetchone()
+        last_d = ir[1] if ir else ''
+        strek = (int(ir[0] or 0) + 1) if (ir and last_d == yday) else 1
+        growth = int(ir[2] or 0) + 5 if ir else 5
+        c.execute("UPDATE users_meta SET sign_streak = ?, last_checkin_date = ?, growth = ? WHERE user_id = ?", (strek, today, growth, user['Id']))
         conn.commit(); conn.close()
-        return {"status": "success", "message": f"签到成功！抽中 {reward} 茉莉币", "reward": reward, "balance": new_points}
+        try: _IDENT_CACHE.clear()
+        except Exception: pass
+        return {"status": "success", "message": f"签到成功！抽中 {reward} 茉莉币", "reward": reward, "balance": new_points, "growth": growth, "streak": strek}
     except Exception as e: return {"status": "error", "message": str(e)}
 
 class RedeemModel(BaseModel): item_id: str
@@ -277,3 +289,255 @@ def user_redeem(data: RedeemModel, request: Request):
         return {"status": "success", "message": f"兑换成功！{target_item.get('name')}已生效。"}
         
     except Exception as e: return {"status": "error", "message": str(e)}
+
+# ===== 数字身份 / 称号 / 勋章：新版个人中心与菜单 =====
+_IDENT_CACHE = {}
+_TIERS_REWARD = {"copper": 10, "silver": 20, "gold": 50, "diamond": 100}
+_TITLE_DEFS = [
+    ("req-master", "求片达人", "求片被入库 1 部解锁"),
+    ("sign-full", "签到全勤", "连续签到 7 天解锁"),
+    ("old-friend", "老花友", "入驻满 20 天解锁"),
+    ("flower-king", "花王", "花期达到「花王」（成长值 800）"),
+    ("watch-1000", "观影千部", "累计观影满 1000 部"),
+    ("help-50", "热心推荐官", "为他人求片点「+1 想看」满 50 次"),
+]
+
+
+def _ensure_jasmine(c, uid):
+    c.execute("SELECT user_id FROM users_meta ORDER BY COALESCE(created_at, '9999-12-31') ASC, user_id ASC")
+    ids = [r[0] for r in c.fetchall()]
+    c.execute("SELECT user_id, jasmine_no FROM users_meta WHERE jasmine_no IS NOT NULL AND jasmine_no != ''")
+    have = {}
+    for r in c.fetchall():
+        try: have[r[0]] = int(r[1])
+        except Exception: pass
+    used = set(have.values())
+    nxt = 1
+    for u in ids:
+        if u in have: continue
+        while nxt in used: nxt += 1
+        c.execute("UPDATE users_meta SET jasmine_no = ? WHERE user_id = ?", ("%06d" % nxt, u))
+        have[u] = nxt; used.add(nxt); nxt += 1
+    return "%06d" % have.get(uid, 1)
+
+
+def _is_pretty_no(v):
+    if not v: return False
+    if len(set(v)) == 1: return True
+    asc = all(int(v[i]) == int(v[i-1]) + 1 for i in range(1, len(v)))
+    desc = all(int(v[i]) == int(v[i-1]) - 1 for i in range(1, len(v)))
+    if asc or desc: return True
+    if len(v) >= 4 and len(v) % 2 == 0 and v[:2] * (len(v) // 2) == v: return True
+    return False
+
+
+def _watch_stats(uid):
+    try:
+        from app.core.database import query_db
+        rows = query_db("SELECT SUM(PlayDuration) AS s, COUNT(DISTINCT ItemId) AS c FROM PlaybackActivity WHERE UserId = ?", (uid,))
+        if rows:
+            s = int(float(rows[0].get("s") or 0)); cnt = int(rows[0].get("c") or 0)
+            return round(s / 3600.0, 1), cnt
+    except Exception:
+        pass
+    return 0.0, 0
+
+
+def _identity_payload(uid, use_cache=True):
+    if use_cache:
+        hit = _IDENT_CACHE.get(uid)
+        if hit and hit[0] + 180 > time.time():
+            return hit[1]
+    conn = sqlite3.connect(DB_PATH); conn.row_factory = sqlite3.Row; c = conn.cursor()
+    c.execute("INSERT OR IGNORE INTO users_meta (user_id, points, req_quota) VALUES (?, 0, -1)", (uid,))
+    no = _ensure_jasmine(c, uid)
+    c.execute("SELECT growth, worn_title_id, sign_streak, last_checkin_date, created_at, points FROM users_meta WHERE user_id = ?", (uid,))
+    row = c.fetchone()
+    growth = int((row["growth"] if row else 0) or 0)
+    worn = (row["worn_title_id"] if row else "") or ""
+    strek = int((row["sign_streak"] if row else 0) or 0)
+    created = (row["created_at"] if row else "") or ""
+    join_days = 0
+    try:
+        y, m, d = [int(x) for x in str(created)[:10].split("-")]
+        join_days = max(0, int((time.time() - time.mktime((y, m, d, 0, 0, 0, 0, 0, 0))) // 86400))
+    except Exception:
+        join_days = 0
+    c.execute("SELECT COUNT(*) AS c FROM request_users WHERE user_id = ?", (uid,))
+    r = c.fetchone(); requests_total = int((r["c"] if r else 0) or 0)
+    c.execute("SELECT COUNT(DISTINCT r.tmdb_id) AS c FROM request_users r JOIN media_requests m ON r.tmdb_id = m.tmdb_id AND r.season = m.season WHERE r.user_id = ? AND m.status = 2", (uid,))
+    r = c.fetchone(); done_cnt = int((r["c"] if r else 0) or 0)
+    c.execute("SELECT COUNT(*) AS c FROM req_wants WHERE user_id = ?", (uid,))
+    r = c.fetchone(); help_cnt = int((r["c"] if r else 0) or 0)
+    c.execute("SELECT COUNT(*) AS c FROM user_medals WHERE user_id = ?", (uid,))
+    r = c.fetchone(); got_medals = int((r["c"] if r else 0) or 0)
+    c.execute("SELECT medal_id FROM user_medals WHERE user_id = ?", (uid,))
+    got_ids = [x[0] for x in c.fetchall()]
+    c.execute("SELECT 1 FROM point_logs WHERE user_id = ? AND action = '每日签到' AND date(created_at, 'localtime') = date('now', 'localtime')", (uid,))
+    signed = bool(c.fetchone())
+    coins = int((row["points"] if row and row["points"] is not None else 0) or 0)
+    conn.commit(); conn.close()
+
+    hours, count = _watch_stats(uid)
+    unlocked = {
+        "req-master": done_cnt >= 1,
+        "sign-full": strek >= 7,
+        "old-friend": join_days >= 20,
+        "flower-king": growth >= 800,
+        "watch-1000": count >= 1000,
+        "help-50": help_cnt >= 50,
+    }
+    if worn and not unlocked.get(worn):
+        worn = ""
+    titles = [{"id": i, "name": n, "cond": cd, "unlocked": bool(unlocked.get(i)),
+               "worn": (i == worn)} for i, n, cd in _TITLE_DEFS]
+    payload = {
+        "coins": coins, "signed": signed,
+        "jasmine_no": no, "join_seq": int(no), "join_days": join_days,
+        "growth": growth, "worn_title_id": worn, "sign_streak": strek,
+        "stats": {"hours": hours, "count": count, "streak": strek,
+                  "requests": requests_total, "help": help_cnt, "done": done_cnt},
+        "titles": titles,
+        "honor": {"first": (hours >= 50 or done_cnt >= 5), "request": False, "help": help_cnt >= 50},
+        "got_medals": got_medals, "got_ids": got_ids,
+    }
+    try: _IDENT_CACHE[uid] = (time.time(), payload)
+    except Exception: pass
+    return payload
+
+
+@router.get("/api/user/points/identity")
+def get_user_identity(request: Request):
+    user = request.session.get("req_user")
+    if not user: return {"status": "error", "message": "未登录"}
+    try:
+        return {"status": "success", "data": _identity_payload(str(user.get("Id")))}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
+
+@router.post("/api/user/points/jasmine/check")
+async def check_jasmine_no(request: Request):
+    user = request.session.get("req_user")
+    if not user: return {"status": "error", "message": "未登录"}
+    try:
+        data = await request.json()
+        v = str(data.get("no") or "").strip()
+        uid = str(user.get("Id"))
+        conn = sqlite3.connect(DB_PATH); c = conn.cursor()
+        cur_no = _ensure_jasmine(c, uid)
+        code, msg = "ok", "该号码可使用"
+        if not v:
+            code, msg = "empty", "输入 4–8 位数字，实时校验是否可用"
+        elif (not v.isdigit()) or len(v) < 4 or len(v) > 8:
+            code, msg = "format", "号码需为 4–8 位纯数字"
+        elif v == cur_no:
+            code, msg = "current", "这已经是你的当前号码"
+        else:
+            c.execute("SELECT 1 FROM users_meta WHERE jasmine_no = ? AND user_id != ?", (v, uid))
+            if c.fetchone():
+                code, msg = "taken", "该号码已被占用，换一个试试"
+            elif _is_pretty_no(v):
+                code, msg = "pretty", "这是靓号，需联系站长定价，不能直接更换"
+        conn.commit(); conn.close()
+        return {"status": "success", "code": code, "message": msg, "ok": code == "ok"}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
+
+@router.post("/api/user/points/jasmine/change")
+async def change_jasmine_no(request: Request):
+    user = request.session.get("req_user")
+    if not user: return {"status": "error", "message": "未登录"}
+    try:
+        data = await request.json()
+        v = str(data.get("no") or "").strip()
+        uid = str(user.get("Id")); uname = user.get("Name") or ""
+        conn = sqlite3.connect(DB_PATH); c = conn.cursor()
+        cur_no = _ensure_jasmine(c, uid)
+        if (not v) or (not v.isdigit()) or len(v) < 4 or len(v) > 8:
+            conn.close(); return {"status": "error", "message": "号码需为 4–8 位纯数字"}
+        if v == cur_no:
+            conn.close(); return {"status": "error", "message": "这已经是你的当前号码"}
+        c.execute("SELECT 1 FROM users_meta WHERE jasmine_no = ? AND user_id != ?", (v, uid))
+        if c.fetchone():
+            conn.close(); return {"status": "error", "message": "该号码已被占用，换一个试试"}
+        if _is_pretty_no(v):
+            conn.close(); return {"status": "error", "message": "这是靓号，需联系站长定价，不能直接更换"}
+        c.execute("SELECT points FROM users_meta WHERE user_id = ?", (uid,))
+        pr = c.fetchone(); points = int(pr[0] or 0) if pr else 0
+        cost = 20
+        if points < cost:
+            conn.close(); return {"status": "error", "message": f"当前余额 {points} 茉莉币，不足 {cost}，签到可得茉莉币"}
+        new_bal = points - cost
+        c.execute("UPDATE users_meta SET jasmine_no = ?, points = ? WHERE user_id = ?", (v, new_bal, uid))
+        c.execute("INSERT INTO point_logs (user_id, username, action, amount, balance) VALUES (?, ?, ?, ?, ?)",
+                  (uid, uname, "更换茉莉号: " + v, -cost, new_bal))
+        conn.commit(); conn.close()
+        try: _IDENT_CACHE.clear()
+        except Exception: pass
+        return {"status": "success", "jasmine_no": v, "balance": new_bal, "cost": cost,
+                "message": "茉莉号已更换为 " + v + "，消耗 20 茉莉币"}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
+
+@router.post("/api/user/points/title/wear")
+async def wear_title(request: Request):
+    user = request.session.get("req_user")
+    if not user: return {"status": "error", "message": "未登录"}
+    try:
+        data = await request.json()
+        tid = str(data.get("title_id") or "").strip()
+        uid = str(user.get("Id"))
+        ident = _identity_payload(uid, use_cache=False)
+        if tid:
+            found = [t for t in ident["titles"] if t["id"] == tid and t["unlocked"]]
+            if not found:
+                return {"status": "error", "message": "称号尚未解锁，不能佩戴"}
+        conn = sqlite3.connect(DB_PATH); c = conn.cursor()
+        c.execute("UPDATE users_meta SET worn_title_id = ? WHERE user_id = ?", (tid, uid))
+        conn.commit(); conn.close()
+        try: _IDENT_CACHE.clear()
+        except Exception: pass
+        name = next((t["name"] for t in ident["titles"] if t["id"] == tid), "") if tid else ""
+        return {"status": "success", "worn_title_id": tid, "name": name,
+                "message": ("已佩戴称号「" + name + "」") if tid else "已卸下称号"}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
+
+@router.post("/api/user/points/medal/claim")
+async def claim_medal_reward(request: Request):
+    user = request.session.get("req_user")
+    if not user: return {"status": "error", "message": "未登录"}
+    try:
+        data = await request.json()
+        mid = str(data.get("medal_id") or "").strip()
+        tier = str(data.get("tier") or "").strip()
+        if not mid: return {"status": "error", "message": "缺少勋章 id"}
+        uid = str(user.get("Id")); uname = user.get("Name") or ""
+        conn = sqlite3.connect(DB_PATH); c = conn.cursor()
+        c.execute("SELECT 1 FROM user_medals WHERE user_id = ? AND medal_id = ?", (uid, mid))
+        if c.fetchone():
+            conn.close()
+            c2 = sqlite3.connect(DB_PATH); cur2 = c2.cursor()
+            cur2.execute("SELECT points FROM users_meta WHERE user_id = ?", (uid,))
+            r2 = cur2.fetchone(); c2.close()
+            return {"status": "success", "already": True, "reward": 0,
+                    "balance": int(r2[0] or 0) if r2 else 0}
+        reward = _TIERS_REWARD.get(tier, 0)
+        c.execute("SELECT points FROM users_meta WHERE user_id = ?", (uid,))
+        pr = c.fetchone(); points = int(pr[0] or 0) if pr else 0
+        new_bal = points + reward
+        c.execute("INSERT OR IGNORE INTO user_medals (user_id, medal_id) VALUES (?, ?)", (uid, mid))
+        if reward > 0:
+            c.execute("UPDATE users_meta SET points = ? WHERE user_id = ?", (new_bal, uid))
+            c.execute("INSERT INTO point_logs (user_id, username, action, amount, balance) VALUES (?, ?, ?, ?, ?)",
+                      (uid, uname, "勋章解锁奖励: " + mid, reward, new_bal))
+        conn.commit(); conn.close()
+        try: _IDENT_CACHE.clear()
+        except Exception: pass
+        return {"status": "success", "already": False, "reward": reward, "balance": new_bal}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}

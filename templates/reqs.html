@@ -3,635 +3,499 @@
 
 {% block title %}求片 - 茉莉 Emby{% endblock %}
 
-{% block content %}
-<div class="p-page">
-
-    <div class="p-page-head">
-        <div>
-            <h1 class="p-page-title">
-                <i class="fa-solid fa-clapperboard text-brand-500 text-[20px]"></i> 求片
-            </h1>
-            <p class="p-page-desc">搜片 → 提交心愿 → 看进度，全程在主面板里完成</p>
-        </div>
-        <div class="flex items-center gap-2.5 flex-wrap">
-            <button onclick="loadAllReqs(true)" class="p-btn p-btn-ghost p-btn-icon" title="刷新">
-                <i class="fa-solid fa-rotate" id="req-refresh-icon"></i>
-            </button>
-            <a href="/me" class="p-btn p-btn-ghost"><i class="fa-solid fa-house-user"></i> 个人中心</a>
-        </div>
-    </div>
-
-    <!-- ============ 搜索 ============ -->
-    <div class="p-card mb-4">
-        <div class="p-card-head">
-            <div>
-                <div class="p-card-title"><i class="fa-solid fa-magnifying-glass"></i> 搜索影片</div>
-                <div class="p-card-sub">输入中文名或原名，回车直接搜 · 找不到就换个关键词</div>
-            </div>
-        </div>
-        <div class="p-card-body">
-            <form onsubmit="doSearch(event)" class="flex items-center gap-2 flex-wrap">
-                <input id="req-q" type="text" autocomplete="off" placeholder="例如：沙丘 2 / 漫长的季节"
-                       class="flex-1 min-w-[220px] px-3 py-2.5 rounded-lg border border-gray-200/70 dark:border-white/10 bg-white dark:bg-apple-hoverDark text-[14px] outline-none focus:ring-1 focus:ring-brand-500">
-                <button type="submit" class="p-btn p-btn-primary">
-                    <i class="fa-solid fa-magnifying-glass"></i> 搜索
-                </button>
-            </form>
-            <div id="req-hint" class="text-[11px] p-muted mt-2.5">输入片名开始，结果里点一张海报即可提交求片心愿。</div>
-            <div class="mt-3 rounded-lg border border-amber-200/70 dark:border-amber-500/20 bg-amber-50/60 dark:bg-amber-500/10 px-3 py-2.5 text-[11px] text-gray-700 dark:text-gray-300 leading-relaxed">
-                <b>📜 求片内容限制：</b>仅受理正常影视作品，不受理 18+、三级片、肉番、里番、无码/AV、JAV 及其他成人色情向资源。
-                命中会直接拦截，不建单、不扣求片额度/茉莉币。<br>
-                <span class="p-muted">常见示例：18+ / R18 / 成人片 / 三级片 / 三级电影 / 肉番 / 里番 / 无修正 / 成人动漫 / 女优 / 无码 / 步兵版 / JAV / 色情片 / 裸戏 / OnlyFans 等。请改求正常电影、电视剧、纪录片或动画剧集；不确定先联系管理员。</span>
-            </div>
-        </div>
-    </div>
-
-    <!-- ============ 大家都在求（热度榜） ============ -->
-    <div class="p-card mb-4" id="req-hot-card">
-        <div class="p-card-head">
-            <div>
-                <div class="p-card-title"><i class="fa-solid fa-fire" style="color:#b97a1a"></i> 大家都在求</div>
-                <div class="p-card-sub">热门求片榜 · 点「+1 想看」给片名加一把火 · 累计满 5 部解锁成就</div>
-            </div>
-            <span class="p-badge brand shrink-0" id="req-want-badge">已想看 <b id="req-want-total">0</b>/5</span>
-        </div>
-        <div class="p-card-body" id="req-hot-list">
-            <div class="p-empty"><i class="fa-solid fa-fire"></i><span>热度榜加载中…</span></div>
-        </div>
-    </div>
-
-    <!-- ============ 搜索结果 ============ -->
-    <div class="p-card mb-4 hidden" id="req-results-card">
-        <div class="p-card-head">
-            <div>
-                <div class="p-card-title"><i class="fa-solid fa-film"></i> 搜索结果</div>
-                <div class="p-card-sub" id="req-results-sub">点选一张海报 → 下面会出现确认区 → 点提交</div>
-            </div>
-            <button onclick="clearSearch()" class="p-btn p-btn-ghost p-btn-sm"><i class="fa-solid fa-xmark"></i> 清空</button>
-        </div>
-        <div class="p-card-body">
-            <div class="p-poster-grid" id="req-results"></div>
-        </div>
-    </div>
-
-    <!-- ============ 确认提交 ============ -->
-    <div class="p-card mb-4 hidden" id="req-confirm-card">
-        <div class="p-card-head">
-            <div>
-                <div class="p-card-title"><i class="fa-solid fa-circle-check"></i> 确认求片</div>
-                <div class="p-card-sub">提交后会立刻通知管理员，状态变化也会在 Telegram 里推送给你</div>
-            </div>
-        </div>
-        <div class="p-card-body">
-            <div class="flex items-center gap-4 flex-wrap">
-                <div id="req-pick-poster" class="w-14 h-20 rounded-lg overflow-hidden border border-gray-200/60 dark:border-white/10 shrink-0"></div>
-                <div class="flex-1 min-w-[200px]">
-                    <div id="req-pick-title" class="text-[16px] font-black"></div>
-                    <div id="req-pick-meta" class="text-[12px] p-muted mt-1"></div>
-                    <div class="flex items-center gap-2 mt-3 flex-wrap">
-                        <span id="req-season-wrap" class="hidden items-center gap-2">
-                            <label class="text-[12px] font-bold">第几季</label>
-                            <input id="req-season" type="number" value="1" min="1" max="30"
-                                   class="w-16 px-2 py-1.5 rounded-lg border border-gray-200/70 dark:border-white/10 bg-white dark:bg-apple-hoverDark text-[13px]">
-                        </span>
-                        <button id="req-submit-btn" onclick="submitPick()" class="p-btn p-btn-primary">
-                            <i class="fa-solid fa-paper-plane"></i> 提交求片
-                        </button>
-                        <button onclick="cancelPick()" class="p-btn p-btn-ghost">取消</button>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- ============ 我的求片 ============ -->
-    <div class="p-card mb-4">
-        <div class="p-card-head">
-            <div>
-                <div class="p-card-title"><i class="fa-solid fa-clapperboard"></i> 我的求片</div>
-                <div class="p-card-sub">待处理 → 已通过 → 已入库；被拒绝会附原因</div>
-            </div>
-            <div class="flex items-center gap-2 shrink-0">
-                <span class="p-badge mute shrink-0">共 <b id="req-req-count">0</b> 条</span>
-                <button onclick="loadMyReqs(true)" class="p-btn p-btn-ghost p-btn-sm"><i class="fa-solid fa-rotate"></i> 刷新</button>
-            </div>
-        </div>
-        <div class="p-card-body" id="my-reqs">
-            <div class="p-empty"><i class="fa-solid fa-clapperboard"></i><span>加载中…</span></div>
-        </div>
-    </div>
-
-    <!-- ============ 最近入库 ============ -->
-    <div class="p-card">
-        <div class="p-card-head">
-            <div>
-                <div class="p-card-title"><i class="fa-solid fa-box-archive"></i> 最近入库</div>
-                <div class="p-card-sub">新上架的片子，直接客户端可看；没找到就上面搜一下求片</div>
-            </div>
-        </div>
-        <div class="p-card-body">
-            <div class="p-poster-grid" id="latest-grid"></div>
-        </div>
-    </div>
-
-</div>
-
-
-<!-- ============ 求片票根 ============ -->
-<div id="req-ticket-overlay" class="req-tk-ov hidden" onclick="ticketOverlayTap(event)">
-    <div class="req-tk-wrap">
-        <div class="req-tk-card" id="req-ticket-card">
-            <div class="req-tk-top">
-                <span class="req-tk-brand"><i class="fa-solid fa-coins"></i> 茉莉 Emby · 求片票根</span>
-                <span class="req-tk-no">NO. <span id="req-tk-no">#000</span></span>
-            </div>
-            <div class="req-tk-body">
-                <div class="flex items-center gap-3">
-                    <div id="req-tk-poster" class="req-tk-poster"></div>
-                    <div class="flex-1 min-w-0">
-                        <div class="req-tk-title" id="req-tk-title">—</div>
-                        <div class="req-tk-meta" id="req-tk-meta">—</div>
-                    </div>
-                </div>
-                <div class="req-tk-quota-row">
-                    <div>
-                        <div class="req-tk-quota" id="req-tk-quota">#000</div>
-                        <div class="req-tk-quota-l">排队号</div>
-                    </div>
-                    <div class="req-tk-info">
-                        <div class="req-tk-info-row"><span>求片人</span><span id="req-tk-user">—</span></div>
-                        <div class="req-tk-info-row"><span>受理时间</span><span id="req-tk-time">—</span></div>
-                    </div>
-                </div>
-                <div class="req-tk-coin-row">
-                    <span>茉莉币 <span id="req-tk-cost">本次不扣币</span></span>
-                    <span class="req-tk-coin"><b class="old" id="req-tk-coin-old">—</b><i class="fa-solid fa-arrow-right"></i><b id="req-tk-coin-new">—</b></span>
-                </div>
-            </div>
-            <div class="req-tk-stamp" id="req-tk-stamp">已受理</div>
-            <svg class="req-tk-edge" viewBox="0 0 340 12" preserveAspectRation="none"><path d="M0 0 L10 12 L20 0 L30 12 L40 0 L50 12 L60 0 L70 12 L80 0 L90 12 L100 0 L110 12 L120 0 L130 12 L140 0 L150 12 L160 0 L170 12 L180 0 L190 12 L200 0 L210 12 L220 0 L230 12 L240 0 L250 12 L260 0 L270 12 L280 0 L290 12 L300 0 L310 12 L320 0 L330 12 L340 0 Z" fill="#ffffff"></path></svg>
-        </div>
-        <button type="button" class="req-tk-close" onclick="closeTicket()">收好票根</button>
-    </div>
-</div>
-
-<!-- ============ 成就提示 ============ -->
-<div id="req-ach-host" class="req-ach hidden"></div>
-
+{% block head %}
 <style>
-    /* ===== 求片页 · 移动端热度榜 / 票根 / 成就 ===== */
-    .req-hot-row { display: flex; align-items: center; gap: 10px; padding: 9px 0; transition: transform .26s cubic-bezier(.34, 1.56, .64, 1); }
-    .req-hot-row + .req-hot-row { border-top: 1px solid rgba(28, 43, 33, .06); }
-    .req-hot-row:active { transform: scale(.98); }
-    .req-hot-rank { width: 22px; flex: 0 0 auto; text-align: center; font-size: 14px; font-weight: 800; color: #9aa89e; font-variant-numeric: tabular-nums; }
-    .req-hot-rank.top { color: #b97a1a; }
-    .req-hot-poster { width: 40px; height: 54px; flex: 0 0 auto; border-radius: 8px; overflow: hidden; background: #eef6f0; }
-    .req-hot-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
-    .req-hot-main { flex: 1 1 auto; min-width: 0; }
-    .req-hot-name { font-size: 14px; font-weight: 700; color: #1c2b21; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .req-hot-meta { margin-top: 4px; font-size: 12px; color: #7c8a80; }
-    .req-hot-meta b { color: #1a7a4a; font-variant-numeric: tabular-nums; }
-    .req-want-btn { flex: 0 0 auto; padding: 6px 11px; border: 1px solid #cfe3d4; border-radius: 999px; background: #fff; color: #1a7a4a; font-size: 12px; font-weight: 700; cursor: pointer; white-space: nowrap; transition: transform .24s cubic-bezier(.34, 1.56, .64, 1); }
-    .req-want-btn:active { transform: scale(.9); }
-    .req-want-btn.is-on { background: #eef6f0; border-color: #eef6f0; color: #1a7a4a; }
-    .req-want-btn.is-pop { animation: req-want-pop .36s cubic-bezier(.34, 1.56, .64, 1); }
-    @keyframes req-want-pop { 0% { transform: scale(1); } 45% { transform: scale(1.16); } 100% { transform: scale(1); } }
-    .p-badge.gold { background: linear-gradient(135deg, #f7d774, #eeb84a); color: #7a5410; }
-    .req-num-poping { animation: req-num-pop .34s cubic-bezier(.34, 1.56, .64, 1); }
-    @keyframes req-num-pop { 0% { transform: scale(1); } 45% { transform: scale(1.16); } 100% { transform: scale(1); } }
+    /* ===== 求片 · 新版（2026-12-18 设计稿） ===== */
+    body { background: #f4f7f4; }
+    .req-page { max-width: 412px; margin: 0 auto; padding: 0 16px 116px; color: #1c2b21; }
+    .req-hero { position: relative; overflow: hidden; margin: 0 -16px; padding: 22px 18px 24px; background: linear-gradient(135deg, #0e4d2e 0%, #1a7a4a 100%); color: #fff; border-bottom-left-radius: 24px; border-bottom-right-radius: 24px; }
+    .req-hero h1 { margin: 0; font-size: 30px; font-weight: 700; line-height: 1.1; }
+    .req-hero p { margin: 8px 0 0; font-size: 13px; color: rgba(255, 255, 255, .8); }
+    .req-card { margin-top: 14px; padding: 16px; background: #fff; border-radius: 20px; box-shadow: 0 6px 24px rgba(14, 77, 46, .07); }
+    .req-card h2 { margin: 0; font-size: 19px; font-weight: 700; color: #1c2b21; }
+    .req-sub { margin: 4px 0 0; font-size: 12.5px; color: #7c8a80; }
+    .req-field { margin-top: 12px; }
+    .req-field-hd { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 5px; }
+    .req-field label { font-size: 13px; font-weight: 700; color: #1c2b21; }
+    .req-hint { margin-left: 6px; font-size: 11.5px; font-weight: 400; color: #a7b3aa; }
+    .req-count { font-size: 11.5px; color: #a7b3aa; font-variant-numeric: tabular-nums; }
+    .req-input-wrap { position: relative; }
+    .req-inp { width: 100%; box-sizing: border-box; padding: 13px 40px 13px 14px; border: 1px solid #e7ede8; border-radius: 14px; background: #fbfcfb; font-size: 15px; color: #1c2b21; outline: none; }
+    .req-inp:focus { border-color: #7fb292; box-shadow: 0 4px 14px rgba(14, 77, 46, .08); }
+    .req-title-check { position: absolute; right: 12px; top: 50%; width: 22px; height: 22px; margin-top: -11px; color: #1a7a4a; opacity: 0; transform: scale(.4); transition: transform .24s cubic-bezier(.34, 1.56, .64, 1), opacity .18s ease; pointer-events: none; }
+    .req-title-check.show { opacity: 1; transform: scale(1); }
+    .req-title-check svg { width: 22px; height: 22px; display: block; }
+    .req-field.invalid .req-inp { border-color: #c0392b; box-shadow: 0 0 0 3px rgba(192, 57, 43, .12); }
+    .req-err { display: none; margin-top: 5px; font-size: 12px; color: #c0392b; }
+    .req-field.invalid .req-err { display: block; }
+    .req-seg { display: flex; gap: 6px; padding: 4px; background: #f1f5f2; border-radius: 14px; }
+    .req-seg button { flex: 1 1 0; min-width: 0; padding: 10px 4px; border: none; border-radius: 11px; background: transparent; color: #7c8a80; font-size: 13px; font-weight: 600; cursor: pointer; transition: transform .22s cubic-bezier(.34, 1.56, .64, 1), background .18s ease, color .18s ease; }
+    .req-seg button.on { background: #fff; color: #14663d; box-shadow: 0 2px 8px rgba(14, 77, 46, .12); }
+    .req-seg button:active { transform: scale(.95); }
+    .req-txt { width: 100%; box-sizing: border-box; min-height: 74px; padding: 12px 14px; border: 1px solid #e7ede8; border-radius: 14px; background: #fbfcfb; font-size: 14px; color: #1c2b21; outline: none; resize: none; }
+    .req-txt:focus { border-color: #7fb292; box-shadow: 0 4px 14px rgba(14, 77, 46, .08); }
+    .req-submit { width: 100%; height: 52px; margin-top: 14px; border: none; border-radius: 999px; background: #14663d; color: #fff; font-size: 15px; font-weight: 700; cursor: pointer; transition: transform .24s cubic-bezier(.34, 1.56, .64, 1); position: relative; overflow: hidden; }
+    .req-submit:active { transform: scale(.97); }
+    .req-submit.disabled { opacity: .45; }
+    .req-form-note { margin: 9px 0 0; text-align: center; font-size: 12px; color: #7c8a80; font-variant-numeric: tabular-nums; }
 
-    /* ---- 求片票根（锯齿撕边 + 已受理章） ---- */
-    .req-tk-ov { position: fixed; inset: 0; z-index: 125; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgba(6, 20, 13, .62); opacity: 0; transition: opacity .22s ease; }
-    .req-tk-ov.hidden { display: none !important; }
-    .req-tk-ov.is-show { opacity: 1; }
-    .req-tk-wrap { width: 100%; max-width: 340px; text-align: center; transform: translateY(42px) scale(.92); opacity: 0; transition: transform .38s cubic-bezier(.2, 1.15, .3, 1), opacity .28s ease; }
-    .req-tk-ov.is-show .req-tk-wrap { transform: translateY(0) scale(1); opacity: 1; }
-    .req-tk-card { position: relative; background: #ffffff; border-top-left-radius: 20px; border-top-right-radius: 20px; box-shadow: 0 24px 60px rgba(0, 0, 0, .32); color: #1c2b21; text-align: left; }
-    .req-tk-top { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px 10px; border-bottom: 1px dashed rgba(26, 122, 74, .25); }
-    .req-tk-brand { font-size: 12px; font-weight: 700; color: #1a7a4a; }
-    .req-tk-no { font-size: 11px; color: #7c8a80; font-variant-numeric: tabular-nums; }
-    .req-tk-body { padding: 14px 18px 8px; }
-    .req-tk-poster { width: 46px; height: 62px; flex: 0 0 auto; border-radius: 8px; overflow: hidden; background: #eef6f0; }
-    .req-tk-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
-    .req-tk-title { font-size: 19px; font-weight: 800; color: #0e4d2e; line-height: 1.25; word-break: break-all; }
-    .req-tk-meta { margin-top: 4px; font-size: 12px; color: #7c8a80; }
-    .req-tk-quota-row { display: flex; align-items: center; gap: 12px; margin-top: 12px; padding: 10px 12px; border-radius: 14px; background: #eef6f0; }
-    .req-tk-quota { font-size: 26px; font-weight: 800; color: #1a7a4a; line-height: 1.05; font-variant-numeric: tabular-nums; }
-    .req-tk-quota-l { font-size: 11px; color: #7c8a80; margin-top: 3px; }
-    .req-tk-info { flex: 1 1 auto; min-width: 0; }
-    .req-tk-info-row { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; font-size: 12px; color: #1c2b21; }
-    .req-tk-info-row span:first-child { color: #7c8a80; }
-    .req-tk-coin-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; padding: 9px 12px; border-radius: 12px; background: #fbf6e6; font-size: 12px; color: #7a5410; }
-    .req-tk-coin { display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
-    .req-tk-coin b { font-size: 15px; font-weight: 800; }
-    .req-tk-coin .old { color: #9a8a66; }
-    .req-tk-stamp { position: absolute; right: 16px; top: 48px; padding: 5px 11px; border: 2px solid #1a7a4a; border-radius: 10px; background: rgba(238, 246, 240, .78); color: #1a7a4a; font-size: 15px; font-weight: 800; letter-spacing: .12em; transform: rotate(-9deg); box-shadow: 0 4px 14px rgba(26, 122, 74, .16); }
-    .req-tk-stamp.is-in { animation: req-stamp-in .38s .28s cubic-bezier(.2, 1.5, .4, 1) both; }
-    @keyframes req-stamp-in { 0% { opacity: 0; transform: rotate(-18deg) scale(1.7); } 100% { opacity: 1; transform: rotate(-9deg) scale(1); } }
-    .req-tk-edge { display: block; width: 100%; height: 12px; margin-top: -1px; }
-    .req-tk-close { margin-top: 16px; padding: 10px 26px; border: 1px solid rgba(255, 255, 255, .35); border-radius: 999px; background: rgba(255, 255, 255, .12); color: #fff; font-size: 13px; font-weight: 600; cursor: pointer; }
-    .req-tk-close:active { transform: scale(.95); }
+    .hot-sub { margin-top: 4px; font-size: 12.5px; color: #7c8a80; }
+    .hot-row { display: flex; align-items: center; gap: 10px; padding: 11px 0; border-bottom: 1px solid #e7ede8; }
+    .hot-row:last-child { border-bottom: none; }
+    .hot-poster { width: 48px; height: 64px; flex: 0 0 auto; border-radius: 10px; overflow: hidden; background: #e3f0e6; display: flex; align-items: center; justify-content: center; color: #14663d; font-size: 13px; font-weight: 700; box-shadow: 0 3px 10px rgba(14, 77, 46, .10); }
+    .hot-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .hot-main { flex: 1 1 auto; min-width: 0; }
+    .hot-title { font-size: 15px; font-weight: 700; color: #1c2b21; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .hot-bar { height: 6px; margin-top: 6px; border-radius: 999px; background: #f3ece0; overflow: hidden; }
+    .hot-bar i { display: block; height: 100%; width: var(--w, 0%); border-radius: 999px; background: linear-gradient(90deg, #eeb84a, #e07b39); transition: width .55s cubic-bezier(.2, .8, .2, 1); }
+    .hot-meta { margin-top: 5px; font-size: 11.5px; color: #7c8a80; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .hot-star { color: #d99a16; font-weight: 700; }
+    .want-btn { position: relative; flex: 0 0 auto; min-width: 70px; padding: 8px 11px; border: 1px solid #bcd8c4; border-radius: 999px; background: #fff; color: #14663d; font-size: 12px; font-weight: 700; white-space: nowrap; cursor: pointer; transition: transform .24s cubic-bezier(.34, 1.56, .64, 1), background .18s ease, color .18s ease; }
+    .want-btn.wanted { background: #eef6f0; border-color: #9fc7ab; color: #1a7a4a; }
+    .want-btn:active { transform: scale(.92); }
+    .want-plus { position: absolute; left: 50%; top: -14px; transform: translateX(-50%); font-size: 12px; font-weight: 800; color: #e07b39; animation: want-up .8s ease-out forwards; pointer-events: none; }
+    @keyframes want-up { from { opacity: 1; transform: translate(-50%, 0); } to { opacity: 0; transform: translate(-50%, -18px); } }
+    .p-empty { padding: 18px 0; text-align: center; color: #7c8a80; font-size: 13px; }
 
-    /* ---- 成就提示 ---- */
-    .req-ach { position: fixed; left: 0; right: 0; top: 16px; z-index: 140; display: flex; justify-content: center; pointer-events: none; padding: 0 16px; }
-    .req-ach.hidden { display: none !important; }
-    .req-ach-card { width: 100%; max-width: 340px; display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 18px; background: linear-gradient(135deg, #f7d774, #eeb84a); box-shadow: 0 12px 32px rgba(122, 84, 16, .28); opacity: 0; transform: translateY(-24px) scale(.94); transition: transform .38s cubic-bezier(.2, 1.3, .35, 1), opacity .24s ease; }
-    .req-ach.is-show .req-ach-card { opacity: 1; transform: translateY(0) scale(1); }
-    .req-ach-ic { width: 38px; height: 38px; flex: 0 0 auto; border-radius: 50%; background: rgba(255, 255, 255, .55); display: flex; align-items: center; justify-content: center; color: #7a5410; font-size: 18px; }
-    .req-ach-t { font-size: 14px; font-weight: 800; color: #7a5410; }
-    .req-ach-s { margin-top: 2px; font-size: 12px; color: rgba(122, 84, 16, .82); }
+    /* 票根 */
+    .tk-ov { position: fixed; inset: 0; z-index: 110; display: flex; align-items: center; justify-content: center; padding: 22px; background: rgba(6, 20, 13, .64); backdrop-filter: blur(5px); -webkit-backdrop-filter: blur(5px); opacity: 0; transition: opacity .22s ease; }
+    .tk-ov.hidden { display: none !important; }
+    .tk-ov.is-show { opacity: 1; }
+    .tk-wrap { position: relative; width: 100%; max-width: 340px; text-align: center; transform: translateY(42px) scale(.94) rotate(-1deg); opacity: 0; transition: transform .4s cubic-bezier(.2, 1.15, .3, 1), opacity .28s ease; }
+    .tk-ov.is-show .tk-wrap { transform: translateY(0) scale(1) rotate(0deg); opacity: 1; }
+    .tk-card { position: relative; background: #fffdf6; border-radius: 20px 20px 0 0; box-shadow: 0 24px 60px rgba(0, 0, 0, .34); color: #1c2b21; text-align: left; overflow: hidden; }
+    .tk-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px 11px; background: linear-gradient(135deg, #14663d, #0e4d2e); color: #fff; }
+    .tk-brand { font-size: 12px; font-weight: 700; color: rgba(255, 255, 255, .92); letter-spacing: .04em; }
+    .tk-no { font-size: 11px; color: rgba(255, 255, 255, .65); font-variant-numeric: tabular-nums; }
+    .tk-body { padding: 14px 18px 6px; }
+    .tk-title { font-size: 19px; font-weight: 800; color: #0e4d2e; line-height: 1.25; word-break: break-all; }
+    .tk-type { margin-top: 4px; font-size: 12px; color: #7c8a80; }
+    .tk-mid { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+    .tk-poster { width: 52px; height: 72px; flex: 0 0 auto; border-radius: 10px; overflow: hidden; background: #e3f0e6; display: flex; align-items: center; justify-content: center; color: #14663d; font-size: 13px; font-weight: 700; }
+    .tk-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .tk-info { flex: 1 1 auto; min-width: 0; }
+    .tk-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; font-size: 12.5px; color: #1c2b21; }
+    .tk-row span:first-child { color: #7c8a80; }
+    .tk-row b { font-variant-numeric: tabular-nums; }
+    .tk-row .tk-quota { color: #14663d; font-size: 17px; font-weight: 800; }
+    .tk-row .tk-minus { color: #c0392b; font-weight: 700; }
+    .tk-code { margin-top: 8px; padding-top: 8px; border-top: 1px dashed rgba(26, 122, 74, .28); font-size: 11px; color: #7c8a80; font-variant-numeric: tabular-nums; letter-spacing: .06em; }
+    .tk-achive { margin-top: 8px; padding: 8px 12px; border-radius: 12px; background: #fdf3d7; color: #7a5410; font-size: 12.5px; font-weight: 700; text-align: center; }
+    .tk-stamp { position: absolute; right: 16px; top: 72px; width: 70px; height: 70px; border: 2.5px solid #1a7a4a; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: #1a7a4a; font-size: 13px; font-weight: 800; letter-spacing: .08em; transform: rotate(-13deg); box-shadow: 0 2px 8px rgba(26, 122, 74, .18); opacity: 0; }
+    .tk-stamp.is-in { animation: tk-stamp-in .42s .3s cubic-bezier(.2, 1.5, .4, 1) both; }
+    @keyframes tk-stamp-in { 0% { opacity: 0; transform: rotate(-13deg) scale(2.1); } 100% { opacity: .92; transform: rotate(-13deg) scale(1); } }
+    .tk-edge { display: block; width: 100%; height: 11px; margin-top: -1px; }
+    .tk-btns { display: flex; gap: 10px; margin-top: 14px; padding: 0 18px 16px; }
+    .tk-btn { flex: 1 1 0; padding: 12px 6px; border: 1px solid #bcd8c4; border-radius: 999px; background: #fff; color: #14663d; font-size: 13px; font-weight: 700; cursor: pointer; }
+    .tk-btn.main { background: #14663d; border-color: #14663d; color: #fff; }
+    .tk-petals { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+    .tk-petal { position: absolute; top: -20px; border-radius: 52% 52% 50% 50% / 62% 62% 42% 42%; background: linear-gradient(180deg, #ffffff, #e4f4ea); box-shadow: 0 0 8px rgba(255, 255, 255, .6); animation: tk-petal-fall var(--t, 2.6s) var(--d, 0s) ease-in forwards; }
+    @keyframes tk-petal-fall { 0% { opacity: 0; transform: translate(0, 0) rotate(0deg); } 12% { opacity: 1; } 100% { opacity: 0; transform: translate(var(--dx, 20px), 520px) rotate(var(--rr, 220deg)); } }
 
+    /* 求片达人解锁（简版，与首页同场） */
+    .unlock { position: fixed; inset: 0; z-index: 130; display: none; overflow: hidden; background: radial-gradient(circle at 50% 36%, #0c3b26 0%, #072418 55%, #04150d 100%); color: #fff; text-align: center; }
+    .unlock.is-open { display: block; }
+    .unlock-icon { position: absolute; left: 50%; top: 33%; width: 140px; height: 160px; margin: -80px 0 0 -70px; }
+    .unlock-icon svg { width: 140px; height: 160px; display: block; }
+    .unlock-tx { position: absolute; left: 0; right: 0; top: 60%; padding: 0 22px; }
+    .unlock-k { font-size: 12px; color: rgba(247, 215, 116, .85); letter-spacing: .24em; }
+    .unlock-nm { margin-top: 8px; font-size: 30px; font-weight: 800; }
+    .unlock-cd { margin-top: 8px; font-size: 13px; color: rgba(255, 255, 255, .72); }
+    .unlock-rw { display: inline-flex; margin-top: 14px; padding: 8px 16px; border-radius: 999px; background: linear-gradient(135deg, #f7d774, #eeb84a); color: #7a5410; font-size: 13px; font-weight: 700; }
+    .unlock-btn { display: block; margin: 22px auto 0; padding: 11px 34px; border: none; border-radius: 999px; background: linear-gradient(135deg, #f7d774, #eeb84a); color: #7a5410; font-size: 15px; font-weight: 800; cursor: pointer; }
+
+    .req-toast { position: fixed; left: 50%; bottom: 96px; z-index: 150; transform: translate(-50%, 16px); max-width: 86vw; padding: 10px 16px; border-radius: 14px; background: rgba(20, 38, 27, .94); color: #fff; font-size: 13px; font-weight: 600; box-shadow: 0 10px 26px rgba(0, 0, 0, .3); opacity: 0; pointer-events: none; transition: transform .26s cubic-bezier(.34, 1.3, .64, 1), opacity .2s ease; text-align: center; }
+    .req-toast.show { transform: translate(-50%, 0); opacity: 1; }
+
+    @media (min-width: 768px) {
+        .req-page { max-width: 1080px; padding: 18px 24px 44px; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+        .req-page > .req-hero { grid-column: 1 / 3; margin: 0; }
+        .req-page > .req-form-card { margin-top: 0; }
+        .req-page > .req-hot-card { margin-top: 0; }
+    }
 </style>
+{% endblock %}
 
+{% block content %}
+<div class="p-page req-page">
+    <header class="req-hero">
+        <h1>求片</h1>
+        <p>想看的片子库里没有？提交给站长补上</p>
+    </header>
+
+    <form class="req-card req-form-card" id="reqForm" onsubmit="doSubmit(event)">
+        <div class="req-field" id="titleField">
+            <div class="req-field-hd">
+                <label for="reqTitle">片名<span class="req-hint">必填，写全称更容易找到</span></label>
+                <span class="req-count" id="titleCount">0 / 40</span>
+            </div>
+            <div class="req-input-wrap">
+                <input type="text" id="reqTitle" class="req-inp" placeholder="例如：流浪地球3" autocomplete="off" maxlength="40" oninput="onTitleInput()">
+                <span class="req-title-check" id="titleCheck" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 12.5l5 5L19.5 7"/></svg>
+                </span>
+            </div>
+            <div class="req-err" id="titleErr">请先填写片名</div>
+        </div>
+        <div class="req-field">
+            <div class="req-field-hd"><label>类型</label></div>
+            <div class="req-seg" id="typeSeg">
+                <button type="button" class="on" data-type="电影" onclick="pickType(this)">电影</button>
+                <button type="button" data-type="剧集" onclick="pickType(this)">剧集</button>
+                <button type="button" data-type="动漫" onclick="pickType(this)">动漫</button>
+                <button type="button" data-type="纪录片" onclick="pickType(this)">纪录片</button>
+            </div>
+        </div>
+        <div class="req-field">
+            <div class="req-field-hd"><label for="reqNote">备注<span class="req-hint">选填，年份 / 版本 / 画质偏好</span></label></div>
+            <textarea id="reqNote" class="req-txt" placeholder="例如：2026 年的，想要 4K 杜比视界版"></textarea>
+        </div>
+        <button type="submit" class="req-submit" id="submitBtn">提交求片</button>
+        <p class="req-form-note" id="formNote">提交消耗 5 茉莉币 · 当前余额 —</p>
+    </form>
+
+    <div class="req-card req-hot-card">
+        <h2>大家都在求</h2>
+        <p class="hot-sub">本周热度最高的求片，点「+1 想看」给它加把火</p>
+        <div id="hotList"><div class="p-empty"><i class="fa-solid fa-rotate fa-spin"></i><span>热度榜加载中…</span></div></div>
+    </div>
+
+    <!-- 票根 -->
+    <div id="ticketOverlay" class="tk-ov hidden" onclick="ticketTap(event)">
+        <div class="tk-wrap">
+            <div class="tk-petals" id="ticketPetals"></div>
+            <div class="tk-card">
+                <div class="tk-head">
+                    <span class="tk-brand">茉莉 EMBY · 求片票根</span>
+                    <span class="tk-no" id="ticketCode">NO. —</span>
+                </div>
+                <div class="tk-body">
+                    <div class="tk-title" id="ticketTitle">—</div>
+                    <div class="tk-type" id="ticketType">—</div>
+                    <div class="tk-mid">
+                        <div class="tk-poster" id="ticketPoster"></div>
+                        <div class="tk-info">
+                            <div class="tk-row"><span>排队序号</span><b class="tk-quota" id="ticketQueue">—</b></div>
+                            <div class="tk-row"><span>提交时间</span><b id="ticketTime">—</b></div>
+                            <div class="tk-row"><span>消耗茉莉币</span><b class="tk-minus" id="ticketCost">−5</b></div>
+                            <div class="tk-row"><span>当前余额</span><b id="ticketBalance">—</b></div>
+                        </div>
+                    </div>
+                    <div class="tk-achive hidden" id="ticketAchieve">—</div>
+                </div>
+                <div class="tk-stamp" id="tkStamp">已受理</div>
+                <div style="padding:0 18px"><div style="height:1px;border-top:1px dashed rgba(26,122,74,.28)"></div></div>
+                <svg class="tk-edge" viewBox="0 0 340 11" preserveAspectRation="none"><path d="M0 0 L10 11 L20 0 L30 11 L40 0 L50 11 L60 0 L70 11 L80 0 L90 11 L100 0 L110 11 L120 0 L130 11 L140 0 L150 11 L160 0 L170 11 L180 0 L190 11 L200 0 L210 11 L220 0 L230 11 L240 0 L250 11 L260 0 L270 11 L280 0 L290 11 L300 0 L310 11 L320 0 L330 11 L340 0 Z" fill="#fffdf6"></path></svg>
+                <div class="tk-btns">
+                    <button type="button" class="tk-btn" onclick="closeTicket()">继续求片</button>
+                    <button type="button" class="tk-btn main" onclick="goMyReqs()">查看我的求片</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 求片达人解锁 -->
+    <div id="reqUnlock" class="unlock" onclick="closeReqUnlock()">
+        <div class="unlock-icon" id="reqUnlockIcon"></div>
+        <div class="unlock-tx">
+            <div class="unlock-k">勋章解锁</div>
+            <div class="unlock-nm">求片达人</div>
+            <div class="unlock-cd">累计求片达到 5 部</div>
+            <div><span class="unlock-rw" id="reqUnlockRe">奖励 · 茉莉币 +20</span></div>
+            <button type="button" class="unlock-btn" onclick="closeReqUnlock()">太棒了</button>
+        </div>
+    </div>
+
+    <div class="req-toast" id="toast"></div>
+</div>
 {% endblock %}
 
 {% block scripts %}
 <script>
-/* ============================================================
-   求片（原独立用户中心「心愿工坊」的主面板版）
-   接口：/api/requests/search | /subit | /my | /safe_latest
+/* ===========================================================
+   求片 · 新版（片名/类型四选一/备注 → 扣 5 币、成长 +10；票根；热度榜）
    =========================================================== */
-const STATUS_TXT = { 0: '待处理', 1: '已通过', 2: '已入库', 3: '已拒绝', 4: '已接单' };
-const STATUS_CLS = { 0: 'warn', 1: 'info', 2: 'ok', 3: 'danger', 4: 'brand' };
-let SEARCH = [];
-let PICKED = null;
-let FILTERED = 0;
+let REQ_TYPE = '电影';
+let COINS = 0;
+let HOT = [];
+let _ticketTimers = [];
+let _pendingMedal = '';
+let _pendingAchive = '';
+let _toastTimer = null;
 
 function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({
         '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
     }[c]));
 }
-
-function reqToast(msg, ok) {
-    try {
-        const box = document.getElementById('global-toast-container');
-        const t = document.createElement('div');
-        t.className = 'flex items-center gap-3 bg-white/95 dark:bg-apple-cardDark/95 backdrop-blur-2xl border border-gray-100 dark:border-white/5 p-3 rounded-2xl shadow-xl transform translate-x-full opacity-0 transition-all duration-400 pointer-events-auto w-[280px] md:w-80';
-        t.innerHTML = '<div class="w-10 h-10 rounded-full ' + (ok ? 'bg-brand-500' : 'bg-red-500') + ' flex items-center justify-center shrink-0"><i class="fa-solid ' + (ok ? 'fa-check' : 'fa-xmark') + ' text-white"></i></div>'
-            + '<div class="flex-1 min-w-0"><div class="text-[10px] font-bold text-gray-500 mb-0.5">求片</div><div class="text-[13px] font-medium truncate">' + esc(msg) + '</div></div>';
-        box.appendChild(t);
-        setTimeout(() => { t.classList.remove('translate-x-full', 'opacity-0'); t.classList.add('translate-x-0', 'opacity-100'); }, 50);
-        setTimeout(() => { t.classList.remove('translate-x-0', 'opacity-100'); t.classList.add('translate-x-full', 'opacity-0'); setTimeout(() => t.remove(), 400); }, 3200);
-    } catch (e) { }
+function toast(msg) {
+    const el = document.getElementById('toast');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.add('show');
+    if (_toastTimer) clearTimeout(_toastTimer);
+    _toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
 }
-
 async function getJSON(url) {
-    try {
-        const r = await fetch(url);
-        if (!r.ok) throw new Error('HTTP ' + r.status);
-        return await r.json();
-    } catch (e) { console.warn('[求片]', url, e.message); return null; }
+    try { const r = await fetch(url); if (!r.ok) throw new Error('HTTP ' + r.status); return await r.json(); }
+    catch (e) { console.warn('[求片]', url, e.message); return null; }
 }
-
 async function postJSON(url, body) {
     try {
-        const r = await fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(body || {})
-        });
+        const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
         return await r.json();
     } catch (e) { console.warn('[求片]', url, e.message); return null; }
 }
-
 function posterUrl(p, w) {
     const s = String(p || '');
     if (!s) return '';
     if (s.startsWith('/api/') || s.startsWith('/static/')) return s;
-    if (s.startsWith('http')) {
-        return s.indexOf('tmdb.org') >= 0
-            ? ('/api/proxy/tmdb_image?u=' + encodeURIComponent(s)) : s;
-    }
-    return '/api/proxy/tmdb_image?u=' + encodeURIComponent(s) + '&w=' + (w || 500);
+    if (s.startsWith('http')) return s.indexOf('tmdb.org') >= 0 ? ('/api/proxy/tmdb_image?u=' + encodeURIComponent(s)) : s;
+    return '/api/proxy/tmdb_image?u=' + encodeURIComponent(s) + '&w=' + (w || 200);
 }
-
-/* ---------- 数字滚动 / 热度榜 / 票根 ---------- */
-function _numOf(el) {
-    if (!el) return 0;
-    const n = Number(String(el.textContent || '').replace(/[^0-9.-]/g, '') || 0);
-    return (n === n) ? Math.round(n) : 0;
-}
-
-function rollNumber(el, to, dur) {
+function pad2(n) { return (n < 10 ? '0' : '') + n; }
+function rollNumber(el, from, to, dur) {
     if (!el) return;
-    to = Number(to == null ? 0 : to);
-    if (to !== to) to = 0;
-    const from = _numOf(el);
-    if (from === to) { el.textContent = String(to); return; }
     const t0 = new Date().getTime();
     const step = () => {
-        const p = Math.min(1, (new Date().getTime() - t0) / (dur || 420));
+        const p = Math.min(1, (new Date().getTime() - t0) / (dur || 650));
         const e = 1 - Math.pow(1 - p, 3);
         el.textContent = String(Math.round(from + (to - from) * e));
-        if (p < 1) { setTimeout(step, 16); } else { el.textContent = String(to); }
+        if (p < 1) setTimeout(step, 16);
+        else el.textContent = String(to);
     };
     step();
 }
 
-let HOT_ROWS = [];
-let _wantTotal = 0;
-let _ticketTimers = [];
-
-function clearTicketTimers() {
-    _ticketTimers.forEach(t => clearTimeout(t));
-    _ticketTimers = [];
+/* ---------- 表单 ---------- */
+function onTitleInput() {
+    const inp = document.getElementById('reqTitle');
+    document.getElementById('titleCount').textContent = String(inp.value.length) + ' / 40';
+    document.getElementById('titleCheck').classList.toggle('show', inp.value.trim().length >= 1);
+    document.getElementById('titleField').classList.remove('invalid');
+}
+function pickType(btn) {
+    document.querySelectorAll('#typeSeg button').forEach(b => b.classList.remove('on'));
+    btn.classList.add('on');
+    REQ_TYPE = btn.dataset.type || '电影';
+}
+async function doSubmit(ev) {
+    if (ev && ev.preventDefault) ev.preventDefault();
+    const inp = document.getElementById('reqTitle');
+    const title = String(inp.value || '').trim();
+    if (!title) {
+        document.getElementById('titleField').classList.add('invalid');
+        try { inp.focus(); } catch (e) {}
+        return;
+    }
+    if (COINS < 5) { toast('茉莉币不足，明天签到再来求片'); return; }
+    const note = String(document.getElementById('reqNote').value || '').trim();
+    const btn = document.getElementById('submitBtn');
+    btn.classList.add('disabled');
+    btn.textContent = '提交中…';
+    const d = await postJSON('/api/requests/app_submit', { title: title, type: REQ_TYPE, note: note });
+    btn.classList.remove('disabled');
+    btn.textContent = '提交求片';
+    if (!d || d.status !== 'success') { toast((d && d.message) || '提交失败，请重试'); return; }
+    const t = d.ticket || {};
+    COINS = Number(t.points_after == null ? d.coins : t.points_after);
+    document.getElementById('formNote').textContent = '提交消耗 5 茉莉币 · 当前余额 ' + COINS;
+    document.getElementById('reqTitle').value = '';
+    document.getElementById('reqNote').value = '';
+    onTitleInput();
+    openTicket(t);
+}
+function updateCoinsLine() {
+    document.getElementById('formNote').textContent = '提交消耗 5 茉莉币 · 当前余额 ' + COINS;
 }
 
+/* ---------- 热度榜 ---------- */
 async function loadHot() {
-    const el = document.getElementById('req-hot-list');
-    if (!el) return;
-    const d = await getJSON('/api/requests/hot?limit=6');
-    if (!d || d.status != 'success') {
-        el.innerHTML = '<div class="p-empty"><i class="fa-solid fa-fire"></i><span>热门榜暂时取不到，稍后刷新再试</span></div>';
-        return;
-    }
-    HOT_ROWS = d.data || [];
-    _wantTotal = Number(d.my_total || 0);
-    const tEl = document.getElementById('req-want-total');
-    if (tEl) rollNumber(tEl, _wantTotal, 420);
-    const wb = document.getElementById('req-want-badge');
-    if (wb && _wantTotal >= 5) wb.classList.add('gold');
-    if (!HOT_ROWS.length) {
-        el.innerHTML = '<div class="p-empty"><i class="fa-solid fa-fire"></i><span>还没有人起头求片，你去搜一部当第一个</span></div>';
-        return;
-    }
-    el.innerHTML = HOT_ROWS.map((it, i) => {
-        const img = it.poster_path
-            ? '<img src="' + esc(posterUrl(it.poster_path, 200)) + '" loading="lazy" onerror="this.style.display=\'none\'">'
-            : '';
-        const tag = it.media_type === 'tv' ? '剧集' : '电影';
-        const meta = [it.year || '', tag].filter(x => x).join(' · ');
-        return '<div class="req-hot-row">'
-            + '<span class="req-hot-rank' + (i < 3 ? ' top' : '') + '">' + (i + 1) + '</span>'
-            + '<div class="req-hot-poster">' + img + '</div>'
-            + '<div class="req-hot-main">'
-            + '<div class="req-hot-name">' + esc(it.title || '—') + '</div>'
-            + '<div class="req-hot-meta">' + esc(meta) + ' · <b id="req-want-n-' + i + '">' + Number(it.wants || 0) + '</b> 人想看</div>'
+    const el = document.getElementById('hotList');
+    const d = await getJSON('/api/requests/hot?limit=3');
+    const rows = (d && d.status == 'success' && d.data) || [];
+    HOT = rows;
+    if (!rows.length) { el.innerHTML = '<div class="p-empty">暂无热门求片</div>'; return; }
+    const maxC = Math.max(1, Number(rows[0].wants || 1));
+    el.innerHTML = rows.map((h, i) => {
+        const title = String(h.title || '—');
+        const poster = h.poster_path
+            ? '<img src="' + esc(posterUrl(h.poster_path, 200)) + '" alt="' + esc(title) + '海报" loading="lazy" onerror="this.style.display=\'none\'">'
+            : '<span>' + esc(title.length > 4 ? title.slice(0, 4) : title) + '</span>';
+        const meta = [h.year || '', h.genre || (h.media_type === 'tv' ? '剧集' : '电影'), h.rating ? ('<span class="hot-star">★ ' + esc(h.rating) + '</span>') : ''].filter(x => x).join(' · ');
+        return '<div class="hot-row">'
+            + '<div class="hot-poster">' + poster + '</div>'
+            + '<div class="hot-main">'
+            + '<div class="hot-title">' + esc(title) + '</div>'
+            + '<div class="hot-bar"><i id="hot-bar-' + i + '" style="--w:' + Math.round(Number(h.wants || 0) / maxC * 100) + '%"></i></div>'
+            + '<div class="hot-meta" id="hot-meta-' + i + '">' + meta + ' · <b>' + Number(h.wants || 0) + '</b> 人想看</div>'
             + '</div>'
-            + '<button type="button" id="req-want-b-' + i + '" class="req-want-btn' + (it.mine ? ' is-on' : '') + '" onclick="wantHot(' + i + ')">'
-            + (it.mine ? '已想看' : '+1 想看') + '</button>'
+            + '<button type="button" id="want-btn-' + i + '" class="want-btn' + (h.mine ? ' wanted' : '') + '" aria-pressed="' + (h.mine ? 'true' : 'false') + '" onclick="wantTap(' + i + ')">' + (h.mine ? '已想看' : '+1 想看') + '</button>'
             + '</div>';
     }).join('');
 }
-
-async function wantHot(i) {
-    const it = HOT_ROWS[i];
-    if (!it) return;
-    const btn = document.getElementById('req-want-b-' + i);
-    if (it.mine) return reqToast('这部已经记过想看了', true);
-    if (btn) { btn.classList.add('is-pop'); btn.classList.add('disabled'); }
-    const d = await postJSON('/api/requests/want', {
-        tmdb_id: it.tmdb_id, season: it.season || 0, title: it.title || '',
-        year: it.year || '', poster_path: it.poster_path || '',
-        media_type: it.media_type || 'movie'
-    });
-    if (btn) { btn.classList.remove('is-pop'); btn.classList.remove('disabled'); }
-    if (!d || d.status !== 'success') return reqToast((d && d.message) || '没记上，稍后再试', false);
-    it.mine = true;
-    it.wants = Number(d.wants == null ? it.wants : d.wants);
-    if (btn) { btn.classList.add('is-on'); btn.textContent = '已想看'; }
-    const n = document.getElementById('req-want-n-' + i);
-    if (n) { n.classList.add('req-num-poping'); rollNumber(n, it.wants, 420); }
-    _wantTotal = Number(d.my_total == null ? _wantTotal : d.my_total);
-    const tEl = document.getElementById('req-want-total');
-    if (tEl) rollNumber(tEl, _wantTotal, 460);
-    if (!d.already) reqToast('已 +1 想看，给片名加了一把火', true);
-    if (!d.already && d.achieve && _wantTotal === 5) reqAchive(_wantTotal);
+async function wantTap(i) {
+    const h = HOT[i];
+    if (!h) return;
+    const btn = document.getElementById('want-btn-' + i);
+    const wasWanted = !!(h.mine || false);
+    const d = await postJSON('/api/requests/want', { tmdb_id: h.tmdb_id, season: h.season || 0, title: h.title || '', year: h.year || '', poster_path: h.poster_path || '', media_type: h.media_type || 'movie' });
+    if (!d || d.status !== 'success') { toast((d && d.message) || '没记上，稍后再试'); return; }
+    const wanted = !!d.wanted;
+    h.mine = wanted;
+    h.wants = Number(d.wants == null ? h.wants : d.wants);
+    if (btn) {
+        btn.classList.toggle('wanted', wanted);
+        btn.textContent = wanted ? '已想看' : '+1 想看';
+        btn.setAttribute('aria-pressed', wanted ? 'true' : 'false');
+        if (wanted) {
+            const plus = document.createElement('span');
+            plus.className = 'want-plus'; plus.textContent = '+1';
+            btn.appendChild(plus);
+            setTimeout(() => plus.remove(), 850);
+        }
+    }
+    let maxC = 1;
+    HOT.forEach(x => { const n = Number(x.wants || 0); if (n > maxC) maxC = n; });
+    const bar = document.getElementById('hot-bar-' + i);
+    if (bar) bar.style.setProperty('--w', Math.round(Number(h.wants || 0) / maxC * 100) + '%');
+    const meta = document.getElementById('hot-meta-' + i);
+    if (meta) {
+        const m = [h.year || '', h.genre || (h.media_type === 'tv' ? '剧集' : '电影'), h.rating ? ('<span class="hot-star">★ ' + esc(h.rating) + '</span>') : ''].filter(x => x).join(' · ');
+        meta.innerHTML = m + ' · <b>' + Number(h.wants || 0) + '</b> 人想看';
+    }
+    toast(d.message || (wanted ? '已 +1 想看' : '已取消想看'));
 }
 
-function reqAchive(total) {
-    const host = document.getElementById('req-ach-host');
-    if (!host) return;
-    host.innerHTML = '<div class="req-ach-card">'
-        + '<div class="req-ach-ic"><i class="fa-solid fa-trophy"></i></div>'
-        + '<div class="flex-1 min-w-0"><div class="req-ach-t">成就解锁 · 茉莉寻片人</div>'
-        + '<div class="req-ach-s">已累计 +1 想看 ' + total + ' 部 · 好眼力，好片都被你认出来了</div></div>'
-        + '</div>';
-    host.classList.remove('hidden');
-    setTimeout(() => host.classList.add('is-show'), 20);
-    setTimeout(() => {
-        host.classList.remove('is-show');
-        setTimeout(() => host.classList.add('hidden'), 340);
-    }, 3600);
+/* ---------- 票根 ---------- */
+function clearTkTimers() { _ticketTimers.forEach(t => clearTimeout(t)); _ticketTimers = []; }
+function _tkNo(n) { n = Number(n || 1); return n < 10 ? ('00' + n) : (n < 100 ? ('0' + n) : String(n)); }
+function makeTicketPetals() {
+    const box = document.getElementById('ticketPetals');
+    if (!box) return;
+    let h = '';
+    for (let i = 0; i < 12; i++) {
+        const w = 7 + Math.random() * 7;
+        const lx = Math.round(Math.random() * 96);
+        const dd = (Math.random() * 0.7).toFixed(2) + 's';
+        const tt = (2.2 + Math.random() * 1.2).toFixed(2) + 's';
+        const dx = Math.round(Math.random() * 70 - 35) + 'px';
+        h += '<span class="tk-petal" style="left:' + lx + '%;width:' + Math.round(w) + 'px;height:' + Math.round(w * 1.35) + 'px;--dx:' + dx + ';--rr:' + Math.round(Math.random() * 300) + 'deg;--t:' + tt + ';--d:' + dd + '"></span>';
+    }
+    box.innerHTML = h;
 }
-
-function _tkNo(n) {
-    n = Number(n || 1);
-    if (n < 10) return '00' + n;
-    if (n < 100) return '0' + n;
-    return String(n);
-}
-
-function showTicket(t) {
-    const ov = document.getElementById('req-ticket-overlay');
-    if (!ov || !t) return;
-    clearTicketTimers();
+function openTicket(t) {
+    if (!t) return;
+    clearTkTimers();
     const no = _tkNo(t.queue_no);
-    document.getElementById('req-tk-no').textContent = '#' + no;
-    document.getElementById('req-tk-quota').textContent = '#' + no;
-    document.getElementById('req-tk-title').textContent = t.title || '—';
-    const meta = [t.year || '', t.media_type === 'tv' ? ('第 ' + (t.season || 1) + ' 季') : '电影'].filter(x => x).join(' · ');
-    document.getElementById('req-tk-meta').textContent = meta;
-    document.getElementById('req-tk-user').textContent = t.user || '—';
-    document.getElementById('req-tk-time').textContent = String(t.submitted_at || '').slice(5, 16);
-    const p = document.getElementById('req-tk-poster');
-    p.innerHTML = t.poster_path
-        ? '<img src="' + esc(posterUrl(t.poster_path, 200)) + '" onerror="this.style.display=\'none\'">' : '';
-    const cost = Number(t.cost || 0);
-    document.getElementById('req-tk-cost').textContent = cost > 0 ? ('- ' + cost) : '本次不扣币';
+    document.getElementById('ticketTitle').textContent = '《' + (t.title || '') + '》';
+    const typeTxt = (t.type || '电影') + ' · 已加入求片队列';
+    document.getElementById('ticketType').textContent = typeTxt;
+    document.getElementById('ticketQueue').textContent = '第 ' + (t.queue_no || 1) + ' 号';
+    document.getElementById('ticketTime').textContent = String(t.submitted_at || '').slice(5, 16);
+    document.getElementById('ticketCost').textContent = '−' + Number(t.cost == null ? 5 : t.cost);
+    const balEl = document.getElementById('ticketBalance');
     const before = Number(t.points_before == null ? 0 : t.points_before);
     const after = Number(t.points_after == null ? before : t.points_after);
-    document.getElementById('req-tk-coin-old').textContent = String(before);
-    const newEl = document.getElementById('req-tk-coin-new');
-    newEl.textContent = cost > 0 ? String(before) : String(after);
-    const stamp = document.getElementById('req-tk-stamp');
+    balEl.textContent = String(before);
+    document.getElementById('ticketCode').textContent = 'NO. ML-' + String(t.submitted_at || '').slice(0, 10).replace(/-/g, '') + '-' + no;
+    const p = document.getElementById('ticketPoster');
+    if (t.poster_path) p.innerHTML = '<img src="' + esc(posterUrl(t.poster_path, 200)) + '">';
+    else p.innerHTML = '<span>' + esc(String(t.title || '').slice(0, 4)) + '</span>';
+    const ach = document.getElementById('ticketAchieve');
+    _pendingAchive = '';
+    _pendingMedal = '';
+    if (t.achive) {
+        ach.classList.remove('hidden');
+        ach.textContent = '求片达人 · 累计求片 ' + (t.total || 5) + ' 部';
+        _pendingAchive = ach.textContent;
+    } else ach.classList.add('hidden');
+    if (t.medal) _pendingMedal = t.medal;
+    const stamp = document.getElementById('tkStamp');
     stamp.classList.remove('is-in');
+    const ov = document.getElementById('ticketOverlay');
     ov.classList.remove('hidden');
     _ticketTimers.push(setTimeout(() => ov.classList.add('is-show'), 20));
     _ticketTimers.push(setTimeout(() => stamp.classList.add('is-in'), 60));
-    if (cost > 0) {
+    _ticketTimers.push(setTimeout(() => { try { makeTicketPetals(); } catch (e) {} }, 120));
+    if (before !== after) {
         _ticketTimers.push(setTimeout(() => {
             const t0 = new Date().getTime();
             const step = () => {
-                const pr = Math.min(1, (new Date().getTime() - t0) / 760);
+                const pr = Math.min(1, (new Date().getTime() - t0) / 700);
                 const e = 1 - Math.pow(1 - pr, 3);
-                newEl.textContent = String(Math.round(before + (after - before) * e));
-                if (pr < 1) { setTimeout(step, 16); } else { newEl.textContent = String(after); }
+                balEl.textContent = String(Math.round(before + (after - before) * e));
+                if (pr < 1) setTimeout(step, 16);
+                else balEl.textContent = String(after);
             };
             step();
-        }, 520));
+        }, 420));
     }
 }
-
-function ticketOverlayTap(ev) {
-    const ov = document.getElementById('req-ticket-overlay');
-    if (ov && ev && ev.target === ov) closeTicket();
-}
-
+function ticketTap(ev) { if (ev && ev.target && ev.target.id === 'ticketOverlay') closeTicket(); }
 function closeTicket() {
-    const ov = document.getElementById('req-ticket-overlay');
-    if (!ov) return;
-    clearTicketTimers();
+    const ov = document.getElementById('ticketOverlay');
+    if (!ov || ov.classList.contains('hidden')) return;
+    clearTkTimers();
     ov.classList.remove('is-show');
     _ticketTimers.push(setTimeout(() => ov.classList.add('hidden'), 280));
-}
-
-/* ---------- 搜索 ---------- */
-async function doSearch(ev) {
-    if (ev && ev.preventDefault) ev.preventDefault();
-    const q = String(document.getElementById('req-q').value || '').trim();
-    if (!q) return reqToast('片名必填，请输入片名', false);
-    if (q.length < 2) return reqToast('请多输入几个字再搜', false);
-    const hint = document.getElementById('req-hint');
-    hint.textContent = '正在搜索「' + q + '」…';
-    const d = await getJSON('/api/requests/search?query=' + encodeURIComponent(q));
-    if (!d || d.status != 'success') {
-        hint.textContent = '搜索失败：' + ((d && d.message) || '网络异常，稍后再试');
+    if (_pendingMedal) {
+        const mid = _pendingMedal; _pendingMedal = ''; _pendingAchive = '';
+        _ticketTimers.push(setTimeout(() => showReqUnlock(mid), 380));
         return;
     }
-    SEARCH = d.data || [];
-    FILTERED = Number(d.filtered || 0);
-    hint.textContent = '搜到 ' + SEARCH.length + ' 条结果' + (FILTERED ? '（已过滤 ' + FILTERED + ' 条不符合求片规则的结果）' : '') + '。点一张海报进入确认。';
-    renderResults();
-}
-
-function renderResults() {
-    const card = document.getElementById('req-results-card');
-    const grid = document.getElementById('req-results');
-    if (!SEARCH.length) {
-        card.classList.remove('hidden');
-        grid.innerHTML = FILTERED
-            ? '<div class="p-empty col-span-full"><i class="fa-solid fa-triangle-exclamation"></i><span>搜索结果均命中求片内容限制（18+、三级片、肉番、里番及成人色情向资源），已过滤。请改求正常影视作品。</span></div>'
-            : '<div class="p-empty col-span-full"><i class="fa-solid fa-film"></i><span>没搜到，换个名字试试</span></div>';
-        return;
-    }
-    card.classList.remove('hidden');
-    grid.innerHTML = SEARCH.map((it, i) => {
-        const isTv = it.media_type === 'tv';
-        const meta = [it.year || '', isTv ? '剧集' : '电影', it.vote_average ? (it.vote_average + ' 分') : ''].filter(x => x).join(' · ');
-        return '<div class="p-poster" title="' + esc(it.title) + '" onclick="pickResult(' + i + ')">'
-            + (it.poster_path ? '<img src="' + esc(posterUrl(it.poster_path)) + '" loading="lazy" alt="' + esc(it.title) + '" onerror="this.style.display=\'none\'">' : '')
-            + '<span class="p-poster-tag">' + (isTv ? '剧集' : '电影') + '</span>'
-            + '<div class="p-poster-cap">'
-            + '<div class="p-poster-name">' + esc(it.title) + '</div>'
-            + '<div class="p-poster-meta">' + esc(meta) + '</div>'
-            + '</div></div>';
-    }).join('');
-}
-
-function clearSearch() {
-    SEARCH = [];
-    FILTERED = 0;
-    document.getElementById('req-results-card').classList.add('hidden');
-    document.getElementById('req-q').value = '';
-    document.getElementById('req-hint').textContent = '输入片名开始，结果里点一张海报即可提交求片心愿。';
-    cancelPick();
-}
-
-/* ---------- 选择与确认 ---------- */
-function pickResult(i) {
-    PICKED = SEARCH[i];
-    if (!PICKED) return;
-    const isTv = PICKED.media_type === 'tv';
-    document.getElementById('req-pick-poster').innerHTML =
-        (PICKED.poster_path ? '<img src="' + esc(posterUrl(PICKED.poster_path)) + '" class="w-full h-full object-cover">' : '');
-    document.getElementById('req-pick-title').textContent = PICKED.title || '';
-    const meta = [PICKED.year || '', isTv ? '剧集' : '电影', PICKED.vote_average ? (PICKED.vote_average + ' 分') : ''].filter(x => x).join(' · ');
-    document.getElementById('req-pick-meta').textContent = meta + (PICKED.overview ? ' · ' + String(PICKED.overview).slice(0, 60) : '');
-    const wrap = document.getElementById('req-season-wrap');
-    if (isTv) { wrap.classList.remove('hidden'); wrap.classList.add('inline-flex'); } else { wrap.classList.add('hidden'); wrap.classList.remove('inline-flex'); }
-    document.getElementById('req-season').value = '1';
-    document.getElementById('req-confirm-card').classList.remove('hidden');
-}
-
-function cancelPick() {
-    PICKED = null;
-    document.getElementById('req-confirm-card').classList.add('hidden');
-}
-
-async function submitPick() {
-    if (!PICKED) return;
-    const isTv = PICKED.media_type === 'tv';
-    const season = isTv ? (Number(document.getElementById('req-season').value) || 1) : 0;
-    const d = await postJSON('/api/requests/submit', {
-        tmdb_id: PICKED.tmdb_id,
-        season: season,
-        media_type: PICKED.media_type,
-        title: PICKED.title,
-        year: PICKED.year || '',
-        poster_path: PICKED.poster_path || ''
-    });
-    if (!d) return reqToast('网络异常，请重试', false);
-    if (d.status === 'success') {
-        cancelPick();
-        loadMyReqs(true);
-        loadHot();
-        if (d.ticket) showTicket(d.ticket); else reqToast(d.message || '心愿已提交', true);
-    } else {
-        reqToast(d.message || '提交失败', false);
+    if (_pendingAchive) {
+        const msg = _pendingAchive; _pendingAchive = '';
+        _ticketTimers.push(setTimeout(() => toast(msg), 340));
     }
 }
-
-/* ---------- 我的求片 ---------- */
-async function loadMyReqs(force) {
-    const el = document.getElementById('my-reqs');
-    if (force) el.innerHTML = '<div class="p-empty"><i class="fa-solid fa-rotate fa-spin"></i><span>加载中…</span></div>';
-    const d = await getJSON('/api/requests/my');
-    const rows = (d && d.status == 'success' && d.data) || [];
-    const cnt = document.getElementById('req-req-count');
-    if (cnt) cnt.textContent = String(rows.length);
-    if (!rows.length) {
-        el.innerHTML = '<div class="p-empty"><i class="fa-solid fa-clapperboard"></i><span>还没提交过求片，在上面搜一部开始</span></div>';
-        return;
-    }
-    el.innerHTML = rows.map(r => {
-        const st = Number(r.status == null ? 0 : r.status);
-        const txt = STATUS_TXT[st] || '处理中';
-        const cls = STATUS_CLS[st] || 'mute';
-        const img = r.poster_path
-            ? '<img src="' + esc(posterUrl(r.poster_path)) + '" loading="lazy" class="w-10 h-14 rounded object-cover shrink-0" onerror="this.style.display=\'none\'">'
-            : '';
-        const reason = (st === 3 && r.reject_reason)
-            ? '<div class="text-[11px] text-red-500 mt-1">拒绝原因：' + esc(r.reject_reason) + '</div>' : '';
-        return '<div class="flex items-center gap-3 py-2.5 border-b border-gray-100/60 dark:border-white/5">'
-            + img
-            + '<div class="flex-1 min-w-0"><div class="text-[13px] font-bold truncate">' + esc(r.title || '—') + ' <span class="p-muted font-medium">(' + esc(r.year || '') + ')</span></div>'
-            + '<div class="text-[11px] p-muted mt-0.5">提交于 ' + esc(String(r.requested_at || '').slice(0, 16)) + '</div>'
-            + reason + '</div>'
-            + '<span class="p-badge ' + cls + ' shrink-0">' + txt + '</span></div>';
-    }).join('');
+function goMyReqs() {
+    const pm = _pendingMedal;
+    clearTkTimers();
+    const ov = document.getElementById('ticketOverlay');
+    if (ov) { ov.classList.remove('is-show'); ov.classList.add('hidden'); }
+    if (pm) { try { localStorage.setItem('ml_pending_medal', pm); } catch (e) {} }
+    window.location.href = '/me';
 }
-
-/* ---------- 最近入库 ---------- */
-async function loadLatest() {
-    const el = document.getElementById('latest-grid');
-    const d = await getJSON('/api/requests/safe_latest?limit=12');
-    const items = (d && d.status == 'success' && d.data) || [];
-    if (!items.length) {
-        el.innerHTML = '<div class="p-empty col-span-full"><i class="fa-solid fa-box-archive"></i><span>暂无入库记录</span></div>';
-        return;
-    }
-    el.innerHTML = items.map(it => {
-        const isSeries = it.Type === 'Series';
-        const title = it.Name || '未知';
-        const sub = isSeries ? (it.Year ? String(it.Year) : '剧集') : (it.Year ? String(it.Year) : '电影');
-        return '<div class="p-poster" title="' + esc(title) + '">'
-            + '<img src="/api/proxy/smart_image?item_id=' + encodeURIComponent(String(it.Id)) + '&type=Primary" loading="lazy" alt="' + esc(title) + '" onerror="this.style.display=\'none\'">'
-            + '<span class="p-poster-tag">' + (isSeries ? '剧集' : '电影') + '</span>'
-            + '<div class="p-poster-cap"><div class="p-poster-name">' + esc(title) + '</div>'
-            + '<div class="p-poster-meta">' + esc(sub) + '</div></div></div>';
-    }).join('');
+let _reqUnlockTimer = null;
+function showReqUnlock(mid) {
+    try { localStorage.setItem('ml_pending_medal', ''); } catch (e) {}
+    const ov = document.getElementById('reqUnlock');
+    if (!ov) return;
+    document.getElementById('reqUnlockIcon').innerHTML = '<svg viewBox="0 0 80 92"><circle cx="40" cy="38" r="34" fill="#aebfca"/><circle cx="40" cy="38" r="27" fill="#eef3f6"/><path d="M14 15l4 8 8 1-6 6 1 8-7-4-7 4 1-8-6-6 8-1z" fill="#eeb84a"/><circle cx="40" cy="38" r="14" fill="#eef3f6" stroke="#5d7484" stroke-width="2"/></svg>';
+    ov.classList.add('is-open');
+    ov.setAttribute('aria-hidden', 'false');
 }
-
-function loadAllReqs(force) {
-    const ic = document.getElementById('req-refresh-icon');
-    if (ic) ic.classList.add('fa-spin');
-    Promise.all([loadMyReqs(force), loadLatest(), loadHot()]).then(() => {
-        if (ic) ic.classList.remove('fa-spin');
+async function claimAndClose(mid) {
+    postJSON('/api/user/points/medal/claim', { medal_id: mid || 'request-5', tier: 'silver' }).then(d => {
+        if (d && d.status === 'success' && Number(d.reward || 0) > 0) toast('茉莉币 +' + d.reward + ' 已到账 · 当前余额 ' + d.balance);
     });
 }
+function closeReqUnlock() {
+    const ov = document.getElementById('reqUnlock');
+    if (!ov || !ov.classList.contains('is-open')) return;
+    ov.classList.remove('is-open');
+    ov.setAttribute('aria-hidden', 'true');
+    claimAndClose('request-5');
+}
 
-loadAllReqs(false);
+/* ---------- 启动 ---------- */
+async function initCoins() {
+    const d = await getJSON('/api/user/points/identity');
+    if (d && d.status === 'success' && d.data) {
+        COINS = Number(d.data.coins == null ? 0 : d.data.coins);
+        updateCoinsLine();
+    }
+}
+initCoins();
+loadHot();
+document.addEventListener('keydown', function (ev) {
+    if (!ev) return;
+    if (ev.key === 'Escape') {
+        const ov = document.getElementById('ticketOverlay');
+        if (ov && !ov.classList.contains('hidden')) closeTicket();
+    }
+});
+document.addEventListener('pageshow', function () { initCoins(); });
 </script>
 {% endblock %}

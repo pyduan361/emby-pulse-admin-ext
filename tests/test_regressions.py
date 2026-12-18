@@ -1440,12 +1440,12 @@ class MobileDockVisualTest(unittest.TestCase):
         tpl = self._read(TEMPLATES_DIR, "myfreq.html")
         self.assertIn("fa-solid", tpl)               # 页面底栏确实用图标字体
         self.assertIn("/static/vendor/fa/all.min.css", tpl)
-        self.assertIn("/static/css/mobile-dock.css?v=3", tpl)
+        self.assertIn("/static/css/mobile-dock.css?v=4", tpl)
 
     def test_layout_includes_fontawesome_and_bumped_dock_css(self):
         tpl = self._read(TEMPLATES_DIR, "layout.html")
         self.assertIn("/static/vendor/fa/all.min.css", tpl)
-        self.assertIn("/static/css/mobile-dock.css?v=3", tpl)
+        self.assertIn("/static/css/mobile-dock.css?v=4", tpl)
 
 
 class MyFreqUiApiTest(unittest.TestCase):
@@ -1457,25 +1457,51 @@ class MyFreqUiApiTest(unittest.TestCase):
 
     def test_me_page_has_no_old_go_request_wording(self):
         tpl = self._read(TEMPLATES_DIR, "me.html")
-        self.assertNotIn("去求片", tpl)
         self.assertNotIn("求片心愿", tpl)
-        self.assertIn("还没提交过求片，点上方「求片」开始", tpl)
+        self.assertIn("还没有求片，点上方「求片」开始", tpl)
         self.assertIn('href="/reqs"', tpl)
 
     def test_me_wallet_and_checkin_are_one_module(self):
         tpl = self._read(TEMPLATES_DIR, "me.html")
-        self.assertIn("me-wallet-grid", tpl)
-        self.assertIn("me-checkin-col", tpl)
-        for elem_id in ("me-points", "me-checkin-state", "me-checkin-btn",
-                        "me-checkin-done", "me-quota", "me-quota-sub", "me-req-count"):
+        # 新版个人中心：头图 + 个人卡（茉莉号/花期）+ 三格状态条 + 四格快捷入口 + 勋章卡 + 我的求片
+        for k in ("me-hero", "me-profile", "me-stats", "me-quick", "me-medal-card",
+                  "medalStrip", "expUnlock", "me-title-badge", "me-jasmine-no",
+                  "me-flower-row", "sheetJasmine", "sheetFlower", "sheetTitles",
+                  "sheetMedals", "sheetMedalDetail", "unlockOverlay", "me-bloom"):
+            self.assertIn(k, tpl)
+        for elem_id in ("coinVal", "signinBtn", "me-checkin-state", "reqCount",
+                        "me-medal-mini", "me-name", "me-avatar-box"):
             self.assertIn('id="' + elem_id + '"', tpl)
-        # 移动端改版：头图 + 个人卡 + 三格状态条 + 四格快捷入口 + 我的求片
-        self.assertIn("me-hero", tpl)
-        self.assertIn("me-status", tpl)
-        self.assertIn("me-quick", tpl)
-        self.assertEqual(tpl.count('class="me-tile"'), 4)
-        self.assertIn("doCheckin()", tpl)
-        self.assertIn("refreshReqs()", tpl)
+        self.assertIn("me-tile-btn", tpl)
+        self.assertGreater(tpl.count("me-tile-btn"), 3)
+        self.assertIn("function playBloom(", tpl)
+        self.assertIn("function renderMedals(", tpl)
+        self.assertIn("function onCheckinTap(", tpl)
+        self.assertIn("/api/user/points/identity", tpl)
+
+    def test_new_four_pages_and_identity_markup(self):
+        reqs = self._read(TEMPLATES_DIR, "reqs.html")
+        for k in ("reqForm", "typeSeg", "titleCount", "titleCheck", "app_submit",
+                  "request-5", "want-btn", "hot-bar", "ticketQueue", "tkStamp"):
+            self.assertIn(k, reqs)
+        self.assertEqual(reqs.count('data-type="'), 4)
+        rank = self._read(TEMPLATES_DIR, "rank.html")
+        self.assertIn("rankList", rank)
+        self.assertIn("/api/requests/hot", rank)
+        menu = self._read(TEMPLATES_DIR, "menu.html")
+        for k in ("copyIdBtn", "menuJasmineNo", "menuFlowerVal", "menuTitleVal",
+                  "menuMedalSub", "darkSwitch", "sheetPwd", "/logout"):
+            self.assertIn(k, menu)
+
+    def test_identity_backend_endpoints_present(self):
+        pts = self._read(APP_ROOT, "app", "routers", "points.py")
+        for k in ("/api/user/points/identity", "/api/user/points/jasmine/check",
+                  "/api/user/points/jasmine/change", "/api/user/points/title/wear",
+                  "/api/user/points/medal/claim", "_is_pretty_no"):
+            self.assertIn(k, pts)
+        mr = self._read(APP_ROOT, "app", "routers", "media_request.py")
+        for k in ("/api/requests/app_submit", "/api/requests/app_my", "req_wants"):
+            self.assertIn(k, mr)
 
     def test_myfreq_tables_fixed_together_with_column_widths(self):
         tpl = self._read(TEMPLATES_DIR, "myfreq.html")
@@ -1773,10 +1799,10 @@ class MeMotionReqsApiTest(unittest.TestCase):
 
     def test_me_checkin_bloom_is_pure_page_drawing(self):
         tpl = self._read(TEMPLATES_DIR, "me.html")
-        for k in ("me-bloom", "playCheckinBloom", "onCheckinTap", "me-moon-ring",
+        for k in ("me-bloom", "function playBloom(", "function onCheckinTap(", "me-moon-ring",
                   ".me-petal.p1", ".me-leaf.l1", "me-drift", "@keyframes me-petal-open",
                   "@keyframes me-ring-draw", "@keyframes me-leaf-open",
-                  "me-st-tappable", "看花开", "function rollNumber("):
+                  "me-signin-cell", "me-tap-hint", "看花开", "function rollNumber("):
             self.assertIn(k, tpl)
         self.assertNotIn("setTimout", tpl)
 
@@ -1790,12 +1816,12 @@ class MeMotionReqsApiTest(unittest.TestCase):
 
     def test_reqs_hot_ticket_markup(self):
         tpl = self._read(TEMPLATES_DIR, "reqs.html")
-        for k in ("req-hot-card", "req-hot-list", "req-want-total",
-                  "req-ticket-overlay", "req-tk-stamp", "req-tk-edge",
-                  "已受理", "function showTicket(", "function loadHot(",
-                  "function wantHot(", "function reqAchive(",
+        for k in ("req-hot-card", "hotList", "ticketOverlay",
+                  "tkStamp", "tk-edge", "tk-quota",
+                  "已受理", "function openTicket(", "function loadHot(",
+                  "function wantTap(", "function closeReqUnlock(",
                   "function rollNumber(", "/api/requests/hot", "/api/requests/want",
-                  "req-stamp-in"):
+                  "tk-stamp-in"):
             self.assertIn(k, tpl)
         self.assertNotIn("setTimout", tpl)
 

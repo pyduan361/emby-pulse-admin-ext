@@ -32,9 +32,11 @@
         'about': { icon: 'fa-circle-info', text: '关于', url: '/about' },
         'me': { icon: 'fa-house-user', text: '我的', url: '/me' },
         'reqs': { icon: 'fa-clapperboard', text: '求片', url: '/reqs' },
+        'rank': { icon: 'fa-chart-line', text: '频率', url: '/rank' },
+        'menu': { icon: 'fa-bars', text: '菜单', url: '/menu' },
         'myfreq': { icon: 'fa-wave-square', text: '频率', url: '/myfreq' }
     };
-    const MEMBER_KEYS = ['me', 'reqs', 'myfreq'];
+    const MEMBER_KEYS = ['me', 'reqs', 'rank', 'menu', 'myfreq'];
 
     function isAdmin() {
         try { return typeof EP_IS_ADMEN !== 'undefined' ? !!EP_IS_ADMEN : false; } catch (e) { return false; }
@@ -46,7 +48,7 @@
     function defaults() {
         return isAdmin()
             ? ['dashboard', 'requests_admin', 'users', 'settings']
-            : ['me', 'reqs', 'myfreq'];
+            : ['me', 'reqs', 'rank', 'menu'];
     }
     function normalizePath(raw) {
         let p = String(raw || '/');
@@ -76,6 +78,8 @@
             out.push(k);
         });
         if (!out.length) return defaults();
+        // 旧三格默认（我的/求片/频率-旧）升级成新版四页（我的/求片/频率/菜单）
+        if (out.length === 3 && out[0] === 'me' && out[1] === 'reqs' && out[2] === 'myfreq') return defaults();
         return out.slice(0, DOCK_MAX);
     }
 
