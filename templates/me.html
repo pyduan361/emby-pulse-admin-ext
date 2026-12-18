@@ -288,9 +288,9 @@
         .me-page > .me-quick .me-tile { width: 42px; height: 42px; border-radius: 12px; flex: 0 0 auto; background: var(--green-100); }
         .me-page > .me-quick .me-tile svg { width: 20px; height: 20px; }
         .me-page > .me-quick .me-tile-lbl { font-size: 14px; font-weight: 600; text-align: left; }
-        /* 第 4 行：左「我的求片」 / 右「我的勋章」，两张卡高度接近，不再一列空一大块 */
-        .me-page > #me-medal-card { grid-column: 2; grid-row: 4; margin-top: 0; }
-        .me-page > #myReqCard { grid-column: 1; grid-row: 4; margin-top: 0; }
+        /* 第 4 行：左「我的求片」 / 右「我的勋章」两个卡片等高（底边也对齐） */
+        .me-page > #me-medal-card { grid-column: 2; grid-row: 4; margin-top: 0; align-self: stretch; }
+        .me-page > #myReqCard { grid-column: 1; grid-row: 4; margin-top: 0; align-self: stretch; }
         .me-page > .me-rows { grid-column: 1 / 3; grid-row: 5; margin-top: 0; }
         .me-card { margin-top: 0; }
         .sheet-overlay { align-items: center; }
