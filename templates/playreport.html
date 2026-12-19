@@ -69,6 +69,11 @@
 }
 .pr-tag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 999px;
           font-size: 11px; font-weight: 600; background: rgba(20,102,61,.10); color: #14663d; }
+.pr-search { position: relative; display: flex; align-items: center; }
+.pr-search > i { position: absolute; left: 10px; top: 50%; margin-top: -6px; font-size: 11px; opacity: .45; pointer-events: none; }
+.pr-search input { width: 168px; padding: 7px 10px 7px 28px; border: 1px solid var(--p-border); border-radius: 10px;
+                   background: var(--p-surface); color: inherit; font-size: 12px; outline: none; }
+.pr-search input:focus { border-color: var(--p-brand); box-shadow: 0 0 0 3px var(--p-brand-soft); }
 .dark @media (max-width: 640px) {
     .pr-hide-sm { display: none !important; }
     .pr-dur-bar { display: none !important; }
@@ -174,9 +179,15 @@
                     <div class="p-card-title"><i class="fa-solid fa-ranking-star"></i> {% if is_admin %}用户播放排行{% else %}我的播放统计{% endif %}</div>
                     <div class="p-card-sub">点任意一行看这个人的播放画像</div>
                 </div>
-                <div class="p-seg" id="rank-sort">
-                    <button class="p-seg-item active" data-sort="secs">按时长</button>
-                    <button class="p-seg-item" data-sort="plays">按次数</button>
+                <div class="flex items-center gap-2.5 flex-wrap">
+                    <div class="pr-search">
+                        <i class="fa-solid fa-magnifying-glass"></i>
+                        <input id="rank-search" type="search" placeholder="搜索用户" aria-label="搜索用户" oninput="onRankSearch()">
+                    </div>
+                    <div class="p-seg" id="rank-sort">
+                        <button class="p-seg-item active" data-sort="secs">按时长</button>
+                        <button class="p-seg-item" data-sort="plays">按次数</button>
+                    </div>
                 </div>
             </div>
             <div class="p-card-body p-0">
@@ -251,7 +262,7 @@
    排行/热力：/api/stats/user_rank      画像：/api/stats/user_report
    导出：    /api/stats/export.csv
    ============================================================ */
-const ST = { range: '7d', start: '', end: '', sort: 'secs', userId: '', users: [] };
+const ST = { range: '7d', start: '', end: '', sort: 'secs', search: '', userId: '', users: [] };
 const COLORS = ['#14663d','#06b6d4','#8b5cf6','#f59e0b','#10b981','#ef4444','#ec4899','#64748b'];
 let uChart = null;
 
@@ -324,24 +335,45 @@ async function loadAll(manual) {
 }
 
 /* ---------- 排行表 ---------- */
+function onRankSearch() {
+    const inp = document.getElementById('rank-search');
+    ST.search = inp ? (inp.value || '') : '';
+    renderRank();
+}
 function renderRank() {
     const tb = document.getElementById('rank-body');
-    let rows = ST.users.slice();
-    if (!rows.length) {
+    if (!ST.users.length) {
         tb.innerHTML = '<tr><td colspan="7" class="text-center p-muted py-8">这个区间还没有播放记录</td></tr>';
         return;
     }
-    if (ST.sort === 'plays') rows.sort((a, b) => b.plays - a.plays || b.secs - a.secs);
-    const maxSecs = Math.max(1, ...rows.map(r => r.secs));
-    tb.innerHTML = rows.map((r, i) => {
+    let all = ST.users.slice();
+    if (ST.sort === 'plays') all.sort((a, b) => b.plays - a.plays || b.secs - a.secs);
+    const q = String(ST.search || '').trim().toLowerCase();
+    let rows = all.map((r, i) => ({ r: r, rank: i + 1 }));
+    if (q) {
+        rows = rows.filter(x => {
+            const r = x.r;
+            return String(r.name || '').toLowerCase().indexOf(q) >= 0
+                || String(r.client || r.device || '').toLowerCase().indexOf(q) >= 0
+                || String(r.id || '').toLowerCase().indexOf(q) >= 0;
+        });
+    }
+    if (!rows.length) {
+        tb.innerHTML = '<tr><td colspan="7" class="text-center p-muted py-8">'
+            + (q ? ('没有找到匹配「' + esc(ST.search.trim()) + '」的用户') : '这个区间还没有播放记录') + '</td></tr>';
+        return;
+    }
+    const maxSecs = Math.max(1, ...all.map(r => r.secs));
+    tb.innerHTML = rows.map(x => {
+        const r = x.r, rank = x.rank;
         const dur = fmtDur(r.secs);
         const w = Math.max(6, Math.round(r.secs / maxSecs * 64));
         const on = r.id === ST.userId ? ' is-on' : '';
         return `<tr class="pr-row${on}" onclick="selectUser('${esc(r.id)}')">
-            <td class="p-muted" style="font-weight:700">${i + 1}</td>
+            <td class="p-muted" style="font-weight:700">${rank}</td>
             <td>
                 <div class="flex items-center gap-2.5 min-w-0">
-                    <span class="pr-ava" style="background:${COLORS[i % COLORS.length]}">${esc((r.name || '?').slice(0, 1).toUpperCase())}</span>
+                    <span class="pr-ava" style="background:${COLORS[(rank - 1) % COLORS.length]}">${esc((r.name || '?').slice(0, 1).toUpperCase())}</span>
                     <div class="min-w-0">
                         <div class="truncate" style="font-weight:650">${esc(short(r.name))}</div>
                         <div class="text-[11px] p-muted truncate" title="${esc(r.device || r.client || '')}">${esc(r.client || r.device || '—')}</div>

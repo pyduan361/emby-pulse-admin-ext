@@ -1862,6 +1862,11 @@ class MeMotionReqsApiTest(unittest.TestCase):
         self.assertIn("function initDark()", menu)
         self.assertIn("localStorage.theme === 'dark'", menu)
 
+    def test_playreport_user_rank_search(self):
+        tpl = self._read(TEMPLATES_DIR, "playreport.html")
+        for k in ("id=\"rank-search\"", "onRankSearch()", "搜索用户",
+                  "ST.search", "fa-magnifying-glass", "没有找到匹配"):
+            self.assertIn(k, tpl)
     def test_dock_capsule_slides(self):
         js = self._read("static", "js", "mobile-dock.js")
         css = self._read("static", "css", "mobile-dock.css")
