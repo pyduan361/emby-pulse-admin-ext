@@ -1482,6 +1482,9 @@ class MyFreqUiApiTest(unittest.TestCase):
         self.assertIn("fa-infinity", users)
         self.assertIn("#d99a16", users)
         self.assertGreater(tpl.count("me-tile-btn"), 3)
+        self.assertIn("myReqQuota", tpl)
+        self.assertIn("fa-infinity", tpl)
+        self.assertIn("#d99a16", tpl)
         self.assertIn("function playBloom(", tpl)
         self.assertIn("function renderMedals(", tpl)
         self.assertIn("function onCheckinTap(", tpl)
@@ -1846,7 +1849,7 @@ class MeMotionReqsApiTest(unittest.TestCase):
                   "已受理", "function openTicket(", "function loadHot(",
                   "function wantTap(", "function closeReqUnlock(",
                   "function rollNumber(", "/api/requests/hot", "/api/requests/want",
-                  "tk-stamp-in"):
+                  "tk-stamp-in", "reqQuota", "/api/requests/check", "fa-infinity"):
             self.assertIn(k, tpl)
         self.assertNotIn("setTimout", tpl)
 

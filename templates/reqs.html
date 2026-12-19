@@ -106,6 +106,9 @@
     .unlock-rw { display: inline-flex; margin-top: 14px; padding: 8px 16px; border-radius: 999px; background: linear-gradient(135deg, #f7d774, #eeb84a); color: #7a5410; font-size: 13px; font-weight: 700; }
     .unlock-btn { display: block; margin: 22px auto 0; padding: 11px 34px; border: none; border-radius: 999px; background: linear-gradient(135deg, #f7d774, #eeb84a); color: #7a5410; font-size: 15px; font-weight: 800; cursor: pointer; }
 
+    .req-quota { display: inline-flex; align-items: center; gap: 3px; margin-left: 4px; vertical-align: middle; }
+    .req-quota i { font-size: 15px; color: #d99a16; }
+    .req-quota.hidden { display: none !important; }
     .req-toast { position: fixed; left: 50%; bottom: 96px; z-index: 150; transform: translate(-50%, 16px); max-width: 86vw; padding: 10px 16px; border-radius: 14px; background: rgba(20, 38, 27, .94); color: #fff; font-size: 13px; font-weight: 600; box-shadow: 0 10px 26px rgba(0, 0, 0, .3); opacity: 0; pointer-events: none; transition: transform .26s cubic-bezier(.34, 1.3, .64, 1), opacity .2s ease; text-align: center; }
     .req-toast.show { transform: translate(-50%, 0); opacity: 1; }
 
@@ -153,7 +156,7 @@
             <textarea id="reqNote" class="req-txt" placeholder="例如：2026 年的，想要 4K 杜比视界版"></textarea>
         </div>
         <button type="submit" class="req-submit" id="submitBtn">提交求片</button>
-        <p class="req-form-note" id="formNote">提交消耗 5 茉莉币 · 当前余额 —</p>
+        <p class="req-form-note"><span id="formNote">提交消耗 5 茉莉币 · 当前余额 —</span><span class="req-quota hidden" id="reqQuota"></span></p>
     </form>
 
     <div class="req-card req-hot-card">
@@ -219,6 +222,7 @@
    =========================================================== */
 let REQ_TYPE = '电影';
 let COINS = 0;
+let REQ_QUOTA = null;
 let HOT = [];
 let _ticketTimers = [];
 let _pendingMedal = '';
@@ -309,6 +313,17 @@ async function doSubmit(ev) {
 }
 function updateCoinsLine() {
     document.getElementById('formNote').textContent = '提交消耗 5 茉莉币 · 当前余额 ' + COINS;
+}
+function paintReqQuota() {
+    const el = document.getElementById('reqQuota');
+    if (!el) return;
+    if (REQ_QUOTA == null) { el.classList.add('hidden'); el.innerHTML = ''; return; }
+    if (Number(REQ_QUOTA) < 0) {
+        el.innerHTML = ' · 额度 <i class="fa-solid fa-infinity" style="color:#d99a16" title="求片额度不限" aria-label="求片额度不限"></i>';
+    } else {
+        el.innerHTML = ' · 额度 ' + Number(REQ_QUOTA) + ' 次';
+    }
+    el.classList.remove('hidden');
 }
 
 /* ---------- 热度榜 ---------- */
@@ -487,6 +502,11 @@ async function initCoins() {
     if (d && d.status === 'success' && d.data) {
         COINS = Number(d.data.coins == null ? 0 : d.data.coins);
         updateCoinsLine();
+    }
+    const dc = await getJSON('/api/requests/check');
+    if (dc && dc.status === 'success' && dc.user) {
+        REQ_QUOTA = (dc.user.req_quota == null ? -1 : Number(dc.user.req_quota));
+        paintReqQuota();
     }
 }
 initCoins();

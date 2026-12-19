@@ -72,6 +72,9 @@
     .me-card-t { font-size: 19px; font-weight: 700; color: var(--ink); display: flex; align-items: center; gap: 8px; }
     .me-count { font-size: 12px; font-weight: 400; color: var(--muted); }
     .me-all { border: none; background: transparent; padding: 4px 0; color: var(--muted); font-size: 12.5px; text-decoration: none; cursor: pointer; }
+    .me-quota-ic { display: inline-flex; align-items: center; gap: 3px; margin-left: 4px; }
+    .me-quota-ic i { font-size: 17px; color: #d99a16; }
+    .me-quota-ic.hidden { display: none !important; }
     .me-medal-strip { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; margin-top: 10px; }
     .me-medal-item { display: flex; flex-direction: column; align-items: center; gap: 3px; border: none; background: transparent; padding: 0; cursor: pointer; min-width: 0; }
     .me-medal-item svg { width: 52px; height: 60px; display: block; }
@@ -366,7 +369,7 @@
 
     <div class="me-card me-list-card" id="myReqCard">
         <div class="me-card-hd">
-            <div class="me-card-t">我的求片</div>
+            <div class="me-card-t">我的求片 <span class="me-quota-ic hidden" id="myReqQuota"></span></div>
             <a class="me-all" href="/reqs">全部 ›</a>
         </div>
         <div id="reqList"><div class="p-empty"><i class="fa-solid fa-rotate fa-spin"></i><span>加载中…</span></div></div>
@@ -687,6 +690,16 @@ async function loadProfile() {
     const exp = String(u.expire_date || '');
     const per = exp.includes('2099') || exp.includes('3000') || exp.includes('永久') || !exp;
     document.getElementById('me-exp').textContent = per ? '永久有效' : exp;
+    const rq = (u.req_quota == null ? -1 : Number(u.req_quota));
+    const qEl = document.getElementById('myReqQuota');
+    if (qEl) {
+        if (rq < 0) {
+            qEl.innerHTML = '<i class="fa-solid fa-infinity" style="color:#d99a16" title="求片额度不限" aria-label="求片额度不限"></i>';
+            qEl.classList.remove('hidden');
+        } else {
+            qEl.classList.add('hidden');
+        }
+    }
     const initial = String(u.Name || '?').slice(0, 1);
     const avatarTag = String(u.PrimaryImageTag || '');
     let avatarHtml = '<span class="me-ava-letter">' + esc(initial) + '</span>';
