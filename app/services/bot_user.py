@@ -2756,7 +2756,7 @@ def _do_buy(bot, cid, item_id, platform="tg"):
             f"🎟 你的注册码：<code>{_e(code)}</code>\n"
             f"📅 账号时长：{days} 天\n"
             f"💰 花费：{cost} 币，余额 <b>{new_bal}</b>\n\n"
-            f"给朋友用：<code>/register {_e(code)} 用户名 密码</code>\n"
+            f"给朋友用：<code>/register {_e(code)} 用户名</code>（bot 自动生成随机强密码）\n"
             f"或打开注册页：{(cfg.get('panel_url') or '').rstrip('/')}/invite/{_e(code)}",
             platform,
         )
@@ -3938,6 +3938,16 @@ def cmd_unbind(bot, cid, args, platform="tg"):
 # 注册（邀请码）
 # ==============================================================
 
+def _gen_strong_password(username: str = "") -> str:
+    """给新注册用户随机生成一个满足强密码规则的密码。"""
+    from app.services import admin_ops
+    for _ in range(30):
+        pw = admin_ops._gen_password(12)
+        if check_password(pw, username)[0]:
+            return pw
+    return admin_ops._gen_password(14)
+
+
 def _create_emby_user(username: str, password: str, days: int):
     """创建 Emby 用户并设置密码。返回 (ok, user_id 或 错误信息)。"""
     host, key = _emby_base(), cfg.get("emby_api_key")
@@ -3994,25 +4004,18 @@ def cmd_register(bot, cid, args, platform="tg"):
             "提交后由管理员审批，通过前原绑定保持不变。",
             platform, _start_kb(cid),
         )
-    if len(args) < 3:
+    if len(args) < 2:
         return _say(
             bot, cid,
-            "用法：<code>/register 邀请码 用户名 密码</code>\n\n"
-            "例：<code>/register ABC123 zhangsan Jasmine2026!</code>\n\n"
-            f"<b>密码要求</b>\n{describe_rules()}\n\n"
+            "用法：<code>/register 邀请码 用户名</code>\n\n"
+            "例：<code>/register ABC123 zhangsan</code>\n\n"
+            "无需自己设密码：bot 会为新账号<b>随机生成一个强密码</b>并发给你。\n\n"
             "没有邀请码请向管理员索取。",
             platform,
         )
-    code, username, password = args[0], args[1], " ".join(args[2:])
-    ok_pw, why_pw = check_password(password, username)
-    if not ok_pw:
-        return _say(
-            bot, cid,
-            f"❌ <b>密码不符合要求</b>\n\n{_e(why_pw)}\n\n"
-            f"<b>密码要求</b>\n{describe_rules()}\n\n"
-            f"重新发送：<code>/register 邀请码 用户名 密码</code>",
-            platform,
-        )
+    code, username = args[0], args[1]
+    # 新注册用户由 bot 随机生成强密码（无需用户手填）
+    password = _gen_strong_password(username)
 
     limit_txt, seats = _reg_quota()
     if limit_txt != "不限" and seats <= 0:
@@ -4051,6 +4054,8 @@ def cmd_register(bot, cid, args, platform="tg"):
         bot, cid,
         f"🎉 <b>注册成功</b>\n\n"
         f"账号：<b>{_e(username)}</b>\n"
+        f"密码：<code>{_e(password)}</code>\n"
+        f"（已随机生成强密码，请妥善保存）\n"
         f"有效期：<b>{days}</b> 天\n"
         f"已自动为你绑定。\n\n"
         f"现在可以在 Emby 客户端登录观看了。\n\n"
@@ -4168,17 +4173,17 @@ def _reg_code_hint(bot, cid, platform="tg"):
             "🎟 <b>使用注册码</b>\n\n"
             "注册码由管理员发放，当前<b>没有可用的注册码</b>。\n\n"
             "请向管理员索取，拿到后直接发：\n"
-            "<code>/register 邀请码 用户名 密码</code>\n\n"
-            "例：<code>/register A1B2C3 zhangsan 12345678</code>",
+            "<code>/register 邀请码 用户名</code>\n\n"
+            "例：<code>/register A1B2C3 zhangsan</code>（自动生成随机强密码）",
             platform,
         )
     _say(
         bot, cid,
         "🎟 <b>使用注册码</b>\n\n"
         "直接发这一条即可建号：\n"
-        "<code>/register 邀请码 用户名 密码</code>\n\n"
-        "例：<code>/register A1B2C3 zhangsan 12345678</code>\n\n"
-        "• 密码至少 6 位，就是你在 Emby 客户端登录用的密码\n"
+        "<code>/register 邀请码 用户名</code>\n\n"
+        "例：<code>/register A1B2C3 zhangsan</code>\n\n"
+        "• 无需自己设密码：bot 会随机生成强密码并发给你\n"
         "• 建好后自动绑定当前 Telegram 号，无需再 /bind",
         platform,
     )
@@ -4206,7 +4211,7 @@ def _create_hint(bot, cid, platform="tg"):
         "开通新账号需要一枚注册码，请先找管理员要。\n\n"
         "拿到码后，两种方式都行：\n"
         "① 直接在 Telegram 发\n"
-        "<code>/register 邀请码 用户名 密码</code>\n\n"
+        "<code>/register 邀请码 用户名</code>（自动生成随机强密码）\n\n"
         f"{web_line}\n\n"
         "注册成功后自动绑定本 Telegram 号，之后用 /me 查看到期时间。",
         platform,
@@ -5167,7 +5172,7 @@ def _admin_open_panel() -> tuple:
         f"注册限制：<b>{'不限' if limit <= 0 else limit}</b>\n"
         f"现有用户：{total}　空闲邀请码席位：{seats}\n\n"
         "· <b>自由注册</b>：开启后，未注册的人点「👑 创建账户」回一句"
-        "「用户名 密码」就能直接开通，不用邀请码。\n"
+        "「用户名」就能直接开通（密码由 bot 自动生成），不用邀请码。\n"
         "· <b>定时注册</b>：限时又限量，到点或名额满自动关闭并播报；"
         f"点一下设置，例 <code>30 50</code>。\n"
         "· <b>注册限制</b>：总数上限，0 表示不限；到顶后自动停开。"
@@ -5235,7 +5240,7 @@ def _admin_toggle_open(bot, cid, platform):
     _say(
         bot, cid,
         ("🟢 <b>自由注册已开启</b>\n\n未注册的人点「👑 创建账户」，回一句"
-         "「用户名 密码」就能直接开通（仍受注册限制约束）。"
+         "「用户名」就能直接开通（密码由 bot 自动生成，仍受注册限制约束）。"
          if new else
          "🔴 <b>自由注册已关闭</b>\n\n新用户只能靠邀请码注册。"),
         platform, _admin_open_panel()[1],
@@ -6093,7 +6098,7 @@ def _flow_invite(bot, cid, platform, text):
         lines.append(f"• <code>{_e(c)}</code>")
     if base:
         lines += ["", f"注册页：{base}/invite/{codes[0]}"]
-    lines += ["", "给朋友发：<code>/register 注册码 用户名 密码</code>"]
+    lines += ["", "给朋友发：<code>/register 注册码 用户名</code>（自动生成随机强密码）"]
     _say(bot, cid, "\n".join(lines), platform, _cancel_kb())
     _notify_admins(
         bot,
@@ -6125,7 +6130,7 @@ def _flow_create(bot, cid, platform, text):
             bot, cid,
             "🔒 <b>当前未开放自助建号</b>\n\n"
             "开通账号需要一枚注册码，请找管理员索取。\n\n"
-            "拿到码后发：<code>/register 注册码 用户名 密码</code>",
+            "拿到码后发：<code>/register 注册码 用户名</code>（自动生成随机强密码）",
             platform, _start_kb(cid),
         )
 
@@ -6142,32 +6147,24 @@ def _flow_create(bot, cid, platform, text):
     seat_txt = "不限" if limit_txt == "不限" else seats
 
     parts = (text or "").split()
-    if len(parts) < 2:
+    if len(parts) < 1:
         return _ask(
             bot, cid, platform, "create",
             f"👑 <b>创建账户</b>\n\n"
             f"当前还剩 <b>{seat_txt}</b> 个名额。\n\n"
-            f"请回一句话：<code>用户名 密码</code>\n"
-            f"例：<code>zhangsan pulse2026</code>\n\n"
-            f"<b>密码要求</b>\n{describe_rules()}",
+            f"请回一句话：<code>用户名</code>\n"
+            f"例：<code>zhangsan</code>\n\n"
+            "无需自己设密码：bot 会为新账号<b>随机生成一个强密码</b>并发给你。",
         )
 
-    username, password = parts[0], " ".join(parts[1:])
-    ok, why = check_password(password, username)
-    if not ok:
-        return _ask(
-            bot, cid, platform, "create",
-            f"❌ <b>密码不符合要求</b>\n\n{_e(why)}\n\n"
-            f"<b>密码要求</b>\n{describe_rules()}\n\n"
-            f"重新发送：<code>用户名 密码</code>",
-        )
-
+    username = parts[0]
+    password = _gen_strong_password(username)
     days = int(cfg.get("open_days") or 30)
     ok, res = _create_emby_user(username, password, days)
     if not ok:
         return _ask(
             bot, cid, platform, "create",
-            f"❌ 创建失败：{_e(res)}\n\n换个用户名再发一次：<code>用户名 密码</code>",
+            f"❌ 创建失败：{_e(res)}\n\n换个用户名再发一次：<code>用户名</code>",
         )
 
     _save_binding(cid, res, username)
@@ -6175,6 +6172,8 @@ def _flow_create(bot, cid, platform, text):
         bot, cid,
         f"🎉 <b>开通成功</b>\n\n"
         f"👤 账号：<b>{_e(username)}</b>\n"
+        f"🔑 密码：<code>{_e(password)}</code>\n"
+        f"（已随机生成强密码，请妥善保存）\n"
         f"📅 有效期：<b>{days}</b> 天\n"
         f"已自动绑定本 Telegram 号。\n\n"
         f"现在可以在 Emby 客户端登录了。",
@@ -6301,7 +6300,7 @@ def _flow_codes(bot, cid, platform):
             f"• <code>{_e(r['code'])}</code>  {r['days'] or 30}天  "
             f"{used}/{mx}  {flag}"
         )
-    lines += ["", "分享给朋友：<code>/register 注册码 用户名 密码</code>"]
+    lines += ["", "分享给朋友：<code>/register 注册码 用户名</code>（自动生成随机强密码）"]
     _say(bot, cid, "\n".join(lines), platform, _cancel_kb())
 
 

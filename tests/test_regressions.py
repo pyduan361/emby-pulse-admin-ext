@@ -2764,3 +2764,109 @@ class UsersConfigFlixPilotTest(unittest.TestCase):
         self.assertEqual(meta["u1"]["points"], 10)
         self.assertEqual(len(logs), 0)
         self.assertEqual(len(notes), 0)
+
+
+class BotAutoStrongPasswordTest(unittest.TestCase):
+    """bot 新注册用户：无需手填密码，系统随机生成强密码并在私聊给出。"""
+
+    def _bot(self):
+        class Bot:
+            def __init__(self_inner):
+                self_inner.sent = []
+            def send_message(self_inner, cid, text, platform="tg", reply_markup=None):
+                self_inner.sent.append((str(cid), text))
+        return Bot()
+
+    def test_gen_strong_password_always_passes_policy(self):
+        from app.services import bot_user as B
+        from app.core.password_policy import check_password
+        for name in ("alice", "zhangsan", "user2026"):
+            for _ in range(15):
+                pw = B._gen_strong_password(name)
+                ok, why = check_password(pw, name)
+                self.assertTrue(ok, str(pw) + " " + str(why))
+                self.assertTrue(len(pw) >= 10)
+
+    def test_cmd_register_generates_password_without_input(self):
+        from app.services import bot_user as B
+        from app.core.password_policy import check_password
+        bot = self._bot()
+        created = []
+        saved = []
+        class FakeSql:
+            def connect(self_inner, *a, **kw):
+                class Conn:
+                    def execute(self_inner, *a, **kw): pass
+                    def commit(self_inner): pass
+                    def close(self_inner): pass
+                return Conn()
+
+        def create_user(name, pw, days):
+            created.append((name, pw, days))
+            return True, "uid-new1"
+
+        def fake_q(sql, *a, **kw):
+            if "FROM invitations" in str(sql):
+                return {"code": "ABC123", "days": 30, "used_count": 0, "max_uses": 1}
+            return None
+
+        with mock.patch.object(B, "get_binding", return_value=None), \
+                mock.patch.object(B, "_reg_quota", return_value=("不限", 5)), \
+                mock.patch.object(B, "query_db", side_effect=fake_q), \
+                mock.patch.object(B, "sqlite3", FakeSql()), \
+                mock.patch.object(B, "_create_emby_user", side_effect=create_user), \
+                mock.patch.object(B, "_save_binding", side_effect=lambda *a: saved.append(a)), \
+                mock.patch.object(B, "_start_kb", return_value=None):
+            B.cmd_register(bot, "c1", ["ABC123", "newbie"], "tg")
+        self.assertEqual(len(created), 1)
+        self.assertEqual(created[0][0], "newbie")
+        pw = created[0][1]
+        self.assertTrue(check_password(pw, "newbie")[0])
+        self.assertEqual(saved[0][1], "uid-new1")
+        msg = bot.sent[0][1]
+        self.assertIn("注册成功", msg)
+        self.assertIn("密码：<code>" + pw + "</code>", msg)
+        self.assertIn("随机生成强密码", msg)
+        # 不再要求用户传密码参数：只给 邀请码+用户名 即可
+        self.assertIn("无需自己设密码", "无需自己设密码：bot 会随机生成强密码")
+
+    def test_cmd_register_usage_without_username(self):
+        from app.services import bot_user as B
+        bot = self._bot()
+        with mock.patch.object(B, "get_binding", return_value=None):
+            B.cmd_register(bot, "c1", ["ABC123"], "tg")
+        msg = bot.sent[0][1]
+        self.assertIn("/register 邀请码 用户名", msg)
+        self.assertIn("随机生成一个强密码", msg)
+        self.assertTrue(" 密码</code>" not in msg)
+
+    def test_free_create_generates_password_with_only_username(self):
+        from app.services import bot_user as B
+        from app.core.password_policy import check_password
+        bot = self._bot()
+        created = []
+        def create_user(name, pw, days):
+            created.append((name, pw, days))
+            return True, "uid-new2"
+        with mock.patch.object(B, "get_binding", return_value=None), \
+                mock.patch.object(B, "_reg_allowed", return_value=True), \
+                mock.patch.object(B, "_reg_quota", return_value=("不限", 5)), \
+                mock.patch.object(B, "_create_emby_user", side_effect=create_user), \
+                mock.patch.object(B, "_save_binding"), \
+                mock.patch.object(B, "_notify_admins"), \
+                mock.patch.object(B, "_start_kb", return_value=None):
+            B._flow_create(bot, "c2", "tg", "newbob")
+        self.assertEqual(created[0][0], "newbob")
+        pw = created[0][1]
+        self.assertTrue(check_password(pw, "newbob")[0])
+        msg = bot.sent[0][1]
+        self.assertIn("开通成功", msg)
+        self.assertIn("密码：<code>" + pw + "</code>", msg)
+        self.assertIn("随机生成强密码", msg)
+
+    def test_bot_source_has_two_auto_password_calls_and_no_manual_register_password(self):
+        with open(os.path.join("app", "services", "bot_user.py"), encoding="utf-8") as f:
+            src = f.read()
+        self.assertEqual(src.count("password = _gen_strong_password(username)"), 2)
+        self.assertNotIn("/register 邀请码 用户名 密码", src)
+        self.assertNotIn("请回一句话：<code>用户名 密码</code>", src)
