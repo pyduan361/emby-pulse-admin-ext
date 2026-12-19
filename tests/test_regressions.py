@@ -2658,6 +2658,16 @@ class UsersConfigFlixPilotTest(unittest.TestCase):
         self.assertIn("req_quota:", tpl)
         self.assertIn("gift_points:", tpl)
 
+    def test_batch_bar_docked_above_table_on_desktop(self):
+        tpl = self._tpl("users.html")
+        # 批条位于表格之上（不再 fixed 浮在下方遮挡行）
+        self.assertGreater(tpl.find('id="batch-action-bar"'), 0)
+        self.assertTrue(tpl.find('id="batch-action-bar"') < tpl.find('id="user-list-body-desktop"'))
+        self.assertNotIn("md:left-1/2 md:right-auto", tpl)
+        self.assertIn("#batch-action-bar.bar-on", tpl)
+        self.assertIn("position: sticky", tpl)
+        self.assertIn("'bar-on'", tpl)
+
     def test_update_route_writes_policy_quota_gift_and_notice(self):
         from app.routers import users as U
         Resp, meta, policy, logs, notes, posts, sqls, q, get, post, notify = self._fake()

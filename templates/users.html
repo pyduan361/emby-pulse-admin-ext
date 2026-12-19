@@ -24,6 +24,11 @@
         .apple-card:hover { transform: translateY(-2px); box-shadow: 0 12px 32px -8px rgba(0,0,0,0.08); }
         html.dark .apple-card:hover { box-shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.6); }
     }
+    /* 批量操作条：桌面端改为内容流内 sticky 顶部条，不再 fixed 浮在下方遮挡表格行 */
+    @media (min-width: 768px) {
+        #batch-action-bar { position: sticky; top: 12px; bottom: auto; left: auto; right: auto; z-index: 30; width: 100%; margin: 0; transform: none; display: none; }
+        #batch-action-bar.bar-on { display: flex !important; opacity: 1 !important; transform: none !important; }
+    }
 
     input:-webkit-autofill, input:-webkit-autofill:hover, input:-webkit-autofill:focus, input:-webkit-autofill:active{ -webkit-box-shadow: 0 0 0 30px white inset !important; }
     .dark input:-webkit-autofill, .dark input:-webkit-autofill:hover, .dark input:-webkit-autofill:focus, .dark input:-webkit-autofill:active{ -webkit-box-shadow: 0 0 0 30px #1f2937 inset !important; -webkit-text-fill-color: white !important; }
@@ -123,40 +128,7 @@
         </select>
     </div>
 
-    <div class="hidden md:block apple-card p-0 overflow-hidden mt-4">
-        <div class="overflow-x-auto mac-scrollbar">
-            <table class="w-full text-left text-[13px] text-gray-600 dark:text-gray-300">
-                <thead class="bg-gray-50/50 dark:bg-black/10 text-gray-500 dark:text-gray-400 font-bold border-b border-gray-100 dark:border-white/5 uppercase tracking-wider text-[11px]">
-                    <tr>
-                        <th class="px-4 py-2.5 w-12 text-center whitespace-nowrap">
-                            <input type="checkbox" id="selectAll-desktop" onchange="toggleSelectAll(this)" class="w-4 h-4 rounded text-brand-500 focus:ring-brand-500 cursor-pointer">
-                        </th>
-                        <th class="px-2 py-2.5 text-center whitespace-nowrap">用户信息</th>
-                        <th class="px-4 py-2.5 text-center whitespace-nowrap">TG 绑定</th>
-                        <th class="px-4 py-2.5 text-center whitespace-nowrap">求片</th>
-                        <th class="px-4 py-2.5 text-center whitespace-nowrap">播放策略</th>
-                        <th class="px-4 py-2.5 text-center whitespace-nowrap">并发限制</th>
-                        <th class="px-4 py-2.5 text-center whitespace-nowrap">账号状态</th>
-                        <th class="px-4 py-2.5 text-center whitespace-nowrap">有效期至</th>
-                        <th class="px-4 py-2.5 text-center whitespace-nowrap">最后登录</th>
-                        <th class="px-4 py-2.5 text-center whitespace-nowrap">操作管理</th>
-                    </tr>
-                </thead>
-                <tbody class="divide-y divide-gray-50 dark:divide-white/5" id="user-list-body-desktop">
-                </tbody>
-            </table>
-        </div>
-    </div>
-
-    <div class="md:hidden flex items-center gap-2 mt-4 mb-2 px-2">
-        <input type="checkbox" id="selectAll-mobile" onchange="toggleSelectAll(this)" class="w-4 h-4 rounded text-brand-500 focus:ring-brand-500 cursor-pointer">
-        <span class="text-[13px] font-bold text-gray-700 dark:text-gray-300">全选当前列表</span>
-    </div>
-    <div class="grid grid-cols-1 gap-3 md:hidden" id="user-list-body-mobile">
-    </div>
-</div>
-
-<div id="batch-action-bar" class="fixed bottom-[88px] left-4 right-4 md:bottom-8 md:left-1/2 md:right-auto md:-translate-x-1/2 z-40 bg-white/90 dark:bg-apple-hoverDark/90 backdrop-blur-2xl text-gray-800 dark:text-white border border-gray-200/60 dark:border-white/10 shadow-[0_16px_40px_rgba(0,0,0,0.12)] dark:shadow-[0_16px_40px_rgba(0,0,0,0.6)] rounded-2xl px-3 py-3 md:px-5 flex items-center justify-between md:justify-start gap-2 md:gap-5 transform translate-y-32 opacity-0 transition-all duration-400 ease-out overflow-x-auto mac-scrollbar">
+<div id="batch-action-bar" class="fixed bottom-[88px] left-4 right-4 z-40 bg-white/90 dark:bg-apple-hoverDark/90 backdrop-blur-2xl text-gray-800 dark:text-white border border-gray-200/60 dark:border-white/10 shadow-[0_16px_40px_rgba(0,0,0,0.12)] dark:shadow-[0_16px_40px_rgba(0,0,0,0.6)] rounded-2xl px-3 py-3 md:px-5 flex items-center justify-between md:justify-start gap-2 md:gap-5 transform translate-y-32 opacity-0 transition-all duration-400 ease-out overflow-x-auto mac-scrollbar">
     <div class="flex items-center shrink-0 pl-1">
         <div id="batch-count" class="bg-indigo-100 dark:bg-indigo-900/50 text-indigo-600 dark:text-indigo-400 font-black h-7 md:h-8 min-w-[1.75rem] md:min-w-[2rem] px-2 rounded-lg flex items-center justify-center text-sm shadow-inner">0</div>
         <span class="text-sm font-bold text-gray-600 dark:text-gray-300 ml-2 hidden sm:inline whitespace-nowrap">项已选</span>
@@ -193,6 +165,39 @@
         <button onclick="batchAction('delete')" class="flex items-center justify-center w-8 h-8 md:w-9 md:h-9 bg-red-50 dark:bg-red-900/20 hover:bg-red-100 dark:hover:bg-red-900/40 text-red-500 rounded-xl transition ml-0.5 shrink-0 active:scale-95 border border-transparent hover:border-red-200 dark:hover:border-red-800/50" title="批量删除">
             <i class="fa-solid fa-trash text-xs md:text-[13px]"></i>
         </button>
+    </div>
+</div>
+
+    <div class="hidden md:block apple-card p-0 overflow-hidden mt-4">
+        <div class="overflow-x-auto mac-scrollbar">
+            <table class="w-full text-left text-[13px] text-gray-600 dark:text-gray-300">
+                <thead class="bg-gray-50/50 dark:bg-black/10 text-gray-500 dark:text-gray-400 font-bold border-b border-gray-100 dark:border-white/5 uppercase tracking-wider text-[11px]">
+                    <tr>
+                        <th class="px-4 py-2.5 w-12 text-center whitespace-nowrap">
+                            <input type="checkbox" id="selectAll-desktop" onchange="toggleSelectAll(this)" class="w-4 h-4 rounded text-brand-500 focus:ring-brand-500 cursor-pointer">
+                        </th>
+                        <th class="px-2 py-2.5 text-center whitespace-nowrap">用户信息</th>
+                        <th class="px-4 py-2.5 text-center whitespace-nowrap">TG 绑定</th>
+                        <th class="px-4 py-2.5 text-center whitespace-nowrap">求片</th>
+                        <th class="px-4 py-2.5 text-center whitespace-nowrap">播放策略</th>
+                        <th class="px-4 py-2.5 text-center whitespace-nowrap">并发限制</th>
+                        <th class="px-4 py-2.5 text-center whitespace-nowrap">账号状态</th>
+                        <th class="px-4 py-2.5 text-center whitespace-nowrap">有效期至</th>
+                        <th class="px-4 py-2.5 text-center whitespace-nowrap">最后登录</th>
+                        <th class="px-4 py-2.5 text-center whitespace-nowrap">操作管理</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-gray-50 dark:divide-white/5" id="user-list-body-desktop">
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="md:hidden flex items-center gap-2 mt-4 mb-2 px-2">
+        <input type="checkbox" id="selectAll-mobile" onchange="toggleSelectAll(this)" class="w-4 h-4 rounded text-brand-500 focus:ring-brand-500 cursor-pointer">
+        <span class="text-[13px] font-bold text-gray-700 dark:text-gray-300">全选当前列表</span>
+    </div>
+    <div class="grid grid-cols-1 gap-3 md:hidden" id="user-list-body-mobile">
     </div>
 </div>
 
@@ -1037,9 +1042,9 @@ function updateStickyBar() {
     if (selectedUsers.size > 0) {
         countSpan.innerText = selectedUsers.size;
         bar.classList.remove('translate-y-24', 'opacity-0');
-        bar.classList.add('translate-y-0', 'opacity-100');
+        bar.classList.add('translate-y-0', 'opacity-100', 'bar-on');
     } else {
-        bar.classList.remove('translate-y-0', 'opacity-100');
+        bar.classList.remove('translate-y-0', 'opacity-100', 'bar-on');
         bar.classList.add('translate-y-24', 'opacity-0');
     }
 }
