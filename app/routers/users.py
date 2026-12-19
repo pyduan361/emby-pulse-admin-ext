@@ -2,7 +2,7 @@ from fastapi import APIRouter, Request, Response, UploadFile, File, Form
 from pydantic import BaseModel
 from typing import Optional, List
 from app.core.config import cfg
-from app.core.database import query_db, DB_PATH
+from app.core.database import query_db, DB_PATH, add_sys_notification
 import os
 from app.core.media_adapter import media_api
 from app.core.users_cache import get_users, invalidate as invalidate_users
@@ -54,6 +54,27 @@ class UserUpdateModelEx(BaseModel):
     copy_library: bool = True
     copy_policy: bool = True
     copy_parental: bool = True
+    # ===== 对标 FlixPilot：求片额度 / 赠送茉莉币 / Emby 细项权限 =====
+    req_quota: Optional[int] = None
+    gift_points: Optional[int] = None
+    enable_media_playback: Optional[bool] = None
+    enable_playback_remuxing: Optional[bool] = None
+    simultaneous_stream_limit: Optional[int] = None
+    enable_subtitle_downloading: Optional[bool] = None
+    enable_subtitle_management: Optional[bool] = None
+    enable_content_deletion: Optional[bool] = None
+    enable_media_conversion: Optional[bool] = None
+    enable_live_tv: Optional[bool] = None
+    enable_live_tv_management: Optional[bool] = None
+    enable_remote_access: Optional[bool] = None
+    enable_remote_control_of_other_users: Optional[bool] = None
+    enable_shared_device_control: Optional[bool] = None
+    allow_camera_upload: Optional[bool] = None
+    enable_sync_transcoding: Optional[bool] = None
+    is_hidden: Optional[bool] = None
+    is_hidden_remotely: Optional[bool] = None
+    enable_all_devices: Optional[bool] = None
+    blocked_tags: Optional[str] = None
 
 class NewUserModelEx(BaseModel):
     name: str
@@ -254,17 +275,46 @@ def api_get_single_user(user_id: str, request: Request):
             policy = user_data.get('Policy', {})
             meta_row = query_db("SELECT * FROM users_meta WHERE user_id = ?", (user_id,), one=True)
             
+            def _pb(key, default=True):
+                v = policy.get(key, default)
+                return bool(v) if v is not None else bool(default)
+            tags = policy.get('BlockedTags') or policy.get('AllowedTags') or []
+            if isinstance(tags, str):
+                tags = [x.strip() for x in re.split(r"[,，\s]+", tags) if x.strip()]
             return {
-                "status": "success", 
+                "status": "success",
                 "data": {
                     "Id": user_data['Id'], "Name": user_data['Name'],
                     "EnableAllFolders": policy.get('EnableAllFolders', True), "EnabledFolders": policy.get('EnabledFolders', []),
-                    "ExcludedSubFolders": policy.get('ExcludedSubFolders', []), "EnableDownloading": policy.get('EnableContentDownloading', True),
-                    "EnableVideoTranscoding": policy.get('EnableVideoPlaybackTranscoding', True), "EnableAudioTranscoding": policy.get('EnableAudioPlaybackTranscoding', True),
+                    "ExcludedSubFolders": policy.get('ExcludedSubFolders', []),
+                    "EnableDownloading": _pb('EnableContentDownloading', True),
+                    "EnableVideoTranscoding": _pb('EnableVideoPlaybackTranscoding', True),
+                    "EnableAudioTranscoding": _pb('EnableAudioPlaybackTranscoding', True),
                     "MaxParentalRating": policy.get('MaxParentalRating'),
                     "MaxConcurrent": meta_row['max_concurrent'] if meta_row else None,
                     "IsVIP": bool(meta_row['is_vip']) if meta_row and meta_row['is_vip'] else False,
-                    "Remark": meta_row['remark'] if meta_row and 'remark' in meta_row.keys() else "" 
+                    "Remark": meta_row['remark'] if meta_row and 'remark' in meta_row.keys() else "",
+                    "Points": int(meta_row['points'] or 0) if meta_row and 'points' in meta_row.keys() else 0,
+                    "ReqQuota": (-1 if meta_row['req_quota'] is None else int(meta_row['req_quota'])) if meta_row and 'req_quota' in meta_row.keys() else -1,
+                    # FlixPilot 对标的 Emby 细项权限
+                    "EnableMediaPlayback": _pb('EnableMediaPlayback', True),
+                    "EnablePlaybackRemuxing": _pb('EnablePlaybackRemuxing', False),
+                    "SimultaneousStreamLimit": policy.get('SimultaneousStreamLimit'),
+                    "EnableSubtitleDownloading": _pb('EnableSubtitleDownloading', False),
+                    "EnableSubtitleManagement": _pb('EnableSubtitleManagement', False),
+                    "EnableContentDeletion": _pb('EnableContentDeletion', False),
+                    "EnableMediaConversion": _pb('EnableMediaConversion', False),
+                    "EnableLiveTvAccess": _pb('EnableLiveTvAccess', True),
+                    "EnableLiveTvManagement": _pb('EnableLiveTvManagement', False),
+                    "EnableRemoteAccess": _pb('EnableRemoteAccess', True),
+                    "EnableRemoteControlOfOtherUsers": _pb('EnableRemoteControlOfOtherUsers', False),
+                    "EnableSharedDeviceControl": _pb('EnableSharedDeviceControl', False),
+                    "AllowCameraUpload": _pb('AllowCameraUpload', False),
+                    "EnableSyncTranscoding": _pb('EnableSyncTranscoding', False),
+                    "IsHidden": _pb('IsHidden', False),
+                    "IsHiddenRemotely": _pb('IsHiddenRemotely', False),
+                    "EnableAllDevices": _pb('EnableAllDevices', True),
+                    "BlockedTags": tags,
                 }
             }
         return {"status": "error"}
@@ -388,10 +438,13 @@ def api_manage_user_update(data: UserUpdateModelEx, request: Request):
         v_vip = 1 if data.is_vip else 0
         v_remark = data.remark if data.remark else ""
         
+        queta_val = -1 if data.req_quota is None else max(-1, int(data.req_quota))
         if exist: 
             query_db("UPDATE users_meta SET expire_date = ?, max_concurrent = ?, is_vip = ?, remark = ? WHERE user_id = ?", (v_exp, v_max, v_vip, v_remark, data.user_id))
+            if data.req_quota is not None:
+                query_db("UPDATE users_meta SET req_quota = ? WHERE user_id = ?", (queta_val, data.user_id))
         else: 
-            query_db("INSERT INTO users_meta (user_id, expire_date, max_concurrent, is_vip, remark, created_at) VALUES (?, ?, ?, ?, ?, ?)", (data.user_id, v_exp, v_max, v_vip, v_remark, datetime.datetime.now().isoformat()))
+            query_db("INSERT INTO users_meta (user_id, expire_date, max_concurrent, is_vip, remark, req_quota, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)", (data.user_id, v_exp, v_max, v_vip, v_remark, queta_val, datetime.datetime.now().isoformat()))
         
         if data.password:
             media_api.post(f"/Users/{data.user_id}/Password", json={"Id": data.user_id, "NewPw": data.password})
@@ -402,8 +455,11 @@ def api_manage_user_update(data: UserUpdateModelEx, request: Request):
                 pass
 
         p_res = media_api.get(f"/Users/{data.user_id}")
+        uname = str(data.user_id)
         if p_res.status_code == 200:
-            p = p_res.json().get('Policy', {})
+            pj = p_res.json()
+            uname = str(pj.get('Name') or data.user_id)
+            p = pj.get('Policy', {})
             
             # 🔥 如果前端执行了“获取预设”，优先使用全量克隆覆盖一次底层属性
             if data.apply_template_id:
@@ -426,10 +482,64 @@ def api_manage_user_update(data: UserUpdateModelEx, request: Request):
             if data.max_parental_rating is not None:
                 if data.max_parental_rating == -1: p.pop('MaxParentalRating', None)
                 else: p['MaxParentalRating'] = data.max_parental_rating
-            
+
+            # ===== FlixPilot 对标：Emby 细项权限字段（只在显式传入时覆盖，未传保持原策略） =====
+            _extra = (
+                ('enable_media_playback', 'EnableMediaPlayback'),
+                ('enable_playback_remuxing', 'EnablePlaybackRemuxing'),
+                ('enable_subtitle_downloading', 'EnableSubtitleDownloading'),
+                ('enable_subtitle_management', 'EnableSubtitleManagement'),
+                ('enable_content_deletion', 'EnableContentDeletion'),
+                ('enable_media_conversion', 'EnableMediaConversion'),
+                ('enable_live_tv', 'EnableLiveTvAccess'),
+                ('enable_live_tv_management', 'EnableLiveTvManagement'),
+                ('enable_remote_access', 'EnableRemoteAccess'),
+                ('enable_remote_control_of_other_users', 'EnableRemoteControlOfOtherUsers'),
+                ('enable_shared_device_control', 'EnableSharedDeviceControl'),
+                ('allow_camera_upload', 'AllowCameraUpload'),
+                ('enable_sync_transcoding', 'EnableSyncTranscoding'),
+                ('is_hidden', 'IsHidden'),
+                ('is_hidden_remotely', 'IsHiddenRemotely'),
+                ('enable_all_devices', 'EnableAllDevices'),
+            )
+            for _attr, _pkey in _extra:
+                _val = getattr(data, _attr, None)
+                if _val is not None:
+                    p[_pkey] = bool(_val)
+            if data.simultaneous_stream_limit is not None:
+                _lim = int(data.simultaneous_stream_limit)
+                if _lim >= 0: p['SimultaneousStreamLimit'] = _lim
+            if data.blocked_tags is not None:
+                p['BlockedTags'] = [x.strip() for x in re.split(r"[,，\s]+", str(data.blocked_tags)) if x.strip()]
+
             # 🔥 修复3: 移除了所有 p.pop() 清理代码，确保已克隆的 BlockedTags 等属性不会被破坏删除！
             media_api.post(f"/Users/{data.user_id}/Policy", json=p)
-            
+
+        # ===== 保留会员赠送茉莉币（对标 FlixPilot 的“赠送爆米花（本次）”） =====
+        if data.gift_points:
+            try:
+                g = int(data.gift_points)
+            except Exception:
+                g = 0
+            if g != 0:
+                pr = query_db("SELECT points FROM users_meta WHERE user_id = ?", (data.user_id,), one=True)
+                cur_p = 0
+                try: cur_p = int(pr['points'] or 0) if pr else 0
+                except Exception: cur_p = 0
+                new_p = max(0, cur_p + g)
+                query_db("UPDATE users_meta SET points = ? WHERE user_id = ?", (new_p, data.user_id))
+                try:
+                    query_db("INSERT INTO point_logs (user_id, username, action, amount, balance) VALUES (?, ?, ?, ?, ?)",
+                             (data.user_id, uname, "管理员赠送茉莉币" if g > 0 else "管理员扣减茉莉币", g, new_p))
+                except Exception:
+                    pass
+                try:
+                    add_sys_notification("points", "管理员调整了你的茉莉币",
+                                         f"本次 {'+' if g > 0 else ''}{g} 茉莉币，当前余额 {new_p}。", "/me",
+                                         user_id=data.user_id)
+                except Exception:
+                    pass
+
         invalidate_users()   # 策略/备注改完，用户列表与报表里的名字不能还是旧的
         return {"status": "success", "message": "用户信息已更新"}
     except Exception as e: return {"status": "error", "message": str(e)}

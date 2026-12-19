@@ -305,7 +305,7 @@
             <div class="flex gap-6">
                 <button onclick="switchEditTab('basic')" id="tab-btn-basic" class="pb-3 text-[13px] font-bold text-brand-500 border-b-2 border-brand-500 transition-all">基础资料</button>
                 <button onclick="switchEditTab('library')" id="tab-btn-library" class="pb-3 text-[13px] font-medium text-gray-500 border-b-2 border-transparent hover:text-gray-700 dark:text-gray-300 transition-all">库权限</button>
-                <button onclick="switchEditTab('policy')" id="tab-btn-policy" class="pb-3 text-[13px] font-medium text-gray-500 border-b-2 border-transparent hover:text-gray-700 dark:text-gray-300 transition-all">高级策略</button>
+                <button onclick="switchEditTab('policy')" id="tab-btn-policy" class="pb-3 text-[13px] font-medium text-gray-500 border-b-2 border-transparent hover:text-gray-700 dark:text-gray-300 transition-all">Emby 权限</button>
             </div>
         </div>
         <input type="hidden" id="edit-userid">
@@ -340,6 +340,30 @@
                     <div>
                         <label class="block text-[11px] font-bold text-gray-500 mb-1.5 uppercase tracking-wider">用户备注 (选填)</label>
                         <input type="text" id="edit-remark" class="w-full px-4 py-2.5 rounded-xl border border-gray-200/80 dark:border-white/10 bg-white dark:bg-black/20 focus:ring-2 focus:ring-brand-500 outline-none transition-all text-[13px] shadow-sm" placeholder="添加备注，仅管理员可见...">
+                    </div>
+                    <div class="grid grid-cols-2 gap-4">
+                        <div>
+                            <label class="block text-[11px] font-bold text-gray-500 mb-1.5 uppercase tracking-wider">每月求片额度</label>
+                            <input type="number" id="edit-req-quota" class="w-full px-4 py-2.5 rounded-xl border border-gray-200/80 dark:border-white/10 bg-white dark:bg-black/20 focus:ring-2 focus:ring-brand-500 outline-none transition-all text-[13px] shadow-sm" placeholder="留空 = 不限；0 = 禁止求片">
+                            <div class="text-[10px] text-gray-400 mt-1">-1 / 留空 = 不限 · 0 = 不允许求片 · N = 剩余 N 次</div>
+                        </div>
+                        <div>
+                            <label class="block text-[11px] font-bold text-gray-500 mb-1.5 uppercase tracking-wider">当前余额（茉莉币）</label>
+                            <div class="w-full px-4 py-2.5 rounded-xl border border-gray-200/80 dark:border-white/10 bg-gray-50 dark:bg-black/20 text-[13px] font-bold text-gray-800 dark:text-gray-100 shadow-inner"><span id="edit-points">—</span></div>
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block text-[11px] font-bold text-gray-500 mb-1.5 uppercase tracking-wider">赠送茉莉币（本次）</label>
+                        <input type="number" id="edit-gift-points" class="w-full px-4 py-2.5 rounded-xl border border-gray-200/80 dark:border-white/10 bg-white dark:bg-black/20 focus:ring-2 focus:ring-brand-500 outline-none transition-all text-[13px] shadow-sm" placeholder="留空或 0 = 本次不赠送；负数可扣减">
+                        <div class="text-[10px] text-gray-400 mt-1">保存时同步记入茉莉币流水并站内通知用户；余额通过本次赠送追加，不直接覆盖上面显示的余额。</div>
+                    </div>
+                    <div class="p-4 rounded-xl border border-gray-200/80 dark:border-white/10 bg-gray-50/50 dark:bg-black/20">
+                        <div class="text-[13px] font-bold text-gray-800 dark:text-gray-100"><i class="fa-solid fa-user mr-1 text-brand-500"></i>Emby 账号</div>
+                        <div class="flex flex-wrap items-center gap-x-4 gap-y-1 mt-2 text-[12px] text-gray-500">
+                            <span>Emby 用户名：<b id="edit-emby-name" class="text-gray-800 dark:text-gray-100">—</b></span>
+                            <span>Emby 用户 ID：<code id="edit-emby-id" class="font-mono text-[11px] text-gray-700 dark:text-gray-300">—</code></span>
+                        </div>
+                        <div class="mt-1.5 text-[10.5px] text-gray-400" style="line-height:1.6">播放 / 访问 / 家长控制 / 主屏幕等 Emby 权限在「Emby 权限」页签配置，保存后写入该用户的 Emby 策略。</div>
                     </div>
                     <div>
                         <label class="block text-[11px] font-bold text-gray-500 mb-1.5 uppercase tracking-wider">重置密码</label>
@@ -398,23 +422,11 @@
             </div>
 
             <div id="edit-tab-policy" class="hidden space-y-4">
-                <label class="flex items-center justify-between p-4 border border-gray-200/80 dark:border-white/10 bg-white dark:bg-apple-cardDark rounded-xl cursor-pointer hover:bg-gray-50 dark:hover:bg-apple-hoverDark transition-all shadow-sm">
-                    <div><div class="text-[13px] font-bold text-gray-800 dark:text-gray-100">允许下载媒体</div><div class="text-[11px] text-gray-500 mt-1">允许拉取原文件，耗宽带</div></div>
-                    <div class="relative"><input type="checkbox" id="edit-enable-downloading" class="sr-only peer"><div class="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-brand-500"></div></div>
-                </label>
-
-                <label class="flex items-center justify-between p-4 border border-gray-200/80 dark:border-white/10 bg-white dark:bg-apple-cardDark rounded-xl cursor-pointer hover:bg-gray-50 dark:hover:bg-apple-hoverDark transition-all shadow-sm">
-                    <div><div class="text-[13px] font-bold text-gray-800 dark:text-gray-100">允许视频转码</div><div class="text-[11px] text-gray-500 mt-1">关闭防止服务器 CPU 爆炸</div></div>
-                    <div class="relative"><input type="checkbox" id="edit-enable-video-transcode" class="sr-only peer"><div class="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-brand-500"></div></div>
-                </label>
-
-                <label class="flex items-center justify-between p-4 border border-gray-200/80 dark:border-white/10 bg-white dark:bg-apple-cardDark rounded-xl cursor-pointer hover:bg-gray-50 dark:hover:bg-apple-hoverDark transition-all shadow-sm">
-                    <div><div class="text-[13px] font-bold text-gray-800 dark:text-gray-100">允许音频转码</div><div class="text-[11px] text-gray-500 mt-1">设备不支持时的保底策略</div></div>
-                    <div class="relative"><input type="checkbox" id="edit-enable-audio-transcode" class="sr-only peer"><div class="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-brand-500"></div></div>
-                </label>
+                <p class="text-[11.5px] text-gray-500 dark:text-gray-400" style="line-height:1.6">对标 FlixPilot：下面的 Emby 细项权限写入用户的 Emby 策略；只改你动过的字段，未列出的策略保持原样。</p>
+                <div id="edit-policy-toggles" class="space-y-4"></div>
 
                 <div class="p-4 border border-gray-200/80 dark:border-white/10 bg-white dark:bg-apple-cardDark rounded-xl shadow-sm">
-                    <label class="block text-[11px] font-bold text-gray-500 mb-2 uppercase tracking-wider"><i class="fa-solid fa-child-reaching mr-1"></i>家长控制 (最高分级)</label>
+                    <label class="block text-[11px] font-bold text-gray-500 mb-2 uppercase tracking-wider"><i class="fa-solid fa-child-reaching mr-1"></i>家长控制（最高分级）</label>
                     <select id="edit-max-parental-rating" class="w-full px-4 py-3 rounded-xl border border-gray-200/80 dark:border-white/10 bg-gray-50 dark:bg-black/20 focus:ring-2 focus:ring-brand-500 outline-none cursor-pointer transition-all text-[13px] font-bold text-gray-800 dark:text-gray-100">
                         <option value="-1">✅ 不限制 (允许观看所有)</option>
                         <option value="0">0 岁以上 (G - 大众级)</option>
@@ -424,19 +436,26 @@
                         <option value="17">17 岁以上 (R / NC-17 限制级)</option>
                         <option value="18">18 岁以上 (仅限成人)</option>
                     </select>
+                    <label class="block text-[11px] font-bold text-gray-500 mb-1.5 mt-3 uppercase tracking-wider"><i class="fa-solid fa-tag mr-1"></i>限制标签（BlockedTags）</label>
+                    <input type="text" id="edit-blocked-tags" class="w-full px-4 py-2.5 rounded-xl border border-gray-200/80 dark:border-white/10 bg-gray-50 dark:bg-black/20 focus:ring-2 focus:ring-brand-500 outline-none transition-all text-[13px] shadow-inner" placeholder="多个标签用逗号分隔，留空 = 不限制">
                 </div>
 
-                <div class="p-4 border border-gray-200/80 dark:border-white/10 bg-white dark:bg-apple-cardDark rounded-xl shadow-sm mt-4">
-                    <label class="block text-[11px] font-bold text-gray-500 mb-2 uppercase tracking-wider"><i class="fa-solid fa-users-viewfinder mr-1"></i>专属并发控制 (覆盖全局)</label>
+                <div class="p-4 border border-gray-200/80 dark:border-white/10 bg-white dark:bg-apple-cardDark rounded-xl shadow-sm">
+                    <label class="block text-[11px] font-bold text-gray-500 mb-1.5 uppercase tracking-wider"><i class="fa-solid fa-film mr-1"></i>同时播放流数（SimultaneousStreamLimit）</label>
+                    <div class="flex items-center gap-3">
+                        <input type="number" id="edit-stream-limit" min="0" placeholder="留空保持原值；0 = 不限制" class="w-full px-4 py-3 rounded-xl border border-gray-200/80 dark:border-white/10 bg-gray-50 dark:bg-black/20 focus:ring-2 focus:ring-brand-500 outline-none transition-all text-[13px] font-bold text-gray-800 dark:text-gray-100 shadow-inner">
+                        <span class="text-[12px] text-gray-500 font-bold shrink-0">路</span>
+                    </div>
+                    <label class="block text-[11px] font-bold text-gray-500 mb-1.5 mt-3 uppercase tracking-wider"><i class="fa-solid fa-users-viewfinder mr-1"></i>专属并发控制（覆盖全局，面板侧）</label>
                     <div class="flex items-center gap-3">
                         <input type="number" id="edit-max-concurrent" min="1" placeholder="留空则使用全局限制" class="w-full px-4 py-3 rounded-xl border border-gray-200/80 dark:border-white/10 bg-gray-50 dark:bg-black/20 focus:ring-2 focus:ring-brand-500 outline-none transition-all text-[13px] font-bold text-gray-800 dark:text-gray-100 shadow-inner">
                         <span class="text-[12px] text-gray-500 font-bold shrink-0">台设备</span>
                     </div>
                 </div>
 
-                <label class="flex items-center justify-between p-4 border border-purple-200/80 dark:border-purple-500/30 bg-purple-50 dark:bg-purple-900/10 rounded-xl cursor-pointer hover:bg-purple-100 dark:hover:bg-purple-900/20 transition-all shadow-sm mt-4">
+                <label class="flex items-center justify-between p-4 border border-purple-200/80 dark:border-purple-500/30 bg-purple-50 dark:bg-purple-900/10 rounded-xl cursor-pointer hover:bg-purple-100 dark:hover:bg-purple-900/20 transition-all shadow-sm">
                     <div>
-                        <div class="text-[13px] font-bold text-purple-700 dark:text-purple-400"><i class="fa-solid fa-crown mr-1"></i>设为 VIP 账号</div>
+                        <div class="text-[13px] font-bold text-purple-700 dark:text-purple-400"><i class="fa-solid fa-crown mr-1"></i>设为 VIP / 白名单账号（永久会员）</div>
                         <div class="text-[11px] text-purple-500 mt-1">开启后拥有免踢护身符及大盘专属标识</div>
                     </div>
                     <div class="relative">
@@ -446,8 +465,7 @@
                 </label>
             </div>
 
-        </div>
-        <div class="p-5 border-t border-gray-100 dark:border-white/5 flex justify-end gap-3 shrink-0 bg-white dark:bg-apple-cardDark rounded-b-2xl shadow-[0_-4px_10px_rgba(0,0,0,0.02)]">
+<div class="p-5 border-t border-gray-100 dark:border-white/5 flex justify-end gap-3 shrink-0 bg-white dark:bg-apple-cardDark rounded-b-2xl shadow-[0_-4px_10px_rgba(0,0,0,0.02)]">
             <button onclick="closeEditUserModal()" class="px-5 py-2.5 bg-gray-100 dark:bg-apple-hoverDark text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-apple-activeDark rounded-xl font-bold text-[13px] transition-colors">取消</button>
             <button onclick="submitEditUser()" id="save-user-btn" class="px-8 py-2.5 bg-brand-500 hover:bg-brand-600 text-white rounded-xl font-bold text-[13px] shadow-md active:scale-95 transition-all"><span id="save-user-text">保存配置</span></button>
         </div>
@@ -537,6 +555,51 @@
 </div>
 
 <script>
+const POLICY_TOGGLES = [
+    ['edit-enable-media-playback', 'enable_media_playback', 'EnableMediaPlayback', '媒体播放', '关闭后客户端无法起播'],
+    ['edit-enable-video-transcode', 'enable_video_transcoding', 'EnableVideoTranscoding', '允许视频转码', '关闭防止服务器 CPU 爆炸'],
+    ['edit-enable-remux', 'enable_playback_remuxing', 'EnablePlaybackRemuxing', 'Remux 混流封装', '视频转码的配套封装开关'],
+    ['edit-enable-audio-transcode', 'enable_audio_transcoding', 'EnableAudioTranscoding', '允许音频转码', '设备不支持时的保底策略'],
+    ['edit-enable-downloading', 'enable_downloading', 'EnableDownloading', '允许下载媒体', '允许拉取原文件，耗宽带'],
+    ['edit-enable-subtitle-downloading', 'enable_subtitle_downloading', 'EnableSubtitleDownloading', '允许字幕下载', '允许单独下载字幕文件'],
+    ['edit-enable-sync-transcoding', 'enable_sync_transcoding', 'EnableSyncTranscoding', '下载转码内容', '允许客户端同步转码后的内容'],
+    ['edit-enable-content-deletion', 'enable_content_deletion', 'EnableContentDeletion', '允许删除媒体', '关闭可防止用户误删库内容'],
+    ['edit-enable-live-tv', 'enable_live_tv', 'EnableLiveTvAccess', '电视直播', '允许观看电视直播频道'],
+    ['edit-enable-live-tv-management', 'enable_live_tv_management', 'EnableLiveTvManagement', '直播录播管理', '允许管理与录制直播内容'],
+    ['edit-enable-subtitle-management', 'enable_subtitle_management', 'EnableSubtitleManagement', '字幕管理', '允许管理字幕条目'],
+    ['edit-enable-media-conversion', 'enable_media_conversion', 'EnableMediaConversion', '媒体转换', '允许媒体格式转换'],
+    ['edit-enable-remote-access', 'enable_remote_access', 'EnableRemoteAccess', '远程访问', '允许远程访问该账号内容'],
+    ['edit-enable-remote-control', 'enable_remote_control_of_other_users', 'EnableRemoteControlOfOtherUsers', '控制其他用户', '允许远程控制其他用户'],
+    ['edit-enable-shared-device', 'enable_shared_device_control', 'EnableSharedDeviceControl', '控制共享设备', '允许控制共享设备'],
+    ['edit-allow-camera-upload', 'allow_camera_upload', 'AllowCameraUpload', '相机上传', '允许相机上传内容'],
+    ['edit-is-hidden', 'is_hidden', 'IsHidden', '本地登录隐藏', '在本地面板登录列表隐藏'],
+    ['edit-is-hidden-remotely', 'is_hidden_remotely', 'IsHiddenRemotely', '远程登录隐藏', '在远程登录列表隐藏'],
+    ['edit-enable-all-devices', 'enable_all_devices', 'EnableAllDevices', '允许所有设备', '关闭后只允许白名单设备 ID（原白名单保留）'],
+];
+const POLICY_GROUPS = [
+    ['播放', 'fa-film', ['edit-enable-media-playback', 'edit-enable-video-transcode', 'edit-enable-remux', 'edit-enable-audio-transcode']],
+    ['下载与同步', 'fa-file-arrow-down', ['edit-enable-downloading', 'edit-enable-subtitle-downloading', 'edit-enable-sync-transcoding', 'edit-enable-content-deletion']],
+    ['功能访问', 'fa-puzzle-piece', ['edit-enable-live-tv', 'edit-enable-live-tv-management', 'edit-enable-subtitle-management', 'edit-enable-media-conversion', 'edit-enable-remote-access', 'edit-enable-remote-control', 'edit-enable-shared-device', 'edit-allow-camera-upload']],
+    ['可见性与设备', 'fa-users-viewfinder', ['edit-is-hidden', 'edit-is-hidden-remotely', 'edit-enable-all-devices']],
+];
+function policyToggleMarkup(t) {
+    return `<label class="flex items-center justify-between p-3.5 border border-gray-200/80 dark:border-white/10 bg-gray-50/60 dark:bg-black/20 rounded-xl cursor-pointer hover:bg-gray-100/70 dark:hover:bg-apple-hoverDark transition-all shadow-sm">
+        <div><div class="text-[12.5px] font-bold text-gray-800 dark:text-gray-100">${t[3]}</div><div class="text-[10.5px] text-gray-500 mt-0.5">${t[4]}</div></div>
+        <div class="relative"><input type="checkbox" id="${t[0]}" class="sr-only peer"><div class="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-brand-500"></div></div>
+    </label>`;
+}
+function renderPolicyTogles() {
+    const box = document.getElementById('edit-policy-toggles');
+    if (!box || box.innerHTML) return;
+    box.innerHTML = POLICY_GROUPS.map(g => {
+        const rows = POLICY_TOGGLES.filter(t => g[2].includes(t[0])).map(policyToggleMarkup).join('');
+        return `<div class="p-4 border border-gray-200/80 dark:border-white/10 bg-white dark:bg-apple-cardDark rounded-xl shadow-sm">
+            <div class="text-[13px] font-bold text-gray-800 dark:text-gray-100 mb-3"><i class="fa-solid ${g[1]} mr-1 text-brand-500"></i>${g[0]}</div>
+            <div class="space-y-2">${rows}</div>
+        </div>`;
+    }).join('');
+}
+
 let users = [];
 let allLibraries = [];
 let selectedDuration = 30;
@@ -551,6 +614,7 @@ let selectedInvites = new Set();
 let currentApplyTemplate = null;
 
 document.addEventListener('DOMContentLoaded', function() {
+    renderPolicyTogles();
     loadLibraries();
     loadUsers();
 });
@@ -1275,6 +1339,13 @@ async function openEditUserModal(uid) {
     document.getElementById('edit-disabled').value = String(user.IsDisabled);
     document.getElementById('edit-expire').value = user.ExpireDate || '';
     document.getElementById('edit-password').value = '';
+    document.getElementById('edit-gift-points').value = '';
+    document.getElementById('edit-req-quota').value = (user.ReqQuota == null ? -1 : user.ReqQuota);
+    document.getElementById('edit-points').textContent = String(user.Points || 0);
+    document.getElementById('edit-emby-name').textContent = user.Name || '—';
+    document.getElementById('edit-emby-id').textContent = user.Id || uid;
+    document.getElementById('edit-blocked-tags').value = '';
+    document.getElementById('edit-stream-limit').value = '';
 
     const preview = document.getElementById('edit-avatar-preview');
     const avatarFb = document.getElementById('edit-avatar-fallback');
@@ -1295,16 +1366,24 @@ async function openEditUserModal(uid) {
         const res = await fetch("/api/manage/user/" + uid);
         const json = await res.json();
         if (json.status === 'success') {
+            renderPolicyTogles();
             user.EnableAllFolders = json.data.EnableAllFolders;
             user.EnabledFolders = json.data.EnabledFolders;
             currentExcludedSubFolders = json.data.ExcludedSubFolders || [];
-            document.getElementById('edit-enable-downloading').checked = json.data.EnableDownloading !== false;
-            document.getElementById('edit-enable-video-transcode').checked = json.data.EnableVideoTranscoding !== false;
-            document.getElementById('edit-enable-audio-transcode').checked = json.data.EnableAudioTranscoding !== false;
+            POLICY_TOGGLES.forEach(t => {
+                const el = document.getElementById(t[0]);
+                if (el) el.checked = json.data[t[2]] === true;
+            });
             document.getElementById('edit-max-parental-rating').value = (json.data.MaxParentalRating !== null && json.data.MaxParentalRating !== undefined) ? json.data.MaxParentalRating : "-1";
             document.getElementById('edit-max-concurrent').value = (json.data.MaxConcurrent !== null && json.data.MaxConcurrent !== undefined) ? json.data.MaxConcurrent : "";
+            document.getElementById('edit-stream-limit').value = (json.data.SimultaneousStreamLimit !== null && json.data.SimultaneousStreamLimit !== undefined) ? json.data.SimultaneousStreamLimit : "";
+            document.getElementById('edit-blocked-tags').value = (json.data.BlockedTags || []).join(', ');
             document.getElementById('edit-is-vip').checked = json.data.IsVIP === true;
             document.getElementById('edit-remark').value = json.data.Remark || json.data.remark || "";
+            document.getElementById('edit-points').textContent = String(json.data.Points == null ? (user.Points || 0) : json.data.Points);
+            document.getElementById('edit-req-quota').value = (json.data.ReqQuota == null ? -1 : json.data.ReqQuota);
+            document.getElementById('edit-emby-name').textContent = json.data.Name || user.Name || '—';
+            document.getElementById('edit-emby-id').textContent = json.data.Id || uid;
         }
     } catch(err) {}
     renderLibraryCheckboxes(user);
@@ -1360,13 +1439,17 @@ async function applyEditTemplate() {
                 toggleLibraryCheckboxes();
             }
             if (document.getElementById('apply-opt-pol').checked) {
-                document.getElementById('edit-enable-downloading').checked = tData.EnableDownloading !== false;
-                document.getElementById('edit-enable-video-transcode').checked = tData.EnableVideoTranscoding !== false;
-                document.getElementById('edit-enable-audio-transcode').checked = tData.EnableAudioTranscoding !== false;
+                renderPolicyTogles();
+                POLICY_TOGGLES.forEach(t => {
+                    const el = document.getElementById(t[0]);
+                    if (el && tData[t[2]] !== undefined && tData[t[2]] !== null) el.checked = tData[t[2]] === true;
+                });
+                document.getElementById('edit-stream-limit').value = (tData.SimultaneousStreamLimit !== null && tData.SimultaneousStreamLimit !== undefined) ? tData.SimultaneousStreamLimit : "";
                 document.getElementById('edit-max-concurrent').value = (tData.MaxConcurrent !== null && tData.MaxConcurrent !== undefined) ? tData.MaxConcurrent : "";
             }
             if (document.getElementById('apply-opt-par').checked) {
                 document.getElementById('edit-max-parental-rating').value = (tData.MaxParentalRating !== null && tData.MaxParentalRating !== undefined) ? tData.MaxParentalRating : "-1";
+                document.getElementById('edit-blocked-tags').value = (tData.BlockedTags || []).join(', ');
             }
 
             currentApplyTemplate = {
@@ -1406,6 +1489,9 @@ async function submitEditUser() {
     }
 
     try {
+        const quRaw = String(document.getElementById('edit-req-quota').value || '').trim();
+        const giftRaw = String(document.getElementById('edit-gift-points').value || '').trim();
+        const streamRaw = String(document.getElementById('edit-stream-limit').value || '').trim();
         const payload = {
             user_id: uid,
             is_disabled: (document.getElementById('edit-disabled').value === "true"),
@@ -1421,6 +1507,10 @@ async function submitEditUser() {
             max_concurrent: document.getElementById('edit-max-concurrent').value ? parseInt(document.getElementById('edit-max-concurrent').value) : null,
             is_vip: document.getElementById('edit-is-vip').checked,
             remark: document.getElementById('edit-remark').value.trim(),
+            req_quota: quRaw === '' ? -1 : parseInt(quRaw, 10),
+            gift_points: giftRaw === '' ? 0 : parseInt(giftRaw, 10),
+            simultaneous_stream_limit: streamRaw === '' ? null : parseInt(streamRaw, 10),
+            blocked_tags: document.getElementById('edit-blocked-tags').value.trim(),
 
             apply_template_id: currentApplyTemplate ? currentApplyTemplate.id : null,
             copy_library: currentApplyTemplate ? currentApplyTemplate.lib : true,
@@ -1428,6 +1518,7 @@ async function submitEditUser() {
             copy_parental: currentApplyTemplate ? currentApplyTemplate.par : true
         };
 
+        POLICY_TOGGLES.forEach(t => { payload[t[1]] = document.getElementById(t[0]).checked; });
         const res = await fetch('/api/manage/user/update', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},

@@ -2565,3 +2565,202 @@ class UnlimtedQuotaNoCostTest(unittest.TestCase):
             tpl = f.read()
         self.assertIn("无限额度 · 提交求片不消耗茉莉币", tpl)
         self.assertIn("Number(REQ_QUOTA) < 0", tpl)
+
+
+class UsersConfigFlixPilotTest(unittest.TestCase):
+    """用户编辑配置对标 FlixPilot：求片额度/赠币/Emby 细项权限字段与策略写入。"""
+
+    def _tpl(self, name):
+        with open(os.path.join(TEMPLATES_DIR, name), encoding="utf-8") as f:
+            return f.read()
+
+    def _fake(self):
+        class Resp:
+            def __init__(self_inner, code=200, data=None):
+                self_inner.status_code = code
+                self_inner.data = data or {}
+            def json(self_inner): return self_inner.data
+
+        meta = {"u1": {"user_id": "u1", "points": 10, "req_quota": -1, "remark": "",
+                       "expire_date": "2027-01-01", "max_concurrent": None, "is_vip": 0,
+                       "created_at": "2026-12-01"}}
+        policy = {"IsDisabled": False, "EnabledFolders": ["libA"], "EnableMediaPlayback": True,
+                  "EnableVideoPlaybackTranscoding": True, "EnableContentDownloading": True,
+                  "EnableAudioPlaybackTranscoding": True, "MaxParentalRating": 13,
+                  "EnablePlaybackRemuxing": False, "EnableAllDevices": True}
+        logs = []
+        note_calls = []
+        post_calls = []
+        sql_calls = []
+
+        def q(sql, params=None, one=False, **kw):
+            n = " ".join(str(sql).split())
+            sql_calls.append((n, params))
+            a = params if params else ()
+            if n.startswith("SELECT * FROM users_meta"):
+                r = meta.get(a[0]) if a else None
+                return dict(r) if r else None
+            if n.startswith("SELECT points FROM users_meta"):
+                r = meta.get(a[0]) or {}
+                return {"points": r.get("points", 0)}
+            if n.startswith("UPDATE users_meta SET expire_date"):
+                exp, mc, vip, rem, uid = a
+                meta[uid].update({"expire_date": exp, "max_concurrent": mc,
+                                  "is_vip": vip, "remark": rem})
+                return None
+            if n.startswith("UPDATE users_meta SET req_quota"):
+                qv, uid = a
+                meta[uid]["req_quota"] = qv
+                return None
+            if n.startswith("UPDATE users_meta SET points"):
+                pv, uid = a
+                meta[uid]["points"] = pv
+                return None
+            if n.startswith("INSERT INTO point_logs"):
+                logs.append(a)
+                return None
+            if n.startswith("INSERT INTO users_meta"):
+                uid, exp, mc, vip, rem, qv, created = a
+                meta[uid] = {"user_id": uid, "expire_date": exp, "max_concurrent": mc,
+                             "is_vip": vip, "remark": rem, "req_quota": qv,
+                             "points": 0, "created_at": created}
+                return None
+            return None
+
+        def get(url, **kw):
+            if url == "/Users/u1":
+                return Resp(200, {"Id": "u1", "Name": "alice", "Policy": dict(policy)})
+            return Resp(404, {})
+
+        def post(url, json=None, **kw):
+            post_calls.append((url, dict(json or {})))
+            return Resp(200, {})
+
+        def notify(*a, **kw):
+            note_calls.append((a, kw))
+
+        return Resp, meta, policy, logs, note_calls, post_calls, sql_calls, q, get, post, notify
+
+    def test_users_template_has_flixpilot_fields_and_policy_mapping(self):
+        tpl = self._tpl("users.html")
+        for k in ("id=\"edit-req-quota\"", "id=\"edit-gift-points\"", "id=\"edit-points\"",
+                  "id=\"edit-remark\"", "id=\"edit-blocked-tags\"", "id=\"edit-stream-limit\"",
+                  "id=\"edit-emby-id\"", "id=\"edit-emby-name\"", "edit-policy-toggles",
+                  "Emby 权限", "每月求片额度", "赠送茉莉币", "当前余额（茉莉币）",
+                  "POLICY_TOGGLES", "renderPolicyTogles", "fa-infinity"):
+            self.assertIn(k, tpl)
+        for k in ("enable_media_playback", "EnableMediaPlayback", "enable_playback_remuxing",
+                  "EnablePlaybackRemuxing", "EnableSubtitleDownloading", "EnableContentDeletion",
+                  "EnableLiveTvAccess", "EnableRemoteControlOfOtherUsers", "EnableSharedDeviceControl",
+                  "AllowCameraUpload", "EnableAllDevices", "IsHiddenRemotely",
+                  "EnablePlaybackRemuxing", "SimultaneousStreamLimit"):
+            self.assertIn(k, tpl)
+        self.assertIn("req_quota:", tpl)
+        self.assertIn("gift_points:", tpl)
+
+    def test_update_route_writes_policy_quota_gift_and_notice(self):
+        from app.routers import users as U
+        Resp, meta, policy, logs, notes, posts, sqls, q, get, post, notify = self._fake()
+        class Req:
+            session = {"user": {"id": "adm1", "is_admin": True}}
+        m = U.UserUpdateModelEx(
+            user_id="u1", req_quota=5, gift_points=30,
+            enable_media_playback=False, enable_playback_remuxing=True,
+            enable_subtitle_downloading=True, enable_subtitle_management=True,
+            enable_content_deletion=False, enable_media_conversion=True,
+            enable_live_tv=False, enable_live_tv_management=True,
+            enable_remote_access=False, enable_remote_control_of_other_users=True,
+            enable_shared_device_control=True, allow_camera_upload=True,
+            enable_sync_transcoding=True, is_hidden=True, is_hidden_remotely=True,
+            enable_all_devices=False, simultaneous_stream_limit=3,
+            blocked_tags="动作, 恐怖，科幻",
+            enable_downloading=True, enable_video_transcoding=True,
+            enable_audio_transcoding=True, max_parental_rating=17,
+            enable_all_folders=True, enabled_folders=[], excluded_sub_folders=[],
+            is_disabled=False, is_vip=True, remark="重点客户",
+        )
+        with mock.patch.object(U, "query_db", side_effect=q), \
+                mock.patch.object(U, "invalidate_users"), \
+                mock.patch.object(U, "add_sys_notification", side_effect=notify), \
+                mock.patch.object(U.media_api, "get", side_effect=get), \
+                mock.patch.object(U.media_api, "post", side_effect=post):
+            d = U.api_manage_user_update(m, Req())
+        self.assertEqual((d or {}).get("status"), "success")
+        # meta
+        self.assertEqual(meta["u1"]["req_quota"], 5)
+        self.assertEqual(meta["u1"]["points"], 40)
+        self.assertEqual(meta["u1"]["remark"], "重点客户")
+        self.assertEqual(meta["u1"]["is_vip"], 1)
+        self.assertEqual(len(logs), 1)
+        self.assertEqual(logs[0][2], "管理员赠送茉莉币")
+        self.assertEqual(logs[0][3], 30)
+        self.assertEqual(logs[0][4], 40)
+        self.assertEqual(len(notes), 1)
+        # policy
+        sent = [p for url, p in posts if url == "/Users/u1/Policy"]
+        self.assertEqual(len(sent), 1)
+        p = sent[0]
+        self.assertEqual(p.get("EnableMediaPlayback"), False)
+        self.assertEqual(p.get("EnablePlaybackRemuxing"), True)
+        self.assertEqual(p.get("EnableSubtitleDownloading"), True)
+        self.assertEqual(p.get("EnableSubtitleManagement"), True)
+        self.assertEqual(p.get("EnableContentDeletion"), False)
+        self.assertEqual(p.get("EnableMediaConversion"), True)
+        self.assertEqual(p.get("EnableLiveTvAccess"), False)
+        self.assertEqual(p.get("EnableLiveTvManagement"), True)
+        self.assertEqual(p.get("EnableRemoteAccess"), False)
+        self.assertEqual(p.get("EnableRemoteControlOfOtherUsers"), True)
+        self.assertEqual(p.get("EnableSharedDeviceControl"), True)
+        self.assertEqual(p.get("AllowCameraUpload"), True)
+        self.assertEqual(p.get("EnableSyncTranscoding"), True)
+        self.assertEqual(p.get("IsHidden"), True)
+        self.assertEqual(p.get("IsHiddenRemotely"), True)
+        self.assertEqual(p.get("EnableAllDevices"), False)
+        self.assertEqual(p.get("SimultaneousStreamLimit"), 3)
+        self.assertEqual(p.get("BlockedTags"), ["动作", "恐怖", "科幻"])
+        self.assertEqual(p.get("MaxParentalRating"), 17)
+        # 原本策略保留
+        self.assertEqual(p.get("EnabledFolders"), ["libA"])
+
+    def test_single_user_get_returns_extended_fields(self):
+        from app.routers import users as U
+        Resp, meta, policy, logs, notes, posts, sqls, q, get, post, notify = self._fake()
+        policy.update({"BlockedTags": ["动作", "恐怖"], "IsHidden": False,
+                       "EnableAllDevices": False, "SimultaneousStreamLimit": 0,
+                       "EnableMediaPlayback": False})
+        class Req:
+            session = {"user": {"id": "adm1", "is_admin": True}}
+        with mock.patch.object(U, "query_db", side_effect=q), \
+                mock.patch.object(U.media_api, "get", side_effect=get):
+            d = U.api_get_single_user("u1", Req())
+        self.assertEqual((d or {}).get("status"), "success")
+        data = (d or {}).get("data") or {}
+        self.assertEqual(data.get("Points"), 10)
+        self.assertEqual(data.get("ReqQuota"), -1)
+        self.assertEqual(data.get("EnableMediaPlayback"), False)
+        self.assertEqual(data.get("EnableAllDevices"), False)
+        self.assertEqual(data.get("SimultaneousStreamLimit"), 0)
+        self.assertEqual(data.get("BlockedTags"), ["动作", "恐怖"])
+        self.assertEqual(data.get("EnableSubtitleDownloading"), False)
+        self.assertEqual(data.get("EnableLiveTvAccess"), True)
+        self.assertIn("EnableRemoteControlOfOtherUsers", data)
+        self.assertIn("IsHiddenRemotely", data)
+
+    def test_update_without_quota_keeps_existing_quota_and_no_gift_when_zero(self):
+        from app.routers import users as U
+        Resp, meta, policy, logs, notes, posts, sqls, q, get, post, notify = self._fake()
+        meta["u1"]["req_quota"] = 9
+        class Req:
+            session = {"user": {"id": "adm1", "is_admin": True}}
+        m = U.UserUpdateModelEx(user_id="u1", gift_points=0, remark="备注")
+        with mock.patch.object(U, "query_db", side_effect=q), \
+                mock.patch.object(U, "invalidate_users"), \
+                mock.patch.object(U, "add_sys_notification", side_effect=notify), \
+                mock.patch.object(U.media_api, "get", side_effect=get), \
+                mock.patch.object(U.media_api, "post", side_effect=post):
+            d = U.api_manage_user_update(m, Req())
+        self.assertEqual((d or {}).get("status"), "success")
+        self.assertEqual(meta["u1"]["req_quota"], 9)
+        self.assertEqual(meta["u1"]["points"], 10)
+        self.assertEqual(len(logs), 0)
+        self.assertEqual(len(notes), 0)
