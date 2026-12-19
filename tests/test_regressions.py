@@ -3184,3 +3184,139 @@ class BotRequestSinglePageTest(unittest.TestCase):
         kw = pset.call_args[1]
         self.assertEqual(kw.get("page_mid"), 666)
         self.assertEqual(kw.get("tmdb"), "603")
+
+
+class BotInPlaceEditPageTest(unittest.TestCase):
+    """参考视频交互：点过的按钮消息原地编辑成新页面，不再删旧发新。"""
+
+    def tearDown(self):
+        from app.services import bot_user as BU
+        try:
+            BU._edit_end()
+        except Exception:
+            pass
+
+    @staticmethod
+    def _ok(content=b"x"):
+        r = mock.Mock(status_code=200, content=content)
+        r.json.return_value = {"ok": True, "result": {"message_id": 555}}
+        return r
+
+    @staticmethod
+    def _bad(desc, status=400):
+        r = mock.Mock(status_code=status, content=b"x")
+        r.json.return_value = {"ok": False, "description": desc}
+        return r
+
+    def test_text_page_is_edited_in_place(self):
+        from app.services import bot_user as BU
+        bot = mock.Mock()
+        BU._edit_begin("10001", 555, "tg", photo=False)
+        with mock.patch.object(BU.requests, "post", return_value=self._ok()) as post:
+            BU._say(bot, "10001", "新页面内容", "tg", {"inline_keyboard": []})
+        bot.send_message.assert_not_called()
+        self.assertEqual(post.call_count, 1)
+        url = post.call_args[0][0]
+        self.assertIn("/editMessageText", url)
+        body = post.call_args[1]["json"]
+        self.assertEqual(body["message_id"], 555)
+        self.assertEqual(body["text"], "新页面内容")
+        ctx = BU._edit_end()
+        self.assertTrue(ctx["used"])
+
+    def test_plain_say_in_edit_gets_home_button_by_default(self):
+        from app.services import bot_user as BU
+        bot = mock.Mock()
+        BU._edit_begin("10001", 556, "tg", photo=False)
+        with mock.patch.object(BU.requests, "post", return_value=self._ok()) as post:
+            BU._say(bot, "10001", "🎁 签到成功", "tg")
+        body = post.call_args[1]["json"]
+        rows = body["reply_markup"]["inline_keyboard"]
+        self.assertEqual(rows[-1][0]["callback_data"], "p_home")
+        self.assertIn("返回主菜单", rows[-1][0]["text"])
+        BU._edit_end()
+
+    def test_photo_panel_page_uses_caption_edit(self):
+        from app.services import bot_user as BU
+        bot = mock.Mock()
+        BU._edit_begin("10001", 557, "tg", photo=True)
+        with mock.patch.object(BU.requests, "post", return_value=self._ok()) as post:
+            BU._say(bot, "10001", "🌐 服务器状态", "tg", {"inline_keyboard": []})
+        bot.send_message.assert_not_called()
+        url = post.call_args[0][0]
+        self.assertIn("/editMessageCaption", url)
+        body = post.call_args[1]["json"]
+        self.assertEqual(body["message_id"], 557)
+        self.assertEqual(body["caption"], "🌐 服务器状态")
+        ctx = BU._edit_end()
+        self.assertTrue(ctx["used"])
+
+    def test_long_caption_falls_back_to_delete_and_send(self):
+        from app.services import bot_user as BU
+        bot = mock.Mock()
+        long_desc = "Bad Request: message caption is too long"
+        BU._edit_begin("10001", 558, "tg", photo=True)
+        with mock.patch.object(BU.requests, "post", return_value=self._bad(long_desc)) as post:
+            BU._say(bot, "10001", "很长的一页", "tg", {"inline_keyboard": []})
+        bot.send_message.assert_called_once()
+        self.assertEqual(post.call_count, 1)
+        ctx = BU._edit_end()
+        self.assertFalse(ctx["used"])
+
+    def test_edit_forbidden_falls_back_to_send(self):
+        from app.services import bot_user as BU
+        bot = mock.Mock()
+        BU._edit_begin("10001", 559, "tg", photo=False)
+        with mock.patch.object(BU.requests, "post",
+                               return_value=self._bad("Bad Request: message can't be edited")) as post:
+            BU._say(bot, "10001", "新页", "tg", {"inline_keyboard": []})
+        bot.send_message.assert_called_once()
+        self.assertEqual(post.call_count, 1)
+        ctx = BU._edit_end()
+        self.assertFalse(ctx["used"])
+
+    def test_say_page_edit_returns_same_message_id_for_pending(self):
+        from app.services import bot_user as BU
+        BU._edit_begin("10001", 777, "tg", photo=False)
+        try:
+            with mock.patch.object(BU.requests, "post", return_value=self._ok()) as post, \
+                    mock.patch.object(BU, "_pending_set") as pset:
+                BU._ask(mock.Mock(), "10001", "tg", "request", "🎬 我要求片")
+            self.assertIn("/editMessageText", post.call_args[0][0])
+            self.assertEqual(post.call_args[1]["json"]["message_id"], 777)
+            pset.assert_called_once_with("10001", "request", page_mid=777)
+        finally:
+            BU._edit_end()
+
+    def test_callback_keeps_message_when_handler_edited_in_place(self):
+        from app.services import bot_user as BU
+        bot = mock.Mock()
+        cq = {"id": "cb9", "data": "p_members",
+              "message": {"chat": {"id": 10001}, "message_id": 456}}
+        with mock.patch.object(BU, "_answer_cb_query_async"), \
+                mock.patch.object(BU, "_handle_panel_cb") as panel, \
+                mock.patch.object(BU, "_consume_msg") as consume, \
+                mock.patch.object(BU.requests, "post", return_value=self._ok()):
+            def _fake(*a, **k):
+                BU._say(bot, "10001", "👥 用户功能", "tg", {"inline_keyboard": []})
+            panel.side_effect = _fake
+            self.assertTrue(BU.handle_callback(cq, bot))
+        consume.assert_not_called()
+        bot.send_message.assert_not_called()
+
+    def test_callback_consumes_message_when_edit_impossible(self):
+        from app.services import bot_user as BU
+        bot = mock.Mock()
+        cq = {"id": "cb10", "data": "p_members",
+              "message": {"chat": {"id": 10001}, "message_id": 457}}
+        bad = self._bad("Bad Request: message can't be edited")
+        with mock.patch.object(BU, "_answer_cb_query_async"), \
+                mock.patch.object(BU, "_handle_panel_cb") as panel, \
+                mock.patch.object(BU, "_consume_msg") as consume, \
+                mock.patch.object(BU.requests, "post", return_value=bad):
+            def _fake(*a, **k):
+                BU._say(bot, "10001", "👥 用户功能", "tg", {"inline_keyboard": []})
+            panel.side_effect = _fake
+            self.assertTrue(BU.handle_callback(cq, bot))
+        bot.send_message.assert_called_once()
+        consume.assert_called_once_with("10001", 457)

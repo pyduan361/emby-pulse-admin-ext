@@ -332,7 +332,74 @@ def _e(s) -> str:
     return html.escape(str(s or ""), quote=False)
 
 
+_EDIT_CTX = threading.local()
+
+
+def _edit_begin(cid, mid, platform="tg", photo=False):
+    """开始一次「原地改页」：回调里发出的第一条页面会改写被点的那条消息。"""
+    if not mid:
+        _EDIT_CTX.ctx = None
+        return
+    _EDIT_CTX.ctx = {"cid": str(cid), "mid": int(mid), "platform": platform,
+                     "photo": bool(photo), "used": False}
+
+
+def _edit_end():
+    ctx = getattr(_EDIT_CTX, "ctx", None)
+    _EDIT_CTX.ctx = None
+    return ctx
+
+
+def _edit_active(cid, platform="tg"):
+    ctx = getattr(_EDIT_CTX, "ctx", None)
+    if not ctx or ctx.get("used"):
+        return None
+    if str(cid) != ctx.get("cid") or platform != ctx.get("platform"):
+        return None
+    return ctx
+
+
+def _try_edit_in_place(ctx, text, keyboard=None):
+    """把被点的那条消息原地改成新页面（文字页 editMessageText / 图文主面板 editMessageCaption）。"""
+    token = str(cfg.get("tg_bot_token") or "").strip()
+    if not token:
+        return False
+    kb = keyboard if keyboard is not None else {"inline_keyboard": []}
+    methods = ("editMessageCaption", "editMessageText") if ctx.get("photo") else ("editMessageText", "editMessageCaption")
+    for method in methods:
+        payload = {"chat_id": ctx["cid"], "message_id": ctx["mid"],
+                   "parse_mode": "HTML", "reply_markup": kb}
+        if method == "editMessageText":
+            payload["text"] = text
+            payload["disable_web_page_preview"] = True
+        else:
+            payload["caption"] = text
+        try:
+            r = requests.post(f"https://api.telegram.org/bot{token}/{method}",
+                              json=payload, timeout=10)
+            data = r.json() if r.content else {}
+            if r.status_code == 200 and data.get("ok"):
+                ctx["used"] = True
+                return True
+            desc = str(data.get("description") or "")
+            low = desc.lower()
+            if "message is not modified" in low:
+                ctx["used"] = True
+                return True
+            if any(k in low for k in ("message can't be edited", "message to edit not found",
+                                      "chat_write_forbidden", "message_id_invalid",
+                                      "caption is too long", "caption too long",
+                                      "message_too_long")):
+                return False
+        except Exception as e:
+            logger.warning(f"[面板] 原地改页异常 {method}: {e}")
+    return False
+
+
 def _say(bot, cid, text: str, platform="tg", keyboard=None):
+    ctx = _edit_active(cid, platform)
+    if ctx and _try_edit_in_place(ctx, text, keyboard if keyboard is not None else _cancel_kb()):
+        return
     try:
         bot.send_message(cid, text, platform=platform, reply_markup=keyboard)
     except Exception as e:
@@ -341,6 +408,9 @@ def _say(bot, cid, text: str, platform="tg", keyboard=None):
 
 def _say_page(bot, cid, platform, text, keyboard=None):
     """发送一条面板消息并返回 message_id，便于下一步把旧页收掉。"""
+    ctx = _edit_active(cid, platform)
+    if ctx and _try_edit_in_place(ctx, text, keyboard):
+        return ctx["mid"]
     token = str(cfg.get("tg_bot_token") or "").strip()
     if platform == "tg" and token:
         body = {"chat_id": cid, "text": text, "parse_mode": "HTML",
@@ -375,6 +445,9 @@ def _banner_path():
 
 def _say_photo(bot, cid, caption: str, platform="tg", keyboard=None):
     """优先发带图的面板；图缺失或发送失败时退回纯文本，不影响功能。"""
+    ctx = _edit_active(cid, platform)
+    if ctx and _try_edit_in_place(ctx, caption, keyboard):
+        return
     path = _banner_path()
     if platform == "tg" and path and hasattr(bot, "send_photo"):
         try:
@@ -2135,7 +2208,7 @@ def cmd_status(bot, cid, args, platform="tg"):
     # 以前这里直接复用 _start_kb，等于把整个主面板又贴一遍——和 /start 的按钮完全重复。
     nav = [[
         _btn("🔄 刷新", "u_status"),
-        _btn("♻️ 回主界面", "p_home"),
+        _btn("♻️ 返回主菜单", "p_home"),
     ]]
     if _can_manage(cid):
         nav.append([_btn("⚙️ 管理菜单", "p_admin")])
@@ -2170,7 +2243,7 @@ def cmd_checkin(bot, cid, args, platform="tg"):
         ).fetchone()
         if dup:
             conn.close()
-            return _say(bot, cid, "✅ 今天已经签到过了，明天再来吧～", platform)
+            return _say(bot, cid, "✅ 今天已经签到过了，明天再来吧～", platform, _cancel_kb())
 
         lo = int(cfg_rows.get("checkin_min", 10) or 10)
         hi = int(cfg_rows.get("checkin_max", 30) or 30)
@@ -2188,7 +2261,7 @@ def cmd_checkin(bot, cid, args, platform="tg"):
         )
         conn.commit()
         conn.close()
-        _say(bot, cid, f"🎁 <b>签到成功</b>\n\n本次获得 <b>{reward}</b> 茉莉币\n当前余额 <b>{balance}</b> 茉莉币", platform)
+        _say(bot, cid, f"🎁 <b>签到成功</b>\n\n本次获得 <b>{reward}</b> 茉莉币\n当前余额 <b>{balance}</b> 茉莉币", platform, _cancel_kb())
     except Exception as e:
         try:
             conn.close()
@@ -2885,7 +2958,7 @@ def _req_kb(cid) -> dict:
 def _req_block_kb() -> dict:
     return {"inline_keyboard": [
         [_btn("📜 求片规则", "u_reqrules"), _btn("🔁 换个片名", "p_req_new")],
-        [_btn("♻️ 回主界面", "p_home")],
+        [_btn("♻️ 返回主菜单", "p_home")],
     ]}
 
 
@@ -3294,7 +3367,7 @@ def _request_intent_result_text(parsed, res, dup_map):
         if dup:
             lines.append(f"　　ℹ️ {_e(_req_duplicate_summary(dup))}")
         rows.append([_btn(f"{i + 1}. {icon} {x['title']}{year}"[:56], f"p_req_pick:{i}")])
-    rows.append([_btn("🔁 换个关键词", "p_req_new"), _btn("♻️ 回主界面", "p_home")])
+    rows.append([_btn("🔁 换个关键词", "p_req_new"), _btn("♻️ 返回主菜单", "p_home")])
     lines += ["", "点下方条目确认提交；剧集下一步会让你选季。"]
     return "\n".join(lines), {"inline_keyboard": rows}
 
@@ -3354,7 +3427,7 @@ def handle_request_intent(text: str, cid, platform, bot) -> bool:
             return True
         if status == "not_found":
             _say(bot, cid, _request_intent_not_found_text(parsed, res), platform,
-                 {"inline_keyboard": [[_btn("🔁 换个关键词", "p_req_new"), _btn("♻️ 回主界面", "p_home")]]})
+                 {"inline_keyboard": [[_btn("🔁 换个关键词", "p_req_new"), _btn("♻️ 返回主菜单", "p_home")]]})
             return True
 
         items = res.get("items") or []
@@ -3547,7 +3620,7 @@ def _submit_request(bot, cid, platform, title, kind="movie"):
             "换个片名或加年份再试：\n"
             "<code>沙丘2 2024</code>　<code>漫长的季节</code>",
             platform,
-            {"inline_keyboard": [[_btn("🔁 重新搜索", "p_req_new"), _btn("♻️ 回主界面", "p_home")]]},
+            {"inline_keyboard": [[_btn("🔁 重新搜索", "p_req_new"), _btn("♻️ 返回主菜单", "p_home")]]},
         )
 
     _REQ_CAND[str(cid)] = {"at": time.time(), "items": items}
@@ -3571,7 +3644,7 @@ def _req_candidates(name, items, filtered_n: int = 0) -> tuple:
         if x.get("overview"):
             lines.append(f"　　<i>{_e(x['overview'][:60])}</i>")
         rows.append([_btn(f"{i + 1}. {icon} {x['title']}{year}"[:56], f"p_req_pick:{i}")])
-    rows.append([_btn("🔁 换个片名再搜", "p_req_new"), _btn("♻️ 回主界面", "p_home")])
+    rows.append([_btn("🔁 换个片名再搜", "p_req_new"), _btn("♻️ 返回主菜单", "p_home")])
     return "\n".join(lines), {"inline_keyboard": rows}
 
 
@@ -3581,7 +3654,7 @@ def _req_pick(bot, cid, platform, idx: int):
     if not st or time.time() - st.get("at", 0) > _REQ_CAND_TTL:
         return _say(
             bot, cid, "⏳ 这版候选过期了，重新搜一次片名。", platform,
-            {"inline_keyboard": [[_btn("🔁 重新搜索", "p_req_new"), _btn("♻️ 回主界面", "p_home")]]},
+            {"inline_keyboard": [[_btn("🔁 重新搜索", "p_req_new"), _btn("♻️ 返回主菜单", "p_home")]]},
         )
     items = st.get("items") or []
     if not (0 <= idx < len(items)):
@@ -4990,7 +5063,7 @@ def _ask(bot, cid, platform, action: str, text: str, **extra):
 
 
 def _cancel_kb() -> dict:
-    return {"inline_keyboard": [[_btn("♻️ 回主界面", "p_home")]]}
+    return {"inline_keyboard": [[_btn("♻️ 返回主菜单", "p_home")]]}
 
 
 # ---------------- 定价 ----------------
@@ -5078,7 +5151,7 @@ def _member_panel(cid) -> tuple:
         [("🔐 安全码", "p_safe"), ("🆘 忘记密码", "p_forgot")],
         [("🔑 改密码", "p_pass"), ("💠 我的设备", "u_devices")],
         [("📋 求片进度查询", "u_requests")],
-        [("♻️ 回主界面", "p_home")],
+        [("♻️ 返回主菜单", "p_home")],
     ]
     return text, {"inline_keyboard": [[_btn(t, d) for t, d in r] for r in rows]}
 
@@ -5115,7 +5188,7 @@ def _store_panel(cid) -> tuple:
     if _whitelist_on():
         rows[1].append(("♾️ 兑换白名单", "p_whitelist"))
     rows.append([("🔍 我的注册码", "p_codes"), ("🔄 刷新", "p_store")])
-    rows.append([("♻️ 回主界面", "p_home")])
+    rows.append([("♻️ 返回主菜单", "p_home")])
     return "\n".join(lines), {"inline_keyboard": [[_btn(t, d) for t, d in r] for r in rows]}
 
 
@@ -6425,14 +6498,14 @@ def _flow_toggle_view(bot, cid, platform):
             "🎬 <b>账号当前：已隐藏</b>\n\n"
             "隐藏状态下无法登录观看。点下面按钮恢复。"
         )
-        rows = [[("✅ 恢复显示", "p_toggle:on")], [("♻️ 回主界面", "p_home")]]
+        rows = [[("✅ 恢复显示", "p_toggle:on")], [("♻️ 返回主菜单", "p_home")]]
     else:
         text = (
             "🎬 <b>账号当前：正常显示</b>\n\n"
             "隐藏后你自己也登不上，需要管理员或点按钮才能恢复。\n"
             "确认要隐藏吗？"
         )
-        rows = [[("✖️ 确认隐藏", "p_toggle:off")], [("♻️ 回主界面", "p_home")]]
+        rows = [[("✖️ 确认隐藏", "p_toggle:off")], [("♻️ 返回主菜单", "p_home")]]
     return _say(bot, cid, text, platform, {"inline_keyboard": [[_btn(t, d) for t, d in r] for r in rows]})
 
 
@@ -6844,69 +6917,82 @@ def handle_callback(cq, bot) -> bool:
         # p_xxx -> "xxx"；a_xxx 保持原样（_handle_panel_cb 里自己判 a_ 转 _admin_cb）
         _msg = cq.get("message") or {}
         _mid = _msg.get("message_id")
+        # 学习参考 Bot：会员点过的这条页面原地变成新页面（编辑消息），改不动才删旧页发新页
+        _inplace = bool(_mid and data.startswith("p_") and not data.startswith("p_a_")
+                        and data not in ("p_cancel", "p_noop", "p_admin"))
+        if _inplace:
+            _edit_begin(cid, _mid, "tg", photo=bool(_msg.get("photo")))
         try:
             _handle_panel_cb(data[2:] if data.startswith("p_") else data, cid, bot, mid=_mid)
-            # 点过的会员页面在动作完成后直接删掉：不堆一级/二级/三级页，管理端的 a_/p_a_ 卡片不在此列
-            if (_mid and data.startswith("p_") and not data.startswith("p_a_")
-                    and data not in ("p_cancel", "p_noop")):
+            _ctx = _edit_end() if _inplace else None
+            if _inplace and not (_ctx and _ctx.get("used")):
                 _consume_msg(cid, _mid)
         except Exception as e:
+            _ctx = _edit_end() if _inplace else None
+            if _inplace and not (_ctx and _ctx.get("used")) and _mid:
+                _consume_msg(cid, _mid)
             logger.error(f"[面板] 回调 {data} 异常: {e}\n{traceback.format_exc()}")
             _say(bot, cid, f"❌ 操作失败：{_e(e)}", "tg")
         return True
 
     action = data[2:]
-    _u_mid = (cq.get("message") or {}).get("message_id")
-    if action.startswith("buy:"):
-        _do_buy(bot, cid, action.split(":", 1)[1], "tg")
-    elif action == "me":
-        cmd_me(bot, cid, [], "tg")
-    elif action == "latest":
-        cmd_latest(bot, cid, [], "tg")
-    elif action == "hot":
-        cmd_hot(bot, cid, [], "tg")
-    elif action == "checkin":
-        cmd_checkin(bot, cid, [], "tg")
-    elif action == "coins":
-        cmd_coins(bot, cid, [], "tg")
-    elif action == "store":
-        _store_all_page(bot, cid, "tg")
-    elif action.startswith("sub:"):
-        _do_sub(bot, cid, action.split(":", 1)[1], "tg")
-    elif action.startswith("unsub:"):
-        _do_unsub(bot, cid, action.split(":", 1)[1], "tg")
-    elif action == "mysubs":
-        cmd_mysubs(bot, cid, [], "tg")
-    elif action == "rank":
-        cmd_rank(bot, cid, [], "tg")
-    elif action in ("requests", "request_progress", "req_progress", "req_query"):
-        cmd_requests(bot, cid, [], "tg")
-    elif action == "reqrules":
-        cmd_reqrules(bot, cid, [], "tg")
-    elif action == "help":
-        cmd_help(bot, cid, [], "tg")
-    elif action == "bind_help":
-        _bind_help(bot, cid, "tg")
-    elif action == "reg_code":
-        _reg_code_hint(bot, cid, "tg")
-    elif action == "create":
-        _pending_clear(cid)
-        _flow_create(bot, cid, "tg", "")
-    elif action == "rebind":
-        _rebind(bot, cid, "tg")
-    elif action == "devices":
-        cmd_mydevices(bot, cid, [], "tg")
-    elif action == "quota":
-        cmd_quota(bot, cid, [], "tg")
-    elif action == "status":
-        cmd_status(bot, cid, [], "tg")
-    else:
-        # 旧消息里的按钮（面板改版后残留）不能点了没反应
-        logger.info(f"[面板] 未识别的会员按钮 u_{action}")
-        _say(bot, cid, "该按钮已过期，发 <code>/start</code> 或点下面的主界面刷新。", "tg", _cancel_kb())
-    # 点过的旧页面/旧结果在动作完成后删掉，只留最新这一条
+    _u_msg = cq.get("message") or {}
+    _u_mid = _u_msg.get("message_id")
     if _u_mid:
-        _consume_msg(cid, _u_mid)
+        _edit_begin(cid, _u_mid, "tg", photo=bool(_u_msg.get("photo")))
+    try:
+        if action.startswith("buy:"):
+            _do_buy(bot, cid, action.split(":", 1)[1], "tg")
+        elif action == "me":
+            cmd_me(bot, cid, [], "tg")
+        elif action == "latest":
+            cmd_latest(bot, cid, [], "tg")
+        elif action == "hot":
+            cmd_hot(bot, cid, [], "tg")
+        elif action == "checkin":
+            cmd_checkin(bot, cid, [], "tg")
+        elif action == "coins":
+            cmd_coins(bot, cid, [], "tg")
+        elif action == "store":
+            _store_all_page(bot, cid, "tg")
+        elif action.startswith("sub:"):
+            _do_sub(bot, cid, action.split(":", 1)[1], "tg")
+        elif action.startswith("unsub:"):
+            _do_unsub(bot, cid, action.split(":", 1)[1], "tg")
+        elif action == "mysubs":
+            cmd_mysubs(bot, cid, [], "tg")
+        elif action == "rank":
+            cmd_rank(bot, cid, [], "tg")
+        elif action in ("requests", "request_progress", "req_progress", "req_query"):
+            cmd_requests(bot, cid, [], "tg")
+        elif action == "reqrules":
+            cmd_reqrules(bot, cid, [], "tg")
+        elif action == "help":
+            cmd_help(bot, cid, [], "tg")
+        elif action == "bind_help":
+            _bind_help(bot, cid, "tg")
+        elif action == "reg_code":
+            _reg_code_hint(bot, cid, "tg")
+        elif action == "create":
+            _pending_clear(cid)
+            _flow_create(bot, cid, "tg", "")
+        elif action == "rebind":
+            _rebind(bot, cid, "tg")
+        elif action == "devices":
+            cmd_mydevices(bot, cid, [], "tg")
+        elif action == "quota":
+            cmd_quota(bot, cid, [], "tg")
+        elif action == "status":
+            cmd_status(bot, cid, [], "tg")
+        else:
+            # 旧消息里的按钮（面板改版后残留）不能点了没反应
+            logger.info(f"[面板] 未识别的会员按钮 u_{action}")
+            _say(bot, cid, "该按钮已过期，发 <code>/start</code> 或点下面的主界面刷新。", "tg", _cancel_kb())
+    finally:
+        # 原地改成新页面成功就保留这条消息；改不动才删旧页，保证只留最新一页
+        _u_ctx = _edit_end() if _u_mid else None
+        if _u_mid and not (_u_ctx and _u_ctx.get("used")):
+            _consume_msg(cid, _u_mid)
     return True
 
 
