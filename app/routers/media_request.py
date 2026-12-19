@@ -522,12 +522,23 @@ async def submit_media_request(request: Request):
         points_before = pt_row[0] if pt_row else 0
         current_points = points_before
         charged = 0
-        
-        if enable_cost:
+
+        # 🔥 求片额度：-1（或空）= 不限；0 = 已用尽。扣费前先判定，无限额度不消耗茉莉币。
+        c.execute("SELECT req_quota FROM users_meta WHERE user_id = ?", (uid,))
+        q_row = c.fetchone()
+        quota = -1
+        if q_row and q_row[0] is not None:
+            quota = int(q_row[0])
+        unlimted_quota = quota < 0
+        if quota == 0:
+            conn.close()
+            return {"status": "error", "message": "你的求片额度已用完，请联系管理员追加额度后再来。"}
+
+        if enable_cost and not unlimted_quota:
             c.execute("SELECT value FROM point_config WHERE key = 'req_cost'")
             cost_val = c.fetchone()
             req_cost = int(cost_val[0]) if cost_val else 50
-            
+
             if current_points < req_cost:
                 conn.close()
                 return {"status": "error", "message": f"茉莉币不足！求片需消耗 {req_cost} 茉莉币，当前仅有 {current_points} 茉莉币。请前往首页签到。"}
@@ -539,17 +550,7 @@ async def submit_media_request(request: Request):
             status_map = {0: "待处理", 1: "已通过待下载", 2: "已入库", 3: "已拒绝", 4: "已接单，正在上片"}
             return {"status": "error", "message": f"该资源工单已存在，当前状态：{status_map.get(existing[0], '未知')}"}
 
-        # 🔥 求片额度：-1 = 不限；0 = 已用尽
-        c.execute("SELECT req_quota FROM users_meta WHERE user_id = ?", (uid,))
-        q_row = c.fetchone()
-        quota = -1
-        if q_row and q_row[0] is not None:
-            quota = int(q_row[0])
-        if quota == 0:
-            conn.close()
-            return {"status": "error", "message": "你的求片额度已用完，请联系管理员追加额度后再来。"}
-
-        if enable_cost and req_cost > 0:
+        if enable_cost and not unlimted_quota and req_cost > 0:
             new_points = current_points - req_cost
             charged = req_cost
             c.execute("UPDATE users_meta SET points = ? WHERE user_id = ?", (new_points, uid))
@@ -624,7 +625,7 @@ _APP_TYPE_MAP = {"电影": "movie", "剧集": "tv", "动漫": "anime", "纪录�
 
 @router.post("/api/requests/app_submit")
 async def app_submit_request(request: Request):
-    """新版求片表单（片名 + 类型四选一 + 备注）：扣 5 茉莉币、成长 +10。"""
+    """新版求片表单（片名 + 类型四选一 + 备注）：普通用户扣 5 茉莉币、成长 +10；无限额度用户不扣茉莉币。"""
     user = request.session.get("req_user")
     if not user: return {"status": "error", "message": "请先绑定 Emby 账号"}
     uid = user.get("Id"); uname = user.get("Name") or ""
@@ -655,6 +656,9 @@ async def app_submit_request(request: Request):
         points_before = int(prow[0] or 0) if prow else 0
         quota = -1 if (not prow or prow[1] is None) else int(prow[1])
         growth = int(prow[2] or 0) if prow else 0
+        # 无限额度用户求片不消耗茉莉币（扣费前先判额度，也不做余额拦截）
+        if quota < 0:
+            cost = 0
         if cost > 0 and points_before < cost:
             conn.close()
             return {"status": "error", "message": "茉莉币不足，明天签到再来求片"}

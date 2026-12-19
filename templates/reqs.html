@@ -312,7 +312,9 @@ async function doSubmit(ev) {
     openTicket(t);
 }
 function updateCoinsLine() {
-    document.getElementById('formNote').textContent = '提交消耗 5 茉莉币 · 当前余额 ' + COINS;
+    const unlimted = (REQ_QUOTA != null && Number(REQ_QUOTA) < 0);
+    const costTxt = unlimted ? '无限额度 · 提交求片不消耗茉莉币' : '提交消耗 5 茉莉币';
+    document.getElementById('formNote').textContent = costTxt + ' · 当前余额 ' + COINS;
 }
 function paintReqQuota() {
     const el = document.getElementById('reqQuota');
@@ -324,6 +326,7 @@ function paintReqQuota() {
         el.innerHTML = ' · 额度 ' + Number(REQ_QUOTA) + ' 次';
     }
     el.classList.remove('hidden');
+    updateCoinsLine();
 }
 
 /* ---------- 热度榜 ---------- */

@@ -2341,3 +2341,200 @@ class WeakPwBindingGuardTest(unittest.TestCase):
                 mock.patch.object(WPG, "clear_weak") as cl:
             AO.reset_password("alice", "Pulse2026!@")
         self.assertEqual(cl.call_count, 1)
+
+
+class UnlimtedQuotaNoCostTest(unittest.TestCase):
+    """无限求片额度用户提交求片不消耗茉莉币；非无限用户仍按原规则扣费。"""
+
+    def _db(self):
+        class Cursor:
+            def __init__(self_inner, db):
+                self_inner.db = db
+                self_inner.rows = []
+            def execute(self_inner, sql, *args):
+                n = " ".join(str(sql).split())
+                self_inner.db.calls.append((n, args))
+                a = args[0] if (args and isinstance(args[0], tuple)) else args
+                self_inner.rows = []
+                users = self_inner.db.users
+                if "point_config WHERE key = 'enable_req_cost'" in n:
+                    self_inner.rows = [(self_inner.db.config.get("enable_req_cost", "1"),)]
+                elif "point_config WHERE key = 'req_cost'" in n:
+                    self_inner.rows = [(self_inner.db.config.get("req_cost", "50"),)]
+                elif "point_config WHERE key = 'req_form_cost'" in n:
+                    self_inner.rows = [(self_inner.db.config.get("req_form_cost", "5"),)]
+                elif n.startswith("SELECT points FROM users_meta"):
+                    u = users.get(a[0]) or {"points": 0}
+                    self_inner.rows = [(u.get("points", 0),)]
+                elif n.startswith("SELECT req_quota FROM users_meta"):
+                    u = users.get(a[0]) or {"quota": -1}
+                    self_inner.rows = [(u.get("quota"),)]
+                elif n.startswith("SELECT points, req_quota, growth FROM users_meta"):
+                    u = users.get(a[0]) or {}
+                    self_inner.rows = [(u.get("points", 0), u.get("quota"), u.get("growth", 0))]
+                elif "SELECT status FROM media_requests" in n:
+                    self_inner.rows = []
+                elif "SELECT MIN(tmdb_id)" in n:
+                    self_inner.rows = [(-10,)]
+                elif "SELECT COUNT(*) AS cnt FROM media_requests" in n:
+                    self_inner.rows = [(1,)]
+                elif "SELECT COUNT(*) AS cnt FROM request_users" in n:
+                    self_inner.rows = [(3,)]
+                elif n.startswith("UPDATE users_meta SET points = ?, growth = ?"):
+                    pts, growth, uid = a
+                    users[uid]["points"] = pts; users[uid]["growth"] = growth
+                elif n.startswith("UPDATE users_meta SET growth = ?"):
+                    growth, uid = a
+                    users[uid]["growth"] = growth
+                elif n.startswith("UPDATE users_meta SET points = ?"):
+                    pts, uid = a
+                    users[uid]["points"] = pts
+                elif n.startswith("UPDATE users_meta SET req_quota = ?"):
+                    q, uid = a
+                    users[uid]["quota"] = q
+            def fetchone(self_inner):
+                return self_inner.rows[0] if self_inner.rows else None
+            def fetchall(self_inner):
+                return list(self_inner.rows)
+
+        class Conn:
+            def __init__(self_inner, db):
+                self_inner.db = db
+                self_inner.cur = Cursor(db)
+            def cursor(self_inner): return self_inner.cur
+            def commit(self_inner): pass
+            def close(self_inner): pass
+
+        class FakeSql:
+            Row = "row"
+            def __init__(self_inner, db): self_inner.db = db
+            def connect(self_inner, *a, **kw): return Conn(self_inner.db)
+
+        class DB:
+            def __init__(self_inner):
+                self_inner.users = {}
+                self_inner.calls = []
+                self_inner.config = {"enable_req_cost": "1", "req_cost": "50", "req_form_cost": "5"}
+            def connect(self_inner, *a, **kw):
+                return Conn(self_inner)
+
+        db = DB()
+        return db, FakeSql(db)
+
+    def _req(self, payload, uid="u1", name="alice"):
+        class Req:
+            session = {"req_user": {"Id": uid, "Name": name}}
+            async def json(self_inner): return payload
+        return Req()
+
+    def _run_old(self, db, sqlf, payload):
+        import asyncio
+        from app.routers import media_request as M
+        class Bot:
+            def _notify_new_request(self_inner, *a, **kw): return {}
+        with mock.patch.object(M, "sqlite3", sqlf), \
+                mock.patch.object(M, "add_sys_notification"), \
+                mock.patch.object(M, "bot_user", Bot()), \
+                mock.patch.object(M, "check_request_policy", return_value={"blocked": False}):
+            return asyncio.run(M.submit_media_request(self._req(payload)))
+
+    def _run_app(self, db, sqlf, payload):
+        import asyncio
+        from app.routers import media_request as M
+        class Bot:
+            def _notify_new_request(self_inner, *a, **kw): return {}
+        with mock.patch.object(M, "sqlite3", sqlf), \
+                mock.patch.object(M, "add_sys_notification"), \
+                mock.patch.object(M, "bot_user", Bot()), \
+                mock.patch.object(M, "check_request_policy", return_value={"blocked": False}):
+            return asyncio.run(M.app_submit_request(self._req(payload)))
+
+    def test_old_submit_unlimted_quota_does_not_charge_coins(self):
+        db, sqlf = self._db()
+        db.users["u1"] = {"points": 26, "quota": -1}
+        d = self._run_old(db, sqlf, {"tmdb_id": 501, "season": 0, "media_type": "movie",
+                                     "title": "无限额度片", "year": "2025", "poster_path": ""})
+        self.assertEqual(d.get("status"), "success")
+        self.assertEqual(d.get("cost"), 0)
+        self.assertEqual(d.get("balance"), 26)
+        self.assertEqual(db.users["u1"]["points"], 26)
+        self.assertEqual(db.users["u1"]["quota"], -1)
+        self.assertTrue(db.users["u1"]["quota"] < 0)
+        self.assertTrue(not any("point_logs" in c[0] for c in db.calls))
+        self.assertTrue(not any("SET req_quota" in c[0] for c in db.calls))
+        self.assertEqual((d.get("ticket") or {}).get("cost"), 0)
+
+    def test_old_submit_unlimted_quota_bypasses_insufficient_check(self):
+        db, sqlf = self._db()
+        db.users["u1"] = {"points": 3, "quota": -1}
+        d = self._run_old(db, sqlf, {"tmdb_id": 502, "season": 0, "media_type": "movie",
+                                     "title": "余额很少也能求", "year": "2025", "poster_path": ""})
+        self.assertEqual(d.get("status"), "success")
+        self.assertEqual(db.users["u1"]["points"], 3)
+        self.assertEqual(d.get("cost"), 0)
+
+    def test_old_submit_finite_quota_still_charges(self):
+        db, sqlf = self._db()
+        db.users["u1"] = {"points": 80, "quota": 2}
+        d = self._run_old(db, sqlf, {"tmdb_id": 503, "season": 0, "media_type": "movie",
+                                     "title": "有限额度片", "year": "2025", "poster_path": ""})
+        self.assertEqual(d.get("status"), "success")
+        self.assertEqual(d.get("cost"), 50)
+        self.assertEqual(db.users["u1"]["points"], 30)
+        self.assertEqual(db.users["u1"]["quota"], 1)
+        self.assertTrue(any("point_logs" in c[0] for c in db.calls))
+
+    def test_old_submit_finite_quota_upufficient_balance_still_rejects(self):
+        db, sqlf = self._db()
+        db.users["u1"] = {"points": 26, "quota": 2}
+        d = self._run_old(db, sqlf, {"tmdb_id": 504, "season": 0, "media_type": "movie",
+                                     "title": "币不够片", "year": "2025", "poster_path": ""})
+        self.assertEqual(d.get("status"), "error")
+        self.assertTrue("茉莉币不足" in (d.get("message") or ""))
+        self.assertEqual(db.users["u1"]["points"], 26)
+        self.assertEqual(db.users["u1"]["quota"], 2)
+
+    def test_app_submit_unlimted_quota_does_not_charge_and_grows(self):
+        db, sqlf = self._db()
+        db.users["u1"] = {"points": 3, "quota": -1, "growth": 40}
+        d = self._run_app(db, sqlf, {"title": "无限新版片", "type": "电影", "note": ""})
+        self.assertEqual(d.get("status"), "success")
+        self.assertEqual(d.get("coins"), 3)
+        self.assertEqual(d.get("growth"), 50)
+        ticket = d.get("ticket") or {}
+        self.assertEqual(ticket.get("cost"), 0)
+        self.assertEqual(ticket.get("points_before"), 3)
+        self.assertEqual(ticket.get("points_after"), 3)
+        self.assertEqual(db.users["u1"]["points"], 3)
+        self.assertEqual(db.users["u1"]["growth"], 50)
+        self.assertEqual(db.users["u1"]["quota"], -1)
+        self.assertTrue(not any("point_logs" in c[0] for c in db.calls))
+        self.assertTrue(not any("SET req_quota" in c[0] for c in db.calls))
+
+    def test_app_submit_none_quota_is_unlimted(self):
+        db, sqlf = self._db()
+        db.users["u1"] = {"points": 0, "quota": None, "growth": 5}
+        d = self._run_app(db, sqlf, {"title": "空额度也是不限", "type": "剧集", "note": ""})
+        self.assertEqual(d.get("status"), "success")
+        self.assertEqual(d.get("coins"), 0)
+        self.assertEqual(db.users["u1"]["points"], 0)
+        self.assertEqual(db.users["u1"]["growth"], 15)
+
+    def test_app_submit_finite_quota_still_charges(self):
+        db, sqlf = self._db()
+        db.users["u1"] = {"points": 20, "quota": 3, "growth": 10}
+        d = self._run_app(db, sqlf, {"title": "有限新版片", "type": "电影", "note": ""})
+        self.assertEqual(d.get("status"), "success")
+        self.assertEqual(d.get("coins"), 15)
+        self.assertEqual(db.users["u1"]["points"], 15)
+        self.assertEqual(db.users["u1"]["quota"], 2)
+        self.assertEqual(db.users["u1"]["growth"], 20)
+        ticket = d.get("ticket") or {}
+        self.assertEqual(ticket.get("cost"), 5)
+        self.assertEqual(ticket.get("points_after"), 15)
+        self.assertTrue(any("point_logs" in c[0] for c in db.calls))
+
+    def test_reqs_note_shows_free_for_unlimted_quota(self):
+        tpl = self._read(TEMPLATES_DIR, "reqs.html")
+        self.assertIn("无限额度 · 提交求片不消耗茉莉币", tpl)
+        self.assertIn("Number(REQ_QUOTA) < 0", tpl)
