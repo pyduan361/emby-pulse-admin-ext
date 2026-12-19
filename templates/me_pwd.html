@@ -23,7 +23,6 @@
     .pwd-rules { margin-top: 12px; padding: 10px 12px; border-radius: 12px; background: #eef6f0; font-size: 12px; color: #4c6a58; line-height: 1.7; }
     .pwd-rules b { color: #14663d; }
     .m-note { margin: 10px 0 0; text-align: center; font-size: 11.5px; color: #a7b3aa; line-height: 1.6; }
-    .m-back { display: inline-flex; align-items: center; gap: 4px; margin: 12px 2px 0; font-size: 12.5px; color: #14663d; text-decoration: none; font-weight: 600; }
     @media (min-width: 768px) { .m-page { max-width: 1080px; padding: 18px 24px 44px; } .m-hero { margin: 0; } }
 
     /* ===== 深色模式 ===== */
@@ -37,7 +36,6 @@
     html.dark .pwd-rules b { color: #8fe0b3; }
     html.dark .pwd-msg { color: #8fe0b3; }
     html.dark .pwd-msg.err { color: #f08a7a; }
-    html.dark .m-back { color: #8fe0b3; }
 </style>
 {% endblock %}
 
@@ -58,7 +56,6 @@
         <div class="pwd-msg" id="pwdMsg"></div>
         <div class="pwd-rules">新密码要求：<b>≥8 位</b>、不含空格、字母 / 数字 / 符号<b>至少 2 类</b>、<b>不含用户名</b>、不是常见弱密码。<br>改完所有 Emby 客户端与播放器都要用新密码重新登录；忘记密码可找管理员重置。</div>
     </div>
-    <a class="m-back" href="/me">‹ 返回个人中心</a>
 </div>
 {% endblock %}
 
