@@ -3067,6 +3067,59 @@ class BotStartKeyboardTest(unittest.TestCase):
             self.assertFalse(any(kw in tx for tx, _ in flat))
 
 
+class AdminCommandFusionTest(unittest.TestCase):
+    """参考 Bot 的管理员指令（/downloading /users /notify /ban /unban /admin /card /invite /open）已融合。"""
+
+    def test_reference_admin_commands_registered(self):
+        from app.services import bot_admin as BA
+        for cmd in ("downloading", "users", "notify", "ban", "unban",
+                    "admin", "card", "invite", "open"):
+            self.assertIn(cmd, BA._HANDLERS)
+        meta = {m["command"] for m in BA.ADMIN_COMMANDS_META}
+        for cmd in ("admin", "downloading", "notify", "card", "invite",
+                    "open", "ban", "unban", "users"):
+            self.assertIn(cmd, meta)
+        self.assertIs(BA._HANDLERS["open"], BA._HANDLERS["new"])
+
+    def test_cmd_card_generates_codes(self):
+        from app.services import bot_admin as BA
+        bot = mock.Mock()
+        with mock.patch("app.services.cards_service.gen_cards",
+                        return_value={"batch": "B1", "codes": ["ML-AAAA-BBBB"],
+                                      "kind": "renew", "count": 1}) as gen, \
+                mock.patch.object(BA.admin_ops, "audit"):
+            BA.cmd_card(bot, "999", ["30", "2"], "tg")
+        self.assertEqual(gen.call_args[1].get("days") or gen.call_args[0][2], 30)
+        self.assertEqual(gen.call_args[1].get("count") or gen.call_args[0][1], 2)
+        self.assertEqual(gen.call_args[1].get("kind") or gen.call_args[0][0], "renew")
+        sent = bot.send_message.call_args[0][1]
+        self.assertIn("ML-AAAA-BBBB", sent)
+        self.assertIn("会员卡已生成", sent)
+
+    def test_cmd_notify_broadcasts_and_counts(self):
+        from app.services import bot_admin as BA
+        bot = mock.Mock()
+        bot.send_message.side_effect = [None, RuntimeError("blocked")]
+        rows = [{"chat_id": "111"}, {"chat_id": "222"}, {"chat_id": "111"}]
+        with mock.patch("app.core.database.query_db", return_value=rows), \
+                mock.patch.object(BA.admin_ops, "audit"):
+            BA.cmd_notify(bot, "999", ["今晚", "维护"], "tg")
+        self.assertEqual(bot.send_message.call_count, 3)  # 2 个去重后用户 + 1 条管理员回执
+        sent = bot.send_message.call_args[0][1]
+        self.assertIn("成功 <b>1</b>", sent)
+        self.assertIn("失败 <b>1</b>", sent)
+
+    def test_cmd_admin_opens_console_keyboard(self):
+        from app.services import bot_admin as BA
+        bot = mock.Mock()
+        with mock.patch("app.services.bot_user._admin_panel",
+                        return_value=("管理菜单", {"inline_keyboard": [[{"text": "x"}]]})) as p:
+            BA.cmd_admin(bot, "999", [], "tg")
+        p.assert_called_once_with("999")
+        self.assertEqual(bot.send_message.call_args[1]["reply_markup"],
+                         {"inline_keyboard": [[{"text": "x"}]]})
+
+
 class BotCancelDeletesSubpageTest(unittest.TestCase):
     """点二级页面的「取消」：删掉该页并回到一级页，不发第三条消息。"""
 
