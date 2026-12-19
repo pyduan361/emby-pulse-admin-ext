@@ -2996,3 +2996,14 @@ class BotStartKeyboardTest(unittest.TestCase):
             self.assertIn(k, block)
         self.assertNotIn("兑换商店", block)
         self.assertNotIn("观看排行", block)
+
+    def test_member_panel_includes_request_progress_entry(self):
+        from app.services import bot_user as BU
+        with mock.patch.object(BU, "get_binding", return_value={"user_id": 1, "username": "u"}), \
+                mock.patch.object(BU, "_expire_info", return_value=("长期有效", None, False)), \
+                mock.patch.object(BU, "_points_balance", return_value=10), \
+                mock.patch.object(BU, "_sec_get", return_value=None):
+            _text, kb = BU._member_panel("10001")
+        flat = [(b["text"], b["callback_data"]) for row in kb["inline_keyboard"] for b in row]
+        self.assertIn(("📋 求片进度查询", "u_requests"), flat)
+        self.assertIn("p_home", [d for _, d in flat])

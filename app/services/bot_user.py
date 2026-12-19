@@ -4082,7 +4082,7 @@ def cmd_help(bot, cid, args, platform="tg"):
     lines.append("💡 <b>其余功能不用记命令</b>，发 <code>/start</code> 直接点按钮：")
     lines.append("　🎯 签到　🎬 求片")
     lines.append("　🌐 服务器状态　👥 用户功能")
-    lines.append("　👥 用户功能里：🔐 安全码　🆘 忘记密码　🔑 改密码　💠 我的设备")
+    lines.append("　👥 用户功能里：🔐 安全码　🆘 忘记密码　🔑 改密码　💠 我的设备　📋 求片进度查询")
     lines.append("　未绑定的人：🎟 使用注册码　👑 创建账户　🔍 绑定TG　⭕ 换绑TG")
     lines.append("")
     lines.append(
@@ -5042,8 +5042,8 @@ def _member_panel(cid) -> tuple:
     rows = [
         [("🔐 安全码", "p_safe"), ("🆘 忘记密码", "p_forgot")],
         [("🔑 改密码", "p_pass"), ("💠 我的设备", "u_devices")],
-        [("📊 我的配额", "u_quota"), ("👁 显示/隐藏账号", "p_toggle")],
-        [("🔁 换绑 Emby 账号", "u_rebind")],
+        [("📊 我的配额", "u_quota"), ("📋 求片进度查询", "u_requests")],
+        [("👁 显示/隐藏账号", "p_toggle"), ("🔁 换绑 Emby 账号", "u_rebind")],
         [("♻️ 回主界面", "p_home")],
     ]
     return text, {"inline_keyboard": [[_btn(t, d) for t, d in r] for r in rows]}
