@@ -1510,8 +1510,8 @@ class MyFreqUiApiTest(unittest.TestCase):
         self.assertNotIn("/api/requests/hot", rank)
         self.assertIn("播放次数", rank)
         menu = self._read(TEMPLATES_DIR, "menu.html")
-        for k in ("copyIdBtn", "menuJasmineNo", "menuFlowerVal", "menuTitleVal",
-                  "menuMedalSub", "darkSwitch", "sheetPwd", "/logout"):
+        for k in ("copyIdBtn", "darkSwitch", "sheetNotfy", "/logout",
+                  "关于茉莉 Emby", "退出登录"):
             self.assertIn(k, menu)
 
     def test_identity_backend_endpoints_present(self):
@@ -2914,14 +2914,16 @@ class SecondLevelSettingsMenusTest(unittest.TestCase):
         with open(os.path.join(TEMPLATES_DIR, name), encoding="utf-8") as f:
             return f.read()
 
-    def test_menu_page_has_three_second_level_entries(self):
+    def test_menu_page_no_longer_duplicates_user_center_items(self):
         menu = self._tpl("menu.html")
-        for k in ("openSheet('sheetCoins')", "openSheet('sheetLines')",
-                  "openSheet('sheetPwd')", "id=\"sheetCoins\"", "id=\"sheetLines\"",
-                  "menuCoinsList", "menuCoinsBal", "menuLinesList",
-                  "function loadMenuCoins(", "function loadMenuLines(",
-                  "function testMenuLine(", "/api/user/lines", "/api/user/lines/test",
-                  "/api/user/points/logs", "id=\"sheetPwd\""):
+        for k in ("href=\"/me\"", "gotoMeSheet", "openSheet('sheetCoins')",
+                  "openSheet('sheetLines')", "openSheet('sheetPwd')",
+                  "id=\"sheetCoins\"", "id=\"sheetLines\"", "id=\"sheetPwd\"",
+                  "menuJasmineNo", "menuFlowerVal", "menuTitleVal", "menuMedalSub",
+                  "茉莉号", "花期等级", "我的称号", "我的勋章", "茉莉币", "线路", "密码"):
+            self.assertNotIn(k, menu)
+        for k in ("copyIdBtn", "sheetNotfy", "darkSwitch", "关于茉莉 Emby",
+                  "我的请求频率", "/logout", "menuUserId"):
             self.assertIn(k, menu)
         self.assertNotIn("setTimout", menu)
 

@@ -14,15 +14,13 @@
     .menu-card { padding: 2px 16px; background: #fff; border-radius: 20px; box-shadow: 0 6px 24px rgba(14, 77, 46, .07); }
     .menu-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; padding: 13px 0; border: none; background: transparent; color: #1c2b21; font-size: 15px; text-decoration: none; cursor: pointer; text-align: left; }
     .menu-row + .menu-row { border-top: 1px solid #e7ede8; }
-    .menu-row, .copy-id, .btn-main, .sheet-x { transition: transform .24s cubic-bezier(.34, 1.56, .64, 1); }
-    .menu-row:active, .copy-id:active, .btn-main:active, .sheet-x:active { transform: scale(.97); transition: transform .09s ease-out; }
+    .menu-row, .copy-id, .sheet-x { transition: transform .24s cubic-bezier(.34, 1.56, .64, 1); }
+    .menu-row:active, .copy-id:active, .sheet-x:active { transform: scale(.97); transition: transform .09s ease-out; }
     .menu-left { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1 1 auto; }
     .menu-ic { width: 34px; height: 34px; flex: 0 0 auto; border-radius: 10px; background: #e3f0e6; color: #14663d; display: flex; align-items: center; justify-content: center; }
     .menu-ic svg { width: 18px; height: 18px; display: block; }
     .menu-tx { font-size: 15px; font-weight: 600; color: #1c2b21; min-width: 0; }
     .menu-sub { margin-top: 2px; font-size: 11.5px; font-weight: 400; color: #7c8a80; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .menu-val { flex: 0 0 auto; font-size: 12.5px; color: #7c8a80; white-space: nowrap; }
-    .menu-val b { color: #0e4d2e; font-size: 14px; font-weight: 800; font-variant-numeric: tabular-nums; }
     .menu-chev { color: #a7b3aa; font-size: 16px; flex: 0 0 auto; }
     .copy-id { flex: 0 0 auto; padding: 5px 12px; border: 1px solid #bcd8c4; border-radius: 999px; background: #fff; color: #14663d; font-size: 12px; font-weight: 700; cursor: pointer; }
     .menu-row.danger { justify-content: center; color: #c0392b; font-size: 15px; font-weight: 700; }
@@ -38,28 +36,6 @@
     .ntfy-s { margin-top: 3px; font-size: 12px; color: #7c8a80; line-height: 1.5; }
     .ntfy-note { margin-top: 12px; padding: 10px 12px; border-radius: 12px; background: #fdf0dc; color: #b97a1a; font-size: 12px; line-height: 1.6; }
     .ntfy-note.hidden { display: none; }
-    /* 二级菜单 · 茉莉币 / 线路 / 密码 抽屉里的行样式 */
-    .sub-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 0; border-top: 1px solid #e7ede8; }
-    .sub-row.first { border-top: none; padding-top: 4px; }
-    .sub-main { flex: 1 1 auto; min-width: 0; }
-    .sub-t { display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 700; color: #1c2b21; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .sub-s { margin-top: 2px; font-size: 11.5px; color: #7c8a80; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .sub-tag { flex: 0 0 auto; padding: 2px 8px; border-radius: 999px; background: #e3f0e6; color: #14663d; font-size: 10.5px; font-weight: 700; white-space: nowrap; }
-    .sub-tag.mute { background: #f1f5f2; color: #7c8a80; }
-    .sub-test { flex: 0 0 auto; padding: 5px 11px; border: 1px solid #bcd8c4; border-radius: 999px; background: #fff; color: #14663d; font-size: 11.5px; font-weight: 700; cursor: pointer; }
-    .sub-ms { flex: 0 0 auto; font-size: 12px; font-weight: 800; color: #14663d; font-variant-numeric: tabular-nums; white-space: nowrap; }
-    .sub-ms.bad { color: #c0392b; }
-    .coin-sum { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; border-radius: 14px; background: #eef6f0; margin-bottom: 8px; }
-    .coin-sum span { font-size: 12.5px; color: #4c6a58; }
-    .coin-sum b { font-size: 22px; font-weight: 800; color: #0e4d2e; font-variant-numeric: tabular-nums; }
-    .coin-logs { max-height: 46vh; overflow-y: auto; }
-    .coin-log-row { display: flex; align-items: center; gap: 10px; padding: 10px 2px; border-top: 1px solid #e7ede8; }
-    .coin-log-main { flex: 1 1 auto; min-width: 0; }
-    .coin-log-t { font-size: 13px; font-weight: 600; color: #1c2b21; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .coin-log-time { margin-top: 2px; font-size: 11px; color: #7c8a80; }
-    .coin-log-amt { font-size: 14px; font-weight: 800; color: #14663d; white-space: nowrap; font-variant-numeric: tabular-nums; }
-    .coin-log-amt.minus { color: #c0392b; }
-    .coin-empty { padding: 18px 0; text-align: center; font-size: 12.5px; color: #7c8a80; }
 
     .sheet-overlay { position: fixed; inset: 0; z-index: 95; display: flex; align-items: flex-end; justify-content: center; background: rgba(6, 20, 13, .55); backdrop-filter: blur(5px); -webkit-backdrop-filter: blur(5px); }
     .sheet-overlay.hidden { display: none !important; }
@@ -68,8 +44,6 @@
     .sheet-grip { width: 42px; height: 4px; border-radius: 999px; background: #d9e1db; margin: 0 auto 10px; }
     .sheet-x { position: absolute; right: 12px; top: 12px; width: 32px; height: 32px; border: none; border-radius: 50%; background: #f1f5f2; color: #7c8a80; font-size: 13px; cursor: pointer; }
     .sheet-title { margin: 0 0 10px; font-size: 19px; font-weight: 700; color: #1c2b21; }
-    .pw-inp { width: 100%; box-sizing: border-box; margin-top: 8px; padding: 12px 14px; border: 1px solid #e7ede8; border-radius: 12px; background: #fbfcfb; font-size: 15px; color: #1c2b21; outline: none; }
-    .btn-main { width: 100%; height: 52px; margin-top: 14px; border: none; border-radius: 999px; background: #14663d; color: #fff; font-size: 15px; font-weight: 700; cursor: pointer; }
     .menu-toast { position: fixed; left: 50%; bottom: 96px; z-index: 150; transform: translate(-50%, 16px); max-width: 86vw; padding: 10px 16px; border-radius: 14px; background: rgba(20, 38, 27, .94); color: #fff; font-size: 13px; font-weight: 600; box-shadow: 0 10px 26px rgba(0, 0, 0, .3); opacity: 0; pointer-events: none; transition: transform .26s cubic-bezier(.34, 1.3, .64, 1), opacity .2s ease; text-align: center; }
     .menu-toast.show { transform: translate(-50%, 0); opacity: 1; }
     @media (min-width: 768px) { .menu-page { max-width: 1080px; padding: 18px 24px 44px; } .menu-hero { margin: 0; } .sheet-overlay { align-items: center; } .sheet-card { border-radius: 24px; margin: 0 auto; } }
@@ -83,9 +57,8 @@
     html.dark .menu-row + .menu-row { border-color: #26332b; }
     html.dark .menu-ic { background: #1c2e23; color: #7fd3a3; }
     html.dark .menu-tx, html.dark .ntfy-t, html.dark .sheet-title { color: #e6efe9; }
-    html.dark .menu-sub, html.dark .menu-val, html.dark .menu-chev,
+    html.dark .menu-sub, html.dark .menu-chev,
     html.dark .sheet-desc, html.dark .ntfy-s { color: #98a89d; }
-    html.dark .menu-val b { color: #e3f3ea; }
     html.dark .copy-id { background: #1a2620; border-color: #2d5a40; color: #8fe0b3; }
     html.dark .menu-switch { background: #2a3a30; }
     html.dark .menu-switch::before { background: #e6efe9; }
@@ -94,18 +67,6 @@
     html.dark .sheet-card { background: #161f1a; }
     html.dark .sheet-grip { background: #33443a; }
     html.dark .sheet-x { background: #1f2c24; color: #98a89d; }
-    html.dark .pw-inp { background: #111915; border-color: #26332b; color: #e6efe9; }
-    html.dark .sub-row, html.dark .coin-log-row { border-color: #26332b; }
-    html.dark .sub-t, html.dark .coin-log-t { color: #e6efe9; }
-    html.dark .sub-s, html.dark .coin-log-time { color: #98a89d; }
-    html.dark .sub-tag { background: #1c2e23; color: #7fd3a3; }
-    html.dark .sub-tag.mute { background: #1f2c24; color: #98a89d; }
-    html.dark .sub-test { background: #1a2620; border-color: #2d5a40; color: #8fe0b3; }
-    html.dark .sub-ms { color: #8fe0b3; }
-    html.dark .sub-ms.bad, html.dark .coin-log-amt.minus { color: #f08a7a; }
-    html.dark .coin-sum { background: #1b2a21; }
-    html.dark .coin-sum span { color: #98a89d; }
-    html.dark .coin-sum b, html.dark .coin-log-amt { color: #e3f3ea; }
 </style>
 {% endblock %}
 
@@ -116,36 +77,16 @@
         <p>账号与偏好设置</p>
     </header>
 
-    <p class="menu-label">数字身份</p>
+    <p class="menu-label">账号</p>
     <div class="menu-card">
-        <button type="button" class="menu-row" onclick="gotoMeSheet('sheetJasmine')">
-            <span class="menu-left"><span class="menu-ic"><i class="fa-solid fa-hashtag"></i></span><span class="menu-tx">茉莉号<div class="menu-sub" id="menuJasmineSub">第 — 位花友 · 点按可改号</div></span></span>
-            <span class="menu-val"><b id="menuJasmineNo">—</b></span><span class="menu-chev">›</span>
-        </button>
-        <button type="button" class="menu-row" onclick="gotoMeSheet('sheetFlower')">
-            <span class="menu-left"><span class="menu-ic"><i class="fa-solid fa-seedling"></i></span><span class="menu-tx">花期等级<div class="menu-sub" id="menuFlowerSub">成长值 —</div></span></span>
-            <span class="menu-val"><b id="menuFlowerVal">—</b></span><span class="menu-chev">›</span>
-        </button>
-        <button type="button" class="menu-row" onclick="gotoMeSheet('sheetTitles')">
-            <span class="menu-left"><span class="menu-ic"><i class="fa-solid fa-medal"></i></span><span class="menu-tx">我的称号<div class="menu-sub" id="menuTitleSub">点按佩戴切换</div></span></span>
-            <span class="menu-val"><b id="menuTitleVal">未佩戴</b></span><span class="menu-chev">›</span>
-        </button>
-        <button type="button" class="menu-row" onclick="gotoMeSheet('sheetMedals')">
-            <span class="menu-left"><span class="menu-ic"><i class="fa-solid fa-award"></i></span><span class="menu-tx">我的勋章<div class="menu-sub" id="menuMedalSub">已获得 — 枚</div></span></span>
-            <span class="menu-chev">›</span>
-        </button>
         <div class="menu-row" style="cursor:default">
             <span class="menu-left"><span class="menu-ic"><i class="fa-solid fa-id-card"></i></span><span class="menu-tx">账号 ID<div class="menu-sub" id="menuUserId">···</div></span></span>
             <button type="button" class="copy-id" id="copyIdBtn" onclick="copyAccountId()">复制</button>
         </div>
     </div>
 
-    <p class="menu-label">账号与偏好</p>
+    <p class="menu-label">偏好</p>
     <div class="menu-card">
-        <a class="menu-row" href="/me"><span class="menu-left"><span class="menu-ic"><i class="fa-solid fa-circle-user"></i></span><span class="menu-tx">个人中心<div class="menu-sub">头像、资料、我的求片</div></span></span><span class="menu-chev">›</span></a>
-        <button type="button" class="menu-row" onclick="openSheet('sheetCoins')"><span class="menu-left"><span class="menu-ic"><i class="fa-solid fa-wallet"></i></span><span class="menu-tx">茉莉币<div class="menu-sub">余额与最近收支流水</div></span></span><span class="menu-val"><b id="menuCoinsVal">—</b></span><span class="menu-chev">›</span></button>
-        <button type="button" class="menu-row" onclick="openSheet('sheetLines')"><span class="menu-left"><span class="menu-ic"><i class="fa-solid fa-network-wired"></i></span><span class="menu-tx">线路<div class="menu-sub">Emby 访问线路 · 点按测速</div></span></span><span class="menu-val"><b id="menuLinesVal">—</b></span><span class="menu-chev">›</span></button>
-        <button type="button" class="menu-row" onclick="openSheet('sheetPwd')"><span class="menu-left"><span class="menu-ic"><i class="fa-solid fa-lock"></i></span><span class="menu-tx">密码<div class="menu-sub">修改登录密码</div></span></span><span class="menu-chev">›</span></button>
         <button type="button" class="menu-row" onclick="openSheet('sheetNotfy')"><span class="menu-left"><span class="menu-ic"><i class="fa-solid fa-bell"></i></span><span class="menu-tx">通知设置<div class="menu-sub">求片入库时提醒我</div></span></span><span class="menu-chev">›</span></button>
         <div class="menu-row" style="cursor:default">
             <span class="menu-left"><span class="menu-ic"><i class="fa-solid fa-moon"></i></span><span class="menu-tx">深色模式</span></span>
@@ -183,51 +124,12 @@
         </div>
     </div>
 
-    <!-- 改密抽屉 -->
-    <div id="sheetPwd" class="sheet-overlay hidden" onclick="sheetTap(event)">
-        <div class="sheet-card">
-            <div class="sheet-grip"></div>
-            <button type="button" class="sheet-x" onclick="closeSheet('sheetPwd')">✕</button>
-            <h3 class="sheet-title">修改密码</h3>
-            <input type="password" id="pwOld" class="pw-inp" placeholder="当前密码">
-            <input type="password" id="pwNew" class="pw-inp" placeholder="新密码">
-            <input type="password" id="pwNew2" class="pw-inp" placeholder="再输一次新密码">
-            <button type="button" class="btn-main" onclick="savePassword()">保存新密码</button>
-        </div>
-    </div>
-
-    <!-- 茉莉币抽屉 -->
-    <div id="sheetCoins" class="sheet-overlay hidden" onclick="sheetTap(event)">
-        <div class="sheet-card">
-            <div class="sheet-grip"></div>
-            <button type="button" class="sheet-x" onclick="closeSheet('sheetCoins')">✕</button>
-            <h3 class="sheet-title">茉莉币</h3>
-            <p class="sheet-desc">余额与最近的收入、支出流水，最新记录在最上面。</p>
-            <div class="coin-sum"><span>当前余额</span><b id="menuCoinsBal">—</b></div>
-            <div id="menuCoinsList" class="coin-logs"><div class="coin-empty">加载中…</div></div>
-            <div class="fine">仅显示最近 50 条记录；签到、求片、商城兑换、勋章奖励与管理员调整都会记入流水。</div>
-        </div>
-    </div>
-
-    <!-- 线路抽屉 -->
-    <div id="sheetLines" class="sheet-overlay hidden" onclick="sheetTap(event)">
-        <div class="sheet-card">
-            <div class="sheet-grip"></div>
-            <button type="button" class="sheet-x" onclick="closeSheet('sheetLines')">✕</button>
-            <h3 class="sheet-title">线路</h3>
-            <p class="sheet-desc">与后台「系统设置 → 公网访问入口」实时同步，列表第一项为首选主线路。点测速看各条线路是否可达。</p>
-            <div id="menuLinesList"><div class="coin-empty">加载中…</div></div>
-            <div class="fine">延迟为服务器侧测速，仅供参考；播放器里选线路以使实际最快为准。</div>
-        </div>
-    </div>
-
     <div class="menu-toast" id="toast"></div>
 </div>
 {% endblock %}
 
 {% block scripts %}
 <script>
-let M_ID = null;
 let M_UID = '';
 let _mtoastTimer = null;
 function mtoast(msg) {
@@ -238,7 +140,6 @@ function mtoast(msg) {
     if (_mtoastTimer) clearTimeout(_mtoastTimer);
     _mtoastTimer = setTimeout(() => el.classList.remove('show'), 2600);
 }
-function soonToast(name) { mtoast(name + '：暂未接入，后续开放'); }
 /* ---------- 通知设置 ---------- */
 let NTFY = { req_tg: true, req_inapp: true, watch: true };
 function _ntfySw(id, on) {
@@ -293,115 +194,6 @@ async function mpostJSON(url, body) {
     try { const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) }); return await r.json(); }
     catch (e) { console.warn('[菜单]', url, e.message); return null; }
 }
-function mFlower(g) {
-    const names = ['花苞', '初绽', '盛放', '花王']; const mins = [0, 100, 300, 800];
-    let i = 0; for (let k = 0; k < mins.length; k++) if (g >= mins[k]) i = k;
-    return { name: names[i], idx: i, next: i < 3 ? names[i + 1] : '', left: i < 3 ? (mins[i + 1] - g) : 0 };
-}
-async function loadMenuIdentity() {
-    const d = await mgetJSON('/api/user/points/identity');
-    if (!d || d.status != 'success' || !d.data) return;
-    M_ID = d.data;
-    const mcv = document.getElementById('menuCoinsVal');
-    if (mcv) mcv.textContent = String(M_ID.coins == null ? 0 : M_ID.coins);
-    document.getElementById('menuJasmineNo').textContent = M_ID.jasmine_no || '—';
-    document.getElementById('menuJasmineSub').textContent = '第' + (M_ID.join_seq || 0) + ' 位花友 · 入住 ' + (M_ID.join_days || 0) + ' 天 · 点按可改号';
-    const f = mFlower(Number(M_ID.growth || 0));
-    document.getElementById('menuFlowerVal').textContent = f.name;
-    document.getElementById('menuFlowerSub').textContent = '成长值 ' + (M_ID.growth || 0) + (f.next ? (' · 距' + f.next + '还差 ' + f.left) : ' · 已满级');
-    const worn = (M_ID.titles || []).find(t => t.worn);
-    document.getElementById('menuTitleVal').textContent = worn ? worn.name : '未佩戴';
-    const owned = (M_ID.titles || []).filter(t => t.unlocked).length;
-    document.getElementById('menuTitleSub').textContent = '已获得 ' + owned + ' 个 · 点按佩戴切换';
-    document.getElementById('menuMedalSub').textContent = '已获得 ' + (M_ID.got_medals || 0) + ' 枚 · 看勋章墙';
-}
-function mEsc(s) {
-    return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({
-        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-    }[c]));
-}
-function mCoinTime(s) {
-    s = String(s || '');
-    return s.length >= 16 ? s.slice(5, 16) : s;
-}
-/* ---------- 二级菜单：茉莉币 ---------- */
-async function loadMenuCoins() {
-    const list = document.getElementById('menuCoinsList');
-    const bal = document.getElementById('menuCoinsBal');
-    if (!list) return;
-    if (bal) bal.textContent = (M_ID && M_ID.coins != null) ? String(M_ID.coins) : '—';
-    list.innerHTML = '<div class="coin-empty">加载中…</div>';
-    const d = await mgetJSON('/api/user/points/logs');
-    if (!d || d.status !== 'success') {
-        list.innerHTML = '<div class="coin-empty">流水读取失败，稍后再试</div>';
-        return;
-    }
-    const logs = d.data || [];
-    if (!logs.length) {
-        list.innerHTML = '<div class="coin-empty">还没有茉莉币收支记录</div>';
-        return;
-    }
-    list.innerHTML = logs.map(x => {
-        const amt = Number(x.amount || 0);
-        const amtCls = amt < 0 ? ' minus' : '';
-        const sign = amt > 0 ? '+' : '';
-        return '<div class="coin-log-row">'
-            + '<div class="coin-log-main"><div class="coin-log-t">' + mEsc(x.action || '茉莉币变动') + '</div>'
-            + '<div class="coin-log-time">' + mEsc(mCoinTime(x.created_at)) + ' · 余额 ' + mEsc(x.balance == null ? '—' : x.balance) + '</div></div>'
-            + '<div class="coin-log-amt' + amtCls + '">' + sign + mEsc(amt) + '</div></div>';
-    }).join('');
-    const last = logs[0];
-    if (bal && last && last.balance != null) bal.textContent = String(last.balance);
-    const mv = document.getElementById('menuCoinsVal');
-    if (mv && last && last.balance != null) mv.textContent = String(last.balance);
-}
-/* ---------- 二级菜单：线路 ---------- */
-async function loadMenuLines() {
-    const box = document.getElementById('menuLinesList');
-    if (!box) return;
-    box.innerHTML = '<div class="coin-empty">加载线路…</div>';
-    const d = await mgetJSON('/api/user/lines');
-    if (!d || d.status !== 'success') {
-        box.innerHTML = '<div class="coin-empty">线路列表取不到，稍后重试</div>';
-        return;
-    }
-    const rows = d.data || [];
-    const mv = document.getElementById('menuLinesVal');
-    if (mv) mv.textContent = String(rows.length) + ' 条';
-    if (!rows.length) {
-        box.innerHTML = '<div class="coin-empty">后台还没有配置公网入口</div>';
-        return;
-    }
-    box.innerHTML = rows.map(r => {
-        const idx = Number(r.index == null ? 0 : r.index);
-        const tag = r.main
-            ? '<span class="sub-tag">主线路</span>'
-            : '<span class="sub-tag mute">备用</span>';
-        return '<div class="sub-row' + (idx === 0 ? ' first' : '') + '">'
-            + '<div class="sub-main"><div class="sub-t">' + mEsc(r.name || '未命名线路') + tag + '</div>'
-            + '<div class="sub-s">' + mEsc(r.host || '') + '</div></div>'
-            + '<span class="sub-ms" id="menuLineMs' + idx + '">—</span>'
-            + '<button type="button" class="sub-test" onclick="testMenuLine(' + idx + ')">测速</button></div>';
-    }).join('');
-}
-async function testMenuLine(idx) {
-    const el = document.getElementById('menuLineMs' + idx);
-    if (el) { el.className = 'sub-ms'; el.textContent = '测速中'; }
-    const d = await mpostJSON('/api/user/lines/test', { index: idx });
-    if (!el) return;
-    if (d && d.status === 'success' && d.ok) {
-        el.className = 'sub-ms';
-        el.textContent = String(d.ms) + 'ms';
-    } else {
-        el.className = 'sub-ms bad';
-        el.textContent = '超时';
-    }
-}
-async function loadMenuLinesCount() {
-    const d = await mgetJSON('/api/user/lines');
-    const mv = document.getElementById('menuLinesVal');
-    if (mv && d && d.status === 'success') mv.textContent = String((d.data || []).length) + ' 条';
-}
 async function loadMenuUser() {
     const d = await mgetJSON('/api/requests/check');
     if (d && d.status == 'success' && d.user) {
@@ -429,15 +221,9 @@ function copyAccountId() {
         } catch (e) { mtoast('复制失败，请手动复制'); }
     }
 }
-function gotoMeSheet(id) {
-    try { localStorage.setItem('ml_open_sheet', id); } catch (e) {}
-    window.location.href = '/me';
-}
 function openSheet(id) {
     const ov = document.getElementById(id);
     if (!ov) return;
-    if (id === 'sheetCoins') loadMenuCoins();
-    if (id === 'sheetLines') loadMenuLines();
     ov.classList.remove('hidden');
     setTimeout(() => ov.classList.add('is-show'), 20);
 }
@@ -448,20 +234,6 @@ function closeSheet(id) {
     setTimeout(() => ov.classList.add('hidden'), 260);
 }
 function sheetTap(ev) { if (ev && ev.target && ev.target.classList && ev.target.classList.contains('sheet-overlay')) closeSheet(ev.target.id); }
-async function savePassword() {
-    const oldpw = document.getElementById('pwOld').value || '';
-    const pw1 = document.getElementById('pwNew').value || '';
-    const pw2 = document.getElementById('pwNew2').value || '';
-    if (!oldpw || !pw1) return mtoast('请填写当前密码和新密码');
-    if (pw1 !== pw2) return mtoast('两次输入的新密码不一致');
-    const d = await mpostJSON('/api/user/password', { old_password: oldpw, new_password: pw1 });
-    if (!d) return mtoast('网络异常，请重试');
-    mtoast(d.message || (d.status === 'success' ? '密码已修改' : '修改失败'));
-    if (d.status === 'success') {
-        closeSheet('sheetPwd');
-        ['pwOld', 'pwNew', 'pwNew2'].forEach(i => document.getElementById(i).value = '');
-    }
-}
 function toggleDark() {
     const sw = document.getElementById('darkSwitch');
     const on = sw.classList.toggle('on');
@@ -493,15 +265,11 @@ function initDark() {
 }
 initDark();
 loadNotfyPrefs();
-loadMenuIdentity();
 loadMenuUser();
-loadMenuLinesCount();
 document.addEventListener('keydown', function (ev) {
     if (!ev || ev.key !== 'Escape') return;
-    ['sheetPwd', 'sheetCoins', 'sheetLines', 'sheetNotfy'].forEach(id => {
-        const ov = document.getElementById(id);
-        if (ov && !ov.classList.contains('hidden')) closeSheet(id);
-    });
+    const ov = document.getElementById('sheetNotfy');
+    if (ov && !ov.classList.contains('hidden')) closeSheet('sheetNotfy');
 });
 </script>
 {% endblock %}
