@@ -74,6 +74,17 @@
     .coin-log-amt { flex: 0 0 auto; font-size: 15px; font-weight: 800; font-variant-numeric: tabular-nums; color: var(--green-700); }
     .coin-log-amt.minus { color: var(--amber-ink); }
     .coin-empty { padding: 22px 0; text-align: center; font-size: 12px; color: var(--muted); }
+    /* 线路二级菜单 */
+    .ln-row { display: flex; align-items: center; gap: 10px; padding: 11px 2px; border-top: 1px solid var(--line); }
+    .ln-row.first { border-top: none; }
+    .ln-main { flex: 1 1 auto; min-width: 0; }
+    .ln-t { display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 700; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .ln-s { margin-top: 2px; font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .ln-tag { flex: 0 0 auto; padding: 2px 8px; border-radius: 999px; background: var(--green-50); color: var(--green-700); font-size: 10.5px; font-weight: 700; white-space: nowrap; }
+    .ln-tag.mute { background: var(--line); color: var(--muted); }
+    .ln-ms { flex: 0 0 auto; font-size: 12px; font-weight: 800; color: var(--green-700); white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .ln-ms.bad { color: #c0392b; }
+    .ln-test { flex: 0 0 auto; padding: 5px 11px; border: 1px solid var(--green-line); border-radius: 999px; background: var(--card); color: var(--green-700); font-size: 11.5px; font-weight: 700; cursor: pointer; }
     .me-tap-hint { padding: 1px 6px; border-radius: 999px; background: #f6e3ae; color: var(--gold-ink); font-size: 10px; font-weight: 700; white-space: nowrap; }
     .me-signin-only { padding: 4px 13px; border-radius: 999px; background: linear-gradient(135deg, #f7d774, #eeb84a); color: var(--gold-ink); font-size: 12.5px; font-weight: 800; white-space: nowrap; box-shadow: 0 3px 10px rgba(238, 184, 74, .26); transition: transform .22s cubic-bezier(.34, 1.56, .64, 1); }
     .me-signin-cell:active .me-signin-only { transform: scale(.92); }
@@ -433,6 +444,8 @@
 
     <div class="me-card me-rows">
         <a class="me-row" href="/rank"><span>频率排行</span><span class="chev">›</span></a>
+        <button type="button" class="me-row" onclick="openSheet('sheetLines')"><span>Emby 线路</span><span class="chev">›</span></button>
+        <button type="button" class="me-row" onclick="openSheet('sheetPwd')"><span>修改密码</span><span class="chev">›</span></button>
         <a class="me-row" href="/menu"><span>账号设置</span><span class="chev">›</span></a>
     </div>
 
@@ -461,6 +474,33 @@
             <div class="coin-sum"><span>当前余额</span><b id="coinLogsBal">—</b></div>
             <div id="coinLogsList" class="coin-logs"><div class="coin-empty">加载中…</div></div>
             <div class="fine">仅显示最近 50 条记录；签到、求片、商城兑换、勋章奖励与管理员调整都会记入流水。</div>
+        </div>
+    </div>
+
+    <!-- 线路抽屉 -->
+    <div id="sheetLines" class="sheet-overlay hidden" onclick="sheetTap(event)">
+        <div class="sheet-card">
+            <div class="sheet-grip"></div>
+            <button type="button" class="sheet-x" onclick="closeSheet('sheetLines')">✕</button>
+            <h3 class="sheet-title">Emby 线路</h3>
+            <p class="sheet-desc">与后台「系统设置 → 公网访问入口」实时同步，列表第一项为首选主线路。点测速看各条线路是否可达。</p>
+            <div id="linesList"><div class="coin-empty">加载中…</div></div>
+            <div class="fine">延迟为服务器侧测速，仅供参考；播放器里选线路以实际最快为准。</div>
+        </div>
+    </div>
+
+    <!-- 改密抽屉 -->
+    <div id="sheetPwd" class="sheet-overlay hidden" onclick="sheetTap(event)">
+        <div class="sheet-card">
+            <div class="sheet-grip"></div>
+            <button type="button" class="sheet-x" onclick="closeSheet('sheetPwd')">✕</button>
+            <h3 class="sheet-title">修改密码</h3>
+            <p class="sheet-desc">先验当前密码；新密码须 ≥8 位、字母/数字/符号≥2 类、不含用户名、非弱密码。</p>
+            <input type="password" id="pwOld" class="inp" placeholder="当前密码">
+            <input type="password" id="pwNew" class="inp" placeholder="新密码">
+            <input type="password" id="pwNew2" class="inp" placeholder="再输一次新密码">
+            <button type="button" class="btn-main" onclick="saveMePassword()">保存新密码</button>
+            <div class="fine">改完所有 Emby 客户端与播放器都要用新密码重新登录。忘记密码可找管理员重置。</div>
         </div>
     </div>
 
@@ -1238,6 +1278,7 @@ function openSheet(id) {
     if (!ov) return;
     if (id === 'sheetJasmine') refreshNoSheet();
     if (id === 'sheetCoins') loadCoinLogs();
+    if (id === 'sheetLines') loadLinesSheet();
     ov.classList.remove('hidden');
     setTimeout(() => ov.classList.add('is-show'), 20);
     if (id === 'sheetTitles') renderTitles();
@@ -1294,6 +1335,58 @@ async function loadCoinLogs() {
 function sheetTap(ev) {
     const id = ev && ev.currentTarget ? ev.currentTarget.id : '';
     if (ev && ev.target && ev.target.classList && ev.target.classList.contains('sheet-overlay')) closeSheet(ev.target.id);
+}
+/* ---------- 线路二级菜单 ---------- */
+async function loadLinesSheet() {
+    const box = document.getElementById('linesList');
+    if (!box) return;
+    box.innerHTML = '<div class="coin-empty">加载线路…</div>';
+    const d = await getJSON('/api/user/lines');
+    if (!d || d.status != 'success') {
+        box.innerHTML = '<div class="coin-empty">线路列表取不到，稍后重试</div>';
+        return;
+    }
+    const rows = d.data || [];
+    if (!rows.length) {
+        box.innerHTML = '<div class="coin-empty">后台还没有配置公网入口</div>';
+        return;
+    }
+    box.innerHTML = rows.map(r => {
+        const idx = Number(r.index == null ? 0 : r.index);
+        const tag = r.main ? '<span class="ln-tag">主线路</span>' : '<span class="ln-tag mute">备用</span>';
+        return '<div class="ln-row' + (idx === 0 ? ' first' : '') + '">'
+            + '<div class="ln-main"><div class="ln-t">' + esc(r.name || '未命名线路') + tag + '</div>'
+            + '<div class="ln-s">' + esc(r.host || '') + '</div></div>'
+            + '<span class="ln-ms" id="meLineMs' + idx + '">—</span>'
+            + '<button type="button" class="ln-test" onclick="testMeLine(' + idx + ')">测速</button></div>';
+    }).join('');
+}
+async function testMeLine(idx) {
+    const el = document.getElementById('meLineMs' + idx);
+    if (el) { el.className = 'ln-ms'; el.textContent = '测速中'; }
+    const d = await postJSON('/api/user/lines/test', { index: idx });
+    if (!el) return;
+    if (d && d.status === 'success' && d.ok) { el.className = 'ln-ms'; el.textContent = String(d.ms) + 'ms'; }
+    else { el.className = 'ln-ms bad'; el.textContent = '超时'; }
+}
+/* ---------- 改密二级菜单 ---------- */
+let _pwBusy = false;
+async function saveMePassword() {
+    if (_pwBusy) return;
+    const oldpw = document.getElementById('pwOld').value || '';
+    const pw1 = document.getElementById('pwNew').value || '';
+    const pw2 = document.getElementById('pwNew2').value || '';
+    if (!oldpw || !pw1) return toast('请填写当前密码和新密码');
+    if (pw1 !== pw2) return toast('两次输入的新密码不一致');
+    _pwBusy = true;
+    const d = await postJSON('/api/user/password', { old_password: oldpw, new_password: pw1 });
+    _pwBusy = false;
+    if (!d) return toast('网络异常，请重试');
+    toast(d.message || (d.status === 'success' ? '密码已修改' : '修改失败'));
+    if (d.status === 'success') {
+        closeSheet('sheetPwd');
+        ['pwOld', 'pwNew', 'pwNew2'].forEach(i => document.getElementById(i).value = '');
+    }
 }
 
 /* ---------- 签到 / 花开 ---------- */
@@ -1443,7 +1536,7 @@ document.addEventListener('keydown', function (ev) {
     if (!ev || ev.key !== 'Escape') return;
     if (document.getElementById('me-bloom').classList.contains('is-open')) return closeBloom();
     if (document.getElementById('unlockOverlay').classList.contains('is-open')) return closeUnlock();
-    ['sheetMedalDetail', 'sheetMedals', 'sheetTitles', 'sheetFlower', 'sheetJasmine', 'sheetNotfy'].forEach(id => {
+    ['sheetMedalDetail', 'sheetMedals', 'sheetTitles', 'sheetFlower', 'sheetJasmine', 'sheetNotfy', 'sheetCoins', 'sheetLines', 'sheetPwd'].forEach(id => {
         const ov = document.getElementById(id);
         if (ov && !ov.classList.contains('hidden')) closeSheet(id);
     });

@@ -2905,3 +2905,32 @@ class MeCoinLogsSheetTest(unittest.TestCase):
             self.assertIn(k, tpl)
         self.assertIn("id=\"coinVal\"", tpl)
         self.assertNotIn("setTimout", tpl)
+
+
+class SecondLevelSettingsMenusTest(unittest.TestCase):
+    """线路 / 茉莉币 / 密码 做成二级菜单（点进去才是抽屉/子页）。"""
+
+    def _tpl(self, name):
+        with open(os.path.join(TEMPLATES_DIR, name), encoding="utf-8") as f:
+            return f.read()
+
+    def test_menu_page_has_three_second_level_entries(self):
+        menu = self._tpl("menu.html")
+        for k in ("openSheet('sheetCoins')", "openSheet('sheetLines')",
+                  "openSheet('sheetPwd')", "id=\"sheetCoins\"", "id=\"sheetLines\"",
+                  "menuCoinsList", "menuCoinsBal", "menuLinesList",
+                  "function loadMenuCoins(", "function loadMenuLines(",
+                  "function testMenuLine(", "/api/user/lines", "/api/user/lines/test",
+                  "/api/user/points/logs", "id=\"sheetPwd\""):
+            self.assertIn(k, menu)
+        self.assertNotIn("setTimout", menu)
+
+    def test_me_page_has_lines_and_pwd_sheets(self):
+        me = self._tpl("me.html")
+        for k in ("openSheet('sheetLines')", "openSheet('sheetPwd')",
+                  "id=\"sheetLines\"", "id=\"sheetPwd\"", "id=\"linesList\"",
+                  "function loadLinesSheet(", "function testMeLine(",
+                  "function saveMePassword(", "/api/user/lines",
+                  "/api/user/lines/test", "/api/user/password"):
+            self.assertIn(k, me)
+        self.assertNotIn("setTimout", me)
