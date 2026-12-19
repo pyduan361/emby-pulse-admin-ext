@@ -339,6 +339,27 @@ def _say(bot, cid, text: str, platform="tg", keyboard=None):
         logger.warning(f"[用户命令] 发送失败: {e}")
 
 
+def _say_page(bot, cid, platform, text, keyboard=None):
+    """发送一条面板消息并返回 message_id，便于下一步把旧页收掉。"""
+    token = str(cfg.get("tg_bot_token") or "").strip()
+    if platform == "tg" and token:
+        body = {"chat_id": cid, "text": text, "parse_mode": "HTML",
+                "disable_web_page_preview": True}
+        if keyboard:
+            body["reply_markup"] = keyboard
+        try:
+            r = requests.post(f"https://api.telegram.org/bot{token}/sendMessage",
+                              json=body, timeout=10)
+            data = r.json() if r.content else {}
+            if r.status_code == 200 and data.get("ok"):
+                return (data.get("result") or {}).get("message_id")
+            logger.warning(f"[面板] 页面发送失败 chat={cid}: {data.get('description') or r.status_code}")
+        except Exception as e:
+            logger.warning(f"[面板] 页面发送异常 chat={cid}: {e}")
+    _say(bot, cid, text, platform, keyboard)
+    return None
+
+
 _BANNER_CANDIDATES = (
     "/app/assets/start_banner.png",
     os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "assets", "start_banner.png"),
@@ -3568,31 +3589,35 @@ def _req_pick(bot, cid, platform, idx: int):
 
     item = items[idx]
     if item.get("kind") == "tv":
-        _pending_set(
-            cid, "req_season",
-            tmdb=item["tmdb"], title=item["title"],
-            year=item.get("year", ""), image=item.get("image", ""),
-        )
         year = item.get("year") or ""
-        return _say(
-            bot, cid,
+        mid = _say_page(
+            bot, cid, platform,
             f"📺 <b>{_e(item['title'])}</b>{f'（{year}）' if year else ''}\n\n"
             "要哪一季？回数字 <code>1</code> / <code>2</code> / …，整部剧都要回 <code>0</code>。",
-            platform,
-            {"inline_keyboard": [[_btn("❌ 取消", "p_cancel")]]},
+            _ask_kb(),
         )
+        extra = {"tmdb": item["tmdb"], "title": item["title"],
+                 "year": item.get("year", ""), "image": item.get("image", "")}
+        if mid:
+            extra["page_mid"] = mid
+        _pending_set(cid, "req_season", **extra)
+        return
     _submit_tmdb(bot, cid, platform, item, 0)
 
 
 def _flow_req_season(bot, cid, platform, text, extra):
     raw = (text or "").strip()
     if not re.fullmatch(r"\d{1,2}", raw) or int(raw) > 30:
-        _pending_set(cid, "req_season", **(extra or {}))
-        return _say(
-            bot, cid,
+        data = {k: v for k, v in (extra or {}).items() if k != "page_mid"}
+        mid = _say_page(
+            bot, cid, platform,
             "🔢 请回数字：第几季（<code>1</code> / <code>2</code> …），整部剧都要回 <code>0</code>。",
-            platform, {"inline_keyboard": [[_btn("❌ 取消", "p_cancel")]]},
+            _ask_kb(),
         )
+        if mid:
+            data["page_mid"] = mid
+        _pending_set(cid, "req_season", **data)
+        return
     item = {
         "tmdb": (extra or {}).get("tmdb"),
         "title": (extra or {}).get("title"),
@@ -4948,10 +4973,20 @@ def _pending_clear(cid):
         _PENDING.pop(str(cid), None)
 
 
+def _ask_kb() -> dict:
+    """二级追问页统一键盘：取消在上，返回主菜单在下。"""
+    return {"inline_keyboard": [
+        [_btn("❌ 取消", "p_cancel")],
+        [_btn("♻️ 返回主菜单", "p_home")],
+    ]}
+
+
 def _ask(bot, cid, platform, action: str, text: str, **extra):
     """进入待输入状态并提示用户该怎么回。"""
+    mid = _say_page(bot, cid, platform, text, _ask_kb())
+    if mid:
+        extra["page_mid"] = mid
     _pending_set(cid, action, **extra)
-    _say(bot, cid, text, platform, {"inline_keyboard": [[_btn("❌ 取消", "p_cancel")]]})
 
 
 def _cancel_kb() -> dict:
@@ -6324,6 +6359,10 @@ def handle_pending(text, cid, platform, bot) -> bool:
 
     _pending_clear(cid)
     action = st.get("action")
+    # 单页交互：用户回复后先收掉上一张追问页，再发结果页
+    _page_mid = (st.get("extra") or {}).get("page_mid")
+    if _page_mid:
+        _consume_msg(cid, int(_page_mid))
     try:
         if action == "renew":
             _flow_renew(bot, cid, platform, text)

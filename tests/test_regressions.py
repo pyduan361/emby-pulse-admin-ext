@@ -3095,3 +3095,92 @@ class BotCancelDeletesSubpageTest(unittest.TestCase):
         self.assertEqual(post.call_count, 2)
         self.assertIn("deleteMessage", post.call_args_list[0][0][0])
         self.assertIn("editMessageReplyMarkup", post.call_args_list[1][0][0])
+
+
+class BotRequestSinglePageTest(unittest.TestCase):
+    """求片流程单页交互：追问页取消+返回主菜单两行；回复后收掉旧追问页只留新页。"""
+
+    def test_ask_keyboard_has_cancel_then_home_below(self):
+        from app.services import bot_user as BU
+        kb = BU._ask_kb()
+        rows = kb["inline_keyboard"]
+        self.assertEqual(len(rows), 2)
+        self.assertEqual([b["callback_data"] for b in rows[0]], ["p_cancel"])
+        self.assertEqual(rows[0][0]["text"], "❌ 取消")
+        self.assertEqual([b["callback_data"] for b in rows[1]], ["p_home"])
+        self.assertIn("返回主菜单", rows[1][0]["text"])
+
+    def test_ask_sends_page_and_tracks_message_id(self):
+        from app.services import bot_user as BU
+        with mock.patch.object(BU, "_say_page", return_value=4321) as sp, \
+                mock.patch.object(BU, "_pending_set") as pset:
+            BU._ask(object(), "10001", "tg", "request", "🎬 我要求片")
+        kb = sp.call_args[0][4]
+        self.assertEqual([[b["callback_data"] for b in r] for r in kb["inline_keyboard"]],
+                         [["p_cancel"], ["p_home"]])
+        pset.assert_called_once_with("10001", "request", page_mid=4321)
+
+    def test_say_page_returns_message_id_and_falls_back(self):
+        from app.services import bot_user as BU
+        ok = mock.Mock(status_code=200, content=b"x")
+        ok.json.return_value = {"ok": True, "result": {"message_id": 1234}}
+        with mock.patch.object(BU.requests, "post", return_value=ok), \
+                mock.patch.object(BU, "_say") as say:
+            mid = BU._say_page(object(), "10001", "tg", "hi", {"inline_keyboard": []})
+        self.assertEqual(mid, 1234)
+        say.assert_not_called()
+        bad = mock.Mock(status_code=400, content=b"x")
+        bad.json.return_value = {"ok": False, "description": "bad"}
+        with mock.patch.object(BU.requests, "post", return_value=bad), \
+                mock.patch.object(BU, "_say") as say:
+            mid2 = BU._say_page(object(), "10001", "tg", "hi", {"inline_keyboard": []})
+        self.assertIsNone(mid2)
+        say.assert_called_once()
+
+    def test_pending_reply_consumes_old_prompt_then_runs_flow(self):
+        from app.services import bot_user as BU
+        order = []
+        st = {"action": "request", "at": 1, "extra": {"page_mid": 777}}
+        with mock.patch.object(BU, "_pending_get", return_value=st), \
+                mock.patch.object(BU, "_pending_clear"), \
+                mock.patch.object(BU, "_consume_msg", side_effect=lambda *a: order.append(("consume", a))) as con, \
+                mock.patch.object(BU, "_flow_request", side_effect=lambda *a: order.append(("flow", a))) as flow:
+            self.assertTrue(BU.handle_pending("沙丘2", "10001", "tg", object()))
+        con.assert_called_once_with("10001", 777)
+        self.assertEqual(flow.call_args[0][3], "沙丘2")
+        self.assertEqual(order[0][0], "consume")
+        self.assertEqual(order[1][0], "flow")
+
+    def test_tv_season_prompt_has_home_row_and_page_mid(self):
+        from app.services import bot_user as BU
+        BU._REQ_CAND["10001"] = {
+            "at": BU.time.time(),
+            "items": [{"tmdb": "603", "title": "黑客帝国", "year": "1999", "kind": "tv"}],
+        }
+        try:
+            with mock.patch.object(BU, "_say_page", return_value=999) as sp, \
+                    mock.patch.object(BU, "_pending_set") as pset:
+                BU._req_pick(object(), "10001", "tg", 0)
+            kb = sp.call_args[0][4]
+            self.assertEqual([[b["callback_data"] for b in r] for r in kb["inline_keyboard"]],
+                             [["p_cancel"], ["p_home"]])
+            kw = pset.call_args[1]
+            self.assertEqual(pset.call_args[0][:2], ("10001", "req_season"))
+            self.assertEqual(kw.get("page_mid"), 999)
+            self.assertEqual(kw.get("tmdb"), "603")
+        finally:
+            BU._REQ_CAND.pop("10001", None)
+
+    def test_req_season_invalid_reply_replaces_tracked_page(self):
+        from app.services import bot_user as BU
+        with mock.patch.object(BU, "_say_page", return_value=666) as sp, \
+                mock.patch.object(BU, "_pending_set") as pset:
+            BU._flow_req_season(object(), "10001", "tg", "abc",
+                                {"tmdb": "603", "title": "黑客帝国", "page_mid": 555})
+        kb = sp.call_args[0][4]
+        self.assertEqual([[b["callback_data"] for b in r] for r in kb["inline_keyboard"]],
+                         [["p_cancel"], ["p_home"]])
+        pset.assert_called_once()
+        kw = pset.call_args[1]
+        self.assertEqual(kw.get("page_mid"), 666)
+        self.assertEqual(kw.get("tmdb"), "603")
