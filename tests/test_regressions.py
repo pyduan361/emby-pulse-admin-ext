@@ -2951,3 +2951,48 @@ class SecondLevelSettingsMenusTest(unittest.TestCase):
             self.assertIn(k, pwd)
         self.assertNotIn("setTimout", lines)
         self.assertNotIn("setTimout", pwd)
+
+
+class BotStartKeyboardTest(unittest.TestCase):
+    """用户 Bot 主面板只留四个入口，管理员多一个「管理菜单」。"""
+
+    def _kb(self, bound=True, manage=False):
+        from app.services import bot_user as BU
+        binding = {"user_id": 1, "username": "u"} if bound else None
+        with mock.patch.object(BU, "get_binding", return_value=binding), \
+                mock.patch.object(BU, "_can_manage", return_value=manage):
+            return BU._start_kb("10001")["inline_keyboard"]
+
+    def test_bound_user_sees_only_four_entry_buttons(self):
+        kb = self._kb(bound=True, manage=False)
+        flat = [(b["text"], b["callback_data"]) for row in kb for b in row]
+        self.assertEqual(len(kb), 2)
+        self.assertEqual([d for _, d in flat],
+                         ["p_members", "u_status", "p_req_new", "u_checkin"])
+        for gone in ("u_requests", "p_store", "u_coins", "u_rank", "p_admin"):
+            self.assertNotIn(gone, [d for _, d in flat])
+
+    def test_admin_sees_extra_manage_menu(self):
+        kb = self._kb(bound=True, manage=True)
+        flat = [b["callback_data"] for row in kb for b in row]
+        self.assertEqual(flat, ["p_members", "u_status", "p_req_new",
+                                "u_checkin", "p_admin"])
+        self.assertEqual(kb[-1][0]["text"], "👮 管理菜单")
+
+    def test_unbound_keeps_register_and_bind_entries(self):
+        kb = self._kb(bound=False, manage=False)
+        flat = [b["callback_data"] for row in kb for b in row]
+        for k in ("u_reg_code", "u_create", "u_bind_help", "u_rebind", "u_help"):
+            self.assertIn(k, flat)
+        for gone in ("p_members", "u_status", "p_req_new", "u_checkin"):
+            self.assertNotIn(gone, flat)
+
+    def test_help_text_lists_only_panel_four_buttons(self):
+        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                               "app", "services", "bot_user.py"), encoding="utf-8") as f:
+            src = f.read()
+        block = src[src.find("其余功能不用记命令"): src.find("其余功能不用记命令") + 600]
+        for k in ("🎯 签到", "🎬 求片", "🌐 服务器状态", "👥 用户功能"):
+            self.assertIn(k, block)
+        self.assertNotIn("兑换商店", block)
+        self.assertNotIn("观看排行", block)

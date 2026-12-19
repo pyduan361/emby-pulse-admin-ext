@@ -379,11 +379,11 @@ def _start_kb(cid, bound=None) -> dict:
         bound = bool(get_binding(cid))
 
     if bound:
+        # 主面板只留四个最常用入口；管理员在下面额外多一行「管理菜单」。
+        # 求片进度、兑换商店、茉莉币、观看排行仍可用指令或页内入口到达。
         rows = [
             [("👥 用户功能", "p_members"), ("🌐 服务器状态", "u_status")],
-            [("🎬 求片", "p_req_new"), ("📋 求片进度查询", "u_requests")],
-            [("🎯 签到", "u_checkin"), ("🏪 兑换商店", "p_store")],
-            [("🍒 我的茉莉币", "u_coins"), ("🏆 观看排行", "u_rank")],
+            [("🎬 求片", "p_req_new"), ("🎯 签到", "u_checkin")],
         ]
     else:
         # 未绑定的人只留「注册 / 绑定 / 帮助」：兑换商店要扣币、状态页线路要身份，
@@ -4080,8 +4080,8 @@ def cmd_help(bot, cid, args, platform="tg"):
         lines.append("<code>/%s</code>%s · %s" % (m["command"], hint, m["description"]))
     lines.append("")
     lines.append("💡 <b>其余功能不用记命令</b>，发 <code>/start</code> 直接点按钮：")
-    lines.append("　🎯 签到　🍒 茉莉币　🏪 兑换商店　🎬 求片")
-    lines.append("　🌐 服务器状态　🏆 观看排行　👥 用户功能")
+    lines.append("　🎯 签到　🎬 求片")
+    lines.append("　🌐 服务器状态　👥 用户功能")
     lines.append("　👥 用户功能里：🔐 安全码　🆘 忘记密码　🔑 改密码　💠 我的设备")
     lines.append("　未绑定的人：🎟 使用注册码　👑 创建账户　🔍 绑定TG　⭕ 换绑TG")
     lines.append("")
