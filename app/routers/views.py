@@ -366,6 +366,30 @@ async def me_page(request: Request):
         return RedirectResponse("/login")
     return templates.TemplateResponse("me.html", get_common_vars(request, "me"))
 
+@router.get("/me/coins", response_class=HTMLResponse)
+async def me_coins_page(request: Request):
+    """个人中心二级页：茉莉币余额与最近收支流水。"""
+    if not (request.session.get("user") or request.session.get("req_user")):
+        return RedirectResponse("/login")
+    return templates.TemplateResponse("me_coins.html", get_common_vars(request, "me"))
+
+
+@router.get("/me/lines", response_class=HTMLResponse)
+async def me_lines_page(request: Request):
+    """个人中心二级页：Emby 访问线路与测速。"""
+    if not (request.session.get("user") or request.session.get("req_user")):
+        return RedirectResponse("/login")
+    return templates.TemplateResponse("me_lines.html", get_common_vars(request, "me"))
+
+
+@router.get("/me/pwd", response_class=HTMLResponse)
+async def me_pwd_page(request: Request):
+    """个人中心二级页：修改登录密码。"""
+    if not (request.session.get("user") or request.session.get("req_user")):
+        return RedirectResponse("/login")
+    return templates.TemplateResponse("me_pwd.html", get_common_vars(request, "me"))
+
+
 @router.get("/request", response_class=HTMLResponse)
 @router.get("/requests", response_class=HTMLResponse)
 async def request_alias(request: Request):

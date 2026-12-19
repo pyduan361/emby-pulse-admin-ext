@@ -1,0 +1,102 @@
+{% extends "layout.html" %}
+{% set active_page = 'me' %}
+
+{% block title %}修改密码 - 茉莉 Emby{% endblock %}
+
+{% block head %}
+<style>
+    body { background: #f4f7f4; }
+    .m-page { max-width: 412px; margin: 0 auto; padding: 0 16px 116px; color: #1c2b21; }
+    .m-hero { position: relative; overflow: hidden; margin: 0 -16px; padding: 22px 18px 24px; background: linear-gradient(135deg, #0e4d2e 0%, #1a7a4a 100%); color: #fff; border-bottom-left-radius: 24px; border-bottom-right-radius: 24px; }
+    .m-hero h1 { margin: 0; font-size: 30px; font-weight: 700; line-height: 1.1; }
+    .m-hero p { margin: 8px 0 0; font-size: 13px; color: rgba(255, 255, 255, .8); }
+    .m-card { margin-top: 12px; padding: 16px; background: #fff; border-radius: 20px; box-shadow: 0 6px 24px rgba(14, 77, 46, .07); }
+    .pwd-label { display: block; margin-top: 10px; font-size: 12.5px; font-weight: 700; color: #7c8a80; }
+    .pwd-label.first { margin-top: 0; }
+    .inp { width: 100%; box-sizing: border-box; margin-top: 6px; padding: 12px 14px; border: 1px solid #e7ede8; border-radius: 12px; background: #fbfcfb; font-size: 15px; color: #1c2b21; outline: none; }
+    .inp:focus { border-color: #3aa76c; box-shadow: 0 4px 14px rgba(14, 77, 46, .10); }
+    .btn-main { width: 100%; height: 52px; margin-top: 16px; border: none; border-radius: 999px; background: #14663d; color: #fff; font-size: 15px; font-weight: 700; cursor: pointer; transition: transform .24s cubic-bezier(.34, 1.56, .64, 1); }
+    .btn-main:active { transform: scale(.97); transition: transform .09s ease-out; }
+    .btn-main.disabled { opacity: .55; pointer-events: none; }
+    .pwd-msg { margin-top: 12px; min-height: 18px; text-align: center; font-size: 12.5px; font-weight: 600; color: #14663d; line-height: 1.6; }
+    .pwd-msg.err { color: #c0392b; }
+    .pwd-rules { margin-top: 12px; padding: 10px 12px; border-radius: 12px; background: #eef6f0; font-size: 12px; color: #4c6a58; line-height: 1.7; }
+    .pwd-rules b { color: #14663d; }
+    .m-note { margin: 10px 0 0; text-align: center; font-size: 11.5px; color: #a7b3aa; line-height: 1.6; }
+    .m-back { display: inline-flex; align-items: center; gap: 4px; margin: 12px 2px 0; font-size: 12.5px; color: #14663d; text-decoration: none; font-weight: 600; }
+    @media (min-width: 768px) { .m-page { max-width: 1080px; padding: 18px 24px 44px; } .m-hero { margin: 0; } }
+
+    /* ===== 深色模式 ===== */
+    html.dark body { background: #0f1512; }
+    html.dark .m-page { color: #e6efe9; }
+    html.dark .m-card { background: #161f1a; box-shadow: 0 6px 24px rgba(0, 0, 0, .35); }
+    html.dark .pwd-label, html.dark .m-note { color: #98a89d; }
+    html.dark .inp { background: #111915; border-color: #26332b; color: #e6efe9; }
+    html.dark .inp:focus { border-color: #3f8f64; box-shadow: 0 4px 14px rgba(0, 0, 0, .3); }
+    html.dark .pwd-rules { background: #1b2a21; color: #98a89d; }
+    html.dark .pwd-rules b { color: #8fe0b3; }
+    html.dark .pwd-msg { color: #8fe0b3; }
+    html.dark .pwd-msg.err { color: #f08a7a; }
+    html.dark .m-back { color: #8fe0b3; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="p-page m-page">
+    <header class="m-hero">
+        <h1>修改密码</h1>
+        <p>先验当前密码，再设新的强密码</p>
+    </header>
+    <div class="m-card">
+        <label class="pwd-label first" for="pwOld">当前密码</label>
+        <input type="password" id="pwOld" class="inp" placeholder="当前密码" autocomplete="current-password">
+        <label class="pwd-label" for="pwNew">新密码</label>
+        <input type="password" id="pwNew" class="inp" placeholder="新密码" autocomplete="new-password">
+        <label class="pwd-label" for="pwNew2">确认新密码</label>
+        <input type="password" id="pwNew2" class="inp" placeholder="再输一次新密码" autocomplete="new-password">
+        <button type="button" class="btn-main" id="pwdSaveBtn" onclick="savePassword()">保存新密码</button>
+        <div class="pwd-msg" id="pwdMsg"></div>
+        <div class="pwd-rules">新密码要求：<b>≥8 位</b>、不含空格、字母 / 数字 / 符号<b>至少 2 类</b>、<b>不含用户名</b>、不是常见弱密码。<br>改完所有 Emby 客户端与播放器都要用新密码重新登录；忘记密码可找管理员重置。</div>
+    </div>
+    <a class="m-back" href="/me">‹ 返回个人中心</a>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let _pwBusy = false;
+function setPwdMsg(text, bad) {
+    const el = document.getElementById('pwdMsg');
+    if (!el) return;
+    el.textContent = text || '';
+    el.className = 'pwd-msg' + (bad ? ' err' : '');
+}
+async function savePassword() {
+    if (_pwBusy) return;
+    const oldpw = String(document.getElementById('pwOld').value || '').trim();
+    const pw1 = String(document.getElementById('pwNew').value || '').trim();
+    const pw2 = String(document.getElementById('pwNew2').value || '').trim();
+    if (!oldpw || !pw1) return setPwdMsg('请填写当前密码和新密码', true);
+    if (pw1 !== pw2) return setPwdMsg('两次输入的新密码不一致', true);
+    if (pw1 === oldpw) return setPwdMsg('新密码不能与当前密码相同', true);
+    _pwBusy = true;
+    const btn = document.getElementById('pwdSaveBtn');
+    if (btn) btn.classList.add('disabled');
+    setPwdMsg('正在保存…', false);
+    let d = null;
+    try {
+        const r = await fetch('/api/user/password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ old_password: oldpw, new_password: pw1 }) });
+        d = await r.json();
+    } catch (e) { d = null; }
+    _pwBusy = false;
+    if (btn) btn.classList.remove('disabled');
+    if (!d) { setPwdMsg('网络异常，请重试', true); return; }
+    if (d.status === 'success') {
+        setPwdMsg(d.message || '密码已修改，下次登录请用新密码', false);
+        ['pwOld', 'pwNew', 'pwNew2'].forEach(i => { const el = document.getElementById(i); if (el) el.value = ''; });
+    } else {
+        setPwdMsg(d.message || '修改失败', true);
+    }
+}
+</script>
+{% endblock %}

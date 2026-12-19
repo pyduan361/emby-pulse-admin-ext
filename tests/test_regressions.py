@@ -2889,26 +2889,34 @@ class BotAutoStrongPasswordTest(unittest.TestCase):
         self.assertIn("自己设的6位安全码", src)
 
 
-class MeCoinLogsSheetTest(unittest.TestCase):
-    def _tpl(self):
-        with open(os.path.join(TEMPLATES_DIR, "me.html"), encoding="utf-8") as f:
+class MeCoinLogsPageTest(unittest.TestCase):
+    def _tpl(self, name):
+        with open(os.path.join(TEMPLATES_DIR, name), encoding="utf-8") as f:
             return f.read()
 
-    def test_coin_stat_click_opnes_logs_sheet(self):
-        tpl = self._tpl()
-        for k in ("id=\"coinBtn\"", "onclick=\"openCoinLogs()\"", "id=\"sheetCoins\"",
-                  "id=\"coinLogsList\"", "id=\"coinLogsBal\"", "茉莉币流水",
-                  "function openCoinLogs(", "function loadCoinLogs(",
-                  "if (id === 'sheetCoins') loadCoinLogs()",
-                  "/api/user/points/logs", "coin-log-row", "coin-log-amt",
-                  "流水 ›"):
-            self.assertIn(k, tpl)
-        self.assertIn("id=\"coinVal\"", tpl)
-        self.assertNotIn("setTimout", tpl)
+    def test_coin_stat_links_to_coins_page(self):
+        me = self._tpl("me.html")
+        for k in ("id=\"coinBtn\"", "href=\"/me/coins\"", "id=\"coinVal\"", "流水 ›"):
+            self.assertIn(k, me)
+        for k in ("sheetCoins", "openCoinLogs", "loadCoinLogs"):
+            self.assertNotIn(k, me)
+        page = self._tpl("me_coins.html")
+        for k in ("id=\"coinLogsList\"", "id=\"coinLogsBal\"", "茉莉币",
+                  "function loadCoinLogs(", "/api/user/points/logs",
+                  "coin-log-row", "coin-log-amt", "html.dark", "/api/user/points/identity"):
+            self.assertIn(k, page)
+        self.assertNotIn("setTimout", page)
+
+    def test_coins_page_route_registered(self):
+        with open(os.path.join(APP_ROOT, "app", "routers", "views.py"), encoding="utf-8") as f:
+            views = f.read()
+        for k in ("@router.get(\"/me/coins\"", "me_coins.html", "me_lines.html",
+                  "me_pwd.html", "@router.get(\"/me/lines\"", "@router.get(\"/me/pwd\""):
+            self.assertIn(k, views)
 
 
 class SecondLevelSettingsMenusTest(unittest.TestCase):
-    """线路 / 茉莉币 / 密码 做成二级菜单（点进去才是抽屉/子页）。"""
+    """线路 / 茉莉币 / 密码 做成二级页面（点进去是独立新页面，不是悬浮抽屉）。"""
 
     def _tpl(self, name):
         with open(os.path.join(TEMPLATES_DIR, name), encoding="utf-8") as f:
@@ -2927,12 +2935,19 @@ class SecondLevelSettingsMenusTest(unittest.TestCase):
             self.assertIn(k, menu)
         self.assertNotIn("setTimout", menu)
 
-    def test_me_page_has_lines_and_pwd_sheets(self):
+    def test_me_page_links_to_lines_and_pwd_pages(self):
         me = self._tpl("me.html")
-        for k in ("openSheet('sheetLines')", "openSheet('sheetPwd')",
-                  "id=\"sheetLines\"", "id=\"sheetPwd\"", "id=\"linesList\"",
-                  "function loadLinesSheet(", "function testMeLine(",
-                  "function saveMePassword(", "/api/user/lines",
-                  "/api/user/lines/test", "/api/user/password"):
+        for k in ("href=\"/me/lines\"", "href=\"/me/pwd\"", "Emby 线路", "修改密码"):
             self.assertIn(k, me)
-        self.assertNotIn("setTimout", me)
+        for k in ("sheetLines", "sheetPwd", "loadLinesSheet", "saveMePassword"):
+            self.assertNotIn(k, me)
+        lines = self._tpl("me_lines.html")
+        for k in ("id=\"linesList\"", "function loadLines(", "function testLine(",
+                  "/api/user/lines", "/api/user/lines/test", "测速", "html.dark"):
+            self.assertIn(k, lines)
+        pwd = self._tpl("me_pwd.html")
+        for k in ("id=\"pwOld\"", "id=\"pwNew\"", "id=\"pwNew2\"",
+                  "function savePassword(", "/api/user/password", "html.dark"):
+            self.assertIn(k, pwd)
+        self.assertNotIn("setTimout", lines)
+        self.assertNotIn("setTimout", pwd)

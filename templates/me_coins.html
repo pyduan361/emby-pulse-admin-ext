@@ -1,0 +1,117 @@
+{% extends "layout.html" %}
+{% set active_page = 'me' %}
+
+{% block title %}茉莉币流水 - 茉莉 Emby{% endblock %}
+
+{% block head %}
+<style>
+    body { background: #f4f7f4; }
+    .m-page { max-width: 412px; margin: 0 auto; padding: 0 16px 116px; color: #1c2b21; }
+    .m-hero { position: relative; overflow: hidden; margin: 0 -16px; padding: 22px 18px 24px; background: linear-gradient(135deg, #0e4d2e 0%, #1a7a4a 100%); color: #fff; border-bottom-left-radius: 24px; border-bottom-right-radius: 24px; }
+    .m-hero h1 { margin: 0; font-size: 30px; font-weight: 700; line-height: 1.1; }
+    .m-hero p { margin: 8px 0 0; font-size: 13px; color: rgba(255, 255, 255, .8); }
+    .m-card { margin-top: 12px; padding: 14px 16px; background: #fff; border-radius: 20px; box-shadow: 0 6px 24px rgba(14, 77, 46, .07); }
+    .m-card-t { font-size: 13px; font-weight: 700; color: #7c8a80; margin-bottom: 10px; }
+    .coin-sum { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; border-radius: 14px; background: #eef6f0; margin-bottom: 10px; }
+    .coin-sum span { font-size: 12.5px; color: #4c6a58; }
+    .coin-sum b { font-size: 24px; font-weight: 800; color: #0e4d2e; font-variant-numeric: tabular-nums; }
+    .coin-logs { display: flex; flex-direction: column; }
+    .coin-log-row { display: flex; align-items: center; gap: 10px; padding: 10px 2px; border-top: 1px solid #e7ede8; }
+    .coin-log-row:first-child { border-top: none; }
+    .coin-log-ic { width: 30px; height: 30px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 11px; flex: 0 0 auto; background: #e3f0e6; color: #14663d; }
+    .coin-log-ic.out { background: #fdf0dc; color: #b97a1a; }
+    .coin-log-main { flex: 1 1 auto; min-width: 0; }
+    .coin-log-t { font-size: 13.5px; font-weight: 600; color: #1c2b21; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .coin-log-time { margin-top: 2px; font-size: 11px; color: #7c8a80; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .coin-log-amt { flex: 0 0 auto; font-size: 15px; font-weight: 800; font-variant-numeric: tabular-nums; color: #14663d; }
+    .coin-log-amt.minus { color: #b97a1a; }
+    .coin-empty { padding: 22px 0; text-align: center; font-size: 12.5px; color: #7c8a80; }
+    .m-note { margin: 10px 0 0; text-align: center; font-size: 11.5px; color: #a7b3aa; line-height: 1.6; }
+    .m-back { display: inline-flex; align-items: center; gap: 4px; margin: 12px 2px 0; font-size: 12.5px; color: #14663d; text-decoration: none; font-weight: 600; }
+    @media (min-width: 768px) { .m-page { max-width: 1080px; padding: 18px 24px 44px; } .m-hero { margin: 0; } }
+
+    /* ===== 深色模式 ===== */
+    html.dark body { background: #0f1512; }
+    html.dark .m-page { color: #e6efe9; }
+    html.dark .m-card { background: #161f1a; box-shadow: 0 6px 24px rgba(0, 0, 0, .35); }
+    html.dark .coin-sum { background: #1b2a21; }
+    html.dark .coin-sum span { color: #98a89d; }
+    html.dark .coin-sum b { color: #e3f3ea; }
+    html.dark .coin-log-row { border-color: #26332b; }
+    html.dark .coin-log-ic { background: #1c2e23; color: #7fd3a3; }
+    html.dark .coin-log-ic.out { background: #2c2416; color: #e7c26a; }
+    html.dark .coin-log-t { color: #e6efe9; }
+    html.dark .coin-log-time, html.dark .coin-empty, html.dark .m-note { color: #98a89d; }
+    html.dark .coin-log-amt { color: #8fe0b3; }
+    html.dark .coin-log-amt.minus { color: #e7c26a; }
+    html.dark .m-back { color: #8fe0b3; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="p-page m-page">
+    <header class="m-hero">
+        <h1>茉莉币</h1>
+        <p>余额与最近收支流水</p>
+    </header>
+    <div class="m-card">
+        <div class="coin-sum"><span>当前余额</span><b id="coinLogsBal">—</b></div>
+        <div id="coinLogsList" class="coin-logs"><div class="coin-empty">加载中…</div></div>
+    </div>
+    <p class="m-note">仅显示最近 50 条记录；签到、求片、商城兑换、勋章奖励与管理员调整都会记入流水。</p>
+    <a class="m-back" href="/me">‹ 返回个人中心</a>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[c]));
+}
+function coinLogTime(s) {
+    s = String(s || '');
+    return s.length >= 16 ? s.slice(5, 16) : s;
+}
+async function loadCoinLogs() {
+    const list = document.getElementById('coinLogsList');
+    const bal = document.getElementById('coinLogsBal');
+    if (!list) return;
+    list.innerHTML = '<div class="coin-empty">加载中…</div>';
+    let d = null;
+    try { const r = await fetch('/api/user/points/logs'); d = await r.json(); } catch (e) { d = null; }
+    if (!d || d.status !== 'success') {
+        list.innerHTML = '<div class="coin-empty">流水读取失败，稍后再试</div>';
+        return;
+    }
+    const logs = d.data || [];
+    if (!logs.length) {
+        list.innerHTML = '<div class="coin-empty">还没有茉莉币收支记录</div>';
+    } else {
+        list.innerHTML = logs.map(x => {
+            const amt = Number(x.amount || 0);
+            const cls = amt < 0 ? ' out' : '';
+            const amtCls = amt < 0 ? ' minus' : '';
+            const sign = amt > 0 ? '+' : '';
+            const icon = amt < 0 ? 'fa-arrow-up' : 'fa-arrow-down';
+            return '<div class="coin-log-row">'
+                + '<span class="coin-log-ic' + cls + '"><i class="fa-solid ' + icon + '"></i></span>'
+                + '<div class="coin-log-main"><div class="coin-log-t">' + esc(x.action || '茉莉币变动') + '</div>'
+                + '<div class="coin-log-time">' + esc(coinLogTime(x.created_at)) + ' · 余额 ' + esc(x.balance == null ? '—' : x.balance) + '</div></div>'
+                + '<div class="coin-log-amt' + amtCls + '">' + sign + esc(amt) + '</div></div>';
+        }).join('');
+    }
+    if (bal) {
+        if (logs.length && logs[0].balance != null) bal.textContent = String(logs[0].balance);
+        else {
+            try {
+                const ir = await fetch('/api/user/points/identity'); const id = await ir.json();
+                if (id && id.status == 'success' && id.data && id.data.coins != null) bal.textContent = String(id.data.coins);
+            } catch (e) {}
+        }
+    }
+}
+loadCoinLogs();
+</script>
+{% endblock %}
