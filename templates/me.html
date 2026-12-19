@@ -302,6 +302,39 @@
         .me-tile { width: 50px; height: 50px; }
         .me-name { max-width: 120px; }
     }
+
+    /* ===== 深色模式 ===== */
+    html.dark body { background: #0f1512; }
+    html.dark .me-page {
+        --green-900: #e3f3ea; --green-700: #7fd3a3; --green-600: #2f9e6b;
+        --green-100: #1c2e23; --green-50: #15221a; --green-line: #2f4437;
+        --ink: #e6efe9; --muted: #98a89d; --faint: #6c7b71; --line: #26332b;
+        --bg: #0f1512; --card: #161f1a;
+        --gold-1: #f7d774; --gold-2: #eeb84a; --gold-ink: #5a3e0d;
+        --amber-bg: #2c2416; --amber-ink: #e0b060;
+        --shadow: 0 6px 24px rgba(0, 0, 0, .35);
+    }
+    html.dark .me-bell .dot { border-color: #161f1a; }
+    html.dark .me-ava-edit { background: #1c2a22; border-color: #2c3e33; }
+    html.dark .me-title-badge { border-color: #355a44; }
+    html.dark .me-flower-bar, html.dark .me-bar, html.dark .md-bar { background: #23342a; }
+    html.dark .me-tag-done { background: #1e3a29; color: #7fd3a3; }
+    html.dark .sheet-card { background: #161f1a; }
+    html.dark .sheet-grip { background: #33443a; }
+    html.dark .sheet-x { background: #1f2c24; }
+    html.dark .inp { background: #111915; border-color: #26332b; }
+    html.dark .inp:focus { border-color: #3f8f64; box-shadow: 0 4px 14px rgba(0, 0, 0, .3); }
+    html.dark .try-chip { background: #1a2620; }
+    html.dark .ti-card { background: #1a2620; }
+    html.dark .ti-card.unlocked { border-color: #355a44; }
+    html.dark .ti-card.locked { background: #121a16; }
+    html.dark .sim-btn { background: #1a2620; }
+    html.dark .me-tap-hint { background: #3a2f14; color: #e7c26a; }
+    html.dark .no-msg.ok { color: #7fd3a3; }
+    html.dark .no-msg.err, html.dark .no-balance.low { color: #f08a7a; }
+    html.dark .no-msg.warn { color: #e0b060; }
+    html.dark .md-got, html.dark .md-detail-ti { color: #e0b060; }
+    html.dark .me-page > .me-quick .me-tile-btn { border-color: #24362b; }
 </style>
 {% endblock %}
 

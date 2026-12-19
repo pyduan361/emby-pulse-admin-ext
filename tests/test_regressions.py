@@ -1841,6 +1841,27 @@ class MeMotionReqsApiTest(unittest.TestCase):
             self.assertIn(k, tpl)
         self.assertNotIn("setTimout", tpl)
 
+    def test_new_pages_have_dark_mode_rules(self):
+        for name in ("me.html", "reqs.html", "rank.html", "menu.html"):
+            tpl = self._read(TEMPLATES_DIR, name)
+            self.assertIn("html.dark", tpl)
+            self.assertIn("html.dark body { background: #0f1512; }", tpl)
+        me = self._read(TEMPLATES_DIR, "me.html")
+        self.assertIn("html.dark .me-page", me)
+        self.assertIn("--card: #161f1a", me)
+        reqs = self._read(TEMPLATES_DIR, "reqs.html")
+        self.assertIn("html.dark .req-card", reqs)
+        self.assertIn("html.dark .req-inp", reqs)
+        menu = self._read(TEMPLATES_DIR, "menu.html")
+        self.assertIn("html.dark .menu-card", menu)
+        self.assertIn("html.dark .sheet-card", menu)
+
+    def test_menu_dark_toggle_uses_shared_theme_key(self):
+        menu = self._read(TEMPLATES_DIR, "menu.html")
+        self.assertIn("localStorage.theme = on ? 'dark' : 'light'", menu)
+        self.assertIn("function initDark()", menu)
+        self.assertIn("localStorage.theme === 'dark'", menu)
+
     def test_dock_capsule_slides(self):
         js = self._read("static", "js", "mobile-dock.js")
         css = self._read("static", "css", "mobile-dock.css")

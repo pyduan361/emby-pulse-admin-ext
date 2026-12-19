@@ -51,6 +51,28 @@
     .menu-toast { position: fixed; left: 50%; bottom: 96px; z-index: 150; transform: translate(-50%, 16px); max-width: 86vw; padding: 10px 16px; border-radius: 14px; background: rgba(20, 38, 27, .94); color: #fff; font-size: 13px; font-weight: 600; box-shadow: 0 10px 26px rgba(0, 0, 0, .3); opacity: 0; pointer-events: none; transition: transform .26s cubic-bezier(.34, 1.3, .64, 1), opacity .2s ease; text-align: center; }
     .menu-toast.show { transform: translate(-50%, 0); opacity: 1; }
     @media (min-width: 768px) { .menu-page { max-width: 1080px; padding: 18px 24px 44px; } .menu-hero { margin: 0; } .sheet-overlay { align-items: center; } .sheet-card { border-radius: 24px; margin: 0 auto; } }
+
+    /* ===== 深色模式 ===== */
+    html.dark body { background: #0f1512; }
+    html.dark .menu-page { color: #e6efe9; }
+    html.dark .menu-label { color: #98a89d; }
+    html.dark .menu-card { background: #161f1a; box-shadow: 0 6px 24px rgba(0, 0, 0, .35); }
+    html.dark .menu-row { color: #e6efe9; }
+    html.dark .menu-row + .menu-row { border-color: #26332b; }
+    html.dark .menu-ic { background: #1c2e23; color: #7fd3a3; }
+    html.dark .menu-tx, html.dark .ntfy-t, html.dark .sheet-title { color: #e6efe9; }
+    html.dark .menu-sub, html.dark .menu-val, html.dark .menu-chev,
+    html.dark .sheet-desc, html.dark .ntfy-s { color: #98a89d; }
+    html.dark .menu-val b { color: #e3f3ea; }
+    html.dark .copy-id { background: #1a2620; border-color: #2d5a40; color: #8fe0b3; }
+    html.dark .menu-switch { background: #2a3a30; }
+    html.dark .menu-switch::before { background: #e6efe9; }
+    html.dark .ntfy-row { border-color: #26332b; }
+    html.dark .ntfy-note { background: #2c2416; color: #e7c26a; }
+    html.dark .sheet-card { background: #161f1a; }
+    html.dark .sheet-grip { background: #33443a; }
+    html.dark .sheet-x { background: #1f2c24; color: #98a89d; }
+    html.dark .pw-inp { background: #111915; border-color: #26332b; color: #e6efe9; }
 </style>
 {% endblock %}
 
@@ -297,16 +319,24 @@ function toggleDark() {
         const root = document.documentElement || document.body;
         root.classList.toggle('dark', on);
     } catch (e) {}
+    try { localStorage.theme = on ? 'dark' : 'light'; } catch (e) {}
     try { localStorage.setItem('ml_dark', on ? '1' : '0'); } catch (e) {}
+    try { window.dispatchEvent(new Event('theme-changed')); } catch (e) {}
     mtoast(on ? '已切到深色模式' : '已切回浅色模式');
 }
 function initDark() {
     try {
-        if (localStorage.getItem('ml_dark') === '1') {
-            const sw = document.getElementById('darkSwitch');
-            sw.classList.add('on'); sw.setAttribute('aria-checked', 'true');
-            const root = document.documentElement || document.body;
-            root.classList.add('dark');
+        const root = document.documentElement || document.body;
+        if (!('theme' in localStorage) && localStorage.getItem('ml_dark') === '1') {
+            localStorage.theme = 'dark';
+        }
+        const clsDark = !!(root && root.classList && root.classList.contains('dark'));
+        const isDark = clsDark || localStorage.theme === 'dark';
+        if (isDark) { root.classList.add('dark'); } else { root.classList.remove('dark'); }
+        const sw = document.getElementById('darkSwitch');
+        if (sw) {
+            sw.classList.toggle('on', isDark);
+            sw.setAttribute('aria-checked', isDark ? 'true' : 'false');
         }
     } catch (e) {}
 }

@@ -28,6 +28,17 @@
     .rank-note { margin: 10px 0 0; text-align: center; font-size: 11.5px; color: #a7b3aa; }
     .p-empty { padding: 18px 0; text-align: center; color: #7c8a80; font-size: 13px; }
     @media (min-width: 768px) { .rank-page { max-width: 1080px; padding: 18px 24px 44px; } .rank-hero { margin: 0; } }
+
+    /* ===== 深色模式 ===== */
+    html.dark body { background: #0f1512; }
+    html.dark .rank-page { color: #e6efe9; }
+    html.dark .rank-card { background: #161f1a; box-shadow: 0 6px 24px rgba(0, 0, 0, .35); }
+    html.dark .rank-row { border-color: #26332b; }
+    html.dark .rank-title { color: #e6efe9; }
+    html.dark .rank-sub, html.dark .rank-cnt, html.dark .rank-note, html.dark .p-empty { color: #98a89d; }
+    html.dark .rank-poster { background: #1c2e23; color: #7fd3a3; box-shadow: none; }
+    html.dark .rank-bar { background: #24352b; }
+    html.dark .rank-cnt b { color: #e3f3ea; }
 </style>
 {% endblock %}
 
