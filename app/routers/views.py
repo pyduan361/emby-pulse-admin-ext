@@ -277,7 +277,9 @@ async def invite_page(code: str, request: Request):
 
 @router.get("/playreport", response_class=HTMLResponse)
 async def playreport_page(request: Request):
-    if not check_login(request): return RedirectResponse("/login")
+    # 会员也能看自己的播放报表：页面内接口按会话 uid 强制隔离本人数据
+    if not (request.session.get("user") or request.session.get("req_user")):
+        return RedirectResponse("/login")
     return templates.TemplateResponse("playreport.html", get_common_vars(request, "playreport"))
 
 @router.get("/reqfreq", response_class=HTMLResponse)
@@ -390,6 +392,14 @@ async def me_pwd_page(request: Request):
     return templates.TemplateResponse("me_pwd.html", get_common_vars(request, "me"))
 
 
+@router.get("/me/favs", response_class=HTMLResponse)
+async def me_favs_page(request: Request):
+    """个人中心二级页：我的收藏（独立页面，搜索媒体库 + 收藏 / 取消收藏）。"""
+    if not (request.session.get("user") or request.session.get("req_user")):
+        return RedirectResponse("/login")
+    return templates.TemplateResponse("me_favs.html", get_common_vars(request, "me"))
+
+
 @router.get("/request", response_class=HTMLResponse)
 @router.get("/requests", response_class=HTMLResponse)
 async def request_alias(request: Request):
@@ -428,7 +438,9 @@ async def clients_page(request: Request):
 
 @router.get("/about", response_class=HTMLResponse)
 async def about_page(request: Request):
-    if not check_login(request): return RedirectResponse("/login")
+    # 菜单页「关于茉莉 Emby」会员也能打开，不能把人踢回登录页
+    if not (request.session.get("user") or request.session.get("req_user")):
+        return RedirectResponse("/login")
     return templates.TemplateResponse("about.html", get_common_vars(request, "about"))
 
 @router.get("/gaps", response_class=HTMLResponse)

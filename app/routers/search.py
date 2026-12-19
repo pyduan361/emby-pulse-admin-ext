@@ -109,7 +109,8 @@ def extract_media_badges(item):
 
 @router.get("/api/library/search")
 def global_library_search(query: str, request: Request):
-    if not request.session.get("user"): return {"status": "error", "message": "未登录"}
+    if not (request.session.get("user") or request.session.get("req_user")):
+        return {"status": "error", "message": "未登录"}
 
     public_host = cfg.get("emby_public_url") or cfg.get("emby_external_url") or cfg.get("emby_public_host") or cfg.get("emby_host", "")
     public_host = public_host.rstrip('/')

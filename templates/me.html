@@ -394,7 +394,7 @@
         <a class="me-tile-btn" href="/reqs"><span class="me-tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18M7 5v14M17 5v14"/></svg></span><span class="me-tile-lbl">求片</span></a>
         <button type="button" class="me-tile-btn" onclick="scrollToReqs()"><span class="me-tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12v18l-6-4.5L6 21z"/></svg></span><span class="me-tile-lbl">我的求片</span></button>
         <a class="me-tile-btn" href="/playreport"><span class="me-tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l6-3.5z"/></svg></span><span class="me-tile-lbl">播放记录</span></a>
-        <button type="button" class="me-tile-btn" onclick="openEmbyFav()"><span class="me-tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20.5C7 16.5 3.5 13.3 3.5 9.6A4.6 4.6 0 0 1 12 6.7a4.6 4.6 0 0 1 8.5 2.9c0 3.7-3.5 6.9-8.5 10.9z"/></svg></span><span class="me-tile-lbl">收藏</span></button>
+        <a class="me-tile-btn" href="/me/favs"><span class="me-tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20.5C7 16.5 3.5 13.3 3.5 9.6A4.6 4.6 0 0 1 12 6.7a4.6 4.6 0 0 1 8.5 2.9c0 3.7-3.5 6.9-8.5 10.9z"/></svg></span><span class="me-tile-lbl">收藏</span></a>
     </div>
 
     <div class="me-card me-medal-card" id="me-medal-card">
@@ -552,7 +552,6 @@
 const STATUS_TXT = { 0: '处理中', 1: '处理中', 2: '已入库', 3: '已拒绝', 4: '处理中' };
 let ID = null;
 let _meUid = '';
-let _embyBase = '';
 let _bloomTimer = null;
 let _simulatedGot = {};
 let _awardedMedals = {};
@@ -633,12 +632,6 @@ function toast(msg) {
     _toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
 }
 function soonToast(name) { toast(name + '：暂未接入，后续开放'); }
-/* Emby 不开放后端收藏接口：跳到 Emby 播放器网页，在那边用它的原生收藏 */
-function openEmbyFav() {
-    const base = String(_embyBase || '').replace(/\/+$/, '');
-    if (!base) { toast('收藏请在 Emby 客户端里操作'); return; }
-    window.open(base + '/web/index.html', '_blank');
-}
 function hideBellDot() {
     try {
         const dot = document.getElementById('bellDot');
@@ -732,7 +725,6 @@ async function loadProfile() {
     if (!d || d.status != 'success' || !d.user) { document.getElementById('me-name').textContent = '未登录或会话已过期'; return; }
     const u = d.user;
     _meUid = String(u.Id || '');
-    _embyBase = String(d.server_url || '');
     document.getElementById('me-name').textContent = u.Name || '—';
     const exp = String(u.expire_date || '');
     const per = exp.includes('2099') || exp.includes('3000') || exp.includes('永久') || !exp;

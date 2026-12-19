@@ -25,6 +25,7 @@ from app.routers import points
 from app.routers import views, auth, users, stats, bot as bot_router, system, proxy, report, webhook, insight, tasks, history, calendar, search, clients, gaps, risk,notifications
 from app.routers import admin_ext
 from app.routers import cards, announce, watch
+from app.routers import favorites
 from app.routers import analytics
 from app.services.admin_ops import start_enforcer
 
@@ -153,11 +154,14 @@ def _path_in(path: str, prefixes) -> bool:
 # 普通会员可访问路径：个人功能与非敏感只读页面；其接口仍需自行校验身份并按会话隔离数据。
 _MEMBER_PATHS = (
     "/me",
+    "/me/favs",
     "/reqs",
     "/rank",
     "/menu",
     "/request",
     "/requests",
+    # 收藏页：个人收藏夹与媒体库检索（只按会话 uid 读写本人收藏）
+    "/api/user/favorites",
     # 会员个人功能：请求频率接口只按会话里的 uid 取数。
     # 普通只读页面：页面路由无管理写操作，页面所用数据接口仍需接口层独立授权。
     "/myfreq",
@@ -166,6 +170,9 @@ _MEMBER_PATHS = (
     "/api/stats/user_rank",
     "/api/stats/user_report",
     "/api/stats/top_movies",
+    # 频率排行 / 求片页「最近入库」与播放报表导出（接口层按会话限制本人数据）
+    "/api/stats/top_content",
+    "/api/stats/export.csv",
     "/api/load/myfreq",
     "/calendar",
     "/api/calendar/weekly",
@@ -176,6 +183,12 @@ _MEMBER_PATHS = (
     "/api/proxy/smart_image",
     "/api/proxy/tmdb_image",
     "/api/user/points",
+    # 个人中心通知设置与系统通知铃铛（接口层按会话 uid 隔离）
+    "/api/user/notify_prefs",
+    "/api/notifications",
+    # 顶栏全局搜索（只读检索媒体库）
+    "/api/library/search",
+    "/api/library/image",
     # 个人中心：自助改头像 / 改密 / 原图头像（含动图）
     "/api/user/avatar",
     "/api/user/password",
@@ -291,6 +304,7 @@ app.include_router(cards.router)      # 🎫 卡密系统
 app.include_router(announce.router)   # 📢 公告中心
 app.include_router(watch.router)      # 🍿 智能追剧订阅
 app.include_router(analytics.router)  # 📊 播放报表统计
+app.include_router(favorites.router)  # ❤️ 会员收藏（Emby FavoriteItems）
 
 if __name__ == "__main__":
     import uvicorn

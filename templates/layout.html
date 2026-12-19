@@ -303,6 +303,7 @@ function URLSearchParams(input) {
                     <button onclick="openGlobalSearch()" class="p-icon-btn md:hidden" title="全局搜索">
                         <i class="fa-solid fa-magnifying-glass"></i>
                     </button>
+                    {% if is_admin %}
                     <button onclick="toggleLiveDropdown()" id="global-live-btn" class="p-icon-btn" title="正在热播">
                         <i class="fa-solid fa-satellite-dish"></i>
                         <span id="global-live-badge" class="hidden absolute top-[6px] right-[6px] flex h-2.5 w-2.5">
@@ -310,6 +311,7 @@ function URLSearchParams(input) {
                             <span class="relative inline-flex rounded-full h-2.5 w-2.5 bg-red-500 border-2 border-white dark:border-apple-cardDark"></span>
                         </span>
                     </button>
+                    {% endif %}
 
                     <button onclick="toggleNotifyDropdown()" class="p-icon-btn notify-bell-btn" title="系统通知">
                         <i class="fa-regular fa-bell"></i>
@@ -378,6 +380,7 @@ function URLSearchParams(input) {
                                 </div>
                             </label>
 
+                            {% if is_admin %}
                             <div class="h-px bg-gray-100 dark:bg-white/5 mx-2 my-1"></div>
 
                             <button onclick="toggleToolsDropdown(); openNotifyMuteModal()" class="w-full flex items-center gap-3 px-3 py-2.5 hover:bg-gray-50/80 dark:hover:bg-white/5 rounded-xl transition-colors text-left group">
@@ -400,6 +403,7 @@ function URLSearchParams(input) {
                                 </div>
                                 <span class="text-[13px] font-bold text-gray-700 dark:text-gray-300 group-hover:text-brand-500 transition-colors flex-1">系统运行日志</span>
                             </button>
+                            {% endif %}
                         </div>
                     </div>
 
@@ -799,7 +803,7 @@ function URLSearchParams(input) {
             });
         }
 
-        document.addEventListener('DOMContentLoaded', () => { setTimeout(fetchNotifications, 1000); setInterval(fetchNotifications, 30000); setTimeout(fetchGlobalLive, 2000); setInterval(fetchGlobalLive, 10000); });
+        document.addEventListener('DOMContentLoaded', () => { setTimeout(fetchNotifications, 1000); setInterval(fetchNotifications, 30000); {% if is_admin %}setTimeout(fetchGlobalLive, 2000); setInterval(fetchGlobalLive, 10000);{% endif %} });
 
         function refreshTopbarAvatar(uid, tag) {
             const box = document.getElementById('p-user-avatar');

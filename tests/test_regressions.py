@@ -3532,3 +3532,172 @@ class BotInPlaceEditPageTest(unittest.TestCase):
             self.assertTrue(BU.handle_callback(cq, bot))
         bot.send_message.assert_called_once()
         consume.assert_called_once_with("10001", 457)
+
+
+class MemberFavoritesTest(unittest.TestCase):
+    """会员收藏：独立收藏页 + Emby FavoriteItems 接口 + 个人中心失效入口修复。"""
+
+    def _read(self, *parts):
+        with open(os.path.join(APP_ROOT, *parts), encoding="utf-8") as f:
+            return f.read()
+
+    def test_me_favs_tile_opens_independent_page(self):
+        me = self._read("templates", "me.html")
+        self.assertIn('href="/me/favs"', me)
+        self.assertIn("收藏", me)
+        self.assertNotIn("openEmbyFav", me)
+        self.assertNotIn("web/index.html", me)
+        self.assertNotIn("_embyBase", me)
+
+    def test_favs_page_has_search_and_two_column_list(self):
+        page = self._read("templates", "me_favs.html")
+        for k in ('id="favSearchInput"', 'id="favSearchResults"', 'id="favGrid"',
+                  "grid-template-columns: repeat(2", "function loadFavorites(",
+                  "function addFavorite(", "function removeFavorite(",
+                  "/api/user/favorites", "/api/user/favorites/search",
+                  "'DELETE'", "取消收藏", "已收藏", "html.dark", "surfaceHtml"):
+            self.assertIn(k, page)
+        self.assertNotIn("setTimout", page)
+        # 不跳转视频详情 / 播放链接
+        for bad in ("/web/index.html", "item?id=", "/emby/"):
+            self.assertNotIn(bad, page)
+
+    def test_favorites_router_uses_emby_favorite_items(self):
+        src = self._read("app", "routers", "favorites.py")
+        for k in ("/api/user/favorites", "FavoriteItems", "SearchTerm",
+                  "IncludeItemTypes", "IsFavorite", "Movie,Series",
+                  "_session_uid", "@router.delete"):
+            self.assertIn(k, src)
+        self.assertNotIn("Playlists", src)
+        self.assertNotIn("setTimout", src)
+
+    def test_favorites_route_and_member_whitelist(self):
+        views = self._read("app", "routers", "views.py")
+        self.assertIn('@router.get("/me/favs"', views)
+        self.assertIn("me_favs.html", views)
+        # 会员点播放记录 / 关于不再被踢回登录页
+        i = views.index('@router.get("/playreport"')
+        self.assertIn("req_user", views[i:i + 500])
+        i = views.index('@router.get("/about"')
+        self.assertIn("req_user", views[i:i + 400])
+        main = self._read("app", "main.py")
+        for k in ('"/me/favs"', '"/api/user/favorites"', '"/api/user/notify_prefs"',
+                  '"/api/notifications"', '"/api/stats/top_content"',
+                  '"/api/stats/export.csv"', '"/api/library/search"',
+                  '"/api/library/image"', "favorites.router"):
+            self.assertIn(k, main)
+        # 播放报表导出：会员强制使用会话 uid，不能导出他人明细
+        ana = self._read("app", "routers", "analytics.py")
+        i = ana.index("def api_export_csv")
+        seg = ana[i:i + 900]
+        self.assertIn("_viewer(request)", seg)
+        self.assertIn("user_id = uid", seg)
+        # 顶栏搜索接受会员会话
+        srch = self._read("app", "routers", "search.py")
+        i = srch.index("def global_library_search")
+        self.assertIn("req_user", srch[i:i + 400])
+
+    def test_layout_hides_admin_only_live_and_tools_from_member(self):
+        layout = self._read("templates", "layout.html")
+        # 正在热播与管理员工具入口包在 is_admin 条件里
+        i = layout.index('id="global-live-btn"')
+        self.assertIn("{% if is_admin %}", layout[i - 200:i])
+        i = layout.index("openNotifyMuteModal()")
+        self.assertIn("{% if is_admin %}", layout[i - 400:i])
+        # 非管理员不再轮询 /api/stats/live
+        self.assertIn("{% if is_admin %}setTimeout(fetchGlobalLive", layout)
+
+
+class FavoritesApiBehaviorTest(unittest.TestCase):
+    """收藏接口按会话 uid 调 Emby，拒绝非法 item_id，上游异常不假装成功。"""
+
+    def _req(self, session):
+        class _Req:
+            pass
+        r = _Req()
+        r.session = session
+        return r
+
+    def test_uid_prefers_req_user_and_falls_back_to_admin(self):
+        from app.routers import favorites
+        r = self._req({"req_user": {"Id": "m1"}, "user": {"id": "adm"}})
+        self.assertEqual(favorites._session_uid(r), "m1")
+        r2 = self._req({"user": {"id": "adm"}})
+        self.assertEqual(favorites._session_uid(r2), "adm")
+        self.assertEqual(favorites._session_uid(self._req({})), "")
+
+    def test_list_uses_session_uid_and_is_favorite(self):
+        from app.routers import favorites
+        req = self._req({"req_user": {"Id": "u123"}})
+        resp = mock.Mock(status_code=200)
+        resp.json.return_value = {"Items": [
+            {"Id": "586873", "Name": "沧元图", "Type": "Series", "ProductionYear": 2023,
+             "UserData": {"IsFavorite": True}},
+        ]}
+        with mock.patch.object(favorites.media_api, "get", return_value=resp) as g:
+            out = favorites.list_user_favorites(req)
+        self.assertEqual(out["status"], "success")
+        self.assertEqual(out["data"][0]["id"], "586873")
+        self.assertEqual(out["data"][0]["year"], 2023)
+        self.assertTrue(out["data"][0]["is_favorite"])
+        self.assertIn("/api/proxy/smart_image?item_id=586873", out["data"][0]["poster"])
+        self.assertEqual(g.call_args[0][0], "/Users/u123/Items")
+        params = g.call_args[1]["params"]
+        self.assertEqual(str(params["IsFavorite"]).lower(), "true")
+        self.assertIn("Movie,Series", params["IncludeItemTypes"])
+
+    def test_search_uses_session_uid_and_search_term(self):
+        from app.routers import favorites
+        req = self._req({"req_user": {"Id": "u9"}})
+        resp = mock.Mock(status_code=200)
+        resp.json.return_value = {"Items": [
+            {"Id": "362748", "Name": "最爱", "Type": "Movie", "ProductionYear": 2011,
+             "UserData": {"IsFavorite": False}},
+        ]}
+        with mock.patch.object(favorites.media_api, "get", return_value=resp) as g:
+            out = favorites.search_user_favorites(req, q=" 爱 ", limit="5")
+        self.assertEqual(out["data"][0]["name"], "最爱")
+        self.assertFalse(out["data"][0]["is_favorite"])
+        self.assertEqual(g.call_args[0][0], "/Users/u9/Items")
+        params = g.call_args[1]["params"]
+        self.assertEqual(params["SearchTerm"], "爱")
+        self.assertEqual(params["Limit"], 5)
+
+    def test_add_rejects_bad_item_id_without_upstream(self):
+        from app.routers import favorites
+        import asyncio
+        req = self._req({"req_user": {"Id": "u1"}})
+        async def _body():
+            return {"item_id": "../etc"}
+        req.json = _body
+        with mock.patch.object(favorites.media_api, "post") as p:
+            out = asyncio.run(favorites.add_user_favorite(req))
+        self.assertEqual(out["status"], "error")
+        p.assert_not_called()
+
+    def test_add_and_remove_call_favorite_items_with_session_uid(self):
+        from app.routers import favorites
+        import asyncio
+        req = self._req({"req_user": {"Id": "u77"}})
+        async def _body():
+            return {"item_id": "586873"}
+        req.json = _body
+        resp = mock.Mock(status_code=200)
+        with mock.patch.object(favorites.media_api, "post", return_value=resp) as p:
+            out = asyncio.run(favorites.add_user_favorite(req))
+        self.assertEqual(out["status"], "success")
+        self.assertEqual(p.call_args[0][0], "/Users/u77/FavoriteItems/586873")
+        with mock.patch.object(favorites.media_api, "delete", return_value=resp) as d:
+            out2 = favorites.remove_user_favorite("586873", req)
+        self.assertEqual(out2["status"], "success")
+        self.assertEqual(d.call_args[0][0], "/Users/u77/FavoriteItems/586873")
+
+    def test_upstream_error_surfaces_without_false_success(self):
+        from app.routers import favorites
+        req = self._req({"req_user": {"Id": "u1"}})
+        resp = mock.Mock(status_code=500)
+        with mock.patch.object(favorites.media_api, "get", return_value=resp):
+            out = favorites.list_user_favorites(req)
+        self.assertEqual(out["status"], "error")
+        req2 = self._req({})
+        self.assertEqual(favorites.list_user_favorites(req2)["status"], "error")

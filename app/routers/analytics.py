@@ -1129,7 +1129,8 @@ def _user_name_map():
 # 导出 CSV
 # --------------------------------------------------------------------------
 @router.get("/api/stats/export.csv")
-def api_export_csv(range: str = "7d",
+def api_export_csv(request: Request,
+                   range: str = "7d",
                    start: Optional[str] = None,
                    end: Optional[str] = None,
                    user_id: Optional[str] = None,
@@ -1138,7 +1139,14 @@ def api_export_csv(range: str = "7d",
 
     注意：远端插件表**没有 UserName 字段**，而且带不存在字段的查询会静默
     返回 0 行（不报错），所以用户名必须从 Emby /Users 映射补。
+    会员只能导出本人明细：忽略前端传入的 user_id，强制会话里的 uid。
     """
+    is_admin, uid, _uname = _viewer(request)
+    if not is_admin:
+        if not uid:
+            from fastapi import HTTPException
+            raise HTTPException(status_code=401, detail="请先登录")
+        user_id = uid
     s, e, _ps, label, _b = resolve_range(range, start, end)
     w, p = _where(user_id, s, e)
     rows = _rows(
