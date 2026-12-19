@@ -6463,6 +6463,10 @@ def handle_pending(text, cid, platform, bot) -> bool:
         elif action.startswith("a_"):
             if not _can_manage(cid):
                 return False
+            if action == "a_card_count":
+                from app.services import bot_admin as _ba
+                _ba.card_count_input(bot, cid, platform, text, st.get("extra") or {})
+                return True
             if action == "a_gen":
                 _admin_gen_flow(bot, cid, platform, text)
             elif action == "a_days":
@@ -6911,6 +6915,9 @@ def handle_callback(cq, bot) -> bool:
     data = (cq.get("data") or "")
     if data.startswith("rb_"):
         return _handle_rebind_callback(cq, bot)
+    if data.startswith("a_card"):
+        from app.services import bot_admin as _ba
+        return _ba.handle_card_callback(cq, bot)
     # 注意 a_ 前缀：管理面板内页的按钮（用户列表翻页 a_users:1、进详情 a_u:<id>、
     # 用户操作 a_ud:dev:<id>、改价 a_price:xxx、删白名单 a_wl_del:<id>、
     # 求片审核 a_req_ok:xxx）发的都是裸 a_，不是 p_a_。

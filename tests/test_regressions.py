@@ -3068,33 +3068,139 @@ class BotStartKeyboardTest(unittest.TestCase):
 
 
 class AdminCommandFusionTest(unittest.TestCase):
-    """参考 Bot 的管理员指令（/downloading /users /notify /ban /unban /admin /card /invite /open）已融合。"""
+    """参考 Bot 的管理员指令（/users /notify /ban /unban /admin /card /open）已融合；/downloading 与 /invite 已下线。"""
 
     def test_reference_admin_commands_registered(self):
         from app.services import bot_admin as BA
-        for cmd in ("downloading", "users", "notify", "ban", "unban",
-                    "admin", "card", "invite", "open"):
+        for cmd in ("users", "notify", "ban", "unban", "admin", "card", "open"):
             self.assertIn(cmd, BA._HANDLERS)
         meta = {m["command"] for m in BA.ADMIN_COMMANDS_META}
-        for cmd in ("admin", "downloading", "notify", "card", "invite",
-                    "open", "ban", "unban", "users"):
+        for cmd in ("admin", "notify", "card", "open", "ban", "unban", "users"):
             self.assertIn(cmd, meta)
         self.assertIs(BA._HANDLERS["open"], BA._HANDLERS["new"])
+        # 用户要求删除的两条指令：不再注册，也不在菜单里
+        self.assertNotIn("downloading", BA._HANDLERS)
+        self.assertNotIn("invite", BA._HANDLERS)
+        self.assertNotIn("downloading", meta)
+        self.assertNotIn("invite", meta)
+        self.assertFalse(hasattr(BA, "cmd_downloading"))
+        self.assertFalse(hasattr(BA, "cmd_invite"))
 
-    def test_cmd_card_generates_codes(self):
+    def test_cmd_card_opens_type_dialog(self):
         from app.services import bot_admin as BA
         bot = mock.Mock()
-        with mock.patch("app.services.cards_service.gen_cards",
-                        return_value={"batch": "B1", "codes": ["ML-AAAA-BBBB"],
-                                      "kind": "renew", "count": 1}) as gen, \
-                mock.patch.object(BA.admin_ops, "audit"):
-            BA.cmd_card(bot, "999", ["30", "2"], "tg")
-        self.assertEqual(gen.call_args[1].get("days") or gen.call_args[0][2], 30)
-        self.assertEqual(gen.call_args[1].get("count") or gen.call_args[0][1], 2)
-        self.assertEqual(gen.call_args[1].get("kind") or gen.call_args[0][0], "renew")
-        sent = bot.send_message.call_args[0][1]
-        self.assertIn("ML-AAAA-BBBB", sent)
-        self.assertIn("会员卡已生成", sent)
+        BA.cmd_card(bot, "999", [], "tg")
+        text = bot.send_message.call_args[0][1]
+        kb = bot.send_message.call_args[1]["reply_markup"]
+        flat = [b for row in kb["inline_keyboard"] for b in row]
+        datas = [b["callback_data"] for b in flat]
+        for k in ("day", "week", "month", "year", "white"):
+            self.assertIn(f"a_card:pick:{k}", datas)
+        labels = " ".join(b["text"] for b in flat)
+        for k in ("天卡", "周卡", "月卡", "年卡", "白名单"):
+            self.assertIn(k, labels)
+        self.assertIn("会员卡", text)
+        self.assertEqual(flat[-1]["callback_data"], "a_card:close")
+
+    def test_card_pick_edits_message_to_count_step(self):
+        from app.services import bot_admin as BA
+        ok = mock.Mock(status_code=200)
+        ok.json.return_value = {"ok": True}
+        cq = {"id": "cb1", "data": "a_card:pick:month",
+              "message": {"chat": {"id": 999}, "message_id": 42}}
+        with mock.patch.object(BA, "_can_manage_cmd", return_value=True), \
+                mock.patch.object(BA.requests, "post", return_value=ok) as post, \
+                mock.patch("app.services.bot_user._answer_cb_query_async"), \
+                mock.patch("app.services.bot_user._pending_clear"):
+            self.assertTrue(BA.handle_card_callback(cq, mock.Mock()))
+        self.assertIn("/editMessageText", post.call_args[0][0])
+        payload = post.call_args[1]["json"]
+        self.assertEqual(payload["message_id"], 42)
+        self.assertIn("张数", payload["text"])
+        datas = [b["callback_data"] for row in payload["reply_markup"]["inline_keyboard"] for b in row]
+        self.assertIn("a_card:n:month:1", datas)
+        self.assertIn("a_card:n:month:10", datas)
+        self.assertIn("a_card:c:month", datas)
+        self.assertIn("a_card:back", datas)
+        self.assertIn("a_card:close", datas)
+
+    def test_card_custom_count_sets_pending_input(self):
+        from app.services import bot_admin as BA
+        ok = mock.Mock(status_code=200)
+        ok.json.return_value = {"ok": True}
+        cq = {"id": "cb2", "data": "a_card:c:year",
+              "message": {"chat": {"id": 999}, "message_id": 7}}
+        with mock.patch.object(BA, "_can_manage_cmd", return_value=True), \
+                mock.patch.object(BA.requests, "post", return_value=ok), \
+                mock.patch("app.services.bot_user._answer_cb_query_async"), \
+                mock.patch("app.services.bot_user._pending_clear"), \
+                mock.patch("app.services.bot_user._pending_set") as pset:
+            BA.handle_card_callback(cq, mock.Mock())
+        pset.assert_called_once()
+        self.assertEqual(pset.call_args[0][1], "a_card_count")
+        self.assertEqual(pset.call_args[1]["kind"], "year")
+        self.assertEqual(pset.call_args[1]["page_mid"], 7)
+
+    def test_card_gen_writes_real_invitations(self):
+        from app.services import bot_admin as BA
+        with mock.patch("app.core.database.query_db", return_value=None) as q, \
+                mock.patch.object(BA.admin_ops, "ensure_invite_cols"):
+            codes = BA._gen_invite_codes(30, 3, "test")
+        self.assertEqual(len(codes), 3)
+        inserts = [c for c in q.call_args_list if "INSERT INTO invitations" in c[0][0]]
+        self.assertEqual(len(inserts), 3)
+        for c in inserts:
+            params = c[0][1]
+            self.assertEqual(params[1], 30)
+            self.assertEqual(params[4], "test")
+        self.assertTrue(all(len(c) == 6 for c in codes))
+
+    def test_white_card_is_permanent_vip_invite(self):
+        from app.services import bot_admin as BA
+        with mock.patch("app.core.database.query_db", return_value=None) as q, \
+                mock.patch.object(BA.admin_ops, "ensure_invite_cols"):
+            codes = BA._gen_invite_codes(-1, 1, "white")
+        inserts = [c for c in q.call_args_list if "INSERT INTO invitations" in c[0][0]]
+        self.assertEqual(inserts[0][0][1][1], -1)
+        text = BA._card_result_text("white", codes)
+        self.assertIn("永久", text)
+        self.assertIn(codes[0], text)
+        # 注册接口对永久码（days<=0）直接发 VIP / 白名单
+        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                               "app", "routers", "auth.py"), encoding="utf-8") as f:
+            src = f.read()
+        self.assertIn("is_vip", src)
+        self.assertIn("inv_days > 0", src)
+
+    def test_card_count_input_rejects_bad_and_accepts(self):
+        from app.services import bot_admin as BA
+        bot = mock.Mock()
+        with mock.patch.object(BA, "_card_generate_and_reply") as gen:
+            BA.card_count_input(bot, "999", "tg", "abc", {"kind": "week"})
+            gen.assert_not_called()
+        self.assertIn("1–50", bot.send_message.call_args[0][1])
+        with mock.patch.object(BA, "_card_generate_and_reply") as gen:
+            BA.card_count_input(bot, "999", "tg", "12", {"kind": "week"})
+            gen.assert_called_once_with(bot, "999", "tg", "week", 12)
+
+    def test_card_callback_routed_from_bot_user(self):
+        from app.services import bot_user as BU
+        cq = {"id": "cb3", "data": "a_card:back",
+              "message": {"chat": {"id": 999}, "message_id": 5}}
+        with mock.patch("app.services.bot_admin.handle_card_callback", return_value=True) as h:
+            self.assertTrue(BU.handle_callback(cq, object()))
+        h.assert_called_once()
+
+    def test_pending_dispatches_card_count(self):
+        from app.services import bot_user as BU
+        st = {"action": "a_card_count", "at": 1, "extra": {"kind": "day"}}
+        with mock.patch.object(BU, "_pending_get", return_value=st), \
+                mock.patch.object(BU, "_pending_clear"), \
+                mock.patch.object(BU, "_can_manage", return_value=True), \
+                mock.patch("app.services.bot_admin.card_count_input") as inp:
+            self.assertTrue(BU.handle_pending("8", "999", "tg", mock.Mock()))
+        inp.assert_called_once()
+        self.assertEqual(inp.call_args[0][4], {"kind": "day"})
 
     def test_cmd_notify_broadcasts_and_counts(self):
         from app.services import bot_admin as BA

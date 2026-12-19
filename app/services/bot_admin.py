@@ -9,10 +9,14 @@
 
 from __future__ import annotations
 
+import datetime
 import html
 import logging
+import secrets
 import traceback
 from typing import Callable, Optional
+
+import requests
 
 from app.core.config import cfg
 from app.services import admin_ops
@@ -539,22 +543,6 @@ def cmd_why(bot, cid, args, platform):
     _say(bot, cid, "\n".join(lines), platform)
 
 
-def cmd_invite(bot, cid, args, platform):
-    if not args:
-        return _say(bot, cid, "用法：<code>/invite 天数 [数量]</code>", platform)
-    try:
-        days = int(args[0])
-        count = int(args[1]) if len(args) > 1 else 1
-    except ValueError:
-        return _say(bot, cid, "❌ 天数和数量必须是数字", platform)
-    try:
-        codes = admin_ops.gen_invites(days, count)
-    except OpError as e:
-        return _say(bot, cid, f"❌ {_e(e)}", platform)
-    body = "\n".join(f"<code>{c}</code>" for c in codes)
-    _say(bot, cid, f"🎟 <b>邀请码</b>（{days} 天 × {len(codes)} 个）\n\n{body}", platform)
-
-
 HELP_TEXT = chr(10).join([
     "🛠 <b>管理指令（常用）</b>",
     "",
@@ -566,7 +554,6 @@ HELP_TEXT = chr(10).join([
     "/renew 用户名 天数 — 续期（自动解停）",
     "/ban 用户名 · /unban 用户名 — 停用 / 恢复",
     "/del 用户名 confirm — 删除账号",
-    "/invite 天数 [数量] — 发注册码",
     "/reglimit 数字 — 注册人数上限（0 = 不限）",
     "/coins 用户名 ±数量 [原因] — 加减茉莉币",
     "/open 用户名 [天数] [密码] — 快速开号（同 /new）",
@@ -574,8 +561,7 @@ HELP_TEXT = chr(10).join([
     "<b>运营</b>",
     "/admin — 管理员控制台（按钮面板）",
     "/notify 内容 — 群发通知给所有已绑定用户",
-    "/card [天数] [数量] — 生成会员卡（续期卡；quota/invite 可选）",
-    "/downloading — 全部下载任务",
+    "/card — 生成会员卡（按钮选天/周/月/年/白名单 → 选张数，生成真邀请码）",
     "",
     "<b>现场</b>",
     "/sessions — 当前播放　/kick 序号 — 踢掉某一路",
@@ -601,7 +587,6 @@ HELP_TEXT_FULL = (
     "/ban 用户名 / /unban 用户名 — 停用 / 恢复\n"
     "/cap 用户名 数字 — 并发上限\n"
     "/vip 用户名 on|off — VIP 标记\n"
-    "/invite 天数 [数量] — 生成邀请码\n"
     "/coins 用户名 ±数量 [原因] — 加/减茉莉币\n"
     "/coinsall 数量 [原因] — 全员发币\n"
     "/renewall 天数 — 全员续期（后台执行）\n"
@@ -612,10 +597,7 @@ HELP_TEXT_FULL = (
     "<b>运营</b>\n"
     "/admin — 管理员控制台（按钮面板）\n"
     "/notify 内容 — 群发通知给所有已绑定用户\n"
-    "/card [天数] [数量] — 生成会员卡（续期卡）\n"
-    "/card quota 次数 [数量] — 生成求片额度卡\n"
-    "/card invite [天数] [数量] — 生成邀请码卡\n"
-    "/downloading — 全部下载任务（MoviePilot 队列，未配置时列本地求片队列）\n\n"
+    "/card — 生成会员卡（按钮选天/周/月/年/白名单 → 选张数，码与网页邀请码同源）\n\n"
     "<b>设备与禁播</b>\n"
     "/devices 用户名 — 设备列表\n"
     "/bandev 用户名 序号 — 封禁单台设备\n"
@@ -930,87 +912,6 @@ def cmd_notify(bot, cid, args, platform):
     )
 
 
-def cmd_downloading(bot, cid, args, platform):
-    """全部下载任务：优先读 MoviePilot 下载队列；未配置时回退列本地求片待下载/上片队列。"""
-    from app.core.database import query_db
-    mp_url = str(cfg.get("moviepilot_url") or "").strip().rstrip("/")
-    token = str(cfg.get("moviepilot_token") or "").strip().strip("'\"")
-    if not (mp_url and token):
-        try:
-            rows = query_db(
-                "SELECT title, season, status FROM media_requests "
-                "WHERE status IN (1, 4) ORDER BY updated_at DESC LIMIT 30"
-            ) or []
-        except Exception as e:
-            return _say(bot, cid, f"❌ 读取待下载队列失败：{_e(e)}", platform)
-        if not rows:
-            return _say(bot, cid, "📭 当前没有下载任务（未配置 MoviePilot，本地求片队列也为空）。", platform)
-        lines = ["⬇️ <b>全部下载任务</b>（本地求片队列）", "━━━━━━━━━━━━━━"]
-        for r in rows:
-            st = int(r["status"] or 0)
-            if st == 1:
-                tag = "📥 待下载"
-            else:
-                tag = "🖐 待上片"
-            name = str(r["title"] or "未命名")
-            season = r["season"]
-            if season not in (None, "", 0, "0"):
-                name += f" S{int(season):02d}"
-            lines.append(f"{tag} · {_e(name)}")
-        lines.append("\n<i>提示：配置 MoviePilot 地址与 Token 后，这里显示 MP 的全部下载任务。</i>")
-        return _say(bot, cid, "\n".join(lines), platform)
-
-    import requests
-    headers = {"X-API-KEY": token, "User-Agent": "Mozilla/5.0", "Accept": "application/json"}
-    try:
-        res = requests.get(f"{mp_url}/api/v1/downloading", headers=headers, timeout=12)
-        if res.status_code != 200:
-            return _say(bot, cid, f"❌ MoviePilot 读取下载任务失败（HTTP {res.status_code}）", platform)
-        data = res.json()
-    except Exception as e:
-        return _say(bot, cid, f"❌ MoviePilot 连接失败：{_e(e)}", platform)
-
-    items = data
-    if isinstance(data, dict):
-        for k in ("data", "items", "list", "results"):
-            if isinstance(data.get(k), list):
-                items = data.get(k)
-                break
-        else:
-            items = []
-    if not isinstance(items, list):
-        items = []
-    if not items:
-        return _say(bot, cid, "📭 MoviePilot 当前没有下载任务。", platform)
-
-    lines = [f"⬇️ <b>全部下载任务</b>（{len(items)} 个）", "━━━━━━━━━━━━━━"]
-    for it in items[:20]:
-        if not isinstance(it, dict):
-            lines.append(f"• {_e(str(it)[:60])}")
-            continue
-        title = str(
-            it.get("title") or it.get("name") or it.get("torrent_name")
-            or it.get("task_name") or it.get("hash") or "未知任务"
-        )
-        raw = it.get("progress")
-        prog = None
-        try:
-            if raw is not None:
-                prog = float(raw)
-                if 0 < prog <= 1:
-                    prog *= 100
-                prog = max(0.0, min(100.0, prog))
-        except Exception:
-            prog = None
-        state = str(it.get("state") or it.get("status") or it.get("left_time") or "").strip()
-        tail = f" · {_e(state)}" if state else ""
-        pct = f" · {prog:.1f}%" if prog is not None else ""
-        lines.append(f"• {_e(title[:48])}{pct}{tail}")
-    if len(items) > 20:
-        lines.append(f"\n…… 还有 {len(items) - 20} 个任务（完整列表到网页缺集/下载页查看）")
-    _say(bot, cid, "\n".join(lines), platform)
-
-
 def cmd_admin(bot, cid, args, platform):
     """管理员控制台：直接发带按钮的管理菜单（等同 /start 底部「👮 管理菜单」）。"""
     try:
@@ -1022,62 +923,257 @@ def cmd_admin(bot, cid, args, platform):
         cmd_adminhelp(bot, cid, [], platform)
 
 
-def cmd_card(bot, cid, args, platform):
-    """生成会员卡（卡密）：/card [天数] [数量]，也支持 quota / invite 类型。"""
-    from app.services import cards_service
-    rest = list(args)
-    kind = "renew"
-    if rest and rest[0].lower() in ("renew", "quota", "invite"):
-        kind = rest.pop(0).lower()
-    days, quota, count = 30, 0, 1
-    try:
-        if kind == "quota":
-            if not rest:
-                return _say(bot, cid,
-                            "用法：<code>/card quota 次数 [数量]</code>\n"
-                            "例：<code>/card quota 5 10</code> — 10 张「加 5 次求片额度」卡",
-                            platform)
-            quota = int(rest[0])
-            if len(rest) > 1:
-                count = int(rest[1])
-        else:
-            if rest:
-                days = int(rest[0])
-            if len(rest) > 1:
-                count = int(rest[1])
-    except ValueError:
-        return _say(
-            bot, cid,
-            "❌ 天数和数量必须是数字\n"
-            "用法：<code>/card [天数] [数量]</code>（默认 30 天 1 张续期卡）\n"
-            "其他类型：<code>/card quota 次数 [数量]</code>、<code>/card invite [天数] [数量]</code>",
-            platform,
-        )
-    try:
-        res = cards_service.gen_cards(
-            kind, count, days=days, quota=quota,
-            note="bot:/card", created_by=str(cid),
-        )
-    except Exception as e:
-        return _say(bot, cid, f"❌ 生成失败：{_e(e)}", platform)
+# ==============================================================
+# 会员卡：两段式向导（选类型 → 选张数），生成的是真邀请码
+# 与网页「系统邀请码管理」共用 invitations 表，注册页 /invite/<码> 直接可用
+# ==============================================================
 
-    codes = res.get("codes") or []
-    label = cards_service.KIND_LABEL.get(kind, kind)
-    spec = f"{days} 天" if kind in ("renew", "invite") else f"{quota} 次"
-    body = "\n".join(f"<code>{_e(c)}</code>" for c in codes[:30])
-    more = f"\n\n…… 其余 {len(codes) - 30} 个请到网页「卡密管理」查看/导出" if len(codes) > 30 else ""
+CARD_KINDS = [
+    ("day", "🌞 天卡", 1, "1 天"),
+    ("week", "📅 周卡", 7, "7 天"),
+    ("month", "🗓 月卡", 30, "30 天"),
+    ("year", "📆 年卡", 365, "365 天"),
+    ("white", "♾️ 白名单", -1, "永久 / VIP 白名单"),
+]
+_CARD_KIND_MAP = {k: (label, days, desc) for k, label, days, desc in CARD_KINDS}
+_CARD_PRESET_COUNTS = (1, 3, 5, 10)
+
+
+def _card_label_days(kind: str):
+    return _CARD_KIND_MAP.get(kind, _CARD_KIND_MAP["month"])
+
+
+def _card_btn(text: str, data: str) -> dict:
+    return {"text": text, "callback_data": data}
+
+
+def _card_type_btn(item) -> dict:
+    key, label, _days, desc = item
+    return _card_btn(f"{label}（{desc}）", f"a_card:pick:{key}")
+
+
+def _card_type_text() -> str:
+    return (
+        "🎫 <b>生成会员卡</b>\n\n"
+        "请选择会员卡类型：\n"
+        "· 天卡 / 周卡 / 月卡 / 年卡 — 注册后对应有效天数\n"
+        "· 白名单 — 永久有效，并标记为 VIP / 白名单账号\n\n"
+        "生成的码直接写入网页「系统邀请码管理」，"
+        "用户打开 <code>/invite/码</code> 或注册页填码即可使用。"
+    )
+
+
+def _card_type_kb() -> dict:
+    pairs = CARD_KINDS[:4]
+    rows = [[_card_type_btn(pairs[i]), _card_type_btn(pairs[i + 1])]
+            for i in range(0, len(pairs), 2)]
+    rows.append([_card_type_btn(CARD_KINDS[4])])
+    rows.append([_card_btn("✖️ 关闭", "a_card:close")])
+    return {"inline_keyboard": rows}
+
+
+def _card_count_text(kind: str) -> str:
+    label, _days, desc = _card_label_days(kind)
+    return (
+        f"🎫 <b>生成会员卡 · {label}</b>（{desc}）\n\n"
+        "请选择张数，或点「✍️ 自定义数量」后直接回复数字（1–50）："
+    )
+
+
+def _card_count_kb(kind: str) -> dict:
+    btns = [_card_btn(f"× {n} 张", f"a_card:n:{kind}:{n}") for n in _CARD_PRESET_COUNTS]
+    return {"inline_keyboard": [
+        btns[:2],
+        btns[2:],
+        [_card_btn("✍️ 自定义数量", f"a_card:c:{kind}")],
+        [_card_btn("↩️ 重选类型", "a_card:back"), _card_btn("✖️ 关闭", "a_card:close")],
+    ]}
+
+
+def _card_result_kb() -> dict:
+    return {"inline_keyboard": [[
+        _card_btn("🔁 再来一单", "a_card:back"),
+        _card_btn("✖️ 关闭", "a_card:close"),
+    ]]}
+
+
+def _card_edit_or_send(bot, cid, mid, text, kb, platform="tg"):
+    """优先原地改写被点的那条消息；改不动（消息过长/太旧等）再发新消息。"""
+    token = str(cfg.get("tg_bot_token") or "").strip()
+    if mid and platform == "tg" and token:
+        try:
+            r = requests.post(
+                f"https://api.telegram.org/bot{token}/editMessageText",
+                json={"chat_id": cid, "message_id": int(mid), "text": text,
+                      "parse_mode": "HTML", "disable_web_page_preview": True,
+                      "reply_markup": kb},
+                timeout=10,
+            )
+            data = r.json() if r.content else {}
+            if r.status_code == 200 and data.get("ok"):
+                return True
+            desc = str(data.get("description") or "").lower()
+            if "message is not modified" in desc:
+                return True
+            logger.warning(f"[会员卡] 原地改页失败: {data.get('description') or r.status_code}")
+        except Exception as e:
+            logger.warning(f"[会员卡] 原地改页异常: {e}")
     try:
-        admin_ops.audit("card_gen", kind, f"count={len(codes)} spec={spec} batch={res.get('batch')}", source="bot")
+        bot.send_message(cid, text, platform=platform, reply_markup=kb)
+    except Exception as e:
+        logger.warning(f"[会员卡] 发送失败: {e}")
+    return False
+
+
+def _gen_invite_codes(days: int, count: int, created_by: str = "bot:/card") -> list:
+    """直接往 invitations 写邀请码（与网页「系统邀请码管理」同一张表）。"""
+    from app.core.database import query_db
+    try:
+        admin_ops.ensure_invite_cols()
     except Exception:
         pass
-    _say(
-        bot, cid,
-        f"🎫 <b>会员卡已生成</b>（{_e(label)} · {spec} × {len(codes)}）\n"
-        f"批次：<code>{_e(res.get('batch'))}</code>\n\n{body}{more}\n\n"
-        f"用户在 Bot 里发 <code>/redeem 卡密</code> 或在网页「卡密」页兑换；"
-        f"全部卡密可在网页「卡密管理」查看/导出。",
-        platform,
-    )
+    count = max(1, min(int(count), 50))
+    now = datetime.datetime.now().isoformat(timespec="seconds")
+    codes = []
+    for _ in range(count):
+        for _try in range(10):
+            code = secrets.token_hex(3)
+            if query_db("SELECT 1 FROM invitations WHERE code = ?", (code,), one=True):
+                continue
+            query_db(
+                "INSERT INTO invitations (code, days, created_at, template_user_id, created_by) "
+                "VALUES (?,?,?,?,?)",
+                (code, int(days), now, None, created_by),
+            )
+            codes.append(code)
+            break
+    return codes
+
+
+def _card_result_text(kind: str, codes: list) -> str:
+    label, days, desc = _card_label_days(kind)
+    spec = f"{days} 天" if days > 0 else "永久（白名单 / VIP）"
+    base = (cfg.get("panel_url") or "").rstrip("/")
+    lines = [
+        f"🎫 <b>会员卡已生成</b>（{label} · {spec} × {len(codes)}）",
+        "━━━━━━━━━━━━━━",
+    ]
+    for c in codes:
+        if base:
+            lines.append(f"<code>{_e(c)}</code> · {_e(base)}/invite/{_e(c)}")
+        else:
+            lines.append(f"<code>{_e(c)}</code>")
+    lines += [
+        "",
+        "已写入网页「系统邀请码管理」，一码一人；"
+        "用户打开链接或注册页填入邀请码即可注册生效。",
+    ]
+    return "\n".join(lines)
+
+
+def _card_generate_and_reply(bot, cid, platform, kind: str, count: int, edit_mid=None):
+    label, days, _desc = _card_label_days(kind)
+    try:
+        codes = _gen_invite_codes(days, count, created_by=f"bot:/card {label}")
+    except Exception as e:
+        text, kb = f"❌ 生成失败：{_e(e)}", _card_type_kb()
+        if edit_mid and platform == "tg":
+            _card_edit_or_send(bot, cid, edit_mid, text, kb, platform)
+        else:
+            _say(bot, cid, text, platform, kb)
+        return []
+    try:
+        admin_ops.audit("card_gen", kind, f"count={len(codes)} days={days} source=invite", source="bot")
+    except Exception:
+        pass
+    text = _card_result_text(kind, codes)
+    if edit_mid and platform == "tg":
+        _card_edit_or_send(bot, cid, edit_mid, text, _card_result_kb(), platform)
+    else:
+        _say(bot, cid, text, platform, _card_result_kb())
+    return codes
+
+
+def card_count_input(bot, cid, platform, text: str, extra: dict):
+    """自定义张数：管理员回复的数字。"""
+    kind = str((extra or {}).get("kind") or "month")
+    label, _days, _desc = _card_label_days(kind)
+    raw = (text or "").strip().replace("张", "").strip()
+    try:
+        n = int(raw)
+    except ValueError:
+        n = -1
+    if n < 1 or n > 50:
+        from app.services import bot_user
+        prompt = (
+            f"✍️ <b>自定义张数 · {label}</b>\n\n"
+            "数量要写 <b>1–50</b> 的整数，请再回一次：\n"
+            "例：<code>5</code>"
+        )
+        kb = {"inline_keyboard": [[_card_btn("✖️ 取消", "a_card:close")]]}
+        bot_user._say(bot, cid, prompt, platform, kb)
+        bot_user._pending_set(cid, "a_card_count", kind=kind)
+        return
+    _card_generate_and_reply(bot, cid, platform, kind, n)
+
+
+def handle_card_callback(cq, bot) -> bool:
+    """会员卡向导按钮：a_card:pick:<kind> / a_card:n:<kind>:<n> / a_card:c:<kind> / a_card:back / a_card:close。"""
+    data = str(cq.get("data") or "")
+    if not data.startswith("a_card"):
+        return False
+    msg = cq.get("message") or {}
+    cid = str((msg.get("chat") or {}).get("id") or "")
+    mid = msg.get("message_id")
+    if not cid:
+        return True
+    if not _can_manage_cmd(cid):
+        _say(bot, cid, "⛔ 无权限。", "tg")
+        return True
+    from app.services import bot_user
+    try:
+        bot_user._answer_cb_query_async(cq.get("id"))
+    except Exception:
+        pass
+    parts = data.split(":")
+    action = parts[1] if len(parts) > 1 else ""
+    if data == "a_card" or action == "back":
+        bot_user._pending_clear(cid)
+        _card_edit_or_send(bot, cid, mid, _card_type_text(), _card_type_kb())
+    elif action == "pick":
+        kind = parts[2] if len(parts) > 2 else "month"
+        bot_user._pending_clear(cid)
+        _card_edit_or_send(bot, cid, mid, _card_count_text(kind), _card_count_kb(kind))
+    elif action == "c":
+        kind = parts[2] if len(parts) > 2 else "month"
+        label, _days, _desc = _card_label_days(kind)
+        prompt = (
+            f"✍️ <b>自定义张数 · {label}</b>\n\n"
+            "请直接回复要生成的张数（1–50 的整数）：\n"
+            "例：<code>5</code>"
+        )
+        kb = {"inline_keyboard": [[_card_btn("✖️ 取消", "a_card:close")]]}
+        _card_edit_or_send(bot, cid, mid, prompt, kb)
+        bot_user._pending_set(cid, "a_card_count", kind=kind, page_mid=mid)
+    elif action == "n":
+        kind = parts[2] if len(parts) > 2 else "month"
+        try:
+            n = int(parts[3]) if len(parts) > 3 else 1
+        except ValueError:
+            n = 1
+        _card_generate_and_reply(bot, cid, "tg", kind, n, edit_mid=mid)
+    elif action == "close":
+        bot_user._pending_clear(cid)
+        if mid:
+            bot_user._delete_msg(cid, mid)
+    else:
+        _card_edit_or_send(bot, cid, mid, _card_type_text(), _card_type_kb())
+    return True
+
+
+def cmd_card(bot, cid, args, platform):
+    """/card — 弹出会员卡向导：先选天/周/月/年/白名单卡，再选或输入张数。"""
+    _say(bot, cid, _card_type_text(), platform, _card_type_kb())
 
 
 _HANDLERS: dict[str, Callable] = {
@@ -1110,7 +1206,6 @@ _HANDLERS: dict[str, Callable] = {
     "banclient": cmd_banclient,
     "unbanclient": cmd_unbanclient,
     "why": cmd_why,
-    "invite": cmd_invite,
     "coins": cmd_coins,
     "score": cmd_coins,
     "coinsall": cmd_coinsall,
@@ -1120,7 +1215,6 @@ _HANDLERS: dict[str, Callable] = {
     "adminhelp": cmd_adminhelp,
     "admin": cmd_admin,
     "notify": cmd_notify,
-    "downloading": cmd_downloading,
     "card": cmd_card,
     "cards": cmd_card,
     "open": cmd_new,
@@ -1193,8 +1287,6 @@ ADMIN_COMMANDS_META = [
     {"command": "del", "description": "🗑 删除账号"},
     {"command": "notify", "description": "📢 群发通知"},
     {"command": "card", "description": "🎫 生成会员卡"},
-    {"command": "invite", "description": "🎟 生成邀请"},
-    {"command": "downloading", "description": "⬇️ 全部下载任务"},
     {"command": "sessions", "description": "▶️ 当前播放"},
     {"command": "devices", "description": "📺 设备列表"},
     {"command": "reglimit", "description": "🎟 注册人数上限"},

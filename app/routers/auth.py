@@ -99,11 +99,18 @@ async def api_register(data: UserRegisterModel):
         requests.post(f"{host}/emby/Users/{new_id}/Policy?api_key={key}", json=policy)
 
         expire_date = None
-        if invite['days'] > 0:
-            expire_dt = datetime.datetime.now() + datetime.timedelta(days=invite['days'])
+        inv_days = int(invite['days'] or 0)
+        if inv_days > 0:
+            expire_dt = datetime.datetime.now() + datetime.timedelta(days=inv_days)
             expire_date = expire_dt.strftime("%Y-%m-%d")
             query_db("INSERT INTO users_meta (user_id, expire_date, created_at) VALUES (?, ?, ?)", 
                      (new_id, expire_date, datetime.datetime.now().isoformat()))
+        else:
+            # 永久邀请码（白名单卡）：不设到期日，并直接标记为 VIP / 白名单账号
+            query_db(
+                "INSERT INTO users_meta (user_id, expire_date, is_vip, created_at) VALUES (?, NULL, 1, ?)",
+                (new_id, datetime.datetime.now().isoformat()),
+            )
 
         used_at = datetime.datetime.now().isoformat()
         query_db(
