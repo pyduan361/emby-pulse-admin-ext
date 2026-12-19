@@ -482,9 +482,8 @@ def _start_kb(cid, bound=None) -> dict:
         rows = [
             [("✅ 每日签到", "u_checkin"), ("👤 个人中心", "p_members")],
             [("🎬 求片", "p_req_new"), ("📋 我的求片", "u_requests")],
-            [("📊 媒体库统计", "u_count")],
+            [("📊 媒体库统计", "u_count"), ("📁 播放记录", "u_devices")],
             [("🔐 修改密码", "p_pass"), ("🖊 服务器状态", "u_status")],
-            [("📁 播放记录", "u_devices"), ("📊 观看统计", "u_rank")],
         ]
     else:
         # 未绑定的人只留「注册 / 绑定 / 帮助」：兑换商店要扣币、状态页线路要身份，
@@ -4189,8 +4188,8 @@ def cmd_help(bot, cid, args, platform="tg"):
     lines.append("")
     lines.append("💡 <b>其余功能不用记命令</b>，发 <code>/start</code> 直接点按钮：")
     lines.append("　✅ 每日签到　👤 个人中心　🎬 求片　📋 我的求片")
-    lines.append("　📋 我的求片　📊 媒体库统计　🔐 修改密码")
-    lines.append("　🖊 服务器状态　📁 播放记录　📊 观看统计　🌐 网页版用户中心")
+    lines.append("　📊 媒体库统计　📁 播放记录　🔐 修改密码")
+    lines.append("　🖊 服务器状态　🌐 网页版用户中心")
     lines.append("　个人中心里：🔐 安全码　🆘 忘记密码　🔑 改密码　💠 我的设备　📋 求片进度查询")
     lines.append("　未绑定的人：🎟 使用注册码　👑 创建账户　🔍 绑定TG　⭕ 换绑TG")
     lines.append("")

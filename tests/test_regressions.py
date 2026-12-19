@@ -2994,9 +2994,8 @@ class BotStartKeyboardTest(unittest.TestCase):
         expected = [
             ("✅ 每日签到", "u_checkin"), ("👤 个人中心", "p_members"),
             ("🎬 求片", "p_req_new"), ("📋 我的求片", "u_requests"),
-            ("📊 媒体库统计", "u_count"),
+            ("📊 媒体库统计", "u_count"), ("📁 播放记录", "u_devices"),
             ("🔐 修改密码", "p_pass"), ("🖊 服务器状态", "u_status"),
-            ("📁 播放记录", "u_devices"), ("📊 观看统计", "u_rank"),
             ("🌐 网页版用户中心", None),
         ]
         self.assertEqual(flat, expected)
@@ -3013,7 +3012,7 @@ class BotStartKeyboardTest(unittest.TestCase):
         kb = self._kb(bound=True, manage=True)
         flat = [b.get("callback_data") for row in kb for b in row]
         for d in ("u_checkin", "p_members", "p_req_new", "u_requests",
-                  "u_count", "p_pass", "u_status", "u_devices", "u_rank", "p_admin"):
+                  "u_count", "p_pass", "u_status", "u_devices", "p_admin"):
             self.assertIn(d, flat)
         self.assertEqual(kb[-1][0]["text"], "👮 管理菜单")
         self.assertEqual(kb[-1][0]["callback_data"], "p_admin")
@@ -3043,10 +3042,11 @@ class BotStartKeyboardTest(unittest.TestCase):
             src = f.read()
         block = src[src.find("其余功能不用记命令"): src.find("其余功能不用记命令") + 800]
         for k in ("每日签到", "个人中心", "🎬 求片", "我的求片", "媒体库统计",
-                  "修改密码", "服务器状态", "播放记录", "观看统计", "网页版用户中心"):
+                  "修改密码", "服务器状态", "播放记录", "网页版用户中心"):
             self.assertIn(k, block)
         self.assertNotIn("积分商城", block)
         self.assertNotIn("我要请求片", block)
+        self.assertNotIn("观看统计", block)
         self.assertNotIn("兑换商店", block)
         self.assertNotIn("观看排行", block)
 
