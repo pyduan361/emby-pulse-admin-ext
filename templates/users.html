@@ -832,7 +832,7 @@ function renderUsers() {
         // 求片额度：-1 不限
         const reqQuota = (u.ReqQuota === undefined || u.ReqQuota === null) ? -1 : Number(u.ReqQuota);
         const quotaHtml = reqQuota < 0
-            ? '<span class="text-[10px] text-emerald-500 font-bold">额度不限</span>'
+            ? '<span class="inline-flex items-center" title="求片额度不限" aria-label="求片额度不限"><i class="fa-solid fa-infinity text-[12px]" style="color:#d99a16"></i></span>'
             : (reqQuota === 0
                 ? '<span class="text-[10px] text-rose-500 font-bold">额度 0 · 已用完</span>'
                 : `<span class="text-[10px] text-gray-400">额度剩 <b class="text-gray-600 dark:text-gray-300">${reqQuota}</b> 次</span>`);
@@ -921,7 +921,7 @@ function renderUsers() {
                                     <span class="text-gray-300 dark:text-gray-600">|</span>
                                     <span>并发: ${concurrentTextMob}</span>
                                     <span class="text-gray-300 dark:text-gray-600">|</span>
-                                    <span>求片额度: ${reqQuota < 0 ? '不限' : reqQuota + ' 次'}</span>
+                                    <span>求片额度: ${reqQuota < 0 ? '<i class="fa-solid fa-infinity text-[11px]" style="color:#d99a16" title="求片额度不限" aria-label="求片额度不限"></i>' : reqQuota + ' 次'}</span>
                                 </div>
                             </div>
                         </div>
