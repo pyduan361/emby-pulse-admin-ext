@@ -2993,8 +2993,7 @@ class BotStartKeyboardTest(unittest.TestCase):
         flat = [(b["text"], b.get("callback_data")) for row in kb for b in row]
         expected = [
             ("✅ 每日签到", "u_checkin"), ("👤 个人中心", "p_members"),
-            ("🎬 我要请求片", "p_req_new"),
-            ("📋 我的求片", "u_requests"),
+            ("🎬 求片", "p_req_new"), ("📋 我的求片", "u_requests"),
             ("📊 媒体库统计", "u_count"),
             ("🔐 修改密码", "p_pass"), ("🖊 服务器状态", "u_status"),
             ("📁 播放记录", "u_devices"), ("📊 观看统计", "u_rank"),
@@ -3043,10 +3042,11 @@ class BotStartKeyboardTest(unittest.TestCase):
                                "app", "services", "bot_user.py"), encoding="utf-8") as f:
             src = f.read()
         block = src[src.find("其余功能不用记命令"): src.find("其余功能不用记命令") + 800]
-        for k in ("每日签到", "个人中心", "我要请求片", "我的求片", "媒体库统计",
+        for k in ("每日签到", "个人中心", "🎬 求片", "我的求片", "媒体库统计",
                   "修改密码", "服务器状态", "播放记录", "观看统计", "网页版用户中心"):
             self.assertIn(k, block)
         self.assertNotIn("积分商城", block)
+        self.assertNotIn("我要请求片", block)
         self.assertNotIn("兑换商店", block)
         self.assertNotIn("观看排行", block)
 

@@ -481,8 +481,7 @@ def _start_kb(cid, bound=None) -> dict:
         # 积分商城、到期提醒、续期码续期、解绑账号不放到主菜单。
         rows = [
             [("✅ 每日签到", "u_checkin"), ("👤 个人中心", "p_members")],
-            [("🎬 我要请求片", "p_req_new")],
-            [("📋 我的求片", "u_requests")],
+            [("🎬 求片", "p_req_new"), ("📋 我的求片", "u_requests")],
             [("📊 媒体库统计", "u_count")],
             [("🔐 修改密码", "p_pass"), ("🖊 服务器状态", "u_status")],
             [("📁 播放记录", "u_devices"), ("📊 观看统计", "u_rank")],
@@ -4189,7 +4188,7 @@ def cmd_help(bot, cid, args, platform="tg"):
         lines.append("<code>/%s</code>%s · %s" % (m["command"], hint, m["description"]))
     lines.append("")
     lines.append("💡 <b>其余功能不用记命令</b>，发 <code>/start</code> 直接点按钮：")
-    lines.append("　✅ 每日签到　👤 个人中心　🎬 我要请求片")
+    lines.append("　✅ 每日签到　👤 个人中心　🎬 求片　📋 我的求片")
     lines.append("　📋 我的求片　📊 媒体库统计　🔐 修改密码")
     lines.append("　🖊 服务器状态　📁 播放记录　📊 观看统计　🌐 网页版用户中心")
     lines.append("　个人中心里：🔐 安全码　🆘 忘记密码　🔑 改密码　💠 我的设备　📋 求片进度查询")
