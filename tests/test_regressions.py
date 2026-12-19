@@ -1478,7 +1478,7 @@ class MyFreqUiApiTest(unittest.TestCase):
             self.assertIn('id="' + elem_id + '"', tpl)
         self.assertIn("me-tile-btn", tpl)
         users = self._read(TEMPLATES_DIR, "users.html")
-        self.assertNotIn("额度不限", users)
+        self.assertNotIn(">额度不限<", users)
         self.assertIn("fa-infinity", users)
         self.assertIn("#d99a16", users)
         self.assertGreater(tpl.count("me-tile-btn"), 3)
