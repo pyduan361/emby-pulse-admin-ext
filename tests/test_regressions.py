@@ -2535,6 +2535,7 @@ class UnlimtedQuotaNoCostTest(unittest.TestCase):
         self.assertTrue(any("point_logs" in c[0] for c in db.calls))
 
     def test_reqs_note_shows_free_for_unlimted_quota(self):
-        tpl = self._read(TEMPLATES_DIR, "reqs.html")
+        with open(os.path.join(TEMPLATES_DIR, "reqs.html"), encoding="utf-8") as f:
+            tpl = f.read()
         self.assertIn("无限额度 · 提交求片不消耗茉莉币", tpl)
         self.assertIn("Number(REQ_QUOTA) < 0", tpl)
