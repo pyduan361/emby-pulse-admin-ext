@@ -57,6 +57,23 @@
     .me-signin-cell { cursor: pointer; justify-content: center; padding: 6px 6px 8px; gap: 5px; }
     .me-signin-v { font-size: 18px; transition: color .2s ease; }
     .me-signin-v.done { color: var(--green-700); }
+    .me-coin-cell { cursor: pointer; padding: 6px 6px 8px; }
+    .me-coin-cell:active .me-stat-v { transform: scale(.9); }
+    .me-coin-cell .me-stat-v { transition: transform .22s cubic-bezier(.34, 1.56, .64, 1); }
+    .me-stat-more { font-size: 10px; color: var(--green-700); opacity: .85; white-space: nowrap; }
+    .coin-sum { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; border-radius: 14px; background: var(--green-50); margin-bottom: 10px; }
+    .coin-sum b { font-size: 20px; color: var(--green-900); font-variant-numeric: tabular-nums; }
+    .coin-logs { display: flex; flex-direction: column; }
+    .coin-log-row { display: flex; align-items: center; gap: 10px; padding: 10px 2px; border-top: 1px solid var(--line); }
+    .coin-log-row:first-child { border-top: none; }
+    .coin-log-ic { width: 30px; height: 30px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 11px; flex: 0 0 auto; background: var(--green-100); color: var(--green-700); }
+    .coin-log-ic.out { background: var(--amber-bg); color: var(--amber-ink); }
+    .coin-log-main { flex: 1 1 auto; min-width: 0; }
+    .coin-log-t { font-size: 13.5px; font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .coin-log-time { margin-top: 2px; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .coin-log-amt { flex: 0 0 auto; font-size: 15px; font-weight: 800; font-variant-numeric: tabular-nums; color: var(--green-700); }
+    .coin-log-amt.minus { color: var(--amber-ink); }
+    .coin-empty { padding: 22px 0; text-align: center; font-size: 12px; color: var(--muted); }
     .me-tap-hint { padding: 1px 6px; border-radius: 999px; background: #f6e3ae; color: var(--gold-ink); font-size: 10px; font-weight: 700; white-space: nowrap; }
     .me-signin-only { padding: 4px 13px; border-radius: 999px; background: linear-gradient(135deg, #f7d774, #eeb84a); color: var(--gold-ink); font-size: 12.5px; font-weight: 800; white-space: nowrap; box-shadow: 0 3px 10px rgba(238, 184, 74, .26); transition: transform .22s cubic-bezier(.34, 1.56, .64, 1); }
     .me-signin-cell:active .me-signin-only { transform: scale(.92); }
@@ -372,7 +389,10 @@
             <input type="file" id="me-avatar-file" accept="image/*" class="hidden" onchange="onAvatarPicked()">
         </div>
         <div class="me-stats">
-            <div class="me-stat"><div class="me-stat-v" id="coinVal">—</div><div class="me-stat-k">茉莉币</div></div>
+            <button type="button" class="me-stat me-coin-cell" id="coinBtn" onclick="openCoinLogs()">
+                <div class="me-stat-v" id="coinVal">—</div>
+                <div class="me-stat-k">茉莉币 <span class="me-stat-more">流水 ›</span></div>
+            </button>
             <button type="button" class="me-stat me-signin-cell" id="signinBtn" onclick="onCheckinTap()">
                 <div class="me-stat-v me-signin-v" id="me-checkin-state">未签到</div>
                 <div class="me-signin-only me-tap-hint" id="signinEntry">看花开</div>
@@ -428,6 +448,19 @@
             <p class="sheet-desc">求片受理、入库、被拒都会在这里提醒你。</p>
             <div id="notfyList"><div class="ntf-empty">加载中…</div></div>
             <div class="ntf-foot"><a href="/menu">通知设置 ›</a></div>
+        </div>
+    </div>
+
+    <!-- 茉莉币流水抽屉 -->
+    <div id="sheetCoins" class="sheet-overlay hidden" onclick="sheetTap(event)">
+        <div class="sheet-card">
+            <div class="sheet-grip"></div>
+            <button type="button" class="sheet-x" onclick="closeSheet('sheetCoins')">✕</button>
+            <h3 class="sheet-title">茉莉币流水</h3>
+            <p class="sheet-desc">你最近的茉莉币收入与支出，最新记录在最上面。</p>
+            <div class="coin-sum"><span>当前余额</span><b id="coinLogsBal">—</b></div>
+            <div id="coinLogsList" class="coin-logs"><div class="coin-empty">加载中…</div></div>
+            <div class="fine">仅显示最近 50 条记录；签到、求片、商城兑换、勋章奖励与管理员调整都会记入流水。</div>
         </div>
     </div>
 
@@ -1204,6 +1237,7 @@ function openSheet(id) {
     const ov = document.getElementById(id);
     if (!ov) return;
     if (id === 'sheetJasmine') refreshNoSheet();
+    if (id === 'sheetCoins') loadCoinLogs();
     ov.classList.remove('hidden');
     setTimeout(() => ov.classList.add('is-show'), 20);
     if (id === 'sheetTitles') renderTitles();
@@ -1214,6 +1248,48 @@ function closeSheet(id) {
     if (!ov) return;
     ov.classList.remove('is-show');
     setTimeout(() => ov.classList.add('hidden'), 260);
+}
+function coinLogTime(s) {
+    s = String(s || '');
+    return s.length >= 16 ? s.slice(5, 16) : s;
+}
+function openCoinLogs() {
+    openSheet('sheetCoins');
+}
+async function loadCoinLogs() {
+    const list = document.getElementById('coinLogsList');
+    const bal = document.getElementById('coinLogsBal');
+    if (!list) return;
+    if (bal) bal.textContent = (ID && ID.coins != null) ? String(ID.coins) : ((document.getElementById('coinVal') || {}).textContent || '—');
+    list.innerHTML = '<div class="coin-empty">加载中…</div>';
+    try {
+        const r = await fetch('/api/user/points/logs');
+        const d = await r.json();
+        if (!d || d.status !== 'success') {
+            list.innerHTML = '<div class="coin-empty">流水读取失败，稍后再试</div>';
+            return;
+        }
+        const logs = d.data || [];
+        if (!logs.length) {
+            list.innerHTML = '<div class="coin-empty">还没有茉莉币收支记录</div>';
+            return;
+        }
+        list.innerHTML = logs.map(x => {
+            const amt = Number(x.amount || 0);
+            const cls = amt < 0 ? ' out' : '';
+            const amtCls = amt < 0 ? ' minus' : '';
+            const sign = amt > 0 ? '+' : '';
+            const icon = amt < 0 ? 'fa-arrow-up' : 'fa-arrow-down';
+            return '<div class="coin-log-row">'
+                + '<span class="coin-log-ic' + cls + '"><i class="fa-solid ' + icon + '"></i></span>'
+                + '<div class="coin-log-main"><div class="coin-log-t">' + esc(x.action || '茉莉币变动') + '</div>'
+                + '<div class="coin-log-time">' + esc(coinLogTime(x.created_at)) + ' · 余额 ' + esc(x.balance == null ? '—' : x.balance) + '</div></div>'
+                + '<div class="coin-log-amt' + amtCls + '">' + sign + esc(amt) + '</div></div>';
+        }).join('');
+        if (bal && logs[0] && logs[0].balance != null) bal.textContent = String(logs[0].balance);
+    } catch (e) {
+        list.innerHTML = '<div class="coin-empty">流水读取失败，稍后再试</div>';
+    }
 }
 function sheetTap(ev) {
     const id = ev && ev.currentTarget ? ev.currentTarget.id : '';

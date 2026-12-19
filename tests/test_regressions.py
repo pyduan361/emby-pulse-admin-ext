@@ -2887,3 +2887,21 @@ class BotAutoStrongPasswordTest(unittest.TestCase):
         self.assertNotIn("请回一句话：<code>用户名 密码</code>", src)
         self.assertNotIn("382751", src)
         self.assertIn("自己设的6位安全码", src)
+
+
+class MeCoinLogsSheetTest(unittest.TestCase):
+    def _tpl(self):
+        with open(os.path.join(TEMPLATES_DIR, "me.html"), encoding="utf-8") as f:
+            return f.read()
+
+    def test_coin_stat_click_opnes_logs_sheet(self):
+        tpl = self._tpl()
+        for k in ("id=\"coinBtn\"", "onclick=\"openCoinLogs()\"", "id=\"sheetCoins\"",
+                  "id=\"coinLogsList\"", "id=\"coinLogsBal\"", "茉莉币流水",
+                  "function openCoinLogs(", "function loadCoinLogs(",
+                  "if (id === 'sheetCoins') loadCoinLogs()",
+                  "/api/user/points/logs", "coin-log-row", "coin-log-amt",
+                  "流水 ›"):
+            self.assertIn(k, tpl)
+        self.assertIn("id=\"coinVal\"", tpl)
+        self.assertNotIn("setTimout", tpl)
