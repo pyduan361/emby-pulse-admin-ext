@@ -1526,9 +1526,11 @@ class MyFreqUiApiTest(unittest.TestCase):
         self.assertNotIn("位花友 · 入驻", me)
         # 个人中心隐藏顶部全局栏，避免与页面内的铃铛/头像重复
         self.assertIn("header.p-topbar { display: none !important; }", me)
-        # 频率排行已并入求片页，个人中心不再保留重复入口
+        # 频率排行已并入求片页；个人中心入口改为「我的请求频率」→ /myfreq
         self.assertNotIn("频率排行", me)
         self.assertNotIn('href="/rank"', me)
+        self.assertIn('href="/myfreq"', me)
+        self.assertIn("我的请求频率", me)
 
     def test_identity_backend_endpoints_present(self):
         pts = self._read(APP_ROOT, "app", "routers", "points.py")
