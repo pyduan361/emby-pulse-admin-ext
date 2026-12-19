@@ -2827,6 +2827,10 @@ class BotAutoStrongPasswordTest(unittest.TestCase):
         self.assertIn("注册成功", msg)
         self.assertIn("密码：<code>" + pw + "</code>", msg)
         self.assertIn("随机生成强密码", msg)
+        # 安全码由用户自己设置，不预置示例数字
+        self.assertIn("由你自己想", msg)
+        self.assertIn("自己设的6位安全码", msg)
+        self.assertNotIn("382751", msg)
         # 不再要求用户传密码参数：只给 邀请码+用户名 即可
         self.assertIn("无需自己设密码", "无需自己设密码：bot 会随机生成强密码")
 
@@ -2870,3 +2874,5 @@ class BotAutoStrongPasswordTest(unittest.TestCase):
         self.assertEqual(src.count("password = _gen_strong_password(username)"), 2)
         self.assertNotIn("/register 邀请码 用户名 密码", src)
         self.assertNotIn("请回一句话：<code>用户名 密码</code>", src)
+        self.assertNotIn("382751", src)
+        self.assertIn("自己设的6位安全码", src)

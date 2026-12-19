@@ -1489,7 +1489,7 @@ def cmd_safecode(bot, cid, args, platform="tg"):
                 bot, cid,
                 "🔐 <b>设置安全码</b>（只能设一次）\n\n"
                 "用法：<code>/safecode set 当前密码 安全码</code>\n"
-                "例：<code>/safecode set Jasmine2026! 382751</code>\n\n"
+                "例：<code>/safecode set 你的当前密码 你自定的6位安全码</code>（安全码由你自己设，不要照抄）\n\n"
                 f"安全码 {SEC_MIN}-{SEC_MAX} 位，纯数字可以，字母也行，不区分大小写。\n"
                 "要先验当前密码，防止 TG 号被盗后被人抢先设安全码。\n"
                 "⚠️ 设完就锁定，自己改不了，请想好再发。",
@@ -1540,7 +1540,7 @@ def cmd_resetpw(bot, cid, args, platform="tg"):
             bot, cid,
             "🔐 <b>用安全码重置密码</b>\n\n"
             "已绑定账号：<code>/resetpw 安全码 新密码</code>\n"
-            "例：<code>/resetpw 382751 Jasmine2027!</code>\n\n"
+            "例：<code>/resetpw 你自定的安全码 新密码</code>\n\n"
             "换了 TG / 没绑定：<code>/resetpw 用户名 安全码 新密码</code>\n\n"
             f"<b>新密码要求</b>\n{describe_rules()}\n\n"
             "还没设安全码？记得密码时发 <code>/safecode set 当前密码 安全码</code> 设一个；"
@@ -4059,8 +4059,8 @@ def cmd_register(bot, cid, args, platform="tg"):
         f"有效期：<b>{days}</b> 天\n"
         f"已自动为你绑定。\n\n"
         f"现在可以在 Emby 客户端登录观看了。\n\n"
-        f"🔐 <b>顺手设个安全码</b>（30 秒，6 位数字就行）\n"
-        f"<code>/safecode set {_e(password)} 382751</code>\n"
+        f"🔐 <b>顺手设个安全码</b>（由你自己想，6 位数字就行，不要照抄示例）\n"
+        f"<code>/safecode set 你的登录密码 自己设的6位安全码</code>\n"
         f"设了以后忘记密码不用找人，自己发 <code>/resetpw 安全码 新密码</code> 就能改。\n"
         f"只能设一次、设完不能改，想好再发。",
         platform, _start_kb(cid),
