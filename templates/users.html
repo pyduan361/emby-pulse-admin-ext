@@ -119,6 +119,7 @@
             <option value="name">排序: 按名称 A-Z</option>
             <option value="login">排序: 最近登录时间</option>
             <option value="expire_asc">排序: 到期时间 (先到期优先)</option>
+            <option value="created_desc">排序: 注册时间 (最新优先)</option>
         </select>
     </div>
 
@@ -804,6 +805,8 @@ function renderUsers() {
         filtered.sort((a,b) => new Date(b.LastLoginDate||0) - new Date(a.LastLoginDate||0));
     } else if (sortOpt === 'expire_asc') {
         filtered.sort((a,b) => new Date(a.ExpireDate||'2099-12-31') - new Date(b.ExpireDate||'2099-12-31'));
+    } else if (sortOpt === 'created_desc') {
+        filtered.sort((a,b) => new Date(b.CreatedAt||0) - new Date(a.CreatedAt||0));
     }
 
     let desktopHtml = "";

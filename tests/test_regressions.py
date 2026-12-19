@@ -1714,6 +1714,13 @@ class MyFreqUiApiTest(unittest.TestCase):
 
 
 
+    def test_users_sort_has_created_time_option(self):
+        tpl = self._read(TEMPLATES_DIR, "users.html")
+        self.assertIn('value="created_desc"', tpl)
+        self.assertIn("注册时间", tpl)
+        self.assertIn("sortOpt === 'created_desc'", tpl)
+        self.assertIn("CreatedAt", tpl)
+
 class StatsPushRetryTest(unittest.TestCase):
     """榜单定时推送：发送成功才记「已推」，失败在窗口内重试；无频道时返回失败。"""
 
