@@ -26,7 +26,13 @@
     }
     /* 批量操作条：桌面端改为内容流内 sticky 顶部条，不再 fixed 浮在下方遮挡表格行 */
     @media (min-width: 768px) {
-        #batch-action-bar { position: sticky; top: 12px; bottom: auto; left: auto; right: auto; z-index: 30; width: 100%; margin: 0; transform: none; display: none; }
+        #batch-action-bar { position: sticky; top: 10px; bottom: auto; left: auto; right: auto; z-index: 30;
+            width: max-content; max-width: 100%; margin: 2px auto 0; padding: 7px 14px; gap: 10px;
+            border-radius: 999px; border: 1px solid rgba(20, 102, 61, .16);
+            background: rgba(255, 255, 255, .92);
+            box-shadow: 0 10px 28px rgba(14, 77, 46, .12), 0 2px 6px rgba(0, 0, 0, .04);
+            transform: none; display: none; }
+        html.dark #batch-action-bar { border-color: rgba(255, 255, 255, .12); background: rgba(30, 38, 33, .94); }
         #batch-action-bar.bar-on { display: flex !important; opacity: 1 !important; transform: none !important; }
     }
 
