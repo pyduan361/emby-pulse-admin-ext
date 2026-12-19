@@ -859,8 +859,8 @@ function renderUsers() {
                 <td class="px-4 py-3 text-center whitespace-nowrap">
                     <input type="checkbox" value="${u.Id}" onchange="toggleSelectUser('${u.Id}', this.checked)" class="user-checkbox w-4 h-4 rounded text-brand-500 cursor-pointer" ${isChecked}>
                 </td>
-                <td class="px-2 py-3 whitespace-nowrap">
-                    <div class="flex items-center gap-3">
+                <td class="px-2 py-3 text-center whitespace-nowrap">
+                    <div class="flex items-center justify-center gap-3">
                         ${avatarTag}
                         <div>
                             <div class="font-bold text-gray-900 dark:text-white text-[14px] flex items-center">${u.Name} ${vipBadge} ${remarkHtml}</div>
@@ -869,7 +869,7 @@ function renderUsers() {
                         </div>
                     </div>
                 </td>
-                <td class="px-4 py-3 text-[12px] whitespace-nowrap">
+                <td class="px-4 py-3 text-center text-[12px] whitespace-nowrap">
                     ${u.TgChatId
                         ? `<span class="inline-flex flex-col leading-tight gap-0.5" title="${u.TgSyncedAt ? '资料同步于 ' + escHtml(u.TgSyncedAt) : '尚未同步 TG 资料'}">
                                ${u.TgUsername
@@ -882,23 +882,23 @@ function renderUsers() {
                            </span>`
                         : '<span class="text-gray-300 dark:text-gray-600">未绑定</span>'}
                 </td>
-                <td class="px-4 py-3 text-[12px] whitespace-nowrap">
+                <td class="px-4 py-3 text-center text-[12px] whitespace-nowrap">
                     ${u.RequestCount > 0
                         ? `<span class="font-bold text-gray-600 dark:text-gray-300">${u.RequestCount}</span><span class="text-gray-400 text-[11px]"> 条</span>`
                         : '<span class="text-gray-300 dark:text-gray-600">—</span>'}
                     <div class="mt-0.5">${quotaHtml}</div>
                 </td>
-                <td class="px-4 py-3 text-[12px] whitespace-nowrap">
+                <td class="px-4 py-3 text-center text-[12px] whitespace-nowrap">
                     ${u.EnableVideoTranscoding
                         ? '<span class="px-2 py-0.5 rounded bg-sky-50 dark:bg-sky-500/10 text-sky-600 dark:text-sky-400 text-[11px] font-bold">转码开</span>'
                         : '<span class="px-2 py-0.5 rounded bg-gray-100 dark:bg-white/5 text-gray-500 dark:text-gray-400 text-[11px] font-bold">仅直连</span>'}
                     ${u.EnableDownloading ? '' : '<span class="ml-1 px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-500/10 text-amber-600 dark:text-amber-400 text-[10px] font-bold">禁下载</span>'}
                 </td>
-                <td class="px-4 py-3 text-[12px] whitespace-nowrap">${concurrentText}</td>
-                <td class="px-4 py-3 whitespace-nowrap">${badge}</td>
-                <td class="px-4 py-3 text-[12px] font-mono font-medium text-gray-500 whitespace-nowrap">${u.ExpireDate || '永久有效'}</td>
-                <td class="px-4 py-3 text-[12px] text-gray-500 whitespace-nowrap">${u.LastLoginDate ? new Date(u.LastLoginDate).toLocaleDateString() : '从未'}</td>
-                <td class="px-4 py-3 text-right whitespace-nowrap">
+                <td class="px-4 py-3 text-center text-[12px] whitespace-nowrap">${concurrentText}</td>
+                <td class="px-4 py-3 text-center whitespace-nowrap">${badge}</td>
+                <td class="px-4 py-3 text-center text-[12px] font-mono font-medium text-gray-500 whitespace-nowrap">${u.ExpireDate || '永久有效'}</td>
+                <td class="px-4 py-3 text-center text-[12px] text-gray-500 whitespace-nowrap">${u.LastLoginDate ? new Date(u.LastLoginDate).toLocaleDateString() : '从未'}</td>
+                <td class="px-4 py-3 text-center whitespace-nowrap">
                     <button onclick="openEditUserModal('${u.Id}')" class="text-brand-500 font-bold transition-all px-3 py-1.5 bg-brand-50 dark:bg-brand-500/10 rounded-lg hover:bg-brand-100">配置</button>
                     <button onclick="toggleUserDisabled('${u.Id}', ${u.IsDisabled ? 'true' : 'false'})" class="font-medium opacity-70 hover:opacity-100 transition-all ml-1 px-2 py-1.5 ${u.IsDisabled ? 'text-green-600' : 'text-amber-600'}">${u.IsDisabled ? '启用' : '禁用'}</button>
                     <button onclick="deleteUser('${u.Id}')" class="text-red-500 font-medium opacity-60 hover:opacity-100 transition-all ml-1 px-2 py-1.5">注销</button>

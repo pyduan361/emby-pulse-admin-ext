@@ -1724,6 +1724,9 @@ class MyFreqUiApiTest(unittest.TestCase):
         self.assertIn('<th class="px-4 py-2.5 text-center whitespace-nowrap">求片</th>', tpl)
         self.assertIn('<th class="px-4 py-2.5 text-center whitespace-nowrap">操作管理</th>', tpl)
         self.assertNotIn('<th class="px-4 py-2.5 text-right whitespace-nowrap">操作管理</th>', tpl)
+        self.assertIn('<td class="px-4 py-3 text-center whitespace-nowrap">\n                    ${u.RequestCount', tpl)
+        self.assertIn('justify-center gap-3', tpl)
+        self.assertIn('<td class="px-4 py-3 text-center whitespace-nowrap">\n                    <button onclick="openEditUserModal', tpl)
 
 class StatsPushRetryTest(unittest.TestCase):
     """榜单定时推送：发送成功才记「已推」，失败在窗口内重试；无频道时返回失败。"""
