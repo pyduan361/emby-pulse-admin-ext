@@ -467,17 +467,25 @@ def _view_btn(text: str, url: str) -> dict:
     return {"text": text, "url": url}
 
 
+# 会员端网页版用户中心（Bot 主菜单底部按钮直达）
+_USER_CENTER_URL = "http://mibn.mlhyy.top:10309"
+
+
 def _start_kb(cid, bound=None) -> dict:
     """主面板按钮：未注册 / 已注册两套，对齐 Sakura_embyboss 的 judge_start_ikb。"""
     if bound is None:
         bound = bool(get_binding(cid))
 
     if bound:
-        # 主面板只留四个最常用入口；管理员在下面额外多一行「管理菜单」。
-        # 求片进度、兑换商店、茉莉币、观看排行仍可用指令或页内入口到达。
+        # 主面板按用户要求对齐参考 Bot（每日签到/个人中心/求片/媒体库/改密/状态/播放/统计/网页版）；
+        # 积分商城、到期提醒、续期码续期、解绑账号不放到主菜单。
         rows = [
-            [("👥 用户功能", "p_members"), ("🌐 服务器状态", "u_status")],
-            [("🎬 求片", "p_req_new"), ("🎯 签到", "u_checkin")],
+            [("✅ 每日签到", "u_checkin"), ("👤 个人中心", "p_members")],
+            [("🎬 我要请求片", "p_req_new")],
+            [("📋 我的求片", "u_requests")],
+            [("📊 媒体库统计", "u_count")],
+            [("🔐 修改密码", "p_pass"), ("🖊 服务器状态", "u_status")],
+            [("📁 播放记录", "u_devices"), ("📊 观看统计", "u_rank")],
         ]
     else:
         # 未绑定的人只留「注册 / 绑定 / 帮助」：兑换商店要扣币、状态页线路要身份，
@@ -487,9 +495,12 @@ def _start_kb(cid, bound=None) -> dict:
             [("🔍 绑定TG", "u_bind_help"), ("⭕ 换绑TG", "u_rebind")],
             [("❓ 使用帮助", "u_help")],
         ]
+    kb_rows = [[_btn(b[0], b[1]) if isinstance(b, tuple) else b for b in r] for r in rows]
+    if bound:
+        kb_rows.append([_view_btn("🌐 网页版用户中心", _USER_CENTER_URL)])
     if _can_manage(cid):
-        rows.append([("👮 管理菜单", "p_admin")])
-    return {"inline_keyboard": [[_btn(t, d) for t, d in r] for r in rows]}
+        kb_rows.append([_btn("👮 管理菜单", "p_admin")])
+    return {"inline_keyboard": kb_rows}
 
 
 def _menu(user_name: str = "", bound: bool = True, cid=None) -> dict:
@@ -3938,10 +3949,10 @@ def _panel_text(cid) -> str:
     )
     # 已经绑定的人不再关心注册名额，那些行只留给未注册的人
     if bound:
-        # 安全码按钮在「👥 用户功能」里，首页先漏一行状态，免得以为这功能没了
+        # 安全码按钮在「👥 个人中心」里，首页先漏一行状态，免得以为这功能没了
         try:
             if not _sec_get(b["user_id"]):
-                base += "\n🔐 安全码 | ⚠️ 未设置 → 点「👥 用户功能」"
+                base += "\n🔐 安全码 | ⚠️ 未设置 → 点「👤 个人中心」"
         except Exception:
             pass
         return base
@@ -4097,7 +4108,7 @@ def cmd_register(bot, cid, args, platform="tg"):
         return _say(
             bot, cid,
             f"⚠️ 你当前已绑定 <b>{_e(bound['username'])}</b>，不能直接用注册码再开新号覆盖绑定。\n\n"
-            "如需换绑，请点「👥 用户功能」→「🔁 换绑 Emby 账号」，或发送：\n"
+            "如需换绑，请发送：\n"
             "<code>/bind 新用户名 新密码</code>\n\n"
             "提交后由管理员审批，通过前原绑定保持不变。",
             platform, _start_kb(cid),
@@ -4178,9 +4189,10 @@ def cmd_help(bot, cid, args, platform="tg"):
         lines.append("<code>/%s</code>%s · %s" % (m["command"], hint, m["description"]))
     lines.append("")
     lines.append("💡 <b>其余功能不用记命令</b>，发 <code>/start</code> 直接点按钮：")
-    lines.append("　🎯 签到　🎬 求片")
-    lines.append("　🌐 服务器状态　👥 用户功能")
-    lines.append("　👥 用户功能里：🔐 安全码　🆘 忘记密码　🔑 改密码　💠 我的设备　📋 求片进度查询")
+    lines.append("　✅ 每日签到　👤 个人中心　🎬 我要请求片")
+    lines.append("　📋 我的求片　📊 媒体库统计　🔐 修改密码")
+    lines.append("　🖊 服务器状态　📁 播放记录　📊 观看统计　🌐 网页版用户中心")
+    lines.append("　个人中心里：🔐 安全码　🆘 忘记密码　🔑 改密码　💠 我的设备　📋 求片进度查询")
     lines.append("　未绑定的人：🎟 使用注册码　👑 创建账户　🔍 绑定TG　⭕ 换绑TG")
     lines.append("")
     lines.append(
@@ -4259,8 +4271,7 @@ def _reg_code_hint(bot, cid, platform="tg"):
         return _say(
             bot, cid,
             f"ℹ️ 你当前已绑定 <b>{_e(b['username'])}</b>。\n\n"
-            f"想换绑其它账号，请点「👥 用户功能」→「🔁 换绑 Emby 账号」，\n"
-            f"或发送 <code>/bind 新用户名 新密码</code> 提交换绑申请，\n"
+            f"想换绑其它账号，请发送 <code>/bind 新用户名 新密码</code> 提交换绑申请，\n"
             f"管理员审批通过后才会切换；待审或拒绝时原绑定保持不变。\n\n"
             f"（一个 Telegram 号只对应一个 Emby 账号，避免到期与配额对不上）",
             platform,
@@ -5124,7 +5135,7 @@ def _parse_plan(text: str):
 def _member_panel(cid) -> tuple:
     b = get_binding(cid)
     if not b:
-        # 兜底：没绑定就直接给主面板，别让「用户功能」把未注册的人卡住
+        # 兜底：没绑定就直接给主面板，别让「个人中心」把未注册的人卡住
         return (_panel_text(cid), _start_kb(cid))
     uid = b["user_id"]
     name = b["username"]
@@ -5138,7 +5149,7 @@ def _member_panel(cid) -> tuple:
     bal = _points_balance(uid)
     has_sec = bool(_sec_get(uid))
     text = (
-        f"👥 <b>用户功能</b>\n"
+        f"👤 <b>个人中心</b>\n"
         f"━━━━━━━━━━━━━━\n"
         f"👤 账号：<b>{_e(name)}</b>\n"
         f"📅 有效期：{_e(exp_line)}\n"
@@ -6984,6 +6995,8 @@ def handle_callback(cq, bot) -> bool:
             cmd_quota(bot, cid, [], "tg")
         elif action == "status":
             cmd_status(bot, cid, [], "tg")
+        elif action == "count":
+            cmd_count(bot, cid, [], "tg")
         else:
             # 旧消息里的按钮（面板改版后残留）不能点了没反应
             logger.info(f"[面板] 未识别的会员按钮 u_{action}")

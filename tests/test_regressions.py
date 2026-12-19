@@ -2979,7 +2979,7 @@ class SecondLevelSettingsMenusTest(unittest.TestCase):
 
 
 class BotStartKeyboardTest(unittest.TestCase):
-    """用户 Bot 主面板只留四个入口，管理员多一个「管理菜单」。"""
+    """用户 Bot 主面板按参考图排版；管理员多一个「管理菜单」。"""
 
     def _kb(self, bound=True, manage=False):
         from app.services import bot_user as BU
@@ -2988,37 +2988,65 @@ class BotStartKeyboardTest(unittest.TestCase):
                 mock.patch.object(BU, "_can_manage", return_value=manage):
             return BU._start_kb("10001")["inline_keyboard"]
 
-    def test_bound_user_sees_only_four_entry_buttons(self):
+    def test_bound_user_main_menu_matches_reference(self):
         kb = self._kb(bound=True, manage=False)
-        flat = [(b["text"], b["callback_data"]) for row in kb for b in row]
-        self.assertEqual(len(kb), 2)
-        self.assertEqual([d for _, d in flat],
-                         ["p_members", "u_status", "p_req_new", "u_checkin"])
-        for gone in ("u_requests", "p_store", "u_coins", "u_rank", "p_admin"):
-            self.assertNotIn(gone, [d for _, d in flat])
+        flat = [(b["text"], b.get("callback_data")) for row in kb for b in row]
+        expected = [
+            ("✅ 每日签到", "u_checkin"), ("👤 个人中心", "p_members"),
+            ("🎬 我要请求片", "p_req_new"),
+            ("📋 我的求片", "u_requests"),
+            ("📊 媒体库统计", "u_count"),
+            ("🔐 修改密码", "p_pass"), ("🖊 服务器状态", "u_status"),
+            ("📁 播放记录", "u_devices"), ("📊 观看统计", "u_rank"),
+            ("🌐 网页版用户中心", None),
+        ]
+        self.assertEqual(flat, expected)
+        web = kb[-1][0]
+        self.assertEqual(web["url"], "http://mibn.mlhyy.top:10309")
+        # 积分商城 / 到期提醒 / 续期码续期 / 解绑账号不再出现在主菜单
+        gone = ("p_store", "u_store", "u_renew", "p_buy_renew", "u_unbind", "p_codes")
+        for g in gone:
+            self.assertNotIn(g, [b.get("callback_data") for row in kb for b in row])
+        for kw in ("积分商城", "到期提醒", "续期码", "解绑账号"):
+            self.assertFalse(any(kw in tx for tx, _ in flat))
 
     def test_admin_sees_extra_manage_menu(self):
         kb = self._kb(bound=True, manage=True)
-        flat = [b["callback_data"] for row in kb for b in row]
-        self.assertEqual(flat, ["p_members", "u_status", "p_req_new",
-                                "u_checkin", "p_admin"])
+        flat = [b.get("callback_data") for row in kb for b in row]
+        for d in ("u_checkin", "p_members", "p_req_new", "u_requests",
+                  "u_count", "p_pass", "u_status", "u_devices", "u_rank", "p_admin"):
+            self.assertIn(d, flat)
         self.assertEqual(kb[-1][0]["text"], "👮 管理菜单")
+        self.assertEqual(kb[-1][0]["callback_data"], "p_admin")
+
+    def test_count_callback_dispatches_media_library_stats(self):
+        from app.services import bot_user as BU
+        bot = mock.Mock()
+        cq = {"id": "cb-count", "data": "u_count",
+              "message": {"chat": {"id": 10001}, "message_id": 900}}
+        with mock.patch.object(BU, "_answer_cb_query_async"), \
+                mock.patch.object(BU, "cmd_count") as cnt, \
+                mock.patch.object(BU, "_consume_msg"):
+            self.assertTrue(BU.handle_callback(cq, bot))
+        cnt.assert_called_once_with(bot, "10001", [], "tg")
 
     def test_unbound_keeps_register_and_bind_entries(self):
         kb = self._kb(bound=False, manage=False)
         flat = [b["callback_data"] for row in kb for b in row]
         for k in ("u_reg_code", "u_create", "u_bind_help", "u_rebind", "u_help"):
             self.assertIn(k, flat)
-        for gone in ("p_members", "u_status", "p_req_new", "u_checkin"):
+        for gone in ("p_members", "u_status", "p_req_new", "u_checkin", "u_count"):
             self.assertNotIn(gone, flat)
 
-    def test_help_text_lists_only_panel_four_buttons(self):
+    def test_help_text_lists_new_panel_buttons(self):
         with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                                "app", "services", "bot_user.py"), encoding="utf-8") as f:
             src = f.read()
-        block = src[src.find("其余功能不用记命令"): src.find("其余功能不用记命令") + 600]
-        for k in ("🎯 签到", "🎬 求片", "🌐 服务器状态", "👥 用户功能"):
+        block = src[src.find("其余功能不用记命令"): src.find("其余功能不用记命令") + 800]
+        for k in ("每日签到", "个人中心", "我要请求片", "我的求片", "媒体库统计",
+                  "修改密码", "服务器状态", "播放记录", "观看统计", "网页版用户中心"):
             self.assertIn(k, block)
+        self.assertNotIn("积分商城", block)
         self.assertNotIn("兑换商店", block)
         self.assertNotIn("观看排行", block)
 
