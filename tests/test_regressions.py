@@ -1489,6 +1489,14 @@ class MyFreqUiApiTest(unittest.TestCase):
         self.assertIn("function renderMedals(", tpl)
         self.assertIn("function onCheckinTap(", tpl)
         self.assertIn("/api/user/points/identity", tpl)
+        # 签到格：删除「今日签到」四字，上方显示未签到/已签到，下方金色「看花开」是入口
+        self.assertNotIn("今日签到", tpl)
+        self.assertIn('<div class="me-stat-v me-signin-v" id="me-checkin-state">未签到</div>', tpl)
+        self.assertIn('id="signinEntry"', tpl)
+        self.assertIn("function paintCheckinState(", tpl)
+        self.assertIn("ID.signed = true;", tpl)
+        self.assertIn("visibilitychange", tpl)
+        self.assertIn("pageshow", tpl)
 
     def test_new_four_pages_and_identity_markup(self):
         reqs = self._read(TEMPLATES_DIR, "reqs.html")

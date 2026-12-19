@@ -54,10 +54,13 @@
     .me-stat + .me-stat { border-left: 1px solid rgba(26, 122, 74, .14); }
     .me-stat-v { font-size: 23px; font-weight: 700; color: var(--green-900); line-height: 1.15; font-variant-numeric: tabular-nums; }
     .me-stat-k { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 4px; }
-    .me-signin-cell { cursor: pointer; justify-content: center; padding: 8px 6px; }
-    .me-signin-v { font-size: 20px; }
+    .me-signin-cell { cursor: pointer; justify-content: center; padding: 6px 6px 8px; gap: 5px; }
+    .me-signin-v { font-size: 18px; transition: color .2s ease; }
+    .me-signin-v.done { color: var(--green-700); }
     .me-tap-hint { padding: 1px 6px; border-radius: 999px; background: #f6e3ae; color: var(--gold-ink); font-size: 10px; font-weight: 700; white-space: nowrap; }
-    .me-signin-only { padding: 7px 16px; border-radius: 999px; background: linear-gradient(135deg, #f7d774, #eeb84a); color: var(--gold-ink); font-size: 14px; font-weight: 800; white-space: nowrap; box-shadow: 0 4px 12px rgba(238, 184, 74, .26); }
+    .me-signin-only { padding: 4px 13px; border-radius: 999px; background: linear-gradient(135deg, #f7d774, #eeb84a); color: var(--gold-ink); font-size: 12.5px; font-weight: 800; white-space: nowrap; box-shadow: 0 3px 10px rgba(238, 184, 74, .26); transition: transform .22s cubic-bezier(.34, 1.56, .64, 1); }
+    .me-signin-cell:active .me-signin-only { transform: scale(.92); }
+    .me-signin-cell.is-busy { pointer-events: none; opacity: .72; }
 
     /* 快捷入口 */
     .me-quick { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-top: 14px; padding: 12px 6px; background: var(--card); border-radius: 20px; box-shadow: var(--shadow); }
@@ -338,8 +341,8 @@
         <div class="me-stats">
             <div class="me-stat"><div class="me-stat-v" id="coinVal">—</div><div class="me-stat-k">茉莉币</div></div>
             <button type="button" class="me-stat me-signin-cell" id="signinBtn" onclick="onCheckinTap()">
-                <div class="me-stat-v me-signin-v hidden" id="me-checkin-state"></div>
-                <div class="me-signin-only me-tap-hint">看花开</div>
+                <div class="me-stat-v me-signin-v" id="me-checkin-state">未签到</div>
+                <div class="me-signin-only me-tap-hint" id="signinEntry">看花开</div>
             </button>
             <div class="me-stat"><div class="me-stat-v" id="reqCount">—</div><div class="me-stat-k">我的求片</div></div>
         </div>
@@ -720,6 +723,13 @@ function flowerStageOf(g) {
     }
     return { idx: idx, cur: cur, next: next, pct: pct, left: left };
 }
+function paintCheckinState() {
+    const el = document.getElementById('me-checkin-state');
+    if (!el) return;
+    const signed = !!(ID && ID.signed);
+    el.textContent = signed ? '已签到' : '未签到';
+    el.classList.toggle('done', signed);
+}
 function renderIdentity() {
     if (!ID) return;
     const no = ID.jasmine_no || '—';
@@ -728,7 +738,7 @@ function renderIdentity() {
     document.getElementById('noCurrent').textContent = no;
     document.getElementById('noCurrentSeq').textContent = '第' + (ID.join_seq || 0) + ' 位花友';
     rollNumber(document.getElementById('coinVal'), ID.coins == null ? 0 : Number(ID.coins), 650);
-    document.getElementById('me-checkin-state').textContent = ID.signed ? '已签到' : '未签到';
+    paintCheckinState();
     const f = flowerStageOf(Number(ID.growth || 0));
     document.getElementById('me-flower-stage').textContent = f.cur.name;
     document.getElementById('me-flower-fill').style.setProperty('--w', f.pct + '%');
@@ -1227,18 +1237,38 @@ function closeBloom() {
     box.classList.remove('is-show');
     setTimeout(() => { box.classList.remove('is-open'); box.innerHTML = ''; box.setAttribute('aria-hidden', 'true'); }, 280);
 }
+let _checkinBusy = false;
 async function onCheckinTap() {
     if (ID && ID.signed) return playBloom(0, true);
+    if (_checkinBusy) return;
+    _checkinBusy = true;
+    const btn = document.getElementById('signinBtn');
+    if (btn) btn.classList.add('is-busy');
     const d = await postJSON('/api/user/points/checkin', {});
-    if (!d || d.status != 'success') { toast((d && d.message) || '签到失败'); return; }
-    if (ID) {
-        ID.signed = true;
-        ID.growth = Number(d.growth == null ? ID.growth : d.growth);
-        ID.sign_streak = Number(d.streak == null ? ID.sign_streak : d.streak);
-        if (d.balance != null) ID.coins = d.balance;
+    _checkinBusy = false;
+    if (btn) btn.classList.remove('is-busy');
+    if (!d || d.status != 'success') {
+        const msg = (d && d.message) || '签到失败';
+        if (msg.includes('已经签到')) {
+            if (!ID) ID = {};
+            ID.signed = true;
+            paintCheckinState();
+            loadIdentity();
+            return playBloom(0, true);
+        }
+        toast(msg);
+        loadIdentity();
+        return;
     }
+    if (!ID) ID = {};
+    ID.signed = true;
+    ID.growth = Number(d.growth == null ? ID.growth : d.growth);
+    ID.sign_streak = Number(d.streak == null ? ID.sign_streak : d.streak);
+    if (d.balance != null) ID.coins = d.balance;
     renderIdentity();
     playBloom(Number(d.reward || 0), false);
+    /* 等页面关闭花开时再向服务端同步一次，保证状态与余额是最新值 */
+    setTimeout(() => { loadIdentity(); }, 900);
 }
 
 /* ---------- 头像 ---------- */
@@ -1292,6 +1322,14 @@ function loadMe() {
 }
 loadMe();
 loadNotfyDot();
+function refreshMeOnShow() {
+    if (document.hidden) return;
+    loadIdentity();
+    loadProfile();
+    loadNotfyDot();
+}
+document.addEventListener('visibilitychange', function () { if (!document.hidden) { loadIdentity(); loadNotfyDot(); } });
+document.addEventListener('pageshow', refreshMeOnShow);
 document.addEventListener('keydown', function (ev) {
     if (!ev || ev.key !== 'Escape') return;
     if (document.getElementById('me-bloom').classList.contains('is-open')) return closeBloom();
