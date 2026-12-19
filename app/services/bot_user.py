@@ -5042,8 +5042,7 @@ def _member_panel(cid) -> tuple:
     rows = [
         [("🔐 安全码", "p_safe"), ("🆘 忘记密码", "p_forgot")],
         [("🔑 改密码", "p_pass"), ("💠 我的设备", "u_devices")],
-        [("📊 我的配额", "u_quota"), ("📋 求片进度查询", "u_requests")],
-        [("👁 显示/隐藏账号", "p_toggle")],
+        [("📋 求片进度查询", "u_requests")],
         [("♻️ 回主界面", "p_home")],
     ]
     return text, {"inline_keyboard": [[_btn(t, d) for t, d in r] for r in rows]}

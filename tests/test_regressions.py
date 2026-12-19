@@ -3006,8 +3006,9 @@ class BotStartKeyboardTest(unittest.TestCase):
             _text, kb = BU._member_panel("10001")
         flat = [(b["text"], b["callback_data"]) for row in kb["inline_keyboard"] for b in row]
         self.assertIn(("📋 求片进度查询", "u_requests"), flat)
-        self.assertIn(("👁 显示/隐藏账号", "p_toggle"), flat)
         self.assertIn("p_home", [d for _, d in flat])
-        # 换绑 Emby 账号与「换绑TG」重复，已从用户功能面移除
-        self.assertNotIn("u_rebind", [d for _, d in flat])
-        self.assertFalse(any("换绑 Emby" in tx for tx, _ in flat))
+        # 换绑 Emby 账号（与换绑TG重复）、显示/隐藏账号、我的配额已从用户功能面移除
+        for gone in ("u_rebind", "p_toggle", "u_quota"):
+            self.assertNotIn(gone, [d for _, d in flat])
+        for kw in ("换绑 Emby", "显示/隐藏账号", "我的配额"):
+            self.assertFalse(any(kw in tx for tx, _ in flat))
