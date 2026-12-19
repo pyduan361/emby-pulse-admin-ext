@@ -43,9 +43,12 @@ def is_admin(cid) -> bool:
     return str(cid).strip() in ids
 
 
-def _say(bot, cid, text: str, platform="tg"):
+def _say(bot, cid, text: str, platform="tg", reply_markup=None):
     try:
-        bot.send_message(cid, text, platform=platform)
+        if reply_markup is not None:
+            bot.send_message(cid, text, platform=platform, reply_markup=reply_markup)
+        else:
+            bot.send_message(cid, text, platform=platform)
     except Exception as e:
         logger.warning(f"[管理命令] 发送失败: {e}")
 
