@@ -2676,7 +2676,7 @@ class UsersConfigFlixPilotTest(unittest.TestCase):
             blocked_tags="动作, 恐怖，科幻",
             enable_downloading=True, enable_video_transcoding=True,
             enable_audio_transcoding=True, max_parental_rating=17,
-            enable_all_folders=True, enabled_folders=[], excluded_sub_folders=[],
+            enable_all_folders=False, enabled_folders=["libA"], excluded_sub_folders=[],
             is_disabled=False, is_vip=True, remark="重点客户",
         )
         with mock.patch.object(U, "query_db", side_effect=q), \
