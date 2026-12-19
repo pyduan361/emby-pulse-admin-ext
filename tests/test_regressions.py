@@ -3048,6 +3048,50 @@ class BotCancelDeletesSubpageTest(unittest.TestCase):
               "message": {"chat": {"id": 10001}, "message_id": 321}}
         with mock.patch.object(BU, "_answer_cb_query_async"), \
                 mock.patch.object(BU, "_handle_panel_cb") as panel, \
+                mock.patch.object(BU, "_consume_msg") as consume, \
                 mock.patch.object(BU, "_pending_clear"):
             self.assertTrue(BU.handle_callback(cq, object()))
         self.assertEqual(panel.call_args[1].get("mid"), 321)
+        consume.assert_not_called()
+
+    def test_member_panel_button_consumes_old_page_after_action(self):
+        from app.services import bot_user as BU
+        cq = {"id": "cb2", "data": "p_members",
+              "message": {"chat": {"id": 10001}, "message_id": 456}}
+        with mock.patch.object(BU, "_answer_cb_query_async"), \
+                mock.patch.object(BU, "_handle_panel_cb") as panel, \
+                mock.patch.object(BU, "_consume_msg") as consume:
+            self.assertTrue(BU.handle_callback(cq, object()))
+        panel.assert_called_once()
+        consume.assert_called_once_with("10001", 456)
+
+    def test_user_action_button_consumes_old_page_after_result(self):
+        from app.services import bot_user as BU
+        cq = {"id": "cb3", "data": "u_checkin",
+              "message": {"chat": {"id": 10001}, "message_id": 789}}
+        with mock.patch.object(BU, "_answer_cb_query_async"), \
+                mock.patch.object(BU, "cmd_checkin") as checkin, \
+                mock.patch.object(BU, "_consume_msg") as consume:
+            self.assertTrue(BU.handle_callback(cq, object()))
+        checkin.assert_called_once()
+        consume.assert_called_once_with("10001", 789)
+
+    def test_admin_callbacks_are_not_consumed(self):
+        from app.services import bot_user as BU
+        cq = {"id": "cb4", "data": "a_req_ok:1_0",
+              "message": {"chat": {"id": 10001}, "message_id": 999}}
+        with mock.patch.object(BU, "_answer_cb_query_async"), \
+                mock.patch.object(BU, "_handle_panel_cb") as panel, \
+                mock.patch.object(BU, "_consume_msg") as consume:
+            self.assertTrue(BU.handle_callback(cq, object()))
+        panel.assert_called_once()
+        consume.assert_not_called()
+
+    def test_consume_falls_back_to_stripping_keyboard(self):
+        from app.services import bot_user as BU
+        bad = mock.Mock(status_code=400)
+        with mock.patch.object(BU.requests, "post", return_value=bad) as post:
+            BU._consume_msg("10001", 555)
+        self.assertEqual(post.call_count, 2)
+        self.assertIn("deleteMessage", post.call_args_list[0][0][0])
+        self.assertIn("editMessageReplyMarkup", post.call_args_list[1][0][0])

@@ -6643,6 +6643,30 @@ def _delete_msg(cid, mid) -> bool:
     return False
 
 
+def _consume_msg(cid, mid) -> bool:
+    """点过的旧页面直接删掉（对齐 OkEmbyBot 的单页交互）；删不掉就摘掉按钮，避免残留两套菜单。"""
+    try:
+        token = cfg.get("tg_bot_token")
+        r = requests.post(
+            f"https://api.telegram.org/bot{token}/deleteMessage",
+            json={"chat_id": cid, "message_id": int(mid)},
+            timeout=8,
+        )
+        if r.status_code == 200:
+            return True
+    except Exception as e:
+        logger.warning(f"[面板] 消费旧页失败 chat={cid} mid={mid}: {e}")
+    try:
+        requests.post(
+            f"https://api.telegram.org/bot{cfg.get('tg_bot_token')}/editMessageReplyMarkup",
+            json={"chat_id": cid, "message_id": int(mid), "reply_markup": {"inline_keyboard": []}},
+            timeout=8,
+        )
+    except Exception:
+        pass
+    return False
+
+
 def _handle_panel_cb(action: str, cid, bot, platform="tg", mid=None):
     """多级面板按钮（p_ 前缀）。"""
     if action == "home":
@@ -6779,16 +6803,21 @@ def handle_callback(cq, bot) -> bool:
 
     if data.startswith("p_") or data.startswith("a_"):
         # p_xxx -> "xxx"；a_xxx 保持原样（_handle_panel_cb 里自己判 a_ 转 _admin_cb）
+        _msg = cq.get("message") or {}
+        _mid = _msg.get("message_id")
         try:
-            _msg = cq.get("message") or {}
-            _mid = _msg.get("message_id")
             _handle_panel_cb(data[2:] if data.startswith("p_") else data, cid, bot, mid=_mid)
+            # 点过的会员页面在动作完成后直接删掉：不堆一级/二级/三级页，管理端的 a_/p_a_ 卡片不在此列
+            if (_mid and data.startswith("p_") and not data.startswith("p_a_")
+                    and data not in ("p_cancel", "p_noop")):
+                _consume_msg(cid, _mid)
         except Exception as e:
             logger.error(f"[面板] 回调 {data} 异常: {e}\n{traceback.format_exc()}")
             _say(bot, cid, f"❌ 操作失败：{_e(e)}", "tg")
         return True
 
     action = data[2:]
+    _u_mid = (cq.get("message") or {}).get("message_id")
     if action.startswith("buy:"):
         _do_buy(bot, cid, action.split(":", 1)[1], "tg")
     elif action == "me":
@@ -6836,6 +6865,9 @@ def handle_callback(cq, bot) -> bool:
         # 旧消息里的按钮（面板改版后残留）不能点了没反应
         logger.info(f"[面板] 未识别的会员按钮 u_{action}")
         _say(bot, cid, "该按钮已过期，发 <code>/start</code> 或点下面的主界面刷新。", "tg", _cancel_kb())
+    # 点过的旧页面/旧结果在动作完成后删掉，只留最新这一条
+    if _u_mid:
+        _consume_msg(cid, _u_mid)
     return True
 
 
