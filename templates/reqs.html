@@ -57,6 +57,21 @@
     @keyframes want-up { from { opacity: 1; transform: translate(-50%, 0); } to { opacity: 0; transform: translate(-50%, -18px); } }
     .p-empty { padding: 18px 0; text-align: center; color: #7c8a80; font-size: 13px; }
 
+    /* 播放频率排行（原「频率」页并入求片页） */
+    .req-rank-row { display: flex; align-items: center; gap: 10px; padding: 11px 0; border-bottom: 1px solid #e7ede8; }
+    .req-rank-row:last-child { border-bottom: none; }
+    .req-rank-no { width: 22px; flex: 0 0 auto; text-align: center; font-size: 16px; font-weight: 800; color: #a7b3aa; font-variant-numeric: tabular-nums; }
+    .req-rank-no.n1 { color: #d99a16; } .req-rank-no.n2 { color: #93a5b5; } .req-rank-no.n3 { color: #c07a45; }
+    .req-rank-poster { width: 48px; height: 64px; flex: 0 0 auto; border-radius: 10px; overflow: hidden; background: #e3f0e6; display: flex; align-items: center; justify-content: center; color: #14663d; font-size: 13px; font-weight: 700; box-shadow: 0 3px 10px rgba(14, 77, 46, .10); }
+    .req-rank-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .req-rank-main { flex: 1 1 auto; min-width: 0; }
+    .req-rank-title { font-size: 15px; font-weight: 700; color: #1c2b21; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .req-rank-sub { margin-top: 2px; font-size: 11.5px; color: #7c8a80; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .req-rank-bar { height: 6px; margin-top: 6px; border-radius: 999px; background: #e6efe8; overflow: hidden; }
+    .req-rank-bar i { display: block; height: 100%; width: var(--w, 0%); border-radius: 999px; background: linear-gradient(90deg, #14663d, #3aa76c); transition: width .6s cubic-bezier(.2, .8, .2, 1); }
+    .req-rank-cnt { flex: 0 0 auto; font-size: 12px; color: #7c8a80; text-align: right; font-variant-numeric: tabular-nums; }
+    .req-rank-cnt b { display: block; font-size: 17px; font-weight: 800; color: #0e4d2e; }
+
     /* 票根 */
     .tk-ov { position: fixed; inset: 0; z-index: 110; display: flex; align-items: center; justify-content: center; padding: 22px; background: rgba(6, 20, 13, .64); backdrop-filter: blur(5px); -webkit-backdrop-filter: blur(5px); opacity: 0; transition: opacity .22s ease; }
     .tk-ov.hidden { display: none !important; }
@@ -117,6 +132,7 @@
         .req-page > .req-hero { grid-column: 1 / 3; margin: 0; }
         .req-page > .req-form-card { margin-top: 0; }
         .req-page > .req-hot-card { margin-top: 0; }
+        .req-page > .req-rank-card { grid-column: 1 / 3; margin-top: 0; }
     }
 
     /* ===== 深色模式 ===== */
@@ -148,6 +164,12 @@
     html.dark .tk-btn.main { background: #1f7a53; border-color: #1f7a53; color: #fff; }
     html.dark .tk-achive { background: #2c2416; color: #e7c26a; }
     html.dark .tk-edge path { fill: #161f1a; }
+    html.dark .req-rank-row { border-color: #26332b; }
+    html.dark .req-rank-title { color: #e6efe9; }
+    html.dark .req-rank-sub, html.dark .req-rank-cnt { color: #98a89d; }
+    html.dark .req-rank-poster { background: #1c2e23; color: #7fd3a3; box-shadow: none; }
+    html.dark .req-rank-bar { background: #24352b; }
+    html.dark .req-rank-cnt b { color: #e3f3ea; }
 </style>
 {% endblock %}
 
@@ -193,6 +215,12 @@
         <h2>大家都在求</h2>
         <p class="hot-sub">本周热度最高的求片，点「+1 想看」给它加把火</p>
         <div id="hotList"><div class="p-empty"><i class="fa-solid fa-rotate fa-spin"></i><span>热度榜加载中…</span></div></div>
+    </div>
+
+    <div class="req-card req-rank-card">
+        <h2>播放频率排行</h2>
+        <p class="hot-sub">本周大家看得最多的片子 · 按近 7 天真实播放次数统计</p>
+        <div id="rankList"><div class="p-empty"><i class="fa-solid fa-rotate fa-spin"></i><span>排行加载中…</span></div></div>
     </div>
 
     <!-- 票根 -->
@@ -529,6 +557,40 @@ function closeReqUnlock() {
     claimAndClose('request-5');
 }
 
+/* ---------- 播放频率排行（原「频率」页） ---------- */
+function rankDur(secs) {
+    const n = Number(secs || 0);
+    if (!n) return '';
+    if (n >= 3600) return Math.round(n / 360) / 10 + ' 小时';
+    if (n >= 60) return Math.round(n / 60) + ' 分钟';
+    return n + ' 秒';
+}
+async function loadRank() {
+    const el = document.getElementById('rankList');
+    if (!el) return;
+    const d = await getJSON('/api/stats/top_content?range=7d&limit=8');
+    const data = (d && d.status == 'success' && d.data) || {};
+    const rows = data.items || [];
+    if (!rows.length) { el.innerHTML = '<div class="p-empty">暂无观看排行数据</div>'; return; }
+    const maxC = Math.max(1, Number(rows[0].plays || 1));
+    el.innerHTML = rows.map((r, i) => {
+        const title = String(r.name || '—');
+        const poster = r.poster
+            ? '<img src="' + esc(posterUrl(r.poster, 200)) + '" alt="' + esc(title) + '海报" loading="lazy" onerror="this.style.display=\'none\'">'
+            : '<span>' + esc(title.slice(0, 1)) + '</span>';
+        const kind = (r.kind === 'movie' || r.item_type === 'Movie') ? '电影' : '剧集';
+        const dur = rankDur(r.avg_secs);
+        const meta = kind + (dur ? (' · 平均 ' + dur) : '');
+        return '<div class="req-rank-row">'
+            + '<div class="req-rank-no' + (i < 3 ? (' n' + (i + 1)) : '') + '">' + (i + 1) + '</div>'
+            + '<div class="req-rank-poster">' + poster + '</div>'
+            + '<div class="req-rank-main"><div class="req-rank-title">' + esc(title) + '</div>'
+            + '<div class="req-rank-sub">' + esc(meta) + '</div>'
+            + '<div class="req-rank-bar"><i style="--w:' + Math.round(Number(r.plays || 0) / maxC * 100) + '%"></i></div></div>'
+            + '<div class="req-rank-cnt"><b>' + Number(r.plays || 0) + '</b> 次</div></div>';
+    }).join('');
+}
+
 /* ---------- 启动 ---------- */
 async function initCoins() {
     const d = await getJSON('/api/user/points/identity');
@@ -544,6 +606,7 @@ async function initCoins() {
 }
 initCoins();
 loadHot();
+loadRank();
 document.addEventListener('keydown', function (ev) {
     if (!ev) return;
     if (ev.key === 'Escape') {

@@ -36,7 +36,7 @@
         'menu': { icon: 'fa-bars', text: '菜单', url: '/menu' },
         'myfreq': { icon: 'fa-wave-square', text: '频率', url: '/myfreq' }
     };
-    const MEMBER_KEYS = ['me', 'reqs', 'rank', 'menu', 'myfreq'];
+    const MEMBER_KEYS = ['me', 'reqs', 'myfreq', 'menu'];
 
     function isAdmin() {
         try { return typeof EP_IS_ADMEN !== 'undefined' ? !!EP_IS_ADMEN : false; } catch (e) { return false; }
@@ -48,7 +48,7 @@
     function defaults() {
         return isAdmin()
             ? ['dashboard', 'requests_admin', 'users', 'settings']
-            : ['me', 'reqs', 'rank', 'menu'];
+            : ['me', 'reqs', 'myfreq', 'menu'];
     }
     function normalizePath(raw) {
         let p = String(raw || '/');

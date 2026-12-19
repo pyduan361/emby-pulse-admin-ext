@@ -7,6 +7,8 @@
 <style>
     /* ===== 个人中心 · 新版（2026-12-18 设计稿） ===== */
     body { background: #f4f7f4; }
+    /* 个人中心隐藏全站顶栏：顶部搜索/热播/通知/工具/头像与下面卡片重复 */
+    header.p-topbar { display: none !important; }
     .me-page {
         --green-900: #0e4d2e; --green-700: #14663d; --green-600: #1a7a4a;
         --green-100: #e3f0e6; --green-50: #eef6f0; --green-line: #bcd8c4;
@@ -364,7 +366,7 @@
                 <button type="button" class="me-jasmine-line" id="me-jasmine-btn" onclick="openSheet('sheetJasmine')">
                     <span>茉莉号</span><b id="me-jasmine-no">—</b>
                     <svg class="pencil" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3.5a2.8 2.8 0 0 1 4 4L8.5 20 3.5 21.5 5 16.5z"/></svg>
-                    <span class="sub" id="me-jasmine-sub">· 第 — 位花友 · 入驻 — 天</span>
+                    <span class="sub" id="me-jasmine-sub">· 入驻 — 天</span>
                 </button>
                 <button type="button" class="me-flower-row" id="me-flower-row" onclick="openSheet('sheetFlower')">
                     <span class="me-flower-stage" id="me-flower-stage">—</span>
@@ -776,7 +778,7 @@ function renderIdentity() {
     if (!ID) return;
     const no = ID.jasmine_no || '—';
     document.getElementById('me-jasmine-no').textContent = no;
-    document.getElementById('me-jasmine-sub').textContent = '· 第' + (ID.join_seq || 0) + '位花友 · 入驻 ' + (ID.join_days || 0) + ' 天';
+    document.getElementById('me-jasmine-sub').textContent = '· 入驻 ' + (ID.join_days || 0) + ' 天';
     document.getElementById('noCurrent').textContent = no;
     document.getElementById('noCurrentSeq').textContent = '第' + (ID.join_seq || 0) + ' 位花友';
     rollNumber(document.getElementById('coinVal'), ID.coins == null ? 0 : Number(ID.coins), 650);

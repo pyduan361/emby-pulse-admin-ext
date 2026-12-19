@@ -21,6 +21,7 @@
     .menu-ic svg { width: 18px; height: 18px; display: block; }
     .menu-tx { font-size: 15px; font-weight: 600; color: #1c2b21; min-width: 0; }
     .menu-sub { margin-top: 2px; font-size: 11.5px; font-weight: 400; color: #7c8a80; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .menu-id-val { display: block; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.5; letter-spacing: .01em; white-space: normal; word-break: break-all; overflow: visible; text-overflow: clip; user-select: all; }
     .menu-chev { color: #a7b3aa; font-size: 16px; flex: 0 0 auto; }
     .copy-id { flex: 0 0 auto; padding: 5px 12px; border: 1px solid #bcd8c4; border-radius: 999px; background: #fff; color: #14663d; font-size: 12px; font-weight: 700; cursor: pointer; }
     .menu-row.danger { justify-content: center; color: #c0392b; font-size: 15px; font-weight: 700; }
@@ -57,7 +58,7 @@
     html.dark .menu-row + .menu-row { border-color: #26332b; }
     html.dark .menu-ic { background: #1c2e23; color: #7fd3a3; }
     html.dark .menu-tx, html.dark .ntfy-t, html.dark .sheet-title { color: #e6efe9; }
-    html.dark .menu-sub, html.dark .menu-chev,
+    html.dark .menu-sub, html.dark .menu-chev, html.dark .menu-id-val,
     html.dark .sheet-desc, html.dark .ntfy-s { color: #98a89d; }
     html.dark .copy-id { background: #1a2620; border-color: #2d5a40; color: #8fe0b3; }
     html.dark .menu-switch { background: #2a3a30; }
@@ -80,7 +81,7 @@
     <p class="menu-label">账号</p>
     <div class="menu-card">
         <div class="menu-row" style="cursor:default">
-            <span class="menu-left"><span class="menu-ic"><i class="fa-solid fa-id-card"></i></span><span class="menu-tx">账号 ID<div class="menu-sub" id="menuUserId">···</div></span></span>
+            <span class="menu-left"><span class="menu-ic"><i class="fa-solid fa-id-card"></i></span><span class="menu-tx">账号 ID<div class="menu-sub menu-id-val" id="menuUserId">—</div></span></span>
             <button type="button" class="copy-id" id="copyIdBtn" onclick="copyAccountId()">复制</button>
         </div>
     </div>
@@ -97,7 +98,6 @@
     <p class="menu-label">其他</p>
     <div class="menu-card">
         <a class="menu-row" href="/about"><span class="menu-left"><span class="menu-ic"><i class="fa-solid fa-circle-info"></i></span><span class="menu-tx">关于茉莉 Emby</span></span><span class="menu-chev">›</span></a>
-        <a class="menu-row" href="/myfreq"><span class="menu-left"><span class="menu-ic"><i class="fa-solid fa-wave-square"></i></span><span class="menu-tx">我的请求频率<div class="menu-sub">播放器 / 请求类型明细</div></span></span><span class="menu-chev">›</span></a>
         <a class="menu-row danger" href="/logout">退出登录</a>
     </div>
 
@@ -198,7 +198,7 @@ async function loadMenuUser() {
     const d = await mgetJSON('/api/requests/check');
     if (d && d.status == 'success' && d.user) {
         M_UID = String(d.user.Id || '');
-        document.getElementById('menuUserId').textContent = M_UID ? ('···' + M_UID.slice(-5)) : '—';
+        document.getElementById('menuUserId').textContent = M_UID ? M_UID : '—';
     }
 }
 function copyAccountId() {

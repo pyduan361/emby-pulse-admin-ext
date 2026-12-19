@@ -1509,10 +1509,23 @@ class MyFreqUiApiTest(unittest.TestCase):
         self.assertIn("/api/stats/top_content", rank)
         self.assertNotIn("/api/requests/hot", rank)
         self.assertIn("播放次数", rank)
+        # 频率排行已并入求片页：求片页里同时有排行卡片与拉取逻辑
+        self.assertIn("rankList", reqs)
+        self.assertIn("/api/stats/top_content", reqs)
+        self.assertIn("播放频率排行", reqs)
+        self.assertIn("loadRank()", reqs)
         menu = self._read(TEMPLATES_DIR, "menu.html")
         for k in ("copyIdBtn", "darkSwitch", "sheetNotfy", "/logout",
-                  "关于茉莉 Emby", "退出登录"):
+                  "关于茉莉 Emby", "退出登录", "menu-id-val"):
             self.assertIn(k, menu)
+
+    def test_me_profile_line_hides_seq_and_shows_join_days(self):
+        me = self._read(TEMPLATES_DIR, "me.html")
+        # 茉莉号下面不再显示「第 N 位花友」，只保留入驻天数并完整展示
+        self.assertIn("'· 入驻 ' + (ID.join_days || 0) + ' 天'", me)
+        self.assertNotIn("位花友 · 入驻", me)
+        # 个人中心隐藏顶部全局栏，避免与页面内的铃铛/头像重复
+        self.assertIn("header.p-topbar { display: none !important; }", me)
 
     def test_identity_backend_endpoints_present(self):
         pts = self._read(APP_ROOT, "app", "routers", "points.py")
@@ -1882,7 +1895,7 @@ class MeMotionReqsApiTest(unittest.TestCase):
         # 不再注入「自定义底部导航」、隐藏会打开抽屉的多余菜单按钮
         self.assertIn("if (!isAdmin()) return;", js)
         self.assertIn("mb.style.display = 'none'", js)
-        self.assertIn("['me', 'reqs', 'rank', 'menu']", js)
+        self.assertIn("['me', 'reqs', 'myfreq', 'menu']", js)
 
     def test_me_medal_unlock_uses_gold_bloom_animation(self):
         tpl = self._read(TEMPLATES_DIR, "me.html")
@@ -2931,8 +2944,15 @@ class SecondLevelSettingsMenusTest(unittest.TestCase):
                   "茉莉号", "花期等级", "我的称号", "我的勋章", "茉莉币", "线路", "密码"):
             self.assertNotIn(k, menu)
         for k in ("copyIdBtn", "sheetNotfy", "darkSwitch", "关于茉莉 Emby",
-                  "我的请求频率", "/logout", "menuUserId"):
+                  "/logout", "menuUserId"):
             self.assertIn(k, menu)
+        # 「我的请求频率」已从菜单独立出去（变成底栏「频率」入口），菜单里不再重复
+        self.assertNotIn("/myfreq", menu)
+        self.assertNotIn("我的请求频率", menu)
+        # 账号 ID 显示完整，不再只截尾号
+        self.assertNotIn("slice(-5)", menu)
+        self.assertIn("menu-id-val", menu)
+        self.assertIn("word-break: break-all", menu)
         self.assertNotIn("setTimout", menu)
 
     def test_me_page_links_to_lines_and_pwd_pages(self):
