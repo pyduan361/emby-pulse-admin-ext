@@ -35,12 +35,12 @@
 <div class="p-page rank-page">
     <header class="rank-hero">
         <h1>频率排行</h1>
-        <p>本周大家求得最多的片子</p>
+        <p>本周大家看得最多的片子</p>
     </header>
     <div class="rank-card" id="rankList">
         <div class="p-empty"><i class="fa-solid fa-rotate fa-spin"></i><span>排行加载中…</span></div>
     </div>
-    <p class="rank-note">按真实求片与想看人数统计</p>
+    <p class="rank-note">按近 7 天真实播放次数统计</p>
 </div>
 {% endblock %}
 
@@ -56,26 +56,36 @@ function rankPoster(p, w) {
     if (s.startsWith('http')) return s.indexOf('tmdb.org') >= 0 ? ('/api/proxy/tmdb_image?u=' + encodeURIComponent(s)) : s;
     return '/api/proxy/tmdb_image?u=' + encodeURIComponent(s) + '&w=' + (w || 200);
 }
+function rankDur(secs) {
+    const n = Number(secs || 0);
+    if (!n) return '';
+    if (n >= 3600) return Math.round(n / 360) / 10 + ' 小时';
+    if (n >= 60) return Math.round(n / 60) + ' 分钟';
+    return n + ' 秒';
+}
 async function loadRank() {
     const el = document.getElementById('rankList');
     let d = null;
-    try { const r = await fetch('/api/requests/hot?limit=6'); d = await r.json(); } catch (e) { d = null; }
-    const rows = (d && d.status == 'success' && d.data) || [];
-    if (!rows.length) { el.innerHTML = '<div class="p-empty">暂无排行数据</div>'; return; }
-    const maxC = Math.max(1, Number(rows[0].wants || 1));
+    try { const r = await fetch('/api/stats/top_content?range=7d&limit=8'); d = await r.json(); } catch (e) { d = null; }
+    const data = (d && d.status == 'success' && d.data) || {};
+    const rows = data.items || [];
+    if (!rows.length) { el.innerHTML = '<div class="p-empty">暂无观看排行数据</div>'; return; }
+    const maxC = Math.max(1, Number(rows[0].plays || 1));
     el.innerHTML = rows.map((r, i) => {
-        const title = String(r.title || '—');
-        const poster = r.poster_path
-            ? '<img src="' + erankEsc(rankPoster(r.poster_path, 200)) + '" alt="' + erankEsc(title) + '海报" loading="lazy" onerror="this.style.display=\'none\'">'
+        const title = String(r.name || '—');
+        const poster = r.poster
+            ? '<img src="' + erankEsc(rankPoster(r.poster, 200)) + '" alt="' + erankEsc(title) + '海报" loading="lazy" onerror="this.style.display=\'none\'">'
             : '<span>' + erankEsc(title.slice(0, 1)) + '</span>';
-        const meta = [r.year || '', r.genre || (r.media_type === 'tv' ? '剧集' : '电影'), r.rating ? ('<span class="rank-star">★ ' + erankEsc(r.rating) + '</span>') : ''].filter(x => x).join(' · ');
+        const kind = (r.kind === 'movie' || r.item_type === 'Movie') ? '电影' : '剧集';
+        const dur = rankDur(r.avg_secs);
+        const meta = kind + (dur ? (' · 平均 ' + dur) : '');
         return '<div class="rank-row">'
             + '<div class="rank-no' + (i < 3 ? (' n' + (i + 1)) : '') + '">' + (i + 1) + '</div>'
             + '<div class="rank-poster">' + poster + '</div>'
             + '<div class="rank-main"><div class="rank-title">' + erankEsc(title) + '</div>'
-            + '<div class="rank-sub">' + meta + '</div>'
-            + '<div class="rank-bar"><i style="--w:' + Math.round(Number(r.wants || 0) / maxC * 100) + '%"></i></div></div>'
-            + '<div class="rank-cnt"><b>' + Number(r.wants || 0) + '</b> 次</div></div>';
+            + '<div class="rank-sub">' + erankEsc(meta) + '</div>'
+            + '<div class="rank-bar"><i style="--w:' + Math.round(Number(r.plays || 0) / maxC * 100) + '%"></i></div></div>'
+            + '<div class="rank-cnt"><b>' + Number(r.plays || 0) + '</b> 次</div></div>';
     }).join('');
 }
 loadRank();

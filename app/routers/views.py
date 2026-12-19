@@ -380,7 +380,7 @@ async def reqs_page(request: Request):
 
 @router.get("/rank", response_class=HTMLResponse)
 async def rank_page(request: Request):
-    """频率排行：本周大家求得最多的片子。"""
+    """频率排行：本周大家看得最多的片子（按真实播放次数）。"""
     if not (request.session.get("user") or request.session.get("req_user")):
         return RedirectResponse("/login")
     return templates.TemplateResponse("rank.html", get_common_vars(request, "rank"))

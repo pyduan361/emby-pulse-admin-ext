@@ -1464,11 +1464,15 @@ class MyFreqUiApiTest(unittest.TestCase):
     def test_me_wallet_and_checkin_are_one_module(self):
         tpl = self._read(TEMPLATES_DIR, "me.html")
         # 新版个人中心：头图 + 个人卡（茉莉号/花期）+ 三格状态条 + 四格快捷入口 + 勋章卡 + 我的求片
-        for k in ("me-hero", "me-profile", "me-stats", "me-quick", "me-medal-card",
+        for k in ("me-profile", "me-stats", "me-quick", "me-medal-card",
                   "medalStrip", "expUnlock", "me-title-badge", "me-jasmine-no",
                   "me-flower-row", "sheetJasmine", "sheetFlower", "sheetTitles",
-                  "sheetMedals", "sheetMedalDetail", "unlockOverlay", "me-bloom"):
+                  "sheetMedals", "sheetMedalDetail", "unlockOverlay", "me-bloom",
+                  "me-signin-only"):
             self.assertIn(k, tpl)
+        # 顶部头图已隐藏（标题/副标题移除），不显示「个人中心」大标题与副标题
+        self.assertNotIn("me-hero", tpl)
+        self.assertNotIn("茉莉 Emby · 账号与求片都在这里", tpl)
         for elem_id in ("coinVal", "signinBtn", "me-checkin-state", "reqCount",
                         "me-medal-mini", "me-name", "me-avatar-box"):
             self.assertIn('id="' + elem_id + '"', tpl)
@@ -1487,7 +1491,9 @@ class MyFreqUiApiTest(unittest.TestCase):
         self.assertEqual(reqs.count('data-type="'), 4)
         rank = self._read(TEMPLATES_DIR, "rank.html")
         self.assertIn("rankList", rank)
-        self.assertIn("/api/requests/hot", rank)
+        self.assertIn("/api/stats/top_content", rank)
+        self.assertNotIn("/api/requests/hot", rank)
+        self.assertIn("播放次数", rank)
         menu = self._read(TEMPLATES_DIR, "menu.html")
         for k in ("copyIdBtn", "menuJasmineNo", "menuFlowerVal", "menuTitleVal",
                   "menuMedalSub", "darkSwitch", "sheetPwd", "/logout"):
@@ -1813,6 +1819,21 @@ class MeMotionReqsApiTest(unittest.TestCase):
         self.assertIn("function moveInk()", js)
         self.assertIn("translateX(", js)
         self.assertIn(".ep-dock-ink", css)
+
+    def test_member_dock_fixes_four_items_and_hides_custom_entry(self):
+        js = self._read("static", "js", "mobile-dock.js")
+        # 会员底栏固定四项（我的/求片/频率/菜单），忽略旧自定义配置
+        self.assertIn("if (!isAdmin()) return defaults();", js)
+        # 不再注入「自定义底部导航」、隐藏会打开抽屉的多余菜单按钮
+        self.assertIn("if (!isAdmin()) return;", js)
+        self.assertIn("mb.style.display = 'none'", js)
+        self.assertIn("['me', 'reqs', 'rank', 'menu']", js)
+
+    def test_me_medal_unlock_uses_gold_bloom_animation(self):
+        tpl = self._read(TEMPLATES_DIR, "me.html")
+        for k in ("unlock-bloom-medal", "unlock-bloom", "unlock-ring"):
+            self.assertIn(k, tpl)
+        self.assertNotIn("unlock-flip", tpl)
 
     def test_reqs_hot_ticket_markup(self):
         tpl = self._read(TEMPLATES_DIR, "reqs.html")

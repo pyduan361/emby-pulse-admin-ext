@@ -65,6 +65,8 @@
         return cur === item.url || cur.indexOf(item.url + '/') === 0;
     }
     function readNav() {
+        // 会员底栏固定四项（我的 / 求片 / 频率 / 菜单），不再开放自定义
+        if (!isAdmin()) return defaults();
         let arr = null;
         try { arr = JSON.parse(localStorage.getItem(DOCK_KEY) || 'null'); } catch (e) { arr = null; }
         if (!Array.isArray(arr)) arr = [];
@@ -78,8 +80,6 @@
             out.push(k);
         });
         if (!out.length) return defaults();
-        // 旧三格默认（我的/求片/频率-旧）升级成新版四页（我的/求片/频率/菜单）
-        if (out.length === 3 && out[0] === 'me' && out[1] === 'reqs' && out[2] === 'myfreq') return defaults();
         return out.slice(0, DOCK_MAX);
     }
 
@@ -188,6 +188,7 @@
     }
 
     function injectSettingsButton() {
+        if (!isAdmin()) return;
         const cont = document.getElementById('sheet-scroll-content');
         if (!cont || document.getElementById('ep-dock-settings-btn')) return;
         const btn = document.createElement('button');
@@ -295,6 +296,11 @@
     function init() {
         try {
             if (document.body) document.body.classList.add('has-mobile-dock');
+            if (!isAdmin()) {
+                // 会员只保留四个固定入口：隐藏会打开抽屉/自定义导航的多余「菜单」按钮
+                const mb = document.getElementById('ep-dock-menu-btn');
+                if (mb) mb.style.display = 'none';
+            }
             bindDockEvents();
             renderAndSync();
             setTimeout(moveInk, 60);
