@@ -6626,7 +6626,24 @@ def _admin_cb(sub: str, cid, bot, platform="tg"):
         _say(bot, cid, "该按钮已失效，点「⚙️ 管理菜单」刷新。", platform, _admin_panel(cid)[1])
 
 
-def _handle_panel_cb(action: str, cid, bot, platform="tg"):
+def _delete_msg(cid, mid) -> bool:
+    """删除消息（用于取消二级页面）；删不掉时退回原地编辑，绝不再发第三条。"""
+    try:
+        token = cfg.get("tg_bot_token")
+        r = requests.post(
+            f"https://api.telegram.org/bot{token}/deleteMessage",
+            json={"chat_id": cid, "message_id": int(mid)},
+            timeout=8,
+        )
+        if r.status_code == 200:
+            return True
+    except Exception as e:
+        logger.warning(f"[面板] 删除消息失败 chat={cid} mid={mid}: {e}")
+    _edit_msg(cid, mid, "❎ 已取消", clear_buttons=True)
+    return False
+
+
+def _handle_panel_cb(action: str, cid, bot, platform="tg", mid=None):
     """多级面板按钮（p_ 前缀）。"""
     if action == "home":
         _pending_clear(cid)
@@ -6662,8 +6679,12 @@ def _handle_panel_cb(action: str, cid, bot, platform="tg"):
         _pending_clear(cid)
         _panel_send(bot, cid, platform, _store_panel(cid))
     elif action == "cancel":
+        # 取消只收起当前这一层：把二级页面直接删掉，回到一级页面，不再发第三条。
         _pending_clear(cid)
-        _say(bot, cid, "❎ 已取消，发 /start 回主界面。", platform, _cancel_kb())
+        if mid:
+            _delete_msg(cid, mid)
+        else:
+            _say(bot, cid, "❎ 已取消，发 /start 回主界面。", platform, _cancel_kb())
     elif action == "server":
         cmd_status(bot, cid, [], platform)
     elif action == "admin":
@@ -6759,7 +6780,9 @@ def handle_callback(cq, bot) -> bool:
     if data.startswith("p_") or data.startswith("a_"):
         # p_xxx -> "xxx"；a_xxx 保持原样（_handle_panel_cb 里自己判 a_ 转 _admin_cb）
         try:
-            _handle_panel_cb(data[2:] if data.startswith("p_") else data, cid, bot)
+            _msg = cq.get("message") or {}
+            _mid = _msg.get("message_id")
+            _handle_panel_cb(data[2:] if data.startswith("p_") else data, cid, bot, mid=_mid)
         except Exception as e:
             logger.error(f"[面板] 回调 {data} 异常: {e}\n{traceback.format_exc()}")
             _say(bot, cid, f"❌ 操作失败：{_e(e)}", "tg")

@@ -3012,3 +3012,42 @@ class BotStartKeyboardTest(unittest.TestCase):
             self.assertNotIn(gone, [d for _, d in flat])
         for kw in ("换绑 Emby", "显示/隐藏账号", "我的配额"):
             self.assertFalse(any(kw in tx for tx, _ in flat))
+
+
+class BotCancelDeletesSubpageTest(unittest.TestCase):
+    """点二级页面的「取消」：删掉该页并回到一级页，不发第三条消息。"""
+
+    def test_cancel_callback_deletes_current_message_without_new_message(self):
+        from app.services import bot_user as BU
+        ok = mock.Mock(status_code=200)
+        with mock.patch.object(BU, "_pending_clear") as clr, \
+                mock.patch.object(BU, "_say") as say, \
+                mock.patch.object(BU.requests, "post", return_value=ok) as post:
+            BU._handle_panel_cb("cancel", "10001", object(), mid=777)
+        clr.assert_called_once_with("10001")
+        say.assert_not_called()
+        self.assertEqual(post.call_count, 1)
+        url = post.call_args[0][0]
+        self.assertIn("/deleteMessage", url)
+        self.assertEqual(post.call_args[1]["json"]["message_id"], 777)
+
+    def test_cancel_falls_back_to_inplace_edit_when_delete_fails(self):
+        from app.services import bot_user as BU
+        bad = mock.Mock(status_code=400)
+        with mock.patch.object(BU, "_pending_clear"), \
+                mock.patch.object(BU, "_say") as say, \
+                mock.patch.object(BU, "_edit_msg") as edit, \
+                mock.patch.object(BU.requests, "post", return_value=bad):
+            BU._handle_panel_cb("cancel", "10001", object(), mid=888)
+        edit.assert_called_once_with("10001", 888, "❎ 已取消", clear_buttons=True)
+        say.assert_not_called()
+
+    def test_handle_callback_passes_message_id_to_panel_handler(self):
+        from app.services import bot_user as BU
+        cq = {"id": "cb1", "data": "p_cancel",
+              "message": {"chat": {"id": 10001}, "message_id": 321}}
+        with mock.patch.object(BU, "_answer_cb_query_async"), \
+                mock.patch.object(BU, "_handle_panel_cb") as panel, \
+                mock.patch.object(BU, "_pending_clear"):
+            self.assertTrue(BU.handle_callback(cq, object()))
+        self.assertEqual(panel.call_args[1].get("mid"), 321)
