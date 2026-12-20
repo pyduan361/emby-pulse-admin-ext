@@ -4902,6 +4902,14 @@ class PageDesignConsistencyTest(unittest.TestCase):
                           ("reqfreq.html", 'class="p-page-head"'),
                           ("loadtriage.html", 'class="lt-head"')):
             self.assertIn(key, self._read(TEMPLATES_DIR, name), name)
+        # 头像+资料行、客户端名单行、任务卡与用户卡头行：左右两侧垂直居中
+        for name, key in (
+                ("details.html", "md:flex-row items-center md:items-center xl:items-center"),
+                ("clients.html", "flex justify-between items-center px-4 py-2.5 bg-red-50"),
+                ("clients.html", "flex justify-between items-center px-3 py-2 bg-emerald-50/60"),
+                ("tasks.html", "flex justify-between items-center mb-3 relative z-20"),
+                ("users.html", "flex justify-between items-center mb-3")):
+            self.assertIn(key, self._read(TEMPLATES_DIR, name), name)
 
     def test_mobile_dock_keeps_new_member_containers(self):
         css = self._read("static", "css", "mobile-dock.css")
