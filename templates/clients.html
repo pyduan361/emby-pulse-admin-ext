@@ -138,6 +138,17 @@
                 <datalist id="flt-user-list"></datalist>
             </div>
             <div class="relative flex-1 min-w-[180px]">
+                <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-[11px] text-gray-400 pointer-events-none"></i>
+                <input id="flt-app-q" list="flt-app-list" autocomplete="off" spellcheck="false" placeholder="按播放器搜索…"
+                    oninput="onAppFilterInput()"
+                    class="w-full pl-8 pr-8 py-2 rounded-xl bg-gray-50 dark:bg-black/20 border border-gray-200/80 dark:border-white/10 text-[12px] font-bold text-gray-800 dark:text-gray-100 placeholder:text-gray-400 placeholder:font-medium outline-none focus:border-brand-400 focus:ring-2 focus:ring-brand-400/15 transition-all">
+                <button onclick="clearAppFilter()" id="flt-app-q-x" title="清除播放器筛选"
+                    class="absolute right-1.5 top-1/2 -translate-y-1/2 w-6 h-6 items-center justify-center rounded-lg text-gray-400 hover:text-gray-700 dark:hover:text-white transition-colors" style="display:none">
+                    <i class="fa-solid fa-circle-xmark text-[11px]"></i>
+                </button>
+                <datalist id="flt-app-list"></datalist>
+            </div>
+            <div class="relative flex-1 min-w-[180px]">
                 <i class="fa-solid fa-compact-disc absolute left-3 top-1/2 -translate-y-1/2 text-[11px] text-gray-400 pointer-events-none"></i>
                 <select id="flt-app" onchange="onAppFilterChange()"
                     class="w-full pl-8 pr-8 py-2 rounded-xl bg-gray-50 dark:bg-black/20 border border-gray-200/80 dark:border-white/10 text-[12px] font-bold text-gray-800 dark:text-gray-100 outline-none focus:border-brand-400 focus:ring-2 focus:ring-brand-400/15 transition-all appearance-none cursor-pointer">
@@ -334,9 +345,10 @@ let pieChartInstance = null;
 let barChartInstance = null;
 let allDevicesData = [];
 const PAGE_SIZE = 50;                      // 设备表每页条数
-let devView = { page: 1, user: '', app: '', device: '' };
+let devView = { page: 1, user: '', app: '', appQ: '', device: '' };
 let filteredDevices = [];
 let userFilterTimer = null; 
+let appFilterTimer = null;
 
 document.addEventListener('DOMContentLoaded', () => {
     fetchClientsData();
@@ -485,12 +497,15 @@ function renderCharts(charts) {
 }
 
 function deviceFilterActive() {
-    return !!(devView.user || devView.app || devView.device);
+    return !!(devView.user || devView.app || devView.appQ || devView.device);
 }
 
 function filterTableData(filterKey, filterValue) {
     if (filterKey === 'app_name') {
         devView.app = filterValue || '';
+        devView.appQ = '';
+        const aq0 = document.getElementById('flt-app-q'); if (aq0) aq0.value = '';
+        syncAppClearBtn();
         const sel = document.getElementById('flt-app');
         if (sel) sel.value = devView.app;
     } else {
@@ -501,9 +516,11 @@ function filterTableData(filterKey, filterValue) {
 }
 
 function clearFilter() {
-    devView.user = ''; devView.app = ''; devView.device = ''; devView.page = 1;
+    devView.user = ''; devView.app = ''; devView.appQ = ''; devView.device = ''; devView.page = 1;
     const u = document.getElementById('flt-user'); if (u) u.value = '';
     syncUserClearBtn();
+    const aq = document.getElementById('flt-app-q'); if (aq) aq.value = '';
+    syncAppClearBtn();
     const sel = document.getElementById('flt-app'); if (sel) sel.value = '';
     applyDeviceFilters(true);
 }
@@ -517,7 +534,10 @@ function clearUserFilter() {
 
 function clearAppFilter() {
     devView.app = '';
+    devView.appQ = '';
     const sel = document.getElementById('flt-app'); if (sel) sel.value = '';
+    const aq = document.getElementById('flt-app-q'); if (aq) aq.value = '';
+    syncAppClearBtn();
     applyDeviceFilters(true);
 }
 
@@ -531,6 +551,11 @@ function clearFilterTag() { const c = document.getElementById('filter-tag-contai
 function syncUserClearBtn() {
     const x = document.getElementById('flt-user-x');
     if (x) x.style.display = devView.user ? 'flex' : 'none';
+}
+
+function syncAppClearBtn() {
+    const x = document.getElementById('flt-app-q-x');
+    if (x) x.style.display = devView.appQ ? 'flex' : 'none';
 }
 
 // 播放器下拉与用户联想都从全量数据现算，刷新列表后自动跟上
@@ -559,6 +584,13 @@ function rebuildDeviceFilterOptions() {
     syncUserClearBtn();
     const inp = document.getElementById('flt-user');
     if (inp && devView.user) inp.value = devView.user;
+    const adl = document.getElementById('flt-app-list');
+    if (adl) adl.innerHTML = [...appCount.keys()]
+        .sort((a, b) => String(a).localeCompare(String(b), 'zh'))
+        .map(n => `<option value="${escapeHtml(n)}"></option>`).join('');
+    const aqi = document.getElementById('flt-app-q');
+    if (aqi && devView.appQ) aqi.value = devView.appQ;
+    syncAppClearBtn();
 }
 
 function onUserFilterInput() {
@@ -571,18 +603,41 @@ function onUserFilterInput() {
     }, 180);
 }
 
+function onAppFilterInput() {
+    clearTimeout(appFilterTimer);
+    appFilterTimer = setTimeout(() => {
+        const el = document.getElementById('flt-app-q');
+        devView.appQ = ((el && el.value) || '').trim();
+        if (devView.appQ) {
+            const sel = document.getElementById('flt-app');
+            if (sel) sel.value = '';
+            devView.app = '';
+        }
+        syncAppClearBtn();
+        applyDeviceFilters(true);
+    }, 180);
+}
+
 function onAppFilterChange() {
     const el = document.getElementById('flt-app');
     devView.app = el ? el.value : '';
+    if (devView.app) {
+        devView.appQ = '';
+        const aq = document.getElementById('flt-app-q');
+        if (aq) aq.value = '';
+        syncAppClearBtn();
+    }
     applyDeviceFilters(true);
 }
 
 function applyDeviceFilters(resetPage) {
     if (resetPage) devView.page = 1;
     const u = (devView.user || '').toLowerCase();
+    const aq = (devView.appQ || '').toLowerCase();
     filteredDevices = (allDevicesData || []).filter(d => {
         if (u && String(d.last_user || '').toLowerCase().indexOf(u) < 0) return false;
         if (devView.app && (d.app_name || '(未知)') !== devView.app) return false;
+        if (aq && String(d.app_name || '(未知)').toLowerCase().indexOf(aq) < 0) return false;
         if (devView.device && d.name !== devView.device) return false;
         return true;
     });
@@ -600,6 +655,7 @@ function renderFilterChips() {
     const chip = (label, text, fn) => `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-brand-50 dark:bg-brand-900/30 text-brand-600 dark:text-brand-400 text-[11px] font-bold border border-brand-100 dark:border-brand-800/50 shadow-sm animate-pulse-once"><i class="fa-solid fa-filter"></i> ${label}: ${escapeHtml(text)}<button onclick="${fn}" class="ml-1 text-brand-400 hover:text-brand-600 dark:hover:text-white transition-colors"><i class="fa-solid fa-xmark"></i></button></span>`;
     const out = [];
     if (devView.user) out.push(chip('用户', devView.user, 'clearUserFilter()'));
+    if (devView.appQ) out.push(chip('播放器搜索', devView.appQ, 'clearAppFilter()'));
     if (devView.app) out.push(chip('播放器', devView.app, 'clearAppFilter()'));
     if (devView.device) out.push(chip('设备', devView.device, 'clearDeviceFilter()'));
     c.innerHTML = out.join('');

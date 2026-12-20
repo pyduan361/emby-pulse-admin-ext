@@ -4920,6 +4920,26 @@ class PageDesignConsistencyTest(unittest.TestCase):
         lt = self._read(TEMPLATES_DIR, "loadtriage.html")
         self.assertIn(".lt-an { display: flex; gap: 9px; padding: 9px 0; border-bottom: 1px solid var(--p-border); align-items: center; }", lt)
 
+    def test_clients_devices_support_appname_search(self):
+        tpl = self._read(TEMPLATES_DIR, "clients.html")
+        # 设备筛选栏新增按播放器搜索输入框（带候选 datalist 与清除按钮），位于播放器下拉之前
+        self.assertIn('id="flt-app-q" list="flt-app-list" autocomplete="off" spellcheck="false" placeholder="按播放器搜索…"', tpl)
+        self.assertIn('oninput="onAppFilterInput()"', tpl)
+        self.assertIn('datalist id="flt-app-list"', tpl)
+        self.assertIn('onclick="clearAppFilter()" id="flt-app-q-x"', tpl)
+        self.assertGreater(tpl.index('id="flt-app-q"') < tpl.index('<select id="flt-app"'), 0)
+        # 保留原按用户筛选与播放器下拉
+        self.assertIn('id="flt-user"', tpl)
+        self.assertIn('<select id="flt-app" onchange="onAppFilterChange()"', tpl)
+        # 关键字状态与模糊匹配（包含、不区分大小写），且与下拉精确筛选互斥
+        self.assertIn("let devView = { page: 1, user: '', app: '', appQ: '', device: '' };", tpl)
+        self.assertIn("if (aq && String(d.app_name || '(未知)').toLowerCase().indexOf(aq) < 0) return false;", tpl)
+        self.assertIn("return !!(devView.user || devView.app || devView.appQ || devView.device);", tpl)
+        self.assertIn("function syncAppClearBtn()", tpl)
+        self.assertIn("function onAppFilterInput()", tpl)
+        self.assertIn("if (devView.appQ) out.push(chip('播放器搜索', devView.appQ, 'clearAppFilter()'));", tpl)
+        self.assertIn("const adl = document.getElementById('flt-app-list');", tpl)
+
     def test_mobile_dock_keeps_new_member_containers(self):
         css = self._read("static", "css", "mobile-dock.css")
         self.assertIn(":not(.pr-member):not(.cal-member):not(.ab-page)", css)
