@@ -4897,10 +4897,11 @@ class PageDesignConsistencyTest(unittest.TestCase):
                 ("playreport.html", ".pr-member .p-bar-head { display: flex; align-items: center;"),
                 ("requests_admin.html", ".rq-prog-top { display: flex; align-items: center;")):
             self.assertIn(key, self._read(TEMPLATES_DIR, name), name)
-        # 页头及工具组自身均为垂直居中的 flex
-        for name in ("index.html", "reqfreq.html", "loadtriage.html"):
-            tpl = self._read(TEMPLATES_DIR, name)
-            self.assertIn("align-items: center", tpl, name)
+        # 长横条索引页头共用同一页头类（居中由公共样式统一生效）
+        for name, key in (("index.html", 'class="p-page-head"'),
+                          ("reqfreq.html", 'class="p-page-head"'),
+                          ("loadtriage.html", 'class="lt-head"')):
+            self.assertIn(key, self._read(TEMPLATES_DIR, name), name)
 
     def test_mobile_dock_keeps_new_member_containers(self):
         css = self._read("static", "css", "mobile-dock.css")
