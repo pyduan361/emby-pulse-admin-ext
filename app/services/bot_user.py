@@ -489,19 +489,13 @@ def _start_kb(cid, bound=None) -> dict:
     else:
         # 未绑定的人只留「注册 / 绑定 / 帮助」：兑换商店要扣币、状态页线路要身份，
         # 放在这里点了必然失败，属于无效按钮。
-        # 注册入口权限：后台未开启普通注册时隐藏「创建账户」，只保留凭邀请码的「使用注册码」。
-        if _reg_allowed():
-            rows = [
-                [("🎟 使用注册码", "u_reg_code"), ("👑 创建账户", "u_create")],
-                [("🔍 绑定TG", "u_bind_help"), ("⭕ 换绑TG", "u_rebind")],
-                [("❓ 使用帮助", "u_help")],
-            ]
-        else:
-            rows = [
-                [("🎟 使用注册码", "u_reg_code")],
-                [("🔍 绑定TG", "u_bind_help"), ("⭕ 换绑TG", "u_rebind")],
-                [("❓ 使用帮助", "u_help")],
-            ]
+        # 注册入口权限：「创建账户」始终展示；未开放普通注册时点击由后端 _flow_create
+        # 拒绝并提示统一文案，凭邀请码的「使用注册码」始终可用。
+        rows = [
+            [("🎟 使用注册码", "u_reg_code"), ("👑 创建账户", "u_create")],
+            [("🔍 绑定TG", "u_bind_help"), ("⭕ 换绑TG", "u_rebind")],
+            [("❓ 使用帮助", "u_help")],
+        ]
     kb_rows = [[_btn(b[0], b[1]) if isinstance(b, tuple) else b for b in r] for r in rows]
     if bound:
         kb_rows.append([_view_btn("🌐 网页版用户中心", _USER_CENTER_URL)])
@@ -5381,7 +5375,8 @@ def _admin_toggle_open(bot, cid, platform):
         ("🟢 <b>自由注册已开启</b>\n\n未注册的人点「👑 创建账户」，回一句"
          "「用户名」就能直接开通（密码由 bot 自动生成，仍受注册限制约束）。"
          if new else
-         f"🔴 <b>自由注册已关闭</b>\n\n注册入口已隐藏，{REGISTER_CLOSED_MSG}。"),
+         f"🔴 <b>自由注册已关闭</b>\n\n菜单里的「👑 创建账户」仍保留，"
+         f"但点击后会提示：{REGISTER_CLOSED_MSG}。"),
         platform, _admin_open_panel()[1],
     )
     _notify_admins(

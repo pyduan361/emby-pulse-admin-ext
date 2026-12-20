@@ -3,7 +3,8 @@
 规则：
 - 普通（免邀请码）注册：只有管理员在后台开启「开放注册入口」（cfg.open_reg=1），
   或开启限时「定时注册」（cfg.timing_end 未过期）后才允许；
-- 未开启时：前端入口隐藏/禁用，后端拒绝普通注册请求并返回 REGISTER_CLOSED_MSG；
+- 未开启时：网页登录页不显示注册入口；机器人菜单保留「👑 创建账户」按钮，
+  但点击后与普通注册请求一样在后端被拒绝，并返回 REGISTER_CLOSED_MSG；
 - 邀请码注册不受该开关影响：只要邀请码存在、未过期且还有剩余次数，
   未开放注册时也仍可完成注册。
 - 开放注册名额：cfg.reg_limit（0=不限）或定时注册的 timing_total（0=不限），
@@ -15,7 +16,7 @@ import time
 
 from app.core.config import cfg
 
-REGISTER_CLOSED_MSG = "用户暂未开放注册，请使用邀请码注册"
+REGISTER_CLOSED_MSG = "用户注册暂未开放，请使用邀请码注册"
 REGISTER_QUOTA_FULL_MSG = "当前开放注册名额已满，请使用邀请码注册或联系管理员"
 
 

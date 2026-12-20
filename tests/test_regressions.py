@@ -3037,13 +3037,11 @@ class BotStartKeyboardTest(unittest.TestCase):
         for gone in ("p_members", "u_status", "p_req_new", "u_checkin", "u_count"):
             self.assertNotIn(gone, flat)
 
-    def test_unbound_hides_free_register_entry_when_closed(self):
+    def test_unbound_keeps_create_entry_when_closed(self):
         kb = self._kb(bound=False, manage=False, reg_open=False)
         flat = [b["callback_data"] for row in kb for b in row]
-        # 未开放普通注册：隐藏「创建账户」，但保留凭邀请码的「使用注册码」
-        self.assertIn("u_reg_code", flat)
-        self.assertNotIn("u_create", flat)
-        for k in ("u_bind_help", "u_rebind", "u_help"):
+        # 未开放普通注册时菜单不隐藏「创建账户」（点击由后端拒绝并提示），邀请码入口同样保留
+        for k in ("u_reg_code", "u_create", "u_bind_help", "u_rebind", "u_help"):
             self.assertIn(k, flat)
 
     def test_help_text_lists_new_panel_buttons(self):
@@ -3717,7 +3715,7 @@ class RegistrationGateTest(unittest.TestCase):
     """注册权限：后台开启注册入口后才允许普通注册；未开放时入口隐藏、后端拒绝，
     有效邀请码注册在任何时候（含未开放普通注册时）仍可完成。"""
 
-    CLOSED_MSG = "用户暂未开放注册，请使用邀请码注册"
+    CLOSED_MSG = "用户注册暂未开放，请使用邀请码注册"
 
     def _read(self, *parts):
         with open(os.path.join(APP_ROOT, *parts), encoding="utf-8") as f:
@@ -3983,7 +3981,7 @@ class RegistrationGateTest(unittest.TestCase):
         # 注册页未开放时显示明确提示；邀请页不受普通注册开关影响
         reg = self._read("templates", "register.html")
         self.assertIn("{% elif closed|default(false) %}", reg)
-        self.assertIn("用户暂未开放注册，请使用邀请码注册", reg)
+        self.assertIn("用户注册暂未开放，请使用邀请码注册", reg)
         ii = views.index("async def invite_page")
         self.assertIn('"closed": False', views[ii:ii + 900])
         main_py = self._read("app", "main.py")
