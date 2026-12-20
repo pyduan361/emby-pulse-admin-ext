@@ -5317,12 +5317,21 @@ class LoginPageRedesignTest(unittest.TestCase):
         for gone in ("登录后继续你的片库", "登录状态将在本设备保持 7 天"):
             self.assertNotIn(gone, login)
         # 删除框后表单直接压在暗色背景上，固定浅色文字变量（不随主题变暗）
+        # 去掉固定浅色变量后，表单配色改由 :root / html.dark 两套变量驱动
+        self.assertIn("--text: #eef5f1;", login)
+        self.assertIn("--control-bg: rgba(255, 255, 255, 0.06);", login)
         form_css = login[login.index("        .form-col {"):login.index("        .auth-card {")]
-        self.assertIn("--text: #eef5f1;", form_css)
-        self.assertIn("--control-bg: rgba(255, 255, 255, 0.06);", form_css)
-        # 主题切换按钮仍调用 toggleTheme
+        self.assertNotIn("--text: #eef5f1;", form_css)
+        self.assertNotIn("--control-bg:", form_css)
+        # 主题切换按钮：点击切换类名并三处存储同写，登录后后台沿用同一主题
         self.assertIn('onclick="toggleTheme()"', login)
-        self.assertIn("localStorage.setItem('theme'", login)
+        self.assertIn("localStorage.setItem('theme', val)", login)
+        self.assertIn("localStorage.theme = val", login)
+        self.assertIn("localStorage.setItem('ml_dark', nextDark ? '1' : '0')", login)
+        self.assertIn("function themeIsDark()", login)
+        self.assertIn("const nextDark = !themeIsDark();", login)
+        self.assertIn("window.addEventListener('pageshow', syncThemeFromStorage)", login)
+        self.assertIn("background-color: var(--stage-bg);", login)
 
     def test_login_form_states(self):
         login = self._login()

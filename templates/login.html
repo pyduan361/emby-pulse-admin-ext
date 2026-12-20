@@ -50,22 +50,50 @@
            ============================================================ */
         :root {
             color-scheme: only light;
-            --text: #13221b;
-            --muted: #5f7369;
-            --label: #3d544a;
+            --stage-bg: #e9f1ec;
+            --text: #10231a;
+            --muted: rgba(18, 46, 34, 0.66);
+            --label: rgba(18, 46, 34, 0.82);
             --jade: #14663d;
-            --jade-bright: #1f8a5b;
+            --jade-bright: #17754a;
             --jade-soft: #14663d;
             --jade-glow: rgba(31, 138, 91, .20);
+            --hero-strong: #0d2017;
+            --hero-text: #0d2017;
+            --hero-muted: rgba(18, 46, 34, 0.72);
+            --hero-eyebrow: rgba(18, 46, 34, 0.66);
+            --hero-accent: linear-gradient(100deg, #14663d 0%, #1f9a63 46%, #0e6f45 100%);
+            --hero-shadow: none;
+            --brand-rule: linear-gradient(to right, rgba(20, 102, 61, 0.55), rgba(20, 102, 61, 0.08) 70%, transparent);
+            --brand-foot: rgba(18, 46, 34, 0.52);
+            --logo-border: rgba(20, 50, 38, 0.16);
+            --logo-shadow: 0 10px 26px -12px rgba(0, 0, 0, 0.35);
+            --logo-bg: rgba(255, 255, 255, 0.62);
+            --dot: #1f9a63;
+            --dot-ring: rgba(31, 154, 99, 0.18);
+            --dot-glow: rgba(31, 154, 99, 0.45);
+            --veil:
+                linear-gradient(100deg, rgba(244, 250, 247, 0.84) 0%, rgba(240, 247, 243, 0.74) 42%, rgba(236, 244, 240, 0.66) 68%, rgba(232, 241, 236, 0.60) 100%),
+                radial-gradient(ellipse at 50% 46%, rgba(255, 255, 255, 0.08) 20%, rgba(222, 236, 229, 0.50) 100%);
+            --fader: linear-gradient(to bottom, rgba(246, 250, 248, 0.72) 0%, rgba(246, 250, 248, 0.10) 14%, rgba(246, 250, 248, 0) 34%, rgba(246, 250, 248, 0) 66%, rgba(246, 250, 248, 0.12) 85%, rgba(246, 250, 248, 0.78) 100%);
+            --glow-a: rgba(47, 150, 104, 0.30);
+            --glow-b: rgba(32, 118, 128, 0.24);
+            --status-bg: rgba(255, 255, 255, 0.72);
+            --status-border: rgba(20, 50, 38, 0.14);
+            --status-text: rgba(16, 35, 26, 0.86);
+            --toggle-color: #16382a;
+            --toggle-bg: rgba(255, 255, 255, 0.62);
+            --toggle-border: rgba(20, 50, 38, 0.16);
+            --toggle-shadow: 0 10px 24px -14px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.7);
             --card-bg: linear-gradient(162deg, rgba(255, 255, 255, 0.94) 0%, rgba(243, 247, 245, 0.88) 100%);
             --card-border: rgba(20, 102, 61, 0.14);
             --card-shadow: 0 40px 90px -32px rgba(0, 0, 0, .62), inset 0 1px 0 rgba(255, 255, 255, .95);
-            --hairline: rgba(20, 60, 42, 0.10);
-            --control-bg: rgba(255, 255, 255, 0.72);
-            --control-border: rgba(20, 50, 38, 0.15);
-            --control-hover: rgba(255, 255, 255, 0.92);
+            --hairline: rgba(20, 60, 42, 0.12);
+            --control-bg: rgba(255, 255, 255, 0.82);
+            --control-border: rgba(20, 50, 38, 0.16);
+            --control-hover: rgba(255, 255, 255, 0.94);
             --control-focus-bg: #ffffff;
-            --placeholder: rgba(70, 95, 84, 0.50);
+            --placeholder: rgba(40, 70, 56, 0.46);
             --err: #c0392b;
             --err-border: rgba(192, 57, 43, 0.48);
             --err-ring: rgba(192, 57, 43, 0.14);
@@ -76,26 +104,54 @@
         }
         html.dark {
             color-scheme: only dark;
+            --stage-bg: #070c0a;
             --text: #eef5f1;
-            --muted: rgba(224, 238, 231, 0.60);
-            --label: rgba(224, 238, 231, 0.74);
+            --muted: rgba(224, 238, 231, 0.64);
+            --label: rgba(224, 238, 231, 0.78);
             --jade-soft: #8fe0b6;
             --jade-bright: #4fc08a;
-            --jade-glow: rgba(79, 192, 138, 0.22);
+            --jade-glow: rgba(79, 192, 138, 0.24);
+            --hero-strong: #f5faf7;
+            --hero-text: #f7fbf9;
+            --hero-muted: rgba(224, 238, 231, 0.62);
+            --hero-eyebrow: rgba(226, 240, 232, 0.66);
+            --hero-accent: linear-gradient(100deg, #b7f0cf 0%, #6fd9a4 46%, #e9f6ee 100%);
+            --hero-shadow: 0 2px 30px rgba(0, 0, 0, 0.45);
+            --brand-rule: linear-gradient(to right, rgba(143, 224, 182, 0.45), rgba(255, 255, 255, 0.05) 70%, transparent);
+            --brand-foot: rgba(224, 238, 231, 0.42);
+            --logo-border: rgba(255, 255, 255, 0.22);
+            --logo-shadow: 0 12px 30px -10px rgba(0, 0, 0, 0.7), inset 0 0 0 1px rgba(0, 0, 0, 0.2);
+            --logo-bg: rgba(255, 255, 255, 0.06);
+            --dot: #5fd39a;
+            --dot-ring: rgba(95, 211, 154, 0.16);
+            --dot-glow: rgba(95, 211, 154, 0.7);
+            --veil:
+                linear-gradient(100deg, rgba(5, 11, 9, 0.68) 0%, rgba(5, 11, 9, 0.50) 42%, rgba(5, 11, 9, 0.38) 68%, rgba(5, 11, 9, 0.32) 100%),
+                radial-gradient(ellipse at 50% 46%, rgba(5, 11, 9, 0.02) 20%, rgba(5, 11, 9, 0.32) 100%);
+            --fader: linear-gradient(to bottom, rgba(5, 10, 8, 0.70) 0%, rgba(5, 10, 8, 0.12) 14%, rgba(5, 10, 8, 0) 34%, rgba(5, 10, 8, 0) 66%, rgba(5, 10, 8, 0.18) 85%, rgba(5, 10, 8, 0.80) 100%);
+            --glow-a: rgba(47, 150, 104, 0.46);
+            --glow-b: rgba(32, 118, 128, 0.40);
+            --status-bg: rgba(8, 18, 14, 0.55);
+            --status-border: rgba(255, 255, 255, 0.14);
+            --status-text: rgba(238, 247, 242, 0.86);
+            --toggle-color: #eaf4ee;
+            --toggle-bg: rgba(16, 28, 23, 0.46);
+            --toggle-border: rgba(255, 255, 255, 0.14);
+            --toggle-shadow: 0 10px 26px -12px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.12);
             --card-bg: linear-gradient(160deg, rgba(26, 44, 37, 0.82) 0%, rgba(11, 21, 17, 0.88) 100%);
             --card-border: rgba(170, 226, 200, 0.15);
             --card-shadow: 0 48px 110px -32px rgba(0, 0, 0, .82), inset 0 1px 0 rgba(255, 255, 255, 0.10), inset 0 -1px 0 rgba(0, 0, 0, .30);
-            --hairline: rgba(255, 255, 255, 0.09);
-            --control-bg: rgba(255, 255, 255, 0.05);
-            --control-border: rgba(255, 255, 255, 0.13);
-            --control-hover: rgba(255, 255, 255, 0.08);
-            --control-focus-bg: rgba(255, 255, 255, 0.08);
-            --placeholder: rgba(224, 238, 231, 0.38);
+            --hairline: rgba(255, 255, 255, 0.10);
+            --control-bg: rgba(255, 255, 255, 0.06);
+            --control-border: rgba(255, 255, 255, 0.16);
+            --control-hover: rgba(255, 255, 255, 0.10);
+            --control-focus-bg: rgba(255, 255, 255, 0.10);
+            --placeholder: rgba(224, 238, 231, 0.42);
             --err: #ff9d9d;
             --err-border: rgba(255, 122, 122, 0.62);
             --err-ring: rgba(255, 110, 110, 0.16);
-            --alert-bg: rgba(255, 110, 110, 0.10);
-            --alert-border: rgba(255, 130, 130, 0.30);
+            --alert-bg: rgba(255, 110, 110, 0.12);
+            --alert-border: rgba(255, 130, 130, 0.32);
             --alert-text: #ffb7b7;
             --ghost-hover: rgba(255, 255, 255, 0.07);
         }
@@ -104,8 +160,8 @@
         html, body { min-height: 100%; }
         body {
             margin: 0;
-            background-color: #060c0a;
-            color: #f2f8f4;
+            background-color: var(--stage-bg);
+            color: var(--text);
             font-family: "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
             -webkit-font-smoothing: antialiased;
             -moz-osx-font-smoothing: grayscale;
@@ -125,7 +181,7 @@
         /* ===== 背景：电影海报流动墙 ===== */
         .bg-stage {
             position: fixed; inset: 0; z-index: -4; overflow: hidden;
-            background-color: #070c0a;
+            background-color: var(--stage-bg);
             pointer-events: none;
         }
         .bg-row {
@@ -147,7 +203,7 @@
         .poster-card img {
             width: 100%; height: 100%; display: block;
             object-fit: cover;
-            filter: saturate(0.96) brightness(1.02) contrast(1.02);
+            filter: saturate(0.98) brightness(1.06) contrast(1.02);
         }
         .bg-wall {
             position: absolute; inset: 0; opacity: 1;
@@ -166,9 +222,7 @@
         /* 暗色遮罩：整体压暗，海报墙只作氛围底纹 */
         .bg-veil {
             position: fixed; inset: 0; z-index: -3; pointer-events: none;
-            background:
-                linear-gradient(100deg, rgba(5, 11, 9, 0.80) 0%, rgba(5, 11, 9, 0.64) 42%, rgba(5, 11, 9, 0.54) 68%, rgba(5, 11, 9, 0.48) 100%),
-                radial-gradient(ellipse at 50% 46%, rgba(5, 11, 9, 0.03) 20%, rgba(5, 11, 9, 0.44) 100%);
+            background: var(--veil);
         }
         /* 两团缓慢漂移的茉莉绿光晕，给静态的遮罩加一点呼吸感 */
         .bg-glow {
@@ -181,13 +235,13 @@
         .bg-glow-a {
             width: 46vw; height: 46vw; max-width: 620px; max-height: 620px;
             left: -10vw; top: -12vw;
-            background: radial-gradient(circle at 50% 50%, rgba(47, 150, 104, 0.42) 0%, rgba(47, 150, 104, 0) 70%);
+            background: radial-gradient(circle at 50% 50%, var(--glow-a) 0%, rgba(47, 150, 104, 0) 70%);
             animation: glow-drift-a 26s ease-in-out infinite alternate;
         }
         .bg-glow-b {
             width: 40vw; height: 40vw; max-width: 560px; max-height: 560px;
             right: -8vw; bottom: -14vw;
-            background: radial-gradient(circle at 50% 50%, rgba(32, 118, 128, 0.36) 0%, rgba(32, 118, 128, 0) 70%);
+            background: radial-gradient(circle at 50% 50%, var(--glow-b) 0%, rgba(32, 118, 128, 0) 70%);
             animation: glow-drift-b 32s ease-in-out infinite alternate;
         }
         @keyframes glow-drift-a {
@@ -200,8 +254,7 @@
         }
         .bg-fader {
             position: fixed; inset: 0; z-index: -1; pointer-events: none;
-            background-image:
-                linear-gradient(to bottom, rgba(5, 10, 8, 0.80) 0%, rgba(5, 10, 8, 0.16) 14%, rgba(5, 10, 8, 0) 34%, rgba(5, 10, 8, 0) 66%, rgba(5, 10, 8, 0.22) 85%, rgba(5, 10, 8, 0.88) 100%);
+            background-image: var(--fader);
         }
         /* 极细颗粒，避免大面积渐变出现色带 */
         .bg-grain {
@@ -220,16 +273,16 @@
             position: fixed; top: 22px; right: 24px; z-index: 50;
             width: 44px; height: 44px; border-radius: 50%;
             display: inline-flex; align-items: center; justify-content: center;
-            color: #eaf4ee;
-            background: rgba(16, 28, 23, 0.46);
-            border: 1px solid rgba(255, 255, 255, 0.14);
+            color: var(--toggle-color);
+            background: var(--toggle-bg);
+            border: 1px solid var(--toggle-border);
             backdrop-filter: blur(18px) saturate(150%);
             -webkit-backdrop-filter: blur(18px) saturate(150%);
-            box-shadow: 0 10px 26px -12px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+            box-shadow: var(--toggle-shadow);
             transition: transform .22s cubic-bezier(.2,.7,.2,1), background-color .22s ease, border-color .22s ease;
             cursor: pointer;
         }
-        .theme-toggle:hover { transform: translateY(-1px) scale(1.04); border-color: rgba(143, 224, 182, 0.42); background: rgba(22, 40, 32, 0.62); }
+        .theme-toggle:hover { transform: translateY(-1px) scale(1.04); border-color: rgba(143, 224, 182, 0.42); background: var(--control-hover); }
         .theme-toggle:active { transform: scale(0.95); }
         .theme-toggle:focus-visible { outline: 2px solid var(--jade-bright); outline-offset: 3px; }
         #theme-icon { transition: transform .35s cubic-bezier(.2,.7,.2,1); }
@@ -252,22 +305,16 @@
         }
 
         /* ---------- 左栏：品牌叙事 ----------
-           左栏永远压在暗色海报墙上，文字色固定为浅色系，
-           不跟随主题切换（浅色主题下也不会变暗到看不清）。 */
+           文字色由 :root / html.dark 的变量决定，随深浅主题切换。 */
         .brand-col {
             display: flex; flex-direction: column; min-width: 0;
-            --jade-soft: #8fe0b6;
-            --jade-bright: #4fc08a;
-            --text: #eef5f1;
-            --muted: rgba(224, 238, 231, 0.62);
-            --label: rgba(224, 238, 231, 0.74);
         }
         .brand-mark { display: flex; align-items: center; gap: 14px; margin-bottom: 54px; }
         .brand-logo {
             width: 52px; height: 52px; border-radius: 50%; flex: none; object-fit: cover;
-            border: 1.5px solid rgba(255, 255, 255, 0.22);
-            box-shadow: 0 12px 30px -10px rgba(0, 0, 0, 0.7), inset 0 0 0 1px rgba(0, 0, 0, 0.2);
-            background: rgba(255, 255, 255, 0.06);
+            border: 1.5px solid var(--logo-border);
+            box-shadow: var(--logo-shadow);
+            background: var(--logo-bg);
         }
         .brand-id { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
         .brand-kicker {
@@ -278,22 +325,22 @@
             opacity: 0.92;
             white-space: nowrap;
         }
-        .brand-name { font-size: 21px; font-weight: 700; letter-spacing: 0.01em; color: #f5faf7; line-height: 1.1; }
+        .brand-name { font-size: 21px; font-weight: 700; letter-spacing: 0.01em; color: var(--hero-strong); line-height: 1.1; }
 
         .hero-eyebrow {
             display: inline-flex; align-items: center; gap: 9px;
             margin: 0 0 20px;
-            font-size: 12px; letter-spacing: 0.16em; color: rgba(226, 240, 232, 0.66);
+            font-size: 12px; letter-spacing: 0.16em; color: var(--hero-eyebrow);
         }
         .hero-dot {
             width: 6px; height: 6px; border-radius: 50%;
-            background: #5fd39a;
-            box-shadow: 0 0 0 4px rgba(95, 211, 154, 0.16), 0 0 14px rgba(95, 211, 154, 0.7);
+            background: var(--dot);
+            box-shadow: 0 0 0 4px var(--dot-ring), 0 0 14px var(--dot-glow);
             animation: dot-pulse 2.6s ease-in-out infinite;
         }
         @keyframes dot-pulse {
-            0%, 100% { box-shadow: 0 0 0 4px rgba(95, 211, 154, 0.14), 0 0 12px rgba(95, 211, 154, 0.55); }
-            50% { box-shadow: 0 0 0 7px rgba(95, 211, 154, 0.05), 0 0 20px rgba(95, 211, 154, 0.85); }
+            0%, 100% { box-shadow: 0 0 0 4px var(--dot-ring), 0 0 12px var(--dot-glow); }
+            50% { box-shadow: 0 0 0 7px transparent, 0 0 20px var(--dot-glow); }
         }
         .hero-title {
             margin: 0 0 22px;
@@ -301,12 +348,12 @@
             line-height: 1.18;
             font-weight: 800;
             letter-spacing: -0.015em;
-            color: #f7fbf9;
-            text-shadow: 0 2px 30px rgba(0, 0, 0, 0.45);
+            color: var(--hero-text);
+            text-shadow: var(--hero-shadow);
         }
         .hero-accent {
             display: inline-block;
-            background: linear-gradient(100deg, #b7f0cf 0%, #6fd9a4 46%, #e9f6ee 100%);
+            background: var(--hero-accent);
             -webkit-background-clip: text; background-clip: text;
             -webkit-text-fill-color: transparent;
             color: transparent;
@@ -315,44 +362,25 @@
                 .hero-meta {
             list-style: none; padding: 0; margin: 0 0 40px;
             display: flex; flex-wrap: wrap; gap: 10px 22px;
-            font-size: 12.5px; color: rgba(224, 238, 231, 0.62);
+            font-size: 12.5px; color: var(--hero-muted);
         }
         .hero-meta li { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
         .hero-meta i { color: var(--jade-soft); font-size: 12px; opacity: 0.9; }
         .brand-rule {
             width: 100%; max-width: 360px; height: 1px; margin-bottom: 18px;
-            background: linear-gradient(to right, rgba(143, 224, 182, 0.45), rgba(255, 255, 255, 0.05) 70%, transparent);
+            background: var(--brand-rule);
         }
         .brand-foot {
             margin: 0;
             font-size: 11px; letter-spacing: 0.10em;
-            color: rgba(224, 238, 231, 0.42);
+            color: var(--brand-foot);
         }
 
         /* ---------- 右栏：无框登录区 ----------
-           按要求去掉整块卡框（底色/描边/投影/毛玻璃），只保留表单内容。
-           表单与左栏一样直接压在暗色海报墙上，因此固定使用浅色文字变量。 */
+           去掉整块卡框（底色/描边/投影/毛玻璃），只保留表单内容。
+           文字与控件配色跟随 :root / html.dark 变量，深浅主题实时切换。 */
         .form-col {
             min-width: 0;
-            --text: #eef5f1;
-            --muted: rgba(224, 238, 231, 0.64);
-            --label: rgba(224, 238, 231, 0.78);
-            --jade-soft: #8fe0b6;
-            --jade-bright: #4fc08a;
-            --jade-glow: rgba(79, 192, 138, 0.24);
-            --control-bg: rgba(255, 255, 255, 0.06);
-            --control-border: rgba(255, 255, 255, 0.16);
-            --control-hover: rgba(255, 255, 255, 0.10);
-            --control-focus-bg: rgba(255, 255, 255, 0.10);
-            --placeholder: rgba(224, 238, 231, 0.42);
-            --err: #ff9d9d;
-            --err-border: rgba(255, 122, 122, 0.62);
-            --err-ring: rgba(255, 110, 110, 0.16);
-            --alert-bg: rgba(255, 110, 110, 0.12);
-            --alert-border: rgba(255, 130, 130, 0.32);
-            --alert-text: #ffb7b7;
-            --ghost-hover: rgba(255, 255, 255, 0.07);
-            --hairline: rgba(255, 255, 255, 0.10);
         }
         .auth-card {
             position: relative;
@@ -462,11 +490,6 @@
         .control-input:-webkit-autofill:focus {
             -webkit-text-fill-color: var(--text) !important;
             transition: background-color 99999s ease-in-out 0s;
-        }
-        .control-input:-webkit-autofill,
-        .control-input:-webkit-autofill:hover,
-        .control-input:-webkit-autofill:focus {
-            -webkit-text-fill-color: #eef5f1 !important;
         }
         .pw-toggle {
             flex: none; width: 40px; height: 40px; margin-right: 7px;
@@ -584,9 +607,9 @@
         #bg-status-text {
             display: inline-block;
             font-size: 11px; font-weight: 500; letter-spacing: 0.04em;
-            color: rgba(238, 247, 242, 0.86);
-            background: rgba(8, 18, 14, 0.55);
-            border: 1px solid rgba(255, 255, 255, 0.14);
+            color: var(--status-text);
+            background: var(--status-bg);
+            border: 1px solid var(--status-border);
             backdrop-filter: blur(12px);
             -webkit-backdrop-filter: blur(12px);
             padding: 6px 14px; border-radius: 999px;
@@ -601,7 +624,7 @@
         #bg-source {
             margin: 0; display: inline-block;
             font-size: 10.5px; letter-spacing: 0.12em;
-            color: rgba(226, 240, 232, 0.46);
+            color: var(--brand-foot);
         }
 
         /* 入场动效 */
@@ -831,24 +854,46 @@
     </script>
 
     <script>
-        function initTheme() {
+        /* 与站内（layout.html / menu.html）共用同一份主题存储：
+           localStorage.theme / theme / ml_dark 三处同写，登录页设置后进入后台同样是该模式。 */
+        function themeIsDark() {
+            let t = '';
+            try { t = localStorage.getItem('theme') || localStorage.theme || ''; } catch (e) {}
+            if (!t) { try { t = localStorage.getItem('ml_dark') === '1' ? 'dark' : ''; } catch (e) {} }
+            if (t) return t === 'dark';
+            return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        }
+
+        function applyThemeVisual(isDark) {
+            const html = document.documentElement;
+            html.classList.toggle('dark', isDark);
             const icon = document.getElementById('theme-icon');
-            const isDark = document.documentElement.classList.contains('dark');
             if (icon) icon.className = isDark ? 'fa-solid fa-sun text-lg' : 'fa-solid fa-moon text-lg';
+            const btn = document.querySelector('.theme-toggle');
+            if (btn) btn.setAttribute('aria-pressed', isDark ? 'true' : 'false');
+            const meta = document.querySelector('meta[name="theme-color"]');
+            if (meta) meta.setAttribute('content', isDark ? '#08120e' : '#e9f0ec');
+        }
+
+        function initTheme() {
+            applyThemeVisual(document.documentElement.classList.contains('dark'));
         }
 
         function toggleTheme() {
-            const html = document.documentElement;
-            const icon = document.getElementById('theme-icon');
-            const nextDark = !html.classList.contains('dark');
-            html.classList.toggle('dark', nextDark);
-            try { localStorage.setItem('theme', nextDark ? 'dark' : 'light'); } catch (e) {}
-            if (icon) icon.className = nextDark ? 'fa-solid fa-sun text-lg' : 'fa-solid fa-moon text-lg';
-            const meta = document.querySelector('meta[name="theme-color"]');
-            if (meta) meta.setAttribute('content', nextDark ? '#08120e' : '#e9f0ec');
+            // 以「当前实际显示的模式」取反，避免系统跟随状态下第一次点击没反应
+            const nextDark = !themeIsDark();
+            const val = nextDark ? 'dark' : 'light';
+            applyThemeVisual(nextDark);
+            try { localStorage.setItem('theme', val); } catch (e) {}
+            try { localStorage.theme = val; } catch (e) {}
+            try { localStorage.setItem('ml_dark', nextDark ? '1' : '0'); } catch (e) {}
         }
 
         initTheme();
+        // 回退/前进复用页面缓存、从后台切回时，按存储重新对齐主题（与站内 layout/menu 行为一致）
+        function syncThemeFromStorage() { applyThemeVisual(themeIsDark()); }
+        window.addEventListener('pageshow', syncThemeFromStorage);
+        document.addEventListener('visibilitychange', function () { if (!document.hidden) syncThemeFromStorage(); });
 
         const wState = { sig: '', timer: 0, busy: false, fails: 0, mode: '', hasData: false, ttl: 90, wrap: null };
 
