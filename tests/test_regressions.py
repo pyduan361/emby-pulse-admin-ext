@@ -4939,6 +4939,17 @@ class PageDesignConsistencyTest(unittest.TestCase):
         self.assertIn("function onAppFilterInput()", tpl)
         self.assertIn("if (devView.appQ) out.push(chip('播放器搜索', devView.appQ, 'clearAppFilter()'));", tpl)
         self.assertIn("const adl = document.getElementById('flt-app-list');", tpl)
+        # 已拦截设备卡片可点击：只筛出 is_blocked 的设备（表格已展示用户与 AppName）
+        self.assertIn('id="stat-card-blocked" onclick="toggleBlockedFilter()"', tpl)
+        self.assertIn('已拦截设备 <span class="text-red-500 stat-hint">· 点击查看</span>', tpl)
+        self.assertIn('#stat-card-blocked.is-active{border-color:#c0392b;', tpl)
+        self.assertIn("let devView = { page: 1, user: '', app: '', appQ: '', blocked: false, device: '' };", tpl)
+        self.assertIn("if (devView.blocked && !d.is_blocked) return false;", tpl)
+        self.assertIn("if (devView.blocked) out.push(chip('状态', '已拦截', 'clearBlockedFilter()'));", tpl)
+        self.assertIn("return !!(devView.user || devView.app || devView.appQ || devView.blocked || devView.device);", tpl)
+        self.assertIn("function toggleBlockedFilter()", tpl)
+        self.assertIn("function clearBlockedFilter()", tpl)
+        self.assertIn("function syncBlockedCard()", tpl)
 
     def test_mobile_dock_keeps_new_member_containers(self):
         css = self._read("static", "css", "mobile-dock.css")

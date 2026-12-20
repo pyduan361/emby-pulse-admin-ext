@@ -44,6 +44,10 @@
     #switch-toast{position:fixed;left:50%;top:20px;transform:translate(-50%,-14px);opacity:0;z-index:200;padding:10px 18px;border-radius:14px;background:rgba(17,24,39,.94);color:#fff;font-size:13px;font-weight:700;box-shadow:0 12px 28px -10px rgba(0,0,0,.5);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);transition:opacity .25s cubic-bezier(.4,0,.2,1),transform .25s cubic-bezier(.4,0,.2,1);pointer-events:none;max-width:88vw;text-align:center;}
     #switch-toast.show{opacity:1;transform:translate(-50%,0);}
 
+    /* 已拦截设备卡：可点筛选，选中时红描边 */
+    #stat-card-blocked.is-active{border-color:#c0392b;box-shadow:0 0 0 2px rgba(192,57,43,.22),0 8px 20px -8px rgba(192,57,43,.25);}
+    #stat-card-blocked .stat-hint{opacity:.75;}
+
 </style>
 {% endblock %}
 
@@ -345,7 +349,7 @@ let pieChartInstance = null;
 let barChartInstance = null;
 let allDevicesData = [];
 const PAGE_SIZE = 50;                      // 设备表每页条数
-let devView = { page: 1, user: '', app: '', appQ: '', device: '' };
+let devView = { page: 1, user: '', app: '', appQ: '', blocked: false, device: '' };
 let filteredDevices = [];
 let userFilterTimer = null; 
 let appFilterTimer = null;
@@ -411,15 +415,18 @@ function renderStatsCards(devices) {
             </div>
             <div class="w-11 h-11 rounded-[12px] bg-green-50 dark:bg-green-900/20 flex items-center justify-center text-green-500 text-lg shadow-inner border border-green-100 dark:border-green-800/30"><i class="fa-solid fa-signal"></i></div>
         </div>
-        <div class="apple-card p-5 !rounded-2xl flex items-center justify-between">
+        <div id="stat-card-blocked" onclick="toggleBlockedFilter()" role="button" title="点击查看被拦截的用户与播放器"
+            class="apple-card p-5 !rounded-2xl flex items-center justify-between cursor-pointer active:scale-95 transition-all">
             <div>
-                <p class="text-[11px] font-bold text-gray-500 dark:text-gray-400 uppercase tracking-widest mb-1.5">已拦截设备</p>
+                <p class="text-[11px] font-bold text-gray-500 dark:text-gray-400 uppercase tracking-widest mb-1.5">已拦截设备 <span class="text-red-500 stat-hint">· 点击查看</span></p>
                 <h3 class="text-2xl md:text-3xl font-black text-red-600 dark:text-red-400 font-mono tracking-tight">${blocked}</h3>
+                <p class="text-[11px] text-gray-400 font-medium mt-1">看谁被拦、什么播放器</p>
             </div>
             <div class="w-11 h-11 rounded-[12px] bg-red-50 dark:bg-red-900/20 flex items-center justify-center text-red-500 text-lg shadow-inner border border-red-100 dark:border-red-800/30"><i class="fa-solid fa-ban"></i></div>
         </div>
     `;
     document.getElementById('stats-cards-container').innerHTML = html;
+    syncBlockedCard();
 }
 
 function renderCharts(charts) {
@@ -497,7 +504,7 @@ function renderCharts(charts) {
 }
 
 function deviceFilterActive() {
-    return !!(devView.user || devView.app || devView.appQ || devView.device);
+    return !!(devView.user || devView.app || devView.appQ || devView.blocked || devView.device);
 }
 
 function filterTableData(filterKey, filterValue) {
@@ -516,13 +523,33 @@ function filterTableData(filterKey, filterValue) {
 }
 
 function clearFilter() {
-    devView.user = ''; devView.app = ''; devView.appQ = ''; devView.device = ''; devView.page = 1;
+    devView.user = ''; devView.app = ''; devView.appQ = ''; devView.blocked = false; devView.device = ''; devView.page = 1;
     const u = document.getElementById('flt-user'); if (u) u.value = '';
     syncUserClearBtn();
     const aq = document.getElementById('flt-app-q'); if (aq) aq.value = '';
     syncAppClearBtn();
     const sel = document.getElementById('flt-app'); if (sel) sel.value = '';
+    syncBlockedCard();
     applyDeviceFilters(true);
+}
+
+function toggleBlockedFilter() {
+    devView.blocked = !devView.blocked;
+    syncBlockedCard();
+    applyDeviceFilters(true);
+    const box = document.getElementById('devices-table-container');
+    if (box) box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function clearBlockedFilter() {
+    devView.blocked = false;
+    syncBlockedCard();
+    applyDeviceFilters(true);
+}
+
+function syncBlockedCard() {
+    const c = document.getElementById('stat-card-blocked');
+    if (c) c.classList.toggle('is-active', !!devView.blocked);
 }
 
 function clearUserFilter() {
@@ -638,6 +665,7 @@ function applyDeviceFilters(resetPage) {
         if (u && String(d.last_user || '').toLowerCase().indexOf(u) < 0) return false;
         if (devView.app && (d.app_name || '(未知)') !== devView.app) return false;
         if (aq && String(d.app_name || '(未知)').toLowerCase().indexOf(aq) < 0) return false;
+        if (devView.blocked && !d.is_blocked) return false;
         if (devView.device && d.name !== devView.device) return false;
         return true;
     });
@@ -655,6 +683,7 @@ function renderFilterChips() {
     const chip = (label, text, fn) => `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-brand-50 dark:bg-brand-900/30 text-brand-600 dark:text-brand-400 text-[11px] font-bold border border-brand-100 dark:border-brand-800/50 shadow-sm animate-pulse-once"><i class="fa-solid fa-filter"></i> ${label}: ${escapeHtml(text)}<button onclick="${fn}" class="ml-1 text-brand-400 hover:text-brand-600 dark:hover:text-white transition-colors"><i class="fa-solid fa-xmark"></i></button></span>`;
     const out = [];
     if (devView.user) out.push(chip('用户', devView.user, 'clearUserFilter()'));
+    if (devView.blocked) out.push(chip('状态', '已拦截', 'clearBlockedFilter()'));
     if (devView.appQ) out.push(chip('播放器搜索', devView.appQ, 'clearAppFilter()'));
     if (devView.app) out.push(chip('播放器', devView.app, 'clearAppFilter()'));
     if (devView.device) out.push(chip('设备', devView.device, 'clearDeviceFilter()'));
