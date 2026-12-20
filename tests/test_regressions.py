@@ -5298,9 +5298,22 @@ class LoginPageRedesignTest(unittest.TestCase):
         # 原创配色：茉莉绿 + 暗夜海报墙，深浅双主题
         for k in ("--jade: #14663d;", "color-scheme: only light;", "html.dark {", "color-scheme: only dark;"):
             self.assertIn(k, login)
-        # 层次：品牌叙事 + 玻璃登录卡
-        for k in ('class="auth-shell"', 'class="brand-col rise"', 'class="auth-card rise"', "backdrop-filter: blur(30px)", "bg-grain", "bg-glow-a", "bg-glow-b"):
+        # 层次：品牌叙事 + 无框登录区（去掉了整块卡框，内容直接压在暗色海报墙上）
+        for k in ('class="auth-shell"', 'class="brand-col rise"', 'class="auth-card rise"', "bg-grain", "bg-glow-a", "bg-glow-b"):
             self.assertIn(k, login)
+        card_css = login[login.index("        .auth-card {"):login.index("        .card-rule {")]
+        for gone in ("backdrop-filter", "border: 1px solid var(--card-border)", "background: var(--card-bg)"):
+            self.assertNotIn(gone, card_css)
+        self.assertIn("background: transparent;", card_css)
+        self.assertIn("border: 0;", card_css)
+        self.assertIn("box-shadow: none;", card_css)
+        # 已按要求删除的说明文案不再出现
+        for gone in ("登录后继续你的片库", "登录状态将在本设备保持 7 天"):
+            self.assertNotIn(gone, login)
+        # 删除框后表单直接压在暗色背景上，固定浅色文字变量（不随主题变暗）
+        form_css = login[login.index("        .form-col {"):login.index("        .auth-card {")]
+        self.assertIn("--text: #eef5f1;", form_css)
+        self.assertIn("--control-bg: rgba(255, 255, 255, 0.06);", form_css)
         # 主题切换按钮仍调用 toggleTheme
         self.assertIn('onclick="toggleTheme()"', login)
         self.assertIn("localStorage.setItem('theme'", login)

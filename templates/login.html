@@ -163,12 +163,12 @@
             50% { opacity: 0.78; }
         }
 
-        /* 暗色遮罩：整体压暗 + 左侧为文字让出更深的底色 */
+        /* 暗色遮罩：整体压暗，海报墙只作氛围底纹 */
         .bg-veil {
             position: fixed; inset: 0; z-index: -3; pointer-events: none;
             background:
-                linear-gradient(100deg, rgba(5, 11, 9, 0.86) 0%, rgba(5, 11, 9, 0.58) 30%, rgba(5, 11, 9, 0.22) 60%, rgba(5, 11, 9, 0.34) 100%),
-                radial-gradient(ellipse at 50% 46%, rgba(5, 11, 9, 0) 42%, rgba(5, 11, 9, 0.42) 100%);
+                linear-gradient(100deg, rgba(5, 11, 9, 0.90) 0%, rgba(5, 11, 9, 0.80) 42%, rgba(5, 11, 9, 0.72) 68%, rgba(5, 11, 9, 0.66) 100%),
+                radial-gradient(ellipse at 50% 46%, rgba(5, 11, 9, 0.04) 20%, rgba(5, 11, 9, 0.52) 100%);
         }
         /* 两团缓慢漂移的茉莉绿光晕，给静态的遮罩加一点呼吸感 */
         .bg-glow {
@@ -312,14 +312,7 @@
             color: transparent;
             position: relative;
         }
-        .hero-sub {
-            margin: 0 0 34px;
-            max-width: 400px;
-            font-size: 14px; line-height: 1.85;
-            color: rgba(224, 238, 231, 0.62);
-            letter-spacing: 0.01em;
-        }
-        .hero-meta {
+                .hero-meta {
             list-style: none; padding: 0; margin: 0 0 40px;
             display: flex; flex-wrap: wrap; gap: 10px 22px;
             font-size: 12.5px; color: rgba(224, 238, 231, 0.62);
@@ -336,29 +329,39 @@
             color: rgba(224, 238, 231, 0.42);
         }
 
-        /* ---------- 右栏：登录卡 ---------- */
-        .form-col { min-width: 0; }
+        /* ---------- 右栏：无框登录区 ----------
+           按要求去掉整块卡框（底色/描边/投影/毛玻璃），只保留表单内容。
+           表单与左栏一样直接压在暗色海报墙上，因此固定使用浅色文字变量。 */
+        .form-col {
+            min-width: 0;
+            --text: #eef5f1;
+            --muted: rgba(224, 238, 231, 0.64);
+            --label: rgba(224, 238, 231, 0.78);
+            --jade-soft: #8fe0b6;
+            --jade-bright: #4fc08a;
+            --jade-glow: rgba(79, 192, 138, 0.24);
+            --control-bg: rgba(255, 255, 255, 0.06);
+            --control-border: rgba(255, 255, 255, 0.16);
+            --control-hover: rgba(255, 255, 255, 0.10);
+            --control-focus-bg: rgba(255, 255, 255, 0.10);
+            --placeholder: rgba(224, 238, 231, 0.42);
+            --err: #ff9d9d;
+            --err-border: rgba(255, 122, 122, 0.62);
+            --err-ring: rgba(255, 110, 110, 0.16);
+            --alert-bg: rgba(255, 110, 110, 0.12);
+            --alert-border: rgba(255, 130, 130, 0.32);
+            --alert-text: #ffb7b7;
+            --ghost-hover: rgba(255, 255, 255, 0.07);
+            --hairline: rgba(255, 255, 255, 0.10);
+        }
         .auth-card {
             position: relative;
-            border-radius: 30px;
-            padding: 38px 36px 30px;
-            background: var(--card-bg);
-            border: 1px solid var(--card-border);
-            box-shadow: var(--card-shadow);
-            backdrop-filter: blur(30px) saturate(150%);
-            -webkit-backdrop-filter: blur(30px) saturate(150%);
+            padding: 0;
+            background: transparent;
+            border: 0;
+            box-shadow: none;
             color: var(--text);
-            transition: background .4s ease, border-color .4s ease, box-shadow .4s ease;
         }
-        /* 顶部一层柔和的茉莉绿反光，增加玻璃质感 */
-        .auth-card::before {
-            content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
-            background:
-                radial-gradient(120% 70% at 12% 0%, rgba(111, 217, 164, 0.16) 0%, rgba(111, 217, 164, 0) 58%),
-                radial-gradient(90% 60% at 100% 100%, rgba(79, 192, 138, 0.08) 0%, rgba(79, 192, 138, 0) 60%);
-            opacity: 0.9;
-        }
-        .auth-card > * { position: relative; z-index: 1; }
 
         .card-rule {
             width: 34px; height: 3px; border-radius: 3px; margin-bottom: 18px;
@@ -449,9 +452,9 @@
             -webkit-text-fill-color: var(--text) !important;
             transition: background-color 99999s ease-in-out 0s;
         }
-        html.dark .control-input:-webkit-autofill,
-        html.dark .control-input:-webkit-autofill:hover,
-        html.dark .control-input:-webkit-autofill:focus {
+        .control-input:-webkit-autofill,
+        .control-input:-webkit-autofill:hover,
+        .control-input:-webkit-autofill:focus {
             -webkit-text-fill-color: #eef5f1 !important;
         }
         .pw-toggle {
@@ -559,13 +562,7 @@
         .invite-link i { font-size: 11px; color: var(--jade-soft); }
         .invite-link:hover { border-color: rgba(143, 224, 182, 0.48); color: var(--text); background: var(--ghost-hover); }
         .invite-link:focus-visible { outline: 2px solid var(--jade-bright); outline-offset: 2px; }
-        .card-note {
-            margin: 16px 0 0;
-            font-size: 11px; line-height: 1.6; letter-spacing: 0.02em;
-            color: var(--muted); opacity: 0.78;
-            text-align: center;
-        }
-
+        
         /* 底部海报状态提示 */
         #bg-status {
             position: fixed; left: 50%; bottom: 54px; transform: translateX(-50%);
@@ -614,37 +611,54 @@
 
         /* ===== 响应式 ===== */
         @media (max-width: 1024px) {
-            .auth-shell { grid-template-columns: minmax(0, 1fr) minmax(0, 408px); column-gap: 44px; }
+            .auth-shell { grid-template-columns: minmax(0, 1fr) minmax(0, 400px); column-gap: 44px; }
             .hero-title { font-size: clamp(32px, 4vw, 42px); }
         }
         @media (max-width: 900px) {
+            /* 移动端：单列紧凑排布，品牌 + 表单尽量一屏装下，不用上下滑动 */
             .auth-shell {
                 grid-template-columns: minmax(0, 1fr);
-                row-gap: 30px;
+                row-gap: 20px;
                 width: min(460px, 100% - 40px);
-                padding: 76px 0 40px;
+                padding: 56px 0 28px;
                 align-content: center;
             }
             .brand-mark { margin-bottom: 0; }
             .brand-col { gap: 0; }
-            .hero-copy { margin-top: 26px; }
-            .hero-title { font-size: 30px; margin-bottom: 14px; }
-            .hero-sub { font-size: 13px; margin-bottom: 0; max-width: none; }
+            .hero-copy { margin-top: 14px; }
+            .hero-eyebrow { margin-bottom: 10px; font-size: 11px; }
+            .hero-title { font-size: 28px; margin-bottom: 0; line-height: 1.16; }
             .hero-meta, .brand-rule, .brand-foot { display: none; }
-            .hero-eyebrow { margin-bottom: 14px; font-size: 11px; }
-            .card-title { font-size: 22px; }
-            .auth-card { padding: 28px 24px 24px; border-radius: 26px; }
-            #bg-status { bottom: 46px; }
+            .card-rule { margin-bottom: 12px; }
+            .card-kicker { margin-bottom: 4px; font-size: 11px; }
+            .card-title { font-size: 21px; margin-bottom: 4px; }
+            .card-sub { margin-bottom: 16px; font-size: 12.5px; }
+            .field { margin-bottom: 12px; }
+            .field-head { margin-bottom: 6px; }
+            .control { height: 48px; border-radius: 14px; }
+            .submit { height: 50px; margin-top: 2px; border-radius: 14px; }
+            .card-foot { margin-top: 14px; padding-top: 14px; gap: 8px; }
+            .invite-link { height: 38px; }
+            #bg-status { bottom: 14px; }
+            .page-foot { display: none; }
         }
         @media (max-width: 420px) {
-            .auth-shell { width: calc(100% - 32px); row-gap: 24px; padding-top: 68px; }
-            .hero-title { font-size: 27px; }
-            .card-sub { margin-bottom: 22px; }
-            .auth-card { padding: 24px 18px 20px; border-radius: 24px; }
-            .control { height: 52px; border-radius: 15px; }
-            .submit { height: 54px; border-radius: 15px; }
-            .brand-logo { width: 46px; height: 46px; }
-            .brand-name { font-size: 19px; }
+            .auth-shell { width: calc(100% - 32px); row-gap: 16px; padding: 52px 0 24px; }
+            .hero-title { font-size: 25px; }
+            .auth-card { padding: 0; }
+        }
+        @media (max-width: 900px) and (max-height: 700px) {
+            /* 矮屏手机：再压一档，保证首屏能看到表单与按钮 */
+            .auth-shell { row-gap: 12px; padding: 44px 0 16px; }
+            .brand-logo { width: 40px; height: 40px; }
+            .brand-name { font-size: 18px; }
+            .brand-kicker { font-size: 9.5px; }
+            .hero-title { font-size: 23px; }
+            .card-rule, .card-sub { display: none; }
+            .control { height: 44px; }
+            .submit { height: 46px; }
+            .card-foot { margin-top: 10px; padding-top: 10px; }
+            .invite-link { height: 36px; }
         }
         @media (max-height: 560px) and (min-width: 901px) {
             .auth-shell { padding: 36px 0 56px; }
@@ -681,7 +695,6 @@
             <div class="hero-copy">
                 <p class="hero-eyebrow"><span class="hero-dot" aria-hidden="true"></span>私域流媒体 · 会员入口</p>
                 <h1 class="hero-title">把好片，<br><span class="hero-accent">留在自己的放映厅。</span></h1>
-                <p class="hero-sub">登录后继续你的片库、播放记录与专属线路。每一部好片，都值得被好好遇见。</p>
             </div>
             <ul class="hero-meta" aria-hidden="true">
                 <li><i class="fa-solid fa-film"></i>私人片库</li>
@@ -750,7 +763,6 @@
                         <i class="fa-solid fa-key" aria-hidden="true"></i>使用邀请码注册
                     </a>
                 </div>
-                <p class="card-note">登录状态将在本设备保持 7 天，公共设备请记得退出登录</p>
             </div>
         </section>
     </main>
