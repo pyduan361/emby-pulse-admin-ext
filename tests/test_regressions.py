@@ -5198,7 +5198,7 @@ class ThemeSwitchPlacementTest(unittest.TestCase):
             self.assertIn('class="ep-dock-theme-light">深色', html)
             self.assertIn('class="ep-dock-theme-dark">浅色', html)
         self.assertIn(".ep-dock-theme {", dock_css)
-        self.assertIn("background: #eaf3ed;", dock_css)
+        self.assertIn("background: #dceee1;", dock_css)
         self.assertIn(".ep-dock-item .ep-dock-theme-track {", dock_css)
         self.assertIn("html.dark .ep-dock-theme-knob { transform: translateX(15px); }", dock_css)
 
