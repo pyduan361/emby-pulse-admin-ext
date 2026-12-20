@@ -27,6 +27,18 @@
     .no-scrollbar::-webkit-scrollbar { display: none; }
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
 
+    {% if is_admin %}
+    body { background: var(--p-bg); }
+    .cal-card { background: #fff !important; border: none !important; border-radius: 20px !important; box-shadow: 0 6px 24px rgba(14, 77, 46, .07) !important; }
+    html.dark .cal-card { background: #161f1a !important; }
+    .cal-card:hover { transform: translateY(-2px); box-shadow: 0 12px 30px rgba(14, 77, 46, .12) !important; }
+    .cal-empty { background: #fff !important; border: none !important; border-radius: 20px !important; box-shadow: 0 6px 24px rgba(14, 77, 46, .07) !important; }
+    html.dark .cal-empty { background: #161f1a !important; }
+    .cal-status { border-radius: 999px !important; border: none !important; }
+    #calendar-grid .cal-poster { background: #e3f0e6; }
+    #calendar-grid .cal-ep { background: #eef6f0 !important; color: #14663d !important; border-radius: 6px; }
+    #modal-container { border: none !important; }
+    {% endif %}
     {% if not is_admin %}
     /* ===== 会员版追剧排期：对齐个人中心改版设计说明（412px 绿色卡片） ===== */
     body { background: #f4f7f4; }
@@ -90,16 +102,16 @@
 {% endblock %}
 
 {% block content %}
-<div class="{% if is_admin %}w-full max-w-[1600px] mx-auto px-4 sm:px-6 md:px-8 pt-5 pb-32 space-y-4 md:space-y-6{% else %}cal-member{% endif %}">
+<div class="{% if is_admin %}w-full max-w-7xl mx-auto px-4 sm:px-6 md:px-8 pt-5 pb-32 space-y-4 md:space-y-6{% else %}cal-member{% endif %}">
 
     {% if is_admin %}
-    <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 w-full">
+    <header class="p-head flex flex-col md:flex-row md:items-center justify-between gap-4 w-full">
         <div class="flex items-center gap-4 shrink-0">
             <div class="w-12 h-12 rounded-[14px] bg-gradient-to-br from-brand-500 to-brand-600 text-white flex items-center justify-center text-xl shadow-lg shadow-brand-500/30 shrink-0">
                 <i class="fa-solid fa-calendar-days"></i>
             </div>
             <div>
-                <h2 class="text-xl md:text-[22px] font-bold tracking-tight text-gray-900 dark:text-white">追剧排期</h2>
+                <h1 class="text-xl md:text-[24px] font-bold tracking-tight text-gray-900 dark:text-white">追剧排期</h1>
                 <div class="text-[12px] text-gray-500 dark:text-gray-400 mt-1 font-medium flex items-center gap-1.5">
                     <i class="fa-solid fa-satellite-dish opacity-70"></i> <span>智能联动 Emby 媒体库状态</span>
                 </div>
@@ -133,7 +145,7 @@
                 </button>
             </div>
         </div>
-    </div>
+    </header>
     {% else %}
     <!-- ============ 会员版头图 + 周切换 ============ -->
     <header class="cal-hero">

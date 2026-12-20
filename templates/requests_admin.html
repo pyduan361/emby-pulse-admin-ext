@@ -55,17 +55,12 @@
     .rq-hero h2 { margin: 0; font-size: 24px; font-weight: 700; line-height: 1.15; }
     .rq-hero p { margin: 6px 0 0; font-size: 13px; color: rgba(255, 255, 255, .82); line-height: 1.55; }
     .rq-scopebar { flex: 0 0 auto; display: flex; flex-direction: column; align-items: flex-end; gap: 5px; max-width: 100%; }
-    .rq-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 16px; }
-    .rq-stat { min-width: 0; padding: 9px 10px; border-radius: 14px; background: rgba(255, 255, 255, .12); }
-    .rq-stat b { display: block; font-size: 21px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
-    .rq-stat span { font-size: 11.5px; color: rgba(255, 255, 255, .78); }
     .rq-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; background: #fff; border-radius: 20px; box-shadow: 0 6px 24px rgba(14, 77, 46, .07); }
     .rq-scope { display: inline-flex; gap: 4px; padding: 3px; border-radius: 999px; background: rgba(255, 255, 255, .16); max-width: 100%; overflow-x: auto; scrollbar-width: none; -ms-overflow-style: none; }
     .rq-scope::-webkit-scrollbar { display: none; }
     .rq-scope-btn { border: none; background: transparent; color: rgba(255, 255, 255, .88); font-size: 12.5px; font-weight: 700; padding: 8px 14px; border-radius: 999px; white-space: nowrap; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; transition: .18s; }
     .rq-scope-btn.on { background: #fff; color: #14663d; box-shadow: 0 4px 12px rgba(0, 0, 0, .18); }
     .rq-scope-btn em { font-style: normal; font-size: 11px; opacity: .78; font-variant-numeric: tabular-nums; }
-    .rq-scope-hint { font-size: 11.5px; color: rgba(255, 255, 255, .72); }
     .rq-tabs { display: flex; gap: 4px; padding: 3px; border-radius: 999px; background: #eef6f0; overflow-x: auto; max-width: 100%; }
     .rq-tab { border: none; background: transparent; color: #4c6b58; font-size: 12.5px; font-weight: 700; padding: 8px 14px; border-radius: 999px; white-space: nowrap; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; transition: .18s; min-height: 34px; }
     .rq-tab.on { background: #1a7a4a; color: #fff; box-shadow: 0 4px 12px rgba(26, 122, 74, .28); }
@@ -133,7 +128,7 @@
 {% endblock %}
 
 {% block content %}
-<div x-data="adminApp()" x-init="init()" class="w-full max-w-[1600px] mx-auto px-4 sm:px-6 md:px-8 pt-5 pb-32 space-y-4 md:space-y-6" x-cloak>
+<div x-data="adminApp()" x-init="init()" class="w-full max-w-7xl mx-auto px-4 sm:px-6 md:px-8 pt-5 pb-32 space-y-4 md:space-y-6" x-cloak>
     
     <div class="flex flex-col xl:flex-row xl:items-center justify-between gap-4 w-full">
         <div class="flex items-center gap-4 shrink-0" x-show="viewMode === 'feedback'">
@@ -181,21 +176,13 @@
                 <div class="rq-hero-head">
                     <div class="rq-hero-txt">
                         <h2>求片管理</h2>
-                        <p>审核用户求片：同意后进入上片流程，管理员完成上片后才记为已入库，并展示入库进度（如 4/8）。</p>
                     </div>
                     <div class="rq-scopebar">
                         <div class="rq-scope" role="tablist" aria-label="求片范围">
                             <button type="button" class="rq-scope-btn" :class="scope === 'all' ? 'on' : ''" role="tab" :aria-selected="scope === 'all'" @click="setScope('all')"><i class="fa-solid fa-globe"></i>全站求片 <em x-text="scopeCounts.all"></em></button>
                             <button type="button" class="rq-scope-btn" :class="scope === 'mine' ? 'on' : ''" role="tab" :aria-selected="scope === 'mine'" @click="setScope('mine')"><i class="fa-solid fa-user"></i>我的求片 <em x-text="scopeCounts.mine"></em></button>
                         </div>
-                        <span class="rq-scope-hint" x-text="scope === 'mine' ? '仅显示当前账号提交的求片' : '显示全部用户提交的求片'"></span>
                     </div>
-                </div>
-                <div class="rq-stats">
-                    <div class="rq-stat"><b x-text="reqCounts.pending"></b><span>待审核</span></div>
-                    <div class="rq-stat"><b x-text="reqCounts.done"></b><span>已入库</span></div>
-                    <div class="rq-stat"><b x-text="reqCounts.rejected"></b><span>已拒绝</span></div>
-                    <div class="rq-stat"><b x-text="reqCounts.all"></b><span>全部求片</span></div>
                 </div>
             </div>
 

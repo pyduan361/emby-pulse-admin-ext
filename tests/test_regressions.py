@@ -4642,7 +4642,7 @@ class MemberPagesDesignAlignmentTest(unittest.TestCase):
                   "https://t.me/Emby_Pulse", "zanshangma.png"):
             self.assertIn(k, tpl)
         # 管理端原有页面保留
-        self.assertIn("w-full max-w-5xl", tpl)
+        self.assertIn("w-full max-w-7xl", tpl)
         self.assertIn("{% if is_admin %}", tpl)
 
     def test_myfreq_aligned_to_design_tokens(self):
@@ -4790,7 +4790,7 @@ class PageDesignConsistencyTest(unittest.TestCase):
                   "border-radius: 20px", "border: none", "border-radius: 999px"):
             self.assertIn(k, css)
         layout = self._read(TEMPLATES_DIR, "layout.html")
-        self.assertIn("/static/css/pulse.css?v=16", layout)
+        self.assertIn("/static/css/pulse.css?v=17", layout)
         self.assertIn("/static/css/mobile-dock.css?v=6", layout)
 
     def test_site_pages_all_get_common_layout_vars(self):
@@ -4833,6 +4833,51 @@ class PageDesignConsistencyTest(unittest.TestCase):
                           ("playreport.html", "pr-hero pr-hero-admin"),
                           ("requests_admin.html", 'class="rq-hero"')):
             self.assertIn(key, self._read(TEMPLATES_DIR, name), name)
+
+    def test_site_widths_unified_and_dedupe_calendar_restyled(self):
+        import glob
+        # 站内页面统一宽度：不再残留 1600px 与 5xl 根容器
+        for path in glob.glob(os.path.join(TEMPLATES_DIR, "*.html")):
+            src = open(path, encoding="utf-8").read()
+            self.assertNotIn("max-w-[1600px]", src, os.path.basename(path))
+        for name in ("announce.html", "about.html", "dedupe.html", "calendar.html",
+                     "users.html", "settings.html", "tasks.html", "clients.html",
+                     "history.html", "report.html", "bot.html", "details.html",
+                     "gaps.html", "requests_admin.html"):
+            self.assertIn("max-w-7xl", self._read(TEMPLATES_DIR, name), name)
+        # 去重管理：旧白卡头图换成统一绿色 p-head + 胶囊分段
+        dd = self._read(TEMPLATES_DIR, "dedupe.html")
+        for k in ('class="p-head ', "max-w-7xl", 'class="p-seg ', "p-seg-item flex-1 sm:flex-none active",
+                  "function decodePathPart", 'id="btn-scan"', 'id="tab-btn-movies"', "切换到" if False else "dedupe-empty-state"):
+            self.assertIn(k, dd, "dedupe")
+        self.assertNotIn("fa-layer-group text-[150px]", dd)
+        # 追剧日历：管理端页头走 p-head 绿色头图，会员版保留 cal-hero
+        cal = self._read(TEMPLATES_DIR, "calendar.html")
+        self.assertIn('<header class="p-head flex flex-col md:flex-row', cal)
+        self.assertIn("cal-hero", cal)
+        self.assertIn("cal-member", cal)
+        self.assertIn(".cal-card { background: #fff !important;", cal)
+        self.assertIn("{% if is_admin %}", cal)
+        # 求片管理：删除冗余说明文案 / 范围提示 / 重复统计条
+        rq = self._read(TEMPLATES_DIR, "requests_admin.html")
+        for gone in ("审核用户求片：同意后进入上片流程", "显示全部用户提交的求片",
+                     "rq-scope-hint", "rq-stats", "rq-stat"):
+            self.assertNotIn(gone, rq, "requests_admin")
+        for k in ("rq-hero", "rq-scopebar", "rq-toolbar", "待审核", "已入库", "已拒绝"):
+            self.assertIn(k, rq, "requests_admin")
+
+    def test_admin_ext_account_list_paginated(self):
+        tpl = self._read(TEMPLATES_DIR, "admin_ext.html")
+        for k in ("USER_PAGE", "users-page-info", "users-page-size", 'value="10"',
+                  'value="20"', 'value="50"', "changeUserPage", "users-prev", "users-next",
+                  "const pageRows = rows.slice((USER_PAGE - 1) * size, USER_PAGE * size);",
+                  "USER_PAGE=1; renderUsers()", "prev.disabled = USER_PAGE <= 1",
+                  "next.disabled = USER_PAGE >= pages"):
+            self.assertIn(k, tpl, "admin_ext")
+        css = self._read(APP_ROOT, "static", "css", "pulse.css")
+        for k in (".p-head select option { color: #1c2b21; background: #fff; }",
+                  '.p-head [class*="text-gray-700"]'):
+            self.assertIn(k, css)
 
     def test_mobile_dock_keeps_new_member_containers(self):
         css = self._read("static", "css", "mobile-dock.css")

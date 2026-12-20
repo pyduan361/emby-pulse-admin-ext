@@ -736,6 +736,11 @@ html.dark .p-page-head, html.dark .lt-head, html.dark .p-head {
     color: rgba(255, 255, 255, .82) !important;
 }
 .p-head [class*="text-gray-900"], .p-head [class*="text-gray-800"] { color: #fff !important; }
+.p-head [class*="text-gray-700"], .p-head [class*="text-gray-600"] { color: rgba(255, 255, 255, .9) !important; }
+.p-head button[class*="text-gray-500"] { color: rgba(255, 255, 255, .84) !important; }
+.p-head button[class*="hover:bg-white"]:hover, .p-head button[class*="hover:bg-gray-100"]:hover { background: rgba(255, 255, 255, .24) !important; }
+.p-head select, .p-head input { background: rgba(255, 255, 255, .14) !important; border-color: rgba(255, 255, 255, .28) !important; color: #fff !important; }
+.p-head select option { color: #1c2b21; background: #fff; }
 .p-head .lt-fresh { color: rgba(255,255,255,.82) !important; }
 
 /* 图标方块：半透明白，去掉彩色渐变与彩色阴影 */

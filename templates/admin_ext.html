@@ -64,7 +64,7 @@
     <div class="bg-white dark:bg-apple-cardDark border border-gray-100 dark:border-white/5 rounded-[24px] overflow-hidden mb-7">
         <div class="px-6 py-4 border-b border-gray-100 dark:border-white/5 flex items-center justify-between gap-3">
             <h2 class="text-[15px] font-black text-gray-900 dark:text-white"><i class="fa-solid fa-users text-brand-500 mr-2"></i>账号列表</h2>
-            <input id="user-search" oninput="renderUsers()" placeholder="搜索用户名" class="w-40 md:w-56 px-3 py-2 rounded-xl bg-gray-50 dark:bg-black/20 border border-gray-200 dark:border-white/10 text-[13px] outline-none focus:border-brand-400">
+            <input id="user-search" oninput="USER_PAGE=1; renderUsers()" placeholder="搜索用户名" class="w-40 md:w-56 px-3 py-2 rounded-xl bg-gray-50 dark:bg-black/20 border border-gray-200 dark:border-white/10 text-[13px] outline-none focus:border-brand-400">
         </div>
         <div class="overflow-x-auto">
             <table class="w-full text-[13px]">
@@ -80,6 +80,18 @@
                 </thead>
                 <tbody id="users-body" class="divide-y divide-gray-50 dark:divide-white/5"></tbody>
             </table>
+        </div>
+        <div class="px-5 py-3 border-t border-gray-100 dark:border-white/5 flex flex-col sm:flex-row items-center justify-between gap-3">
+            <span class="text-[12px] text-gray-500 font-bold" id="users-page-info">第 1 / 1 页</span>
+            <div class="flex items-center gap-2.5 flex-wrap">
+                <select id="users-page-size" onchange="USER_PAGE=1; renderUsers()" class="px-2.5 py-1.5 rounded-lg bg-gray-50 dark:bg-black/20 border border-gray-200 dark:border-white/10 text-[12px] font-bold text-gray-600 dark:text-gray-300 outline-none cursor-pointer">
+                    <option value="10">10 条/页</option>
+                    <option value="20">20 条/页</option>
+                    <option value="50">50 条/页</option>
+                </select>
+                <button onclick="changeUserPage(-1)" id="users-prev" class="px-3.5 py-1.5 rounded-lg bg-white dark:bg-white/10 border border-gray-200 dark:border-white/10 text-gray-700 dark:text-gray-200 text-[12px] font-bold disabled:opacity-40 transition">上一页</button>
+                <button onclick="changeUserPage(1)" id="users-next" class="px-3.5 py-1.5 rounded-lg bg-white dark:bg-white/10 border border-gray-200 dark:border-white/10 text-gray-700 dark:text-gray-200 text-[12px] font-bold disabled:opacity-40 transition">下一页</button>
+            </div>
         </div>
     </div>
 
@@ -144,6 +156,7 @@
 {% block scripts %}
 <script>
 let USERS = [], CLIENTS = [], CUR_USER = null;
+let USER_PAGE = 1;
 
 function toast(msg, bad) {
     const d = document.createElement('div');
@@ -205,13 +218,26 @@ function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
+function changeUserPage(d) { USER_PAGE += d; renderUsers(); }
+
 function renderUsers() {
     const kw = (document.getElementById('user-search').value || '').toLowerCase();
     const rows = USERS.filter(u => !kw || (u.name || '').toLowerCase().includes(kw));
     const body = document.getElementById('users-body');
+    const size = parseInt(document.getElementById('users-page-size').value) || 10;
+    const pages = Math.max(1, Math.ceil(rows.length / size));
+    if (USER_PAGE > pages) USER_PAGE = pages;
+    if (USER_PAGE < 1) USER_PAGE = 1;
+    const info = document.getElementById('users-page-info');
+    const prev = document.getElementById('users-prev');
+    const next = document.getElementById('users-next');
+    info.textContent = '第 ' + USER_PAGE + ' / ' + pages + ' 页 · 共 ' + rows.length + ' 个账号';
+    prev.disabled = USER_PAGE <= 1;
+    next.disabled = USER_PAGE >= pages;
     if (!rows.length) { body.innerHTML = '<tr><td colspan="6" class="px-6 py-10 text-center text-[13px] text-gray-400">没有匹配的账号</td></tr>'; return; }
 
-    body.innerHTML = rows.map(u => `
+    const pageRows = rows.slice((USER_PAGE - 1) * size, USER_PAGE * size);
+    body.innerHTML = pageRows.map(u => `
         <tr class="hover:bg-gray-50/60 dark:hover:bg-white/5">
             <td class="px-4 py-3">
                 <div class="font-bold text-gray-800 dark:text-gray-100">${esc(u.name)}</div>
