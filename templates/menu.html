@@ -6,6 +6,8 @@
 {% block head %}
 <style>
     body { background: #f4f7f4; }
+    /* 与个人中心一致：隐藏全站顶栏，绿头图贴顶（底栏已承担导航） */
+    header.p-topbar { display: none !important; }
     .menu-page { max-width: 412px; margin: 0 auto; padding: 0 16px 116px; color: #1c2b21; }
     .menu-hero { position: relative; overflow: hidden; margin: 0 -16px; padding: 22px 18px 24px; background: linear-gradient(135deg, #0e4d2e 0%, #1a7a4a 100%); color: #fff; border-bottom-left-radius: 24px; border-bottom-right-radius: 24px; }
     .menu-hero h1 { margin: 0; font-size: 30px; font-weight: 700; line-height: 1.1; }
@@ -243,6 +245,7 @@ function toggleDark() {
         root.classList.toggle('dark', on);
     } catch (e) {}
     try { localStorage.theme = on ? 'dark' : 'light'; } catch (e) {}
+    try { localStorage.setItem('theme', on ? 'dark' : 'light'); } catch (e) {}
     try { localStorage.setItem('ml_dark', on ? '1' : '0'); } catch (e) {}
     try { window.dispatchEvent(new Event('theme-changed')); } catch (e) {}
     mtoast(on ? '已切到深色模式' : '已切回浅色模式');
@@ -250,11 +253,14 @@ function toggleDark() {
 function initDark() {
     try {
         const root = document.documentElement || document.body;
-        if (!('theme' in localStorage) && localStorage.getItem('ml_dark') === '1') {
+        let stored = '';
+        try { stored = localStorage.getItem('theme') || localStorage.theme || ''; } catch (e) {}
+        if (!stored && localStorage.getItem('ml_dark') === '1') {
+            stored = 'dark';
             localStorage.theme = 'dark';
         }
         const clsDark = !!(root && root.classList && root.classList.contains('dark'));
-        const isDark = clsDark || localStorage.theme === 'dark';
+        const isDark = stored ? stored === 'dark' : (clsDark || localStorage.theme === 'dark');
         if (isDark) { root.classList.add('dark'); } else { root.classList.remove('dark'); }
         const sw = document.getElementById('darkSwitch');
         if (sw) {
@@ -264,6 +270,10 @@ function initDark() {
     } catch (e) {}
 }
 initDark();
+// 回退/前进复用页面缓存时缓存里的深色类可能和存储不一致，每次显示都重新对齐
+window.addEventListener('pageshow', initDark);
+document.addEventListener('pageshow', initDark);
+document.addEventListener('visibilitychange', function () { if (!document.hidden) initDark(); });
 loadNotfyPrefs();
 loadMenuUser();
 document.addEventListener('keydown', function (ev) {

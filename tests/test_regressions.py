@@ -5065,3 +5065,40 @@ class LibraryPosterRetryTest(unittest.TestCase):
             nb._push_library_entry({"Id": "e1", "Type": "Episode", "SeriesId": "s1", "Name": "x"})
         self.assertIsNone(seen.get("photo"))
         self.assertIsNone(seen.get("wcom"))
+
+
+class MemberTopbarUnitsAndDarkBackTest(unittest.TestCase):
+    """会员求片/菜单隐藏旧顶栏、播放报表补单位、深色回退不丢。"""
+
+    def _read(self, *parts):
+        with open(os.path.join(*parts), encoding="utf-8") as f:
+            return f.read()
+
+    def test_reqs_and_menu_hide_global_topbar(self):
+        for name in ("reqs.html", "menu.html"):
+            tpl = self._read(TEMPLATES_DIR, name)
+            self.assertIn("header.p-topbar { display: none !important; }", tpl)
+
+    def test_playreport_plays_and_avg_have_units(self):
+        tpl = self._read(TEMPLATES_DIR, "playreport.html")
+        # 管理端 / 会员端两套 KPI 的总播放次数都补「次」
+        self.assertIn('<span id="kpi-plays" class="p-num">—</span><span class="p-kpi-unit">次</span>', tpl)
+        self.assertIn('<span id="kpi-plays" class="pr-kpi-n">—</span><span class="pr-kpi-u">次</span>', tpl)
+        # 平均单次即使没有分母也保留单位，不再拼出空单位
+        self.assertIn("const avg = fmtDur(avgBase ? Math.round((t.secs || 0) / avgBase) : 0);", tpl)
+        self.assertIn("document.getElementById('kpi-avg-unit').textContent = avg.u;", tpl)
+        self.assertIn("${card('播放次数', fmtInt(plays) + ' 次')}", tpl)
+        self.assertIn("${card('平均单次', plays ? (avg.v + ' ' + avg.u) : ('— ' + avg.u))}", tpl)
+
+    def test_dark_theme_reapplied_on_pageshow(self):
+        layout = self._read(TEMPLATES_DIR, "layout.html")
+        self.assertIn("function applyThemeNow()", layout)
+        self.assertIn("window.addEventListener('pageshow', applyThemeNow);", layout)
+        self.assertIn("document.addEventListener('pageshow', applyThemeNow);", layout)
+        self.assertIn("localStorage.setItem('theme', val);", layout)
+        myfreq = self._read(TEMPLATES_DIR, "myfreq.html")
+        self.assertIn("function applyThemeNow()", myfreq)
+        self.assertIn("document.addEventListener('pageshow', applyThemeNow);", myfreq)
+        menu = self._read(TEMPLATES_DIR, "menu.html")
+        self.assertIn("window.addEventListener('pageshow', initDark);", menu)
+        self.assertIn("localStorage.setItem('theme', on ? 'dark' : 'light');", menu)

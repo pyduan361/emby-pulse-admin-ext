@@ -123,11 +123,26 @@ function URLSearchParams(input) {
                 }
             }
         }
-        if (localStorage.theme === 'dark' || (!('theme' in localStorage) && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
-            document.documentElement.classList.add('dark')
-        } else {
-            document.documentElement.classList.remove('dark')
-        }
+        (function () {
+            function storedTheme() {
+                var t = '';
+                try { t = localStorage.getItem('theme') || localStorage.theme || ''; } catch (e) { t = ''; }
+                if (!t) { try { t = localStorage.getItem('ml_dark') === '1' ? 'dark' : ''; } catch (e) {} }
+                return t;
+            }
+            function applyThemeNow() {
+                var t = storedTheme();
+                var isDark = t === 'dark' || (!t && window.matchMedia('(prefers-color-scheme: dark)').matches);
+                if (isDark) { document.documentElement.classList.add('dark'); }
+                else { document.documentElement.classList.remove('dark'); }
+            }
+            applyThemeNow();
+            // 浏览器回退/前进复用页面缓存时不会重跑 <head> 脚本，
+            // 每次页面重新显示都按存储的主题重刷一次，避免深色模式「回退即丢失」
+            window.addEventListener('pageshow', applyThemeNow);
+            document.addEventListener('pageshow', applyThemeNow);
+            document.addEventListener('visibilitychange', function () { if (!document.hidden) applyThemeNow(); });
+        })();
     </script>
     <style>
         /* 字体走系统栈：原来这里 @import 谷歌字体，是渲染阻塞的境外请求，
@@ -647,7 +662,11 @@ function URLSearchParams(input) {
         document.addEventListener('DOMContentLoaded', restoreSideGroups);
 
         function toggleTheme() {
-            const isDark = document.documentElement.classList.toggle('dark'); localStorage.theme = isDark ? 'dark' : 'light'; window.dispatchEvent(new Event('theme-changed'));
+            const isDark = document.documentElement.classList.toggle('dark');
+            const val = isDark ? 'dark' : 'light';
+            try { localStorage.theme = val; } catch (e) {}
+            try { localStorage.setItem('theme', val); } catch (e) {}
+            window.dispatchEvent(new Event('theme-changed'));
         }
         function syncThemeSwitch() {
             const isDark = document.documentElement.classList.contains('dark');
@@ -656,6 +675,8 @@ function URLSearchParams(input) {
         }
         function toggleThemeSync() { toggleTheme(); syncThemeSwitch(); }
         document.addEventListener('DOMContentLoaded', syncThemeSwitch);
+        window.addEventListener('pageshow', syncThemeSwitch);
+        document.addEventListener('pageshow', syncThemeSwitch);
         
         const globalEmbyBaseUrl = "{{ emby_url | default('') }}"; const globalEmbyServerId = "{{ server_id | default('') }}";
         

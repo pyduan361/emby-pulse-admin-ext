@@ -229,7 +229,7 @@ html.dark .pr-search input { background: #1b2620; border-color: #26332b; }
         </div>
         <div class="p-kpi">
             <div class="p-kpi-label"><i class="fa-solid fa-circle-play"></i> 总播放次数</div>
-            <div class="p-kpi-value"><span id="kpi-plays" class="p-num">—</span></div>
+            <div class="p-kpi-value"><span id="kpi-plays" class="p-num">—</span><span class="p-kpi-unit">次</span></div>
             <div class="p-kpi-foot" id="foot-plays">开始播放即计一次</div>
         </div>
         <div class="p-kpi">
@@ -253,7 +253,7 @@ html.dark .pr-search input { background: #1b2620; border-color: #26332b; }
         </div>
         <div class="pr-kpi">
             <div class="pr-kpi-l"><i class="fa-solid fa-circle-play"></i> 总播放次数</div>
-            <div class="pr-kpi-v"><span id="kpi-plays" class="pr-kpi-n">—</span></div>
+            <div class="pr-kpi-v"><span id="kpi-plays" class="pr-kpi-n">—</span><span class="pr-kpi-u">次</span></div>
             <div class="pr-kpi-f" id="foot-plays">开始播放即计一次</div>
         </div>
         <div class="pr-kpi">
@@ -455,9 +455,10 @@ async function loadAll(manual) {
     document.getElementById('kpi-dur-unit').textContent = dur.u;
     document.getElementById('kpi-plays').textContent = fmtInt(t.plays);
     // 会员版口径：平均单次 = 总时长 ÷ 播放次数；管理员全站 = 总时长 ÷ 活跃用户
+    // 没有可比分母时也保留「分钟」单位，避免出现只有数字/横线没单位的指标
     const avgBase = ST.scope === 'all' ? t.users : t.plays;
-    const avg = avgBase ? fmtDur(Math.round((t.secs || 0) / avgBase)) : { v: '—', u: '' };
-    document.getElementById('kpi-avg').textContent = avg.v;
+    const avg = fmtDur(avgBase ? Math.round((t.secs || 0) / avgBase) : 0);
+    document.getElementById('kpi-avg').textContent = avgBase ? avg.v : '—';
     document.getElementById('kpi-avg-unit').textContent = avg.u;
     document.getElementById('kpi-items').textContent = t.users ? ((t.items || 0) / t.users).toFixed(1) : '—';
 
@@ -596,7 +597,7 @@ async function selectUser(uid, quiet) {
     const k = d.kpi || {};
     const plays = k.plays || (k.current || {}).plays || 0;
     const secs = k.duration || (k.current || {}).duration || 0;
-    const avg = plays ? fmtDur(Math.round(secs / plays)) : { v: '—', u: '' };
+    const avg = fmtDur(plays ? Math.round(secs / plays) : 0);
     const fav = (d.favorites || []).slice(0, 6);
     const maxFav = Math.max(1, ...fav.map(x => x.plays));
 
@@ -638,8 +639,8 @@ async function selectUser(uid, quiet) {
     document.getElementById('u-body').innerHTML = `
         <div class="flex gap-4 flex-wrap mb-4 pb-4" style="border-bottom:1px solid rgba(148,163,184,.18)">
             ${card('观看时长', fmtDur(secs).v + ' ' + fmtDur(secs).u)}
-            ${card('播放次数', fmtInt(plays))}
-            ${card('平均单次', avg.v + ' ' + avg.u)}
+            ${card('播放次数', fmtInt(plays) + ' 次')}
+            ${card('平均单次', plays ? (avg.v + ' ' + avg.u) : ('— ' + avg.u))}
             ${card('活跃天数', fmtInt(meta.days || 0) + ' 天')}
             ${card('偏爱内容', fav.length ? esc(short(fav[0].name)) : '—')}
         </div>

@@ -12,10 +12,24 @@
 <script>
 // 跟随用户中心一样的主题规则，避免从深色页跳过来突然一片白
 (function () {
-    var t = localStorage.getItem('theme');
-    if (t === 'dark' || (!t && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
-        document.documentElement.classList.add('dark');
+    function storedTheme() {
+        var t = '';
+        try { t = localStorage.getItem('theme') || localStorage.theme || ''; } catch (e) { t = ''; }
+        if (!t) { try { t = localStorage.getItem('ml_dark') === '1' ? 'dark' : ''; } catch (e) {} }
+        return t;
     }
+    function applyThemeNow() {
+        var t = storedTheme();
+        if (t === 'dark' || (!t && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+            document.documentElement.classList.add('dark');
+        } else {
+            document.documentElement.classList.remove('dark');
+        }
+    }
+    applyThemeNow();
+    window.addEventListener('pageshow', applyThemeNow);
+    document.addEventListener('pageshow', applyThemeNow);
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) applyThemeNow(); });
 })();
 </script>
 <style>
