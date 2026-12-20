@@ -4261,7 +4261,7 @@ class BotReqListCommandTest(unittest.TestCase):
         with mock.patch.object(BU, "_admin_req_do") as do, mock.patch.object(BU, "_pending_clear"):
             BU._admin_cb("rls:2:101_0", "999", mock.Mock(), "tg")
         do.assert_called_once()
-        self.assertEqual(do.call_args[0][2], "done")
+        self.assertEqual(do.call_args[0][3], "done")
         self.assertEqual(do.call_args[1].get("back"), "detail")
         # 删除确认面板
         with mock.patch.object(BU, "_req_row_by_key", return_value=rd):
