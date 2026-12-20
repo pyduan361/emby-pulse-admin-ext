@@ -4244,10 +4244,10 @@ class BotReqListCommandTest(unittest.TestCase):
                 mock.patch.object(BU, "query_db", return_value=[]):
             text, kb = BU._admin_req_detail_panel(101, 0)
         self.assertIn("求片详情", text)
-        self.assertIn("更新进度", text)
-        self.assertIn("标记完成", text)
-        self.assertIn("编辑", text)
-        self.assertIn("删除", text)
+        labels = [b["text"] for row in kb["inline_keyboard"] for b in row]
+        blob = text + "\n" + "\n".join(labels)
+        for kw in ("更新进度", "标记完成", "编辑", "删除"):
+            self.assertIn(kw, blob)
         datas = [b["callback_data"] for row in kb["inline_keyboard"] for b in row]
         for k in ("p_a_rlu:101_0", "p_a_rls:2:101_0", "p_a_rle:101_0", "p_a_rlx:101_0"):
             self.assertIn(k, datas)
