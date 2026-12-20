@@ -57,6 +57,13 @@
     .rq-stat b { display: block; font-size: 21px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
     .rq-stat span { font-size: 11.5px; color: rgba(255, 255, 255, .78); }
     .rq-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; background: #fff; border-radius: 20px; box-shadow: 0 6px 24px rgba(14, 77, 46, .07); }
+    .rq-scopebar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .rq-scope { display: inline-flex; gap: 4px; padding: 3px; border-radius: 999px; background: #eef6f0; max-width: 100%; overflow-x: auto; scrollbar-width: none; -ms-overflow-style: none; }
+    .rq-scope::-webkit-scrollbar { display: none; }
+    .rq-scope-btn { border: none; background: transparent; color: #4c6b58; font-size: 12.5px; font-weight: 700; padding: 8px 14px; border-radius: 999px; white-space: nowrap; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; min-height: 34px; transition: .18s; }
+    .rq-scope-btn.on { background: #1a7a4a; color: #fff; box-shadow: 0 4px 12px rgba(26, 122, 74, .28); }
+    .rq-scope-btn em { font-style: normal; font-size: 11px; opacity: .78; font-variant-numeric: tabular-nums; }
+    .rq-scope-hint { font-size: 11.5px; color: #7c8a80; }
     .rq-tabs { display: flex; gap: 4px; padding: 3px; border-radius: 999px; background: #eef6f0; overflow-x: auto; max-width: 100%; }
     .rq-tab { border: none; background: transparent; color: #4c6b58; font-size: 12.5px; font-weight: 700; padding: 8px 14px; border-radius: 999px; white-space: nowrap; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; transition: .18s; min-height: 34px; }
     .rq-tab.on { background: #1a7a4a; color: #fff; box-shadow: 0 4px 12px rgba(26, 122, 74, .28); }
@@ -109,9 +116,10 @@
         .rq-hero h2 { font-size: 22px; }
     }
     html.dark .rq-toolbar, html.dark .rq-card, html.dark .rq-empty { background: #161f1a; }
-    html.dark .rq-tabs { background: #1e3a29; }
-    html.dark .rq-tab { color: #9fc4ae; }
-    html.dark .rq-tab.on { background: #2f8f5c; color: #fff; }
+    html.dark .rq-tabs, html.dark .rq-scope { background: #1e3a29; }
+    html.dark .rq-tab, html.dark .rq-scope-btn { color: #9fc4ae; }
+    html.dark .rq-tab.on, html.dark .rq-scope-btn.on { background: #2f8f5c; color: #fff; }
+    html.dark .rq-scope-hint { color: #98a89d; }
     html.dark .rq-check { color: #9fc4ae; }
     html.dark .rq-title { color: #e6efe9; }
     html.dark .rq-meta, html.dark .rq-user, html.dark .rq-empty { color: #98a89d; }
@@ -174,8 +182,16 @@
                     <div class="rq-stat"><b x-text="reqCounts.pending"></b><span>待审核</span></div>
                     <div class="rq-stat"><b x-text="reqCounts.done"></b><span>已入库</span></div>
                     <div class="rq-stat"><b x-text="reqCounts.rejected"></b><span>已拒绝</span></div>
-                    <div class="rq-stat"><b x-text="requests.length"></b><span>全部求片</span></div>
+                    <div class="rq-stat"><b x-text="reqCounts.all"></b><span>全部求片</span></div>
                 </div>
+            </div>
+
+            <div class="rq-scopebar">
+                <div class="rq-scope" role="tablist" aria-label="求片范围">
+                    <button type="button" class="rq-scope-btn" :class="scope === 'all' ? 'on' : ''" role="tab" :aria-selected="scope === 'all'" @click="setScope('all')"><i class="fa-solid fa-globe"></i>全站求片 <em x-text="scopeCounts.all"></em></button>
+                    <button type="button" class="rq-scope-btn" :class="scope === 'mine' ? 'on' : ''" role="tab" :aria-selected="scope === 'mine'" @click="setScope('mine')"><i class="fa-solid fa-user"></i>我的求片 <em x-text="scopeCounts.mine"></em></button>
+                </div>
+                <span class="rq-scope-hint" x-text="scope === 'mine' ? '仅显示当前账号提交的求片' : '显示全部用户提交的求片'"></span>
             </div>
 
             <div class="rq-toolbar">
@@ -183,7 +199,7 @@
                     <button type="button" class="rq-tab" :class="filterStatus === 'pending' ? 'on' : ''" @click="filterStatus = 'pending'">待审核 <em x-text="reqCounts.pending"></em></button>
                     <button type="button" class="rq-tab" :class="filterStatus === 'done' ? 'on' : ''" @click="filterStatus = 'done'">已入库 <em x-text="reqCounts.done"></em></button>
                     <button type="button" class="rq-tab" :class="filterStatus === 'rejected' ? 'on' : ''" @click="filterStatus = 'rejected'">已拒绝 <em x-text="reqCounts.rejected"></em></button>
-                    <button type="button" class="rq-tab" :class="filterStatus === 'all' ? 'on' : ''" @click="filterStatus = 'all'">全部 <em x-text="requests.length"></em></button>
+                    <button type="button" class="rq-tab" :class="filterStatus === 'all' ? 'on' : ''" @click="filterStatus = 'all'">全部 <em x-text="reqCounts.all"></em></button>
                 </div>
                 <div class="rq-tools">
                     <label class="rq-check" x-show="filteredRequests.length > 0">
@@ -235,7 +251,7 @@
                 </template>
             </div>
 
-            <div class="rq-empty" x-show="filteredRequests.length === 0" x-cloak>当前分类下暂无求片</div>
+            <div class="rq-empty" x-show="filteredRequests.length === 0" x-cloak x-text="emptyText"></div>
         </div>
     </div>
 
@@ -368,6 +384,7 @@
             requests: [],
             feedbacks: [],
             filterStatus: 'pending',
+            scope: 'all',
             feedFilter: 'all', 
             isOperating: false,
             toast: { show: false, message: '', type: 'success' },
@@ -397,9 +414,19 @@
                 else this.loadFeedback();
             },
 
+            get scopedRequests() {
+                if (this.scope === 'mine') return this.requests.filter(r => !!r.mine);
+                return this.requests;
+            },
+
+            get scopeCounts() {
+                return { all: this.requests.length, mine: this.requests.filter(r => !!r.mine).length };
+            },
+
             get reqCounts() {
-                const c = { pending: 0, done: 0, rejected: 0 };
-                this.requests.forEach(r => {
+                const c = { pending: 0, done: 0, rejected: 0, all: 0 };
+                this.scopedRequests.forEach(r => {
+                    c.all++;
                     if (r.status === 2) c.done++;
                     else if (r.status === 3) c.rejected++;
                     else c.pending++;
@@ -408,11 +435,23 @@
             },
 
             get filteredRequests() {
-                if (this.filterStatus === 'all') return this.requests;
-                if (this.filterStatus === 'pending') return this.requests.filter(r => r.status === 0 || r.status === 1 || r.status === 4);
-                if (this.filterStatus === 'done') return this.requests.filter(r => r.status === 2);
-                if (this.filterStatus === 'rejected') return this.requests.filter(r => r.status === 3);
-                return this.requests;
+                const base = this.scopedRequests;
+                if (this.filterStatus === 'all') return base;
+                if (this.filterStatus === 'pending') return base.filter(r => r.status === 0 || r.status === 1 || r.status === 4);
+                if (this.filterStatus === 'done') return base.filter(r => r.status === 2);
+                if (this.filterStatus === 'rejected') return base.filter(r => r.status === 3);
+                return base;
+            },
+
+            get emptyText() {
+                if (this.scope === 'mine') return this.filterStatus === 'all' ? '当前账号还没有提交过求片' : '我的求片中当前分类暂无记录';
+                return '当前分类下暂无求片';
+            },
+
+            setScope(scope) {
+                if (this.scope === scope) return;
+                this.scope = scope;
+                this.selectedKeys = [];
             },
 
             reqPillClass(st) {

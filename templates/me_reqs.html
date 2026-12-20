@@ -9,11 +9,7 @@
     .mr-page { max-width: 412px; margin: 0 auto; padding: 0 16px 116px; color: #1c2b21; }
     .m-hero { position: relative; overflow: hidden; margin: 0 -16px; padding: 20px 18px 22px; background: linear-gradient(135deg, #0e4d2e 0%, #1a7a4a 100%); color: #fff; border-bottom-left-radius: 24px; border-bottom-right-radius: 24px; }
     .m-hero h1 { margin: 0; font-size: 30px; font-weight: 700; line-height: 1.1; }
-    .m-hero p { margin: 8px 0 0; font-size: 13px; color: rgba(255, 255, 255, .8); }
-    .mr-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 14px; }
-    .mr-stat { min-width: 0; padding: 9px 8px; border-radius: 14px; background: rgba(255, 255, 255, .12); }
-    .mr-stat b { display: block; font-size: 20px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
-    .mr-stat span { font-size: 11px; color: rgba(255, 255, 255, .78); white-space: nowrap; }
+
 
     /* 工具栏：分类切换 + 额度/条数 + 去求片（分组对齐，避免宽屏四散） */
     .mr-toolbar { margin-top: 12px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 10px; padding: 10px 12px; background: #fff; border-radius: 20px; box-shadow: 0 6px 24px rgba(14, 77, 46, .07); }
@@ -82,7 +78,6 @@
         .mr-page { max-width: 1080px; padding: 18px 24px 44px; }
         .m-hero { margin: 0; padding: 22px 24px 24px; border-radius: 24px; }
         .m-hero h1 { font-size: 26px; }
-        .mr-stats { max-width: 520px; }
         .mr-grid { margin-top: 14px; }
     }
 
@@ -114,13 +109,6 @@
 <div class="p-page mr-page">
     <header class="m-hero">
         <h1>我的求片</h1>
-        <p>提交过的求片与入库进度</p>
-        <div class="mr-stats" aria-label="求片统计">
-            <div class="mr-stat"><b id="mrStatPending">—</b><span>待审核</span></div>
-            <div class="mr-stat"><b id="mrStatDone">—</b><span>已入库</span></div>
-            <div class="mr-stat"><b id="mrStatReject">—</b><span>已拒绝</span></div>
-            <div class="mr-stat"><b id="mrStatAll">—</b><span>全部求片</span></div>
-        </div>
     </header>
 
     <div class="mr-toolbar">
@@ -240,10 +228,6 @@ function renderMyReqs() {
     if (!box) return;
     const c = mrCounts();
     const setText = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = String(v); };
-    setText('mrStatPending', c.pending);
-    setText('mrStatDone', c.done);
-    setText('mrStatReject', c.reject);
-    setText('mrStatAll', c.all);
     setText('mrTabAll', c.all);
     setText('mrTabPending', c.pending);
     setText('mrTabDone', c.done);

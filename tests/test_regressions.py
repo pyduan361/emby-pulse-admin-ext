@@ -4537,12 +4537,19 @@ class AdminRequestPageDesignTest(unittest.TestCase):
         self.assertIn("viewMode === 'feedback'", tpl)
         self.assertIn("filterStatus === 'pending'", tpl)
         self.assertIn("filterStatus === 'done'", tpl)
+        # 管理端求片页分「全站求片 / 我的求片」
+        for k in ("rq-scopebar", "rq-scope-btn", "全站求片", "我的求片", "scope === 'mine'",
+                  "setScope('all')", "setScope('mine')", "scopedRequests", "scopeCounts", "emptyText"):
+            self.assertIn(k, tpl)
 
     def test_manage_requests_api_provides_season_and_progress(self):
         src = self._read("app", "routers", "media_request.py")
         self.assertIn("def _req_episode_progress", src)
         self.assertIn('"base_title": base_title', src)
         self.assertIn('"ep_done": ep_done, "ep_total": ep_total', src)
+        # 管理端接口区分「我的求片」：按当前管理员 Emby ID 匹配求片人
+        self.assertIn('GROUP_CONCAT(r.user_id, '|') as uids', src)
+        self.assertIn('"requester_ids": ids, "mine": bool(cur_uid and cur_uid in ids)', src)
 
     def test_admin_callbacks_edit_page_in_place(self):
         src = self._read("app", "services", "bot_user.py")
@@ -4583,7 +4590,7 @@ class MemberRequestPageAlignmentTest(unittest.TestCase):
 
     def test_member_page_mirrors_admin_fields_and_responsive_grid(self):
         page = self._read("templates", "me_reqs.html")
-        for k in ("mr-page", "m-hero", "mr-stats", "mr-toolbar", "mr-tabs", "mr-tab",
+        for k in ("mr-page", "m-hero", "mr-toolbar", "mr-tabs", "mr-tab",
                   "mr-grid", "mr-card", "mr-poster", "mr-pill", "mr-prog", "mr-prog-bar",
                   "base_title", "ep_done", "ep_total", "reject_reason", "mrDate",
                   "MR_STATUS_TEXT", "待审核", "已入库", "已拒绝",
@@ -4595,6 +4602,9 @@ class MemberRequestPageAlignmentTest(unittest.TestCase):
         for bad in ("doAction", "batchAction", "openRejectModal", "requests_admin", "adminApp",
                     "同意", "批量", "管理员权限", "/web/index.html"):
             self.assertNotIn(bad, page)
+        # 顶部统计块已删除（分类计数保留在工具栏标签上）
+        for gone in ("mr-stats", "mrStatPending", "提交过的求片与入库进度"):
+            self.assertNotIn(gone, page)
 
     def test_app_my_api_carries_admin_aligned_fields_and_lazy_match(self):
         src = self._read("app", "routers", "media_request.py")

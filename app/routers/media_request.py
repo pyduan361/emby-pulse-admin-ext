@@ -1135,23 +1135,32 @@ def _req_episode_progress(tmdb_id, media_type, season=0):
 @router.get("/api/manage/requests")
 def get_all_requests(request: Request):
     if not request.session.get("user"): return {"status": "error", "message": "无权访问"}
+    # 当前登录管理员（同时也有 req_user）的 Emby 用户 ID，用于区分「我的求片 / 全站求片」
+    cur_uid = ""
+    ru = request.session.get("req_user") or {}
+    if ru.get("Id"): cur_uid = str(ru.get("Id"))
+    if not cur_uid:
+        u = request.session.get("user") or {}
+        cur_uid = str(u.get("id") or u.get("Id") or "")
     conn = sqlite3.connect(DB_PATH); c = conn.cursor()
-    query = "SELECT m.tmdb_id, m.media_type, m.title, m.year, m.poster_path, m.status, m.season, m.created_at, COUNT(r.user_id) as cnt, GROUP_CONCAT(COALESCE(r.username, '系统用户'), ', ') as users, m.reject_reason FROM media_requests m LEFT JOIN request_users r ON m.tmdb_id = r.tmdb_id AND m.season = r.season GROUP BY m.tmdb_id, m.season ORDER BY m.status ASC, m.created_at DESC"
+    query = "SELECT m.tmdb_id, m.media_type, m.title, m.year, m.poster_path, m.status, m.season, m.created_at, COUNT(r.user_id) as cnt, GROUP_CONCAT(COALESCE(r.username, '系统用户'), ', ') as users, m.reject_reason, GROUP_CONCAT(r.user_id, '|') as uids FROM media_requests m LEFT JOIN request_users r ON m.tmdb_id = r.tmdb_id AND m.season = r.season GROUP BY m.tmdb_id, m.season ORDER BY m.status ASC, m.created_at DESC"
     c.execute(query)
     rows = c.fetchall()
     conn.close()
-    
+
     results = []
     for r in rows:
         base_title = str(r[2] or "")
         ep_done, ep_total = (0, 0)
         if r[1] == 'tv' and int(r[5] or 0) == 2:
             ep_done, ep_total = _req_episode_progress(r[0], r[1], r[6])
+        ids = [x for x in str(r[11] or "").split("|") if x]
         results.append({"tmdb_id": r[0], "media_type": r[1], "title": base_title + (f" 第 {r[6]} 季" if r[1]=='tv' else ""),
                         "base_title": base_title, "year": r[3], "poster_path": r[4], "status": r[5], "season": r[6],
                         "created_at": r[7], "request_count": r[8], "requested_by": r[9], "reject_reason": r[10],
-                        "ep_done": ep_done, "ep_total": ep_total})
-    return {"status": "success", "data": results}
+                        "ep_done": ep_done, "ep_total": ep_total,
+                        "requester_ids": ids, "mine": bool(cur_uid and cur_uid in ids)})
+    return {"status": "success", "data": results, "current_user_id": cur_uid}
 
 @router.post("/api/manage/requests/batch")
 def batch_manage_action(data: BulkAdminActionModel, request: Request):
