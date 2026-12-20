@@ -241,7 +241,6 @@ function URLSearchParams(input) {
                     <a href="/points" class="p-side-link{% if active_page == 'points' %} active{% endif %}"><i class="fa-solid fa-wallet"></i><span>茉莉币</span></a>
                     <a href="/announce" class="p-side-link{% if active_page == 'announce' %} active{% endif %}"><i class="fa-solid fa-bullhorn"></i><span>公告中心</span></a>
                     <a href="/me" class="p-side-link{% if active_page == 'me' %} active{% endif %}"><i class="fa-solid fa-house-user"></i><span>个人中心</span></a>
-                    <a href="/reqs" class="p-side-link{% if active_page == 'reqs' %} active{% endif %}"><i class="fa-solid fa-clapperboard"></i><span>求片</span></a>
                     </div>
                 </div>
                 <div class="p-side-group" data-group="sec">
@@ -270,9 +269,6 @@ function URLSearchParams(input) {
                 <div class="p-side-group" data-group="member">
                     <div class="p-side-items">
                     <a href="/me" class="p-side-link{% if active_page == 'me' %} active{% endif %}"><i class="fa-solid fa-house-user"></i><span>个人中心</span></a>
-                    <a href="/reqs" class="p-side-link{% if active_page == 'reqs' %} active{% endif %}"><i class="fa-solid fa-clapperboard"></i><span>求片</span></a>
-                    <a href="/myfreq" class="p-side-link{% if active_page == 'myfreq' %} active{% endif %}"><i class="fa-solid fa-wave-square"></i><span>我的请求频率</span></a>
-                    <a href="/logout" class="p-side-link"><i class="fa-solid fa-arrow-right-from-bracket"></i><span>退出登录</span></a>
                     </div>
                 </div>
                 {% endif %}
@@ -430,8 +426,7 @@ function URLSearchParams(input) {
         <div class="flex justify-center pt-4 pb-3 shrink-0"><div class="w-10 h-1.5 bg-gray-400/50 dark:bg-gray-600/50 rounded-full"></div></div><div class="px-5 py-2 overflow-y-auto mac-scrollbar space-y-5 flex-1" id="sheet-scroll-content">
             {% if is_admin %}
             <div class="bg-white/60 dark:bg-apple-cardDark/60 backdrop-blur-md rounded-2xl overflow-hidden shadow-sm border border-white/50 dark:border-white/5">
-                <a href="/me" class="flex items-center justify-between p-3.5 active:bg-gray-50/50 dark:active:bg-apple-hoverDark/50 border-b border-gray-200/50 dark:border-white/5"><div class="flex items-center gap-3"><div class="w-7 h-7 rounded-[8px] bg-brand-500 text-white flex justify-center items-center"><i class="fa-solid fa-house-user"></i></div><span class="text-[15px] font-medium">个人中心</span></div><i class="fa-solid fa-chevron-right text-[12px] text-gray-400 dark:text-gray-500"></i></a>
-                <a href="/reqs" class="flex items-center justify-between p-3.5 active:bg-gray-50/50 dark:active:bg-apple-hoverDark/50"><div class="flex items-center gap-3"><div class="w-7 h-7 rounded-[8px] bg-sky-500 text-white flex justify-center items-center"><i class="fa-solid fa-clapperboard"></i></div><span class="text-[15px] font-medium">求片</span></div><i class="fa-solid fa-chevron-right text-[12px] text-gray-400 dark:text-gray-500"></i></a>
+                <a href="/me" class="flex items-center justify-between p-3.5 active:bg-gray-50/50 dark:active:bg-apple-hoverDark/50"><div class="flex items-center gap-3"><div class="w-7 h-7 rounded-[8px] bg-brand-500 text-white flex justify-center items-center"><i class="fa-solid fa-house-user"></i></div><span class="text-[15px] font-medium">个人中心</span></div><i class="fa-solid fa-chevron-right text-[12px] text-gray-400 dark:text-gray-500"></i></a>
             </div>
 
             <div class="bg-white/60 dark:bg-apple-cardDark/60 backdrop-blur-md rounded-2xl overflow-hidden shadow-sm border border-white/50 dark:border-white/5">
@@ -467,9 +462,7 @@ function URLSearchParams(input) {
             
             {% else %}
             <div class="bg-white/60 dark:bg-apple-cardDark/60 backdrop-blur-md rounded-2xl overflow-hidden shadow-sm border border-white/50 dark:border-white/5">
-                <a href="/me" class="flex items-center justify-between p-3.5 active:bg-gray-50/50 dark:active:bg-apple-hoverDark/50 border-b border-gray-200/50 dark:border-white/5"><div class="flex items-center gap-3"><div class="w-7 h-7 rounded-[8px] bg-brand-500 text-white flex justify-center items-center"><i class="fa-solid fa-house-user"></i></div><span class="text-[15px] font-medium">个人中心</span></div><i class="fa-solid fa-chevron-right text-[12px] text-gray-400 dark:text-gray-500"></i></a>
-                <a href="/reqs" class="flex items-center justify-between p-3.5 active:bg-gray-50/50 dark:active:bg-apple-hoverDark/50 border-b border-gray-200/50 dark:border-white/5"><div class="flex items-center gap-3"><div class="w-7 h-7 rounded-[8px] bg-sky-500 text-white flex justify-center items-center"><i class="fa-solid fa-clapperboard"></i></div><span class="text-[15px] font-medium">求片</span></div><i class="fa-solid fa-chevron-right text-[12px] text-gray-400 dark:text-gray-500"></i></a>
-                <a href="/myfreq" class="flex items-center justify-between p-3.5 active:bg-gray-50/50 dark:active:bg-apple-hoverDark/50"><div class="flex items-center gap-3"><div class="w-7 h-7 rounded-[8px] bg-indigo-500 text-white flex justify-center items-center"><i class="fa-solid fa-wave-square"></i></div><span class="text-[15px] font-medium">请求频率</span></div><i class="fa-solid fa-chevron-right text-[12px] text-gray-400 dark:text-gray-500"></i></a>
+                <a href="/me" class="flex items-center justify-between p-3.5 active:bg-gray-50/50 dark:active:bg-apple-hoverDark/50"><div class="flex items-center gap-3"><div class="w-7 h-7 rounded-[8px] bg-brand-500 text-white flex justify-center items-center"><i class="fa-solid fa-house-user"></i></div><span class="text-[15px] font-medium">个人中心</span></div><i class="fa-solid fa-chevron-right text-[12px] text-gray-400 dark:text-gray-500"></i></a>
             </div>
 
             {% endif %}

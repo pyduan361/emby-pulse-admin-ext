@@ -2879,12 +2879,20 @@ def api_load_triage(request: Request,
 @router.get("/api/load/myfreq")
 def api_my_freq(request: Request, range: str = "24h",
                 frm: str = Query("", alias="from"),
-                to: str = Query("", alias="to")):
+                to: str = Query("", alias="to"),
+                scope: str = "mine"):
+    """请求频率数据。
+
+    · 普通会员：无论传什么 scope 都只按会话 uid 过滤，只能看到自己；
+    · 管理员：scope=mine（默认）看自己的，scope=all 看全站所有账号/设备。
+    """
     is_admin, uid, uname = _viewer(request)
     if not uid and not uname:
         return {"status": "error", "message": "请先登录"}
 
-    ck = "myfreq:%s:%s:%s:%s" % (uid or uname, range, frm, to)
+    view_all = bool(is_admin and str(scope or "").lower() == "all")
+    view_scope = "all" if view_all else "mine"
+    ck = "myfreq:%s:%s:%s:%s:%s" % (uid or uname, view_scope, range, frm, to)
     cached = _cache_get(ck)
     if cached:
         return {"status": "success", "data": cached}
@@ -2906,11 +2914,12 @@ def api_my_freq(request: Request, range: str = "24h",
             return []
 
     # 设备归属：反代改写 IP 后请求会记成 d:<deviceId> 或 i:<指纹>，
-    # 只有设备表能证明「这台设备是我的」。
+    # 只有设备表能证明「这台设备是我的」。全站视图不需要这层归属判断。
     dev_owner = {}
-    for r in _q("SELECT device_id,user_id FROM dev_map"):
-        if r["device_id"] and r["user_id"]:
-            dev_owner[str(r["device_id"])] = str(r["user_id"])
+    if not view_all:
+        for r in _q("SELECT device_id,user_id FROM dev_map"):
+            if r["device_id"] and r["user_id"]:
+                dev_owner[str(r["device_id"])] = str(r["user_id"])
 
     rows = _q("SELECT minute,actor,ua,ver,cls,cnt,ms_sum,ms_max,slow_cnt,err_cnt,un "
               "FROM req_min WHERE minute >= ? AND minute <= ?", (s_str, e_str))
@@ -2938,7 +2947,7 @@ def api_my_freq(request: Request, range: str = "24h",
             continue
         act = str(r["actor"] or "x:none")
         row_un = str(r["un"] or "") if "un" in r.keys() else ""
-        if not _actor_owns_user(act, uid, uname, dev_owner, row_un):
+        if not view_all and not _actor_owns_user(act, uid, uname, dev_owner, row_un):
             continue
         cnt = int(r["cnt"] or 0)
         mx = int(r["ms_max"] or 0)
@@ -3036,21 +3045,22 @@ def api_my_freq(request: Request, range: str = "24h",
             "avg": round(d["reqs"] * 1.0 / active_min, 1) if active_min else 0.0,
         })
 
-    # 本人明细：5xx 与 >3s。别人的记录一条都不返回。
+    # 逐条明细：5xx 与 >3s。会员视角只返回本人的，别人的一条都不返回；
+    # 管理员全站视角返回全站最近 30 条异常。
     my_evt = []
     for r in _q("SELECT ts,minute,actor,ua,ver,un,isrc,cls,path,iid,ms,code "
                 "FROM req_evt WHERE minute >= ? AND minute <= ? "
                 "ORDER BY ms DESC, ts DESC LIMIT 300", (s_str, e_str)):
         act = str(r["actor"] or "x:none")
         row_un = str(r["un"] or "") if "un" in r.keys() else ""
-        if not _actor_owns_user(act, uid, uname, dev_owner, row_un):
+        if not view_all and not _actor_owns_user(act, uid, uname, dev_owner, row_un):
             continue
         code = int(r["code"] or 0)
         ms = int(r["ms"] or 0)
         cls = str(r["cls"] or "")
         note = ""
         if code in (502, 503, 504) and ms < 1000:
-            note = "服务重启，与你无关"
+            note = "服务重启（非用户问题）" if view_all else "服务重启，与你无关"
         elif cls == "封面图" and ms < 1000:
             note = "条目缺封面，非播放问题"
         elif cls == "拉流" and ms >= 10000:
@@ -3066,11 +3076,13 @@ def api_my_freq(request: Request, range: str = "24h",
             break
 
     data = {
+        "scope": view_scope,
         "window": {"from": s_str, "to": e_str, "minutes": total_min,
                    "active_min": active_min,
                    "label": "%s ~ %s" % (s_str[5:], e_str[5:])},
-        "me": {"name": uname or "我", "id": uid, "admin": is_admin,
-               "resolved": bool(total)},
+        "me": {"name": "全站" if view_all else (uname or "我"),
+               "id": "" if view_all else uid, "admin": is_admin,
+               "scope": view_scope, "resolved": bool(total)},
         "kpi": {
             "reqs": total, "amin": active_min,
             "avg": round(total * 1.0 / active_min, 1) if active_min else 0.0,

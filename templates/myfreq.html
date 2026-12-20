@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>我的请求频率 - 茉莉 Emby</title>
+<title>请求频率 - 茉莉 Emby</title>
 <link rel="stylesheet" href="/static/css/mobile-dock.css?v=4">
 <link rel="stylesheet" href="/static/vendor/fa/all.min.css">
 <meta name="theme-color" content="#14663d">
@@ -72,6 +72,11 @@ a { color: inherit; text-decoration: none; }
 .seg button { border: 0; background: transparent; color: var(--text-2); font-size: 12.5px;
               padding: 5px 11px; border-radius: 8px; cursor: pointer; font-weight: 500; }
 .seg button.on { background: var(--card); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+/* 管理员专属：全站 / 我的 范围切换 */
+.seg.scope { background: var(--brand-soft); border-color: transparent; }
+.seg.scope button { color: var(--brand); }
+.seg.scope button.on { background: var(--brand); color: #fff; box-shadow: 0 1px 3px rgba(20,102,61,.3); }
+html.dark .seg.scope { background: rgba(94,196,143,.12); }
 
 .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px;
         box-shadow: var(--shadow); }
@@ -191,16 +196,22 @@ th.num { text-align: center; white-space: normal; }
 <body class="has-mobile-dock">
 <div class="top">
     <div class="top-in">
-        <a class="back" href="/me">
+        <a class="back" href="{{ freq_back|default('/me') }}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
                  stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
-            个人中心
+            {{ freq_back_label|default('个人中心') }}
         </a>
         <div class="hd">
-            <h1>我的请求频率</h1>
-            <p><span id="who">{{ req_user.Name if req_user else '' }}</span> ·
-               <span id="win">近 24 小时</span> · 仅统计我自己的请求</p>
+            <h1>请求频率</h1>
+            <p><span id="who">{{ "全站" if (is_admin and (scope|default("mine")) == "all") else (display_name or (req_user.Name if req_user else '')) }}</span> ·
+               <span id="win">近 24 小时</span> · <span id="scope-note">{% if is_admin and (scope|default("mine")) == "all" %}统计全站所有用户与设备{% else %}仅统计我自己的请求{% endif %}</span></p>
         </div>
+        {% if is_admin %}
+        <div class="seg scope" id="scope-seg" aria-label="查看范围">
+            <button data-s="all"{% if (scope|default('mine')) == 'all' %} class="on"{% endif %}>全站</button>
+            <button data-s="mine"{% if (scope|default('mine')) != 'all' %} class="on"{% endif %}>我的</button>
+        </div>
+        {% endif %}
         <div class="seg" id="seg">
             <button data-r="1h">1 小时</button>
             <button data-r="6h">6 小时</button>
@@ -213,7 +224,7 @@ th.num { text-align: center; white-space: normal; }
 <div class="wrap">
     <div class="kpis">
         <div class="card kpi">
-            <div class="kpi-l">我的请求总数</div>
+            <div class="kpi-l" id="lbl-total">我的请求总数</div>
             <div class="kpi-v"><span class="kpi-n" id="k-total">—</span><span class="kpi-u">次</span></div>
             <div class="kpi-s" id="k-total-s">—</div>
         </div>
@@ -245,7 +256,7 @@ th.num { text-align: center; white-space: normal; }
     <div class="grid2 sec">
         <div class="card">
             <div class="sec-hd">
-                <div class="sec-t">我的播放器</div>
+                <div class="sec-t" id="lbl-cli">我的播放器</div>
                 <div class="sec-s">名称与版本来自请求头</div>
             </div>
             <div class="tb-wrap">
@@ -259,7 +270,7 @@ th.num { text-align: center; white-space: normal; }
         </div>
         <div class="card">
             <div class="sec-hd">
-                <div class="sec-t">我的请求类型</div>
+                <div class="sec-t" id="lbl-cls">我的请求类型</div>
                 <div class="sec-s">进度上报占比高不代表异常，是播放器的常态轮询</div>
             </div>
             <div class="bars" id="bars"><div class="empty">加载中…</div></div>
@@ -269,7 +280,7 @@ th.num { text-align: center; white-space: normal; }
     <div class="grid2 sec">
         <div class="card">
             <div class="sec-hd">
-                <div class="sec-t">我的峰值分钟 TOP10</div>
+                <div class="sec-t" id="lbl-top">我的峰值分钟 TOP10</div>
                 <div class="sec-s">哪几分钟最密集</div>
             </div>
             <div class="tb-wrap">
@@ -281,7 +292,7 @@ th.num { text-align: center; white-space: normal; }
         </div>
         <div class="card">
             <div class="sec-hd">
-                <div class="sec-t">我的异常记录</div>
+                <div class="sec-t" id="lbl-evt">我的异常记录</div>
                 <div class="sec-s">5xx 与 &gt;3s 的逐条记录（最多 30 条）</div>
             </div>
             <div class="tb-wrap">
@@ -318,14 +329,13 @@ th.num { text-align: center; white-space: normal; }
         <div class="sheet-list">
         {% if is_admin %}
             <a class="sheet-link" href="/me"><i class="fa-solid fa-house-user"></i><span>个人中心</span><i class="fa-solid fa-chevron-right chev"></i></a>
-            <a class="sheet-link" href="/reqs"><i class="fa-solid fa-clapperboard"></i><span>求片</span><i class="fa-solid fa-chevron-right chev"></i></a>
             <a class="sheet-link" href="/content"><i class="fa-solid fa-film"></i><span>内容排行</span><i class="fa-solid fa-chevron-right chev"></i></a>
             <a class="sheet-link" href="/details"><i class="fa-solid fa-magnifying-glass-chart"></i><span>数据洞察</span><i class="fa-solid fa-chevron-right chev"></i></a>
             <a class="sheet-link" href="/insight"><i class="fa-solid fa-chart-pie"></i><span>质量盘点</span><i class="fa-solid fa-chevron-right chev"></i></a>
             <a class="sheet-link" href="/gaps"><i class="fa-solid fa-puzzle-piece"></i><span>缺集管理</span><i class="fa-solid fa-chevron-right chev"></i></a>
             <a class="sheet-link" href="/dedupe"><i class="fa-solid fa-clone"></i><span>去重管理</span><i class="fa-solid fa-chevron-right chev"></i></a>
             <a class="sheet-link" href="/history"><i class="fa-solid fa-clock-rotate-left"></i><span>播放历史</span><i class="fa-solid fa-chevron-right chev"></i></a>
-            <a class="sheet-link" href="/reqfreq"><i class="fa-solid fa-wave-square"></i><span>请求频率（全站）</span><i class="fa-solid fa-chevron-right chev"></i></a>
+            <a class="sheet-link" href="/reqfreq"><i class="fa-solid fa-wave-square"></i><span>请求频率</span><i class="fa-solid fa-chevron-right chev"></i></a>
             <a class="sheet-link" href="/loadtriage"><i class="fa-solid fa-gauge-high"></i><span>负载排查</span><i class="fa-solid fa-chevron-right chev"></i></a>
             <a class="sheet-link" href="/requests_admin"><i class="fa-solid fa-clapperboard"></i><span>工单大厅</span><i class="fa-solid fa-chevron-right chev"></i></a>
             <a class="sheet-link" href="/users_manage"><i class="fa-solid fa-users-gear"></i><span>用户管理</span><i class="fa-solid fa-chevron-right chev"></i></a>
@@ -343,8 +353,6 @@ th.num { text-align: center; white-space: normal; }
             <a class="sheet-link" href="/about"><i class="fa-solid fa-circle-info"></i><span>关于与支持</span><i class="fa-solid fa-chevron-right chev"></i></a>
         {% else %}
             <a class="sheet-link" href="/me"><i class="fa-solid fa-house-user"></i><span>个人中心</span><i class="fa-solid fa-chevron-right chev"></i></a>
-            <a class="sheet-link" href="/reqs"><i class="fa-solid fa-clapperboard"></i><span>求片</span><i class="fa-solid fa-chevron-right chev"></i></a>
-            <a class="sheet-link" href="/myfreq"><i class="fa-solid fa-wave-square"></i><span>我的请求频率</span><i class="fa-solid fa-chevron-right chev"></i></a>
         {% endif %}
         </div>
         <div class="sheet-caption">点击下方按钮，可自定义底部导航要显示的入口。</div>
@@ -375,7 +383,23 @@ const EP_IS_ADMEN = {% if is_admin %}true{% else %}false{% endif %};
 (function () {
     'use strict';
     var $ = function (id) { return document.getElementById(id); };
-    var ST = { range: '24h', chart: null, timer: null, loading: false, requestSeq: 0 };
+    var ST = { range: '24h', scope: '{{ scope|default("mine") }}', chart: null, timer: null, loading: false, requestSeq: 0 };
+    function applyScopeLabels() {
+        var all = ST.scope === 'all';
+        var set = function (id, txt) { var el = $(id); if (el) el.textContent = txt; };
+        set('lbl-total', all ? '全站请求总数' : '我的请求总数');
+        set('lbl-cli', all ? '播放器排行' : '我的播放器');
+        set('lbl-cls', all ? '请求类型分布' : '我的请求类型');
+        set('lbl-top', all ? '峰值分钟 TOP10' : '我的峰值分钟 TOP10');
+        set('lbl-evt', all ? '异常记录' : '我的异常记录');
+        set('scope-note', all ? '统计全站所有用户与设备' : '仅统计我自己的请求');
+        var seg = $('scope-seg');
+        if (seg) {
+            Array.prototype.forEach.call(seg.querySelectorAll('button'), function (x) {
+                x.classList.toggle('on', x.dataset.s === ST.scope);
+            });
+        }
+    }
     var esc = function (s) {
         return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
             return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
@@ -388,7 +412,7 @@ const EP_IS_ADMEN = {% if is_admin %}true{% else %}false{% endif %};
         $('k-total').textContent = fmt(k.reqs);
         $('k-total-s').textContent = me.resolved
             ? ('从 ' + (w.from || '').slice(5) + ' 起累计')
-            : '这段时间没有我的请求记录';
+            : (ST.scope === 'all' ? '这段时间没有请求记录' : '这段时间没有我的请求记录');
         $('k-avg').textContent = k.avg == null ? '—' : k.avg;
         $('k-avg-s').textContent = '有请求 ' + (k.amin || 0) + ' 分钟 / 共 ' +
             (w.minutes || 0) + ' 分钟';
@@ -420,7 +444,8 @@ const EP_IS_ADMEN = {% if is_admin %}true{% else %}false{% endif %};
 
     function paintClients(list) {
         if (!list || !list.length) {
-            $('t-cli').innerHTML = '<tr><td colspan="4" class="empty">这段时间没有我的请求</td></tr>';
+            $('t-cli').innerHTML = '<tr><td colspan="4" class="empty">' +
+                (ST.scope === 'all' ? '这段时间没有请求' : '这段时间没有我的请求') + '</td></tr>';
             return;
         }
         $('t-cli').innerHTML = list.map(function (c) {
@@ -538,7 +563,7 @@ const EP_IS_ADMEN = {% if is_admin %}true{% else %}false{% endif %};
             data: {
                 labels: se.labels || [],
                 datasets: [{
-                    label: '我的请求', data: se.me || [], borderColor: '#14663d',
+                    label: ST.scope === 'all' ? '全站请求' : '我的请求', data: se.me || [], borderColor: '#14663d',
                     backgroundColor: 'rgba(20,102,61,.12)', borderWidth: 2, fill: true,
                     tension: .3, pointRadius: 0, pointHoverRadius: 4
                 }, {
@@ -578,7 +603,8 @@ const EP_IS_ADMEN = {% if is_admin %}true{% else %}false{% endif %};
     function load() {
         var seq = ++ST.requestSeq;
         ST.loading = true;
-        fetch('/api/load/myfreq?range=' + encodeURIComponent(ST.range), {
+        fetch('/api/load/myfreq?range=' + encodeURIComponent(ST.range) +
+              '&scope=' + encodeURIComponent(ST.scope), {
             headers: { 'Accept': 'application/json' }
         }).then(function (r) {
             if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -612,6 +638,18 @@ const EP_IS_ADMEN = {% if is_admin %}true{% else %}false{% endif %};
         load();
     });
 
+    var scopeSeg = $('scope-seg');
+    if (scopeSeg) {
+        scopeSeg.addEventListener('click', function (ev) {
+            var b = ev.target.closest('button[data-s]');
+            if (!b || b.dataset.s === ST.scope) return;
+            ST.scope = b.dataset.s;
+            applyScopeLabels();
+            load();
+        });
+    }
+
+    applyScopeLabels();
     load();
     // 一分钟刷新一次：频率这种东西看的就是「现在有多密」，
     // 但没有必要秒级轮询，反而会给面板自己加负载。

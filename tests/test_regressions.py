@@ -1531,11 +1531,12 @@ class MyFreqUiApiTest(unittest.TestCase):
         self.assertNotIn("位花友 · 入驻", me)
         # 个人中心隐藏顶部全局栏，避免与页面内的铃铛/头像重复
         self.assertIn("header.p-topbar { display: none !important; }", me)
-        # 频率排行已并入求片页；个人中心入口改为「我的请求频率」→ /myfreq
+        # 频率排行已并入求片页；个人中心入口为「请求频率」→ /myfreq
         self.assertNotIn("频率排行", me)
         self.assertNotIn('href="/rank"', me)
         self.assertIn('href="/myfreq"', me)
-        self.assertIn("我的请求频率", me)
+        self.assertIn("<span>请求频率</span>", me)
+        self.assertNotIn("我的请求频率", me)
 
     def test_identity_backend_endpoints_present(self):
         pts = self._read(APP_ROOT, "app", "routers", "points.py")
@@ -1738,10 +1739,11 @@ class MyFreqUiApiTest(unittest.TestCase):
         self.assertIn("ep-dock-menu-btn", tpl)
         # 菜单抽屉里保留「自定义底部导航」的注入落点，不丢配置入口
         self.assertIn("sheet-link", tpl)
-        # 会员与管理员两类菜单都渲染，避免角色切换后空菜单
+        # 管理员菜单仍渲染（个人中心/请求频率等），会员重复项（求片/我的请求频率）已移除
         self.assertIn('href="/me"', tpl)
-        self.assertIn('href="/reqs"', tpl)
-        self.assertIn('href="/myfreq"', tpl)
+        self.assertIn('href="/reqfreq"', tpl)
+        self.assertNotIn('href="/reqs"', tpl)
+        self.assertNotIn('href="/myfreq"', tpl)
 
 
 
@@ -4292,3 +4294,146 @@ class BotReqListCommandTest(unittest.TestCase):
                                 "app", "services", "bot_user.py"), encoding="utf-8").read()
         self.assertIn('elif action == "a_reqedit":', src)
         self.assertIn("def _admin_req_delete_do(", src)
+
+
+class RequestFrequencyScopeTest(unittest.TestCase):
+    """请求频率：管理员可看全站/我的，普通用户只能看自己的；页面统一为绿色卡片设计。"""
+
+    def _read(self, *parts):
+        with open(os.path.join(APP_ROOT, *parts), encoding="utf-8") as f:
+            return f.read()
+
+    def _run_api(self, viewer, scope, rows, evts=None):
+        from app.routers import analytics as A
+        st = A.datetime.datetime.now() - A.datetime.timedelta(hours=24)
+        ed = st + A.datetime.timedelta(minutes=3)
+        m0 = st.strftime("%Y-%m-%d %H:%M")
+        fake_rows = [dict({"actor": "x:none", "ms_sum": 0, "ms_max": 0, "slow_cnt": 0,
+                           "err_cnt": 0, "un": ""}, minute=m0, **r) for r in rows]
+        fake_evts = evts or []
+
+        def fake_q(sql, args=()):
+            if "FROM req_min" in sql:
+                return fake_rows
+            if "FROM req_evt" in sql:
+                return fake_evts
+            return []
+
+        def owns(act, uid, uname, dev_owner, row_un):
+            return str(act).startswith("u:") and act[2:] == uid
+
+        cache_keys = []
+
+        def fake_cache_set(k, v):
+            cache_keys.append(k)
+
+        with mock.patch.object(A, "_viewer", return_value=viewer), \
+                mock.patch.object(A, "_cache_get", return_value=None), \
+                mock.patch.object(A, "_cache_set", side_effect=fake_cache_set), \
+                mock.patch.object(A, "_req2_window", return_value=(st, ed, None)), \
+                mock.patch.object(A, "_req2_init", return_value=None), \
+                mock.patch.object(A, "_actor_owns_user", side_effect=owns), \
+                mock.patch.object(A, "query_db", side_effect=fake_q):
+            res = A.api_my_freq(None, range="24h", scope=scope)
+        return res, cache_keys
+
+    def test_member_cannot_escalate_scope_all(self):
+        rows = [
+            {"actor": "u:u1", "ua": "Mine", "ver": "1.0", "cls": "进度上报", "cnt": 10},
+            {"actor": "u:u2", "ua": "Other", "ver": "2.0", "cls": "进度上报", "cnt": 99},
+        ]
+        res, keys = self._run_api((False, "u1", "alice"), "all", rows)
+        self.assertEqual(res.get("status"), "success")
+        d = res["data"]
+        self.assertEqual(d["scope"], "mine")
+        self.assertEqual(d["me"]["name"], "alice")
+        self.assertEqual(d["kpi"]["reqs"], 10)
+        self.assertEqual([c["ua"] for c in d["clients"]], ["Mine"])
+        self.assertTrue(keys and ":mine:" in keys[0])
+
+    def test_admin_all_sees_everyone_and_mine_sees_self(self):
+        rows = [
+            {"actor": "u:u1", "ua": "Mine", "ver": "1.0", "cls": "进度上报", "cnt": 4},
+            {"actor": "u:u2", "ua": "Other", "ver": "2.0", "cls": "进度上报", "cnt": 6},
+        ]
+        evts = [
+            {"ts": "2026-12-20 10:00:00", "minute": "2026-12-20 10:00", "actor": "u:u1",
+             "ua": "Mine", "ver": "1.0", "un": "alice", "isrc": "", "cls": "进度上报",
+             "path": "/emby/a", "iid": "", "ms": 500, "code": 200},
+            {"ts": "2026-12-20 10:01:00", "minute": "2026-12-20 10:01", "actor": "u:u2",
+             "ua": "Other", "ver": "2.0", "un": "bob", "isrc": "", "cls": "进度上报",
+             "path": "/emby/b", "iid": "", "ms": 4000, "code": 200},
+        ]
+        res, keys = self._run_api((True, "u1", "admin"), "all", rows, evts)
+        d = res["data"]
+        self.assertEqual(d["scope"], "all")
+        self.assertEqual(d["me"]["name"], "全站")
+        self.assertEqual(d["kpi"]["reqs"], 10)
+        self.assertEqual({c["ua"] for c in d["clients"]}, {"Mine", "Other"})
+        self.assertEqual(len(d["events"]), 2)
+        self.assertIn(":all:", keys[0])
+
+        res2, keys2 = self._run_api((True, "u1", "admin"), "mine", rows, evts)
+        d2 = res2["data"]
+        self.assertEqual(d2["scope"], "mine")
+        self.assertEqual(d2["me"]["name"], "admin")
+        self.assertEqual(d2["kpi"]["reqs"], 4)
+        self.assertEqual([c["ua"] for c in d2["clients"]], ["Mine"])
+        self.assertEqual(len(d2["events"]), 1)
+        self.assertIn(":mine:", keys2[0])
+
+    def test_admin_default_scope_is_mine(self):
+        from app.routers import analytics as A
+        rows = [
+            {"actor": "u:u1", "ua": "Mine", "ver": "1.0", "cls": "进度上报", "cnt": 4},
+            {"actor": "u:u2", "ua": "Other", "ver": "2.0", "cls": "进度上报", "cnt": 6},
+        ]
+        res, _ = self._run_api((True, "u1", "admin"), "mine", rows)
+        self.assertEqual(res["data"]["scope"], "mine")
+        # 不传 scope 时同样默认 mine（函数签名）
+        import inspect
+        sig = inspect.signature(A.api_my_freq)
+        self.assertEqual(sig.parameters["scope"].default, "mine")
+
+    def test_unified_page_has_admin_scope_toggle_and_member_fixed_mine(self):
+        tpl = self._read("templates", "myfreq.html")
+        self.assertIn("<title>请求频率 - 茉莉 Emby</title>", tpl)
+        self.assertIn("<h1>请求频率</h1>", tpl)
+        self.assertIn("{% if is_admin %}", tpl)
+        self.assertIn('id="scope-seg"', tpl)
+        self.assertIn('data-s="all"', tpl)
+        self.assertIn('data-s="mine"', tpl)
+        self.assertIn("function applyScopeLabels()", tpl)
+        self.assertIn("全站请求", tpl)
+        self.assertIn("我的请求", tpl)
+        self.assertIn("&scope=", tpl)
+        self.assertIn("scope-seg", tpl)
+        # 管理员/会员入口共用同一套样式，不再把「我的」写死在标题
+        self.assertNotIn("<h1>我的请求频率</h1>", tpl)
+        self.assertNotIn("我的请求频率", tpl)
+
+    def test_routes_share_unified_page_with_role_default_scope(self):
+        views = self._read("app", "routers", "views.py")
+        self.assertIn("def _freq_page_vars(", views)
+        self.assertIn('templates.TemplateResponse("myfreq.html", _freq_page_vars(request, "all"))', views)
+        self.assertIn('templates.TemplateResponse("myfreq.html", _freq_page_vars(request, "mine"))', views)
+        self.assertFalse(os.path.exists(os.path.join(APP_ROOT, "templates", "reqfreq.html")))
+        me = self._read("templates", "me.html")
+        self.assertIn('href="/myfreq"><span>请求频率</span>', me)
+
+
+class SidebarDuplicatesCleanupTest(unittest.TestCase):
+    """个人中心已有的重复入口从菜单移除：求片、我的请求频率、重复的退出登录。"""
+
+    def test_layout_menu_drops_duplicates(self):
+        layout = open(os.path.join(APP_ROOT, "templates", "layout.html"), encoding="utf-8").read()
+        # 求片 / 我的请求频率 已在个人中心（瓦片/行）里，菜单不再重复
+        self.assertNotIn('href="/reqs"', layout)
+        self.assertNotIn('href="/myfreq"', layout)
+        self.assertNotIn(">求片<", layout)
+        self.assertNotIn("我的请求频率", layout)
+        # 会员侧栏不再重复「退出登录」（侧栏底部已有独立退出按钮）
+        self.assertNotIn('<a href="/logout" class="p-side-link">', layout)
+        # 管理端请求频率入口保留
+        self.assertIn('href="/reqfreq"', layout)
+        self.assertIn(">个人中心<", layout)
