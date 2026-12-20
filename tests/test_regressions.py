@@ -3566,6 +3566,9 @@ class MemberFavoritesTest(unittest.TestCase):
                   "'DELETE'", "取消收藏", "已收藏", "html.dark", "surfaceHtml"):
             self.assertIn(k, page)
         self.assertNotIn("setTimout", page)
+        # 左上角不再保留「个人中心」返回按钮
+        self.assertNotIn("fav-back", page)
+        self.assertNotIn("‹ 个人中心", page)
         # 不跳转视频详情 / 播放链接
         for bad in ("/web/index.html", "item?id=", "/emby/"):
             self.assertNotIn(bad, page)
