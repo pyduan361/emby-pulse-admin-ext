@@ -279,9 +279,19 @@ async def login_page(request: Request):
 
 
 @router.get("/register", response_class=HTMLResponse)
-async def register_page(request: Request):
-    """普通（免邀请码）注册页：未开放时入口隐藏，直接访问也给出明确提示。"""
+async def register_page(request: Request, invite: str = ""):
+    """注册页。默认是普通（免邀请码）注册，未开放时给出提示并引导使用邀请码；
+    `?invite=1` 进入邀请码注册模式（始终可用，不依赖开放注册开关）；
+    `?invite=CODE` 预填指定邀请码。"""
     client_url = cfg.get("client_download_url") or "https://emby.media/download.html"
+    inv_q = (invite or "").strip()
+    if inv_q:
+        prefill = "" if inv_q.lower() in ("1", "true", "yes", "open") else inv_q
+        return templates.TemplateResponse("register.html", {
+            "request": request, "code": prefill, "valid": False, "closed": False,
+            "open_mode": False, "invite_entry": True, "days": 0,
+            "client_download_url": client_url, "version": APP_VERSION,
+        })
     if not registration_open():
         return templates.TemplateResponse("register.html", {
             "request": request, "code": "", "valid": False, "closed": True,
@@ -304,14 +314,21 @@ async def register_page(request: Request):
 
 @router.get("/invite/{code}", response_class=HTMLResponse)
 async def invite_page(code: str, request: Request):
-    invite = query_db("SELECT * FROM invitations WHERE code = ?", (code,), one=True)
-    valid = False; days = 0
-    if invite and invite['used_count'] < invite['max_uses']: valid = True; days = invite['days']
+    from app.routers.auth import lookup_invite, _inv_get
+    invite, inv_err = lookup_invite(code)
+    valid = invite is not None
+    days = 0
+    if valid:
+        try:
+            days = int(_inv_get(invite, "days", 0) or 0)
+        except (TypeError, ValueError):
+            days = 0
     client_url = cfg.get("client_download_url") or "https://emby.media/download.html"
     # 邀请码注册不受普通注册开关影响：未开放注册时有效邀请码仍可完成注册
     return templates.TemplateResponse("register.html", {
-        "request": request, "code": code, "valid": valid, "closed": False,
-        "open_mode": False, "days": days,
+        "request": request, "code": (code or "").strip(), "valid": valid, "closed": False,
+        "open_mode": False, "days": days, "invite_entry": False,
+        "invite_error": inv_err,
         "client_download_url": client_url, "version": APP_VERSION,
     })
 

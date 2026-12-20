@@ -4065,6 +4065,138 @@ class RegistrationGateTest(unittest.TestCase):
         self.assertIn('"/api/register"', main_py)
 
 
+class InviteRegisterWebTest(unittest.TestCase):
+    """网页邀请码注册：未登录用户可用邀请码注册，校验空码/无效/已用尽/停用。"""
+
+    def _read(self, *parts):
+        with open(os.path.join(APP_ROOT, *parts), encoding="utf-8") as f:
+            return f.read()
+
+    def _sync(self, coro):
+        import asyncio
+        return asyncio.run(coro)
+
+    def test_lookup_invite_all_error_cases(self):
+        from app.routers import auth as A
+        inv = {"code": "ABC123", "days": 30, "used_count": 0, "max_uses": 1, "status": 1}
+        with mock.patch.object(A, "query_db", return_value=None):
+            self.assertEqual(A.lookup_invite(""), (None, "请输入邀请码"))
+            self.assertEqual(A.lookup_invite("  "), (None, "请输入邀请码"))
+            self.assertEqual(A.lookup_invite("NOPE"), (None, "无效的邀请码"))
+        with mock.patch.object(A, "query_db", return_value=dict(inv, used_count=1)):
+            self.assertEqual(A.lookup_invite("ABC123"), (None, "邀请码已被使用或超过最大次数"))
+        with mock.patch.object(A, "query_db", return_value=dict(inv, status=2)):
+            self.assertEqual(A.lookup_invite("ABC123"), (None, "邀请码已被停用"))
+        with mock.patch.object(A, "query_db", return_value=inv):
+            got, err = A.lookup_invite("ABC123")
+            self.assertIs(got, inv)
+            self.assertEqual(err, "")
+        # 小写输入自动匹配大写邀请码
+        seen = []
+        def fake_q(sql, params, one=False):
+            seen.append(params[0])
+            return inv if params[0] == "ABC123" else None
+        with mock.patch.object(A, "query_db", side_effect=fake_q):
+            got, err = A.lookup_invite("abc123")
+        self.assertIs(got, inv)
+        self.assertEqual(err, "")
+        self.assertEqual(seen, ["abc123", "ABC123"])
+
+    def test_invite_check_endpoint_success_and_errors(self):
+        from app.routers import auth as A
+        import json
+        with mock.patch.object(A, "query_db", return_value=None):
+            r = self._sync(A.api_invite_check(""))
+            self.assertEqual(json.loads(r.body.decode())["message"], "请输入邀请码")
+            r = self._sync(A.api_invite_check("BAD"))
+            self.assertEqual(json.loads(r.body.decode())["message"], "无效的邀请码")
+        inv = {"code": "ABC123", "days": -1, "used_count": 0, "max_uses": 1, "status": 1}
+        with mock.patch.object(A, "query_db", return_value=inv):
+            body = json.loads(self._sync(A.api_invite_check("abc123")).body.decode())
+        self.assertEqual(body["status"], "success")
+        self.assertEqual(body["code"], "ABC123")
+        self.assertEqual(body["days_text"], "永久")
+        inv2 = dict(inv, days=30)
+        with mock.patch.object(A, "query_db", return_value=inv2):
+            body = json.loads(self._sync(A.api_invite_check("ABC123")).body.decode())
+        self.assertEqual(body["days_text"], "30 天")
+
+    def test_register_api_rejects_used_and_disabled_invite(self):
+        from app.routers import auth as A
+        from app.schemas.models import UserRegisterModel
+        import json
+        for row, expect in (
+            ({"code": "ABC123", "days": 30, "used_count": 2, "max_uses": 1, "status": 1},
+             "邀请码已被使用或超过最大次数"),
+            ({"code": "ABC123", "days": 30, "used_count": 0, "max_uses": 1, "status": 2},
+             "邀请码已被停用"),
+        ):
+            data = UserRegisterModel(code="ABC123", username="invitee", password="pulse2026!")
+            with mock.patch.object(A, "check_password", return_value=(True, "")), \
+                    mock.patch.object(A, "query_db", return_value=row) as q, \
+                    mock.patch.object(A.requests, "post") as post:
+                body = json.loads(self._sync(A.api_register(data)).body.decode())
+            self.assertEqual(body["status"], "error")
+            self.assertEqual(body["message"], expect)
+            post.assert_not_called()
+
+    def test_register_page_invite_modes(self):
+        from app.routers import views as V
+        req = mock.Mock()
+        captured = {}
+        def fake_tpl(name, ctx):
+            captured["name"] = name
+            captured["ctx"] = ctx
+            return ctx
+        with mock.patch.object(V, "registration_open", return_value=False), \
+                mock.patch.object(V.templates, "TemplateResponse", side_effect=fake_tpl):
+            self._sync(V.register_page(req))
+            self.assertTrue(captured["ctx"].get("closed"))
+            self.assertNotIn("invite_entry", captured["ctx"])
+            self._sync(V.register_page(req, invite="1"))
+            self.assertTrue(captured["ctx"].get("invite_entry"))
+            self.assertFalse(captured["ctx"].get("closed"))
+            self.assertEqual(captured["ctx"].get("code"), "")
+            self._sync(V.register_page(req, invite="abc123"))
+            self.assertEqual(captured["ctx"].get("code"), "abc123")
+            self.assertTrue(captured["ctx"].get("invite_entry"))
+
+    def test_invite_page_reports_reason_for_invalid_code(self):
+        from app.routers import views as V
+        req = mock.Mock()
+        captured = {}
+        def fake_tpl(name, ctx):
+            captured["ctx"] = ctx
+            return ctx
+        with mock.patch.object(V.templates, "TemplateResponse", side_effect=fake_tpl):
+            with mock.patch("app.routers.auth.lookup_invite", return_value=(None, "邀请码已被使用或超过最大次数")):
+                self._sync(V.invite_page("ABC123", req))
+            self.assertFalse(captured["ctx"]["valid"])
+            self.assertEqual(captured["ctx"]["invite_error"], "邀请码已被使用或超过最大次数")
+            with mock.patch("app.routers.auth.lookup_invite",
+                            return_value=({"code": "ABC123", "days": 30,
+                                           "used_count": 0, "max_uses": 1, "status": 1}, "")):
+                self._sync(V.invite_page("ABC123", req))
+            self.assertTrue(captured["ctx"]["valid"])
+            self.assertEqual(captured["ctx"]["days"], 30)
+
+    def test_register_template_has_invite_entry_and_feedback(self):
+        reg = self._read("templates", "register.html")
+        for k in ('id="invite-code"', 'id="invite-check-btn"', 'id="invite-msg"',
+                  'id="days-text"', 'id="reg-error"', 'id="res-invite-note"',
+                  "/api/invite/check?code=", "function checkInvite", "function onInviteInput",
+                  "function showRegError", 'href="/register?invite=1"',
+                  "邀请码已使用，账号已创建", "请输入邀请码"):
+            self.assertIn(k, reg)
+        main_py = self._read("app", "main.py")
+        self.assertEqual(main_py.count('"/api/invite/check"'), 2)
+        auth_py = self._read("app", "routers", "auth.py")
+        self.assertIn('@router.get("/api/invite/check")', auth_py)
+        login = self._read("templates", "login.html")
+        self.assertIn('href="/register?invite=1"', login)
+        self.assertIn("使用邀请码注册", login)
+
+
 class PlaybackScopeTest(unittest.TestCase):
     """播放记录数据范围：普通用户只能看本人，管理员可切换「全站 / 我的」。"""
 

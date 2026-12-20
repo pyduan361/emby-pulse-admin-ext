@@ -39,6 +39,76 @@ def ensure_invitations_schema():
 ensure_invitations_schema()
 
 
+def _inv_get(invite, key, default=None):
+    """读取邀请码行字段：兼容 sqlite3.Row 与 dict。"""
+    if invite is None:
+        return default
+    try:
+        keys = invite.keys() if hasattr(invite, "keys") else []
+        if key in keys:
+            v = invite[key]
+            return default if v is None else v
+    except Exception:
+        pass
+    return default
+
+
+def lookup_invite(code):
+    """邀请码统一校验（网页注册 / 邀请链接 / 校验接口共用同一口径）。
+
+    返回 (invite, error_message)：
+    - 空码：`请输入邀请码`
+    - 不存在：`无效的邀请码`
+    - 已用尽/已使用：`邀请码已被使用或超过最大次数`
+    - 已停用（status=2）：`邀请码已被停用`
+    """
+    raw = (code or "").strip()
+    if not raw:
+        return None, "请输入邀请码"
+    invite = query_db("SELECT * FROM invitations WHERE code = ?", (raw,), one=True)
+    if not invite and raw.upper() != raw:
+        # 用户输入小写也能匹配大写邀请码
+        invite = query_db("SELECT * FROM invitations WHERE code = ?", (raw.upper(),), one=True)
+    if not invite:
+        return None, "无效的邀请码"
+    try:
+        used_count = int(_inv_get(invite, "used_count", 0) or 0)
+    except (TypeError, ValueError):
+        used_count = 0
+    try:
+        max_uses = int(_inv_get(invite, "max_uses", 1) or 1)
+    except (TypeError, ValueError):
+        max_uses = 1
+    if used_count >= max_uses:
+        return None, "邀请码已被使用或超过最大次数"
+    try:
+        status = int(_inv_get(invite, "status", 0) or 0)
+    except (TypeError, ValueError):
+        status = 0
+    if status == 2:
+        return None, "邀请码已被停用"
+    return invite, ""
+
+
+@router.get("/api/invite/check")
+async def api_invite_check(code: str = ""):
+    """未登录可调用：校验邀请码是否可用，并返回有效期文案。"""
+    invite, err = lookup_invite(code)
+    if err:
+        return JSONResponse(content={"status": "error", "message": err})
+    try:
+        days = int(_inv_get(invite, "days", 0) or 0)
+    except (TypeError, ValueError):
+        days = 0
+    norm_code = str(_inv_get(invite, "code", "") or (code or "").strip())
+    return JSONResponse(content={
+        "status": "success",
+        "code": norm_code,
+        "days": days,
+        "days_text": "永久" if days == -1 else f"{days} 天",
+    })
+
+
 @router.post("/api/register")
 async def api_register(data: UserRegisterModel):
     try:
@@ -51,15 +121,10 @@ async def api_register(data: UserRegisterModel):
         invite = None
         if code:
             # 邀请码注册：不受「普通注册入口」开关影响，未开放时仍可用有效邀请码完成注册
-            invite = query_db("SELECT * FROM invitations WHERE code = ?", (code,), one=True)
-            if not invite:
-                return JSONResponse(content={"status": "error", "message": "无效的邀请码"})
-
-            used_count = invite['used_count'] if invite['used_count'] is not None else 0
-            max_uses = invite['max_uses'] if invite['max_uses'] is not None else 1
-
-            if used_count >= max_uses:
-                return JSONResponse(content={"status": "error", "message": "邀请码已被使用或超过最大次数"})
+            invite, inv_err = lookup_invite(code)
+            if inv_err:
+                return JSONResponse(content={"status": "error", "message": inv_err})
+            code = str(_inv_get(invite, "code", code) or code)
         else:
             # 普通注册（免邀请码）：只有管理员在后台开启注册入口（或限时注册进行中）才放行
             if not registration_open():

@@ -13,6 +13,8 @@
         .mac-scrollbar::-webkit-scrollbar { width: 5px; height: 5px; }
         .mac-scrollbar::-webkit-scrollbar-track { background: transparent; }
         .mac-scrollbar::-webkit-scrollbar-thumb { background-color: rgba(156, 163, 175, 0.4); border-radius: 10px; }
+        .shake { animation: regShake .45s cubic-bezier(.36,.07,.19,.97) both; }
+        @keyframes regShake { 10%, 90% { transform: translate3d(-1px, 0, 0); } 20%, 80% { transform: translate3d(2px, 0, 0); } 30%, 50%, 70% { transform: translate3d(-4px, 0, 0); } 40%, 60% { transform: translate3d(4px, 0, 0); } }
     </style>
 </head>
 <body class="bg-gray-100 flex items-center justify-center min-h-screen p-4">
@@ -23,19 +25,36 @@
         <div id="register-form">
             <div class="text-center mb-8">
                 <h1 class="text-2xl font-bold text-gray-800">🎉 欢迎加入</h1>
-                <p class="text-gray-500 text-sm mt-2">{% if open_mode|default(false) %}当前开放自助注册，填写后即可创建您的专属 Emby 账号{% else %}注册您的专属 Emby 账号{% endif %}</p>
+                <p class="text-gray-500 text-sm mt-2">{% if open_mode|default(false) %}当前开放自助注册，填写后即可创建您的专属 Emby 账号{% elif invite_entry|default(false) %}填写邀请码，创建您的专属 Emby 账号{% else %}注册您的专属 Emby 账号{% endif %}</p>
             </div>
 
-            {% if valid %}
+            {% if valid or open_mode|default(false) or invite_entry|default(false) %}
             <div class="space-y-4">
                 <div>
-                    <label class="block text-sm font-medium text-gray-700 mb-1">用户名</label>
-                    <input type="text" id="username" class="w-full px-4 py-2 rounded-lg border border-gray-300 focus:ring-2 focus:ring-indigo-500 outline-none" placeholder="设置一个好记的名字">
+                    <label class="block text-sm font-medium text-gray-700 mb-1" for="invite-code">
+                        邀请码
+                        {% if open_mode|default(false) %}<span class="text-[11px] font-normal text-gray-400">（当前开放注册，可不填）</span>{% else %}<span class="text-[11px] font-normal text-gray-400">（必填，需有效且未使用）</span>{% endif %}
+                    </label>
+                    <div class="flex gap-2">
+                        <input type="text" id="invite-code" value="{{ code|default('')|e }}" autocomplete="off" spellcheck="false"
+                            class="flex-1 min-w-0 px-4 py-2 rounded-lg border border-gray-300 focus:ring-2 focus:ring-indigo-500 outline-none uppercase placeholder:normal-case tracking-wide"
+                            placeholder="请输入邀请码" oninput="onInviteInput()">
+                        <button type="button" id="invite-check-btn" onclick="checkInvite()"
+                            class="shrink-0 px-4 py-2 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[13px] font-bold transition-colors active:scale-95 disabled:opacity-60 disabled:cursor-not-allowed">
+                            验证
+                        </button>
+                    </div>
+                    <p id="invite-msg" class="text-[11.5px] mt-1.5 leading-relaxed {% if valid %}text-green-600 font-medium{% else %}text-gray-400{% endif %}">{% if valid %}✓ 邀请码有效 · {% if days == -1 %}永久有效{% else %}有效期 {{ days }} 天{% endif %}{% elif open_mode|default(false) %}当前开放自助注册，邀请码可不填{% else %}请输入邀请码，点击「验证」确认可用{% endif %}</p>
+                </div>
+
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-1" for="username">用户名</label>
+                    <input type="text" id="username" autocomplete="username" class="w-full px-4 py-2 rounded-lg border border-gray-300 focus:ring-2 focus:ring-indigo-500 outline-none" placeholder="设置一个好记的名字" oninput="clearRegError()">
                 </div>
                 
                 <div>
                     <label class="block text-sm font-medium text-gray-700 mb-1" for="password">密码</label>
-                    <input type="password" id="password" autocomplete="new-password" class="w-full px-4 py-2 rounded-lg border border-gray-300 focus:ring-2 focus:ring-indigo-500 outline-none" placeholder="至少 8 位，字母+数字 或 字母+符号">
+                    <input type="password" id="password" autocomplete="new-password" class="w-full px-4 py-2 rounded-lg border border-gray-300 focus:ring-2 focus:ring-indigo-500 outline-none" placeholder="至少 8 位，字母+数字 或 字母+符号" oninput="clearRegError()">
                     <p class="text-[11px] text-gray-400 mt-1.5 leading-relaxed">
                         需 ≥8 位且不含空格，字母 / 数字 / 符号至少占 2 类（如 pulse2026、pulse2026!）；
                         不能包含用户名，也不能是 12345678、abcd1234 这类常见弱密码。
@@ -44,10 +63,15 @@
 
                 <div class="bg-indigo-50 text-indigo-700 text-xs p-3 rounded-lg flex items-center">
                     <span class="mr-2">⏳</span>
-                    <span>账号有效期：<strong>{{ '永久' if days == -1 else days ~ ' 天' }}</strong></span>
+                    <span>账号有效期：<strong id="days-text">{% if valid %}{{ '永久' if days == -1 else days ~ ' 天' }}{% elif open_mode|default(false) %}{{ '永久' if days == -1 else days ~ ' 天' }}{% else %}验证邀请码后显示{% endif %}</strong></span>
                 </div>
 
-                <button onclick="register()" id="reg-btn" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2.5 rounded-lg transition shadow-md mt-4">
+                <div id="reg-error" role="alert" class="hidden bg-red-50 border border-red-200 text-red-600 text-[12.5px] font-medium p-3 rounded-lg flex items-start gap-2 leading-relaxed">
+                    <i class="fa-solid fa-circle-exclamation mt-0.5"></i>
+                    <span id="reg-error-text"></span>
+                </div>
+
+                <button onclick="register()" id="reg-btn" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2.5 rounded-lg transition shadow-md mt-4 disabled:opacity-60 disabled:cursor-not-allowed">
                     立即注册
                 </button>
             </div>
@@ -56,13 +80,20 @@
                 <div class="text-4xl mb-4">🔒</div>
                 <h3 class="text-lg font-bold text-gray-700">暂未开放注册</h3>
                 <p class="text-gray-500 text-sm mt-2">{{ closed_msg or '用户注册暂未开放，请使用邀请码注册' }}</p>
-                <a href="/login" class="inline-block mt-5 text-xs font-bold text-indigo-600 hover:underline">返回登录</a>
+                <a href="/register?invite=1" class="inline-flex items-center justify-center gap-2 w-full mt-5 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold py-2.5 rounded-lg transition shadow-md">
+                    <i class="fa-solid fa-user-plus"></i> 使用邀请码注册
+                </a>
+                <a href="/login" class="inline-block mt-4 text-xs font-bold text-indigo-600 hover:underline">返回登录</a>
             </div>
             {% else %}
             <div class="text-center py-8">
                 <div class="text-4xl mb-4">💔</div>
                 <h3 class="text-lg font-bold text-gray-700">链接已失效</h3>
-                <p class="text-gray-500 text-sm mt-2">该邀请链接不存在或已达到使用次数上限。</p>
+                <p class="text-gray-500 text-sm mt-2">{{ invite_error or '该邀请链接不存在或已达到使用次数上限。' }}</p>
+                <a href="/register?invite=1" class="inline-flex items-center justify-center gap-2 w-full mt-5 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold py-2.5 rounded-lg transition shadow-md">
+                    <i class="fa-solid fa-key"></i> 重新输入邀请码
+                </a>
+                <a href="/login" class="inline-block mt-4 text-xs font-bold text-indigo-600 hover:underline">返回登录</a>
             </div>
             {% endif %}
 
@@ -74,7 +105,10 @@
                 <i class="fa-solid fa-check text-3xl text-green-500"></i>
             </div>
             <h2 class="text-2xl font-bold text-gray-800 mb-2">注册成功！</h2>
-            <p class="text-gray-500 text-[13px] mb-4">请截图保存账号，并在下方选择最快节点登录</p>
+            <p class="text-gray-500 text-[13px] mb-1">请截图保存账号，并在下方选择最快节点登录</p>
+            <p id="res-invite-note" class="hidden text-[11.5px] text-emerald-600 font-medium mb-4">
+                <i class="fa-solid fa-circle-check mr-1"></i>邀请码已使用，账号已创建
+            </p>
 
             <div class="bg-gray-50 rounded-xl p-4 text-left space-y-3 border border-gray-200">
                 <div class="grid grid-cols-2 gap-3 mb-2">
@@ -119,18 +153,127 @@
     </div>
 
     <script>
+        const OPEN_MODE = {{ 'true' if open_mode|default(false) else 'false' }};
+        const INVITE_VALID = {{ 'true' if valid else 'false' }};
+        let _inviteCheckedCode = INVITE_VALID ? (document.getElementById('invite-code') || {}).value || '' : '';
+        let _inviteTimer = null;
+        let _inviteSeq = 0;
+        let _inviteDaysText = '';
+
+        function setRegError(msg) {
+            const box = document.getElementById('reg-error');
+            const txt = document.getElementById('reg-error-text');
+            if (!box || !txt) return;
+            if (!msg) { box.classList.add('hidden'); txt.textContent = ''; return; }
+            txt.textContent = String(msg);
+            box.classList.remove('hidden');
+            const card = document.getElementById('main-card');
+            if (card) {
+                card.classList.add('shake');
+                setTimeout(() => card.classList.remove('shake'), 460);
+            }
+        }
+        function clearRegError() { setRegError(''); }
+        function showRegError(msg) { setRegError(msg); }
+
+        function setInviteMsg(text, kind) {
+            const el = document.getElementById('invite-msg');
+            if (!el) return;
+            el.textContent = text || '';
+            el.className = 'text-[11.5px] mt-1.5 leading-relaxed ' + (
+                kind === 'ok' ? 'text-green-600 font-medium' :
+                kind === 'err' ? 'text-red-500 font-medium' : 'text-gray-400'
+            );
+        }
+        function setDaysText(text) {
+            const el = document.getElementById('days-text');
+            if (el && text) el.textContent = text;
+        }
+
+        async function checkInvite(silent) {
+            const inp = document.getElementById('invite-code');
+            const btn = document.getElementById('invite-check-btn');
+            const code = String((inp || {}).value || '').trim();
+            const seq = ++_inviteSeq;
+            if (!code) {
+                _inviteCheckedCode = '';
+                if (OPEN_MODE) {
+                    setInviteMsg('当前开放自助注册，邀请码可不填', 'mute');
+                    return true;
+                }
+                setInviteMsg('请输入邀请码', 'err');
+                return false;
+            }
+            if (!silent) {
+                if (btn) { btn.disabled = true; btn.textContent = '验证中…'; }
+                setInviteMsg('正在验证邀请码…', 'mute');
+            }
+            let d = null;
+            try {
+                const res = await fetch('/api/invite/check?code=' + encodeURIComponent(code));
+                d = await res.json();
+            } catch (e) { d = null; }
+            if (seq !== _inviteSeq) return false;
+            if (btn) { btn.disabled = false; btn.textContent = '验证'; }
+            if (!d || d.status !== 'success') {
+                _inviteCheckedCode = '';
+                const msg = (d && d.message) || '邀请码校验失败，请稍后再试';
+                setInviteMsg(msg, 'err');
+                setDaysText('—');
+                return false;
+            }
+            _inviteCheckedCode = code;
+            _inviteDaysText = d.days_text || '';
+            if (inp && d.code) inp.value = d.code;
+            setInviteMsg('✓ 邀请码有效 · ' + (d.days_text ? ('有效期 ' + d.days_text) : '校验通过'), 'ok');
+            setDaysText(d.days_text || '—');
+            clearRegError();
+            return true;
+        }
+
+        function onInviteInput() {
+            _inviteCheckedCode = '';
+            clearRegError();
+            if (_inviteTimer) clearTimeout(_inviteTimer);
+            const inp = document.getElementById('invite-code');
+            const code = String((inp || {}).value || '').trim();
+            if (!code) {
+                setInviteMsg(OPEN_MODE ? '当前开放自助注册，邀请码可不填' : '请输入邀请码，点击「验证」确认可用', 'mute');
+                setDaysText(OPEN_MODE ? '' : '验证邀请码后显示');
+                return;
+            }
+            setInviteMsg('正在验证邀请码…', 'mute');
+            _inviteTimer = setTimeout(() => checkInvite(true), 350);
+        }
+
         async function register() {
             const btn = document.getElementById('reg-btn');
-            const u = document.getElementById('username').value;
-            const p = document.getElementById('password').value;
-            
-            if (!u || !p) return alert("请填写完整");
+            const inp = document.getElementById('invite-code');
+            const u = (document.getElementById('username').value || '').trim();
+            const p = document.getElementById('password').value || '';
+            const code = String((inp || {}).value || '').trim();
+
+            clearRegError();
+            if (!code && !OPEN_MODE) {
+                setInviteMsg('请输入邀请码', 'err');
+                showRegError('请输入邀请码');
+                if (inp) inp.focus();
+                return;
+            }
+            if (code && _inviteCheckedCode !== code) {
+                btn.disabled = true; btn.textContent = '验证中...';
+                const ok = await checkInvite();
+                btn.disabled = false; btn.textContent = '立即注册';
+                if (!ok) { if (inp) inp.focus(); return; }
+            }
+            if (!u || !p) { showRegError('请填写完整用户名和密码'); return; }
+            if (u.length < 2) { showRegError('用户名至少 2 个字符'); return; }
 
             // 前端先挡一道，服务端仍会完整校验（含弱密码词、含用户名等）
-            if (p.length < 8) return alert("密码至少 8 位");
-            if (/\s/.test(p)) return alert("密码不能包含空格");
+            if (p.length < 8) { showRegError('密码至少 8 位'); return; }
+            if (/\s/.test(p)) { showRegError('密码不能包含空格'); return; }
             const classes = [/[A-Za-z]/, /\d/, /[^A-Za-z0-9]/].filter(r => r.test(p)).length;
-            if (classes < 2) return alert("密码需在字母、数字、符号中至少包含 2 类（如 pulse2026、pulse2026!）");
+            if (classes < 2) { showRegError('密码需在字母、数字、符号中至少包含 2 类（如 pulse2026、pulse2026!）'); return; }
             
             btn.disabled = true;
             btn.textContent = "注册中...";
@@ -140,7 +283,7 @@
                     method: 'POST',
                     headers: {'Content-Type': 'application/json'},
                     body: JSON.stringify({
-                        code: "{{ code }}",
+                        code: code,
                         username: u,
                         password: p
                     })
@@ -153,8 +296,11 @@
                     
                     document.getElementById('res-user').textContent = u;
                     document.getElementById('res-pass').textContent = p;
+                    if (code) {
+                        const note = document.getElementById('res-invite-note');
+                        if (note) note.classList.remove('hidden');
+                    }
                     
-                    // 🔥 核心更新：使用 innerHTML 并将换行符 \n 替换为 <br> 标签
                     if (json.welcome_message) {
                         const formattedMsg = json.welcome_message.replace(/\n/g, '<br>');
                         document.getElementById('res-msg').innerHTML = formattedMsg;
@@ -173,12 +319,17 @@
                     renderDisplayRoutes(pingRoutes);
 
                 } else {
-                    alert("注册失败: " + json.message);
+                    const msg = json.message || '注册失败，请稍后再试';
+                    if (msg.indexOf('邀请码') >= 0) {
+                        _inviteCheckedCode = '';
+                        setInviteMsg(msg, 'err');
+                    }
+                    showRegError(msg);
                     btn.disabled = false;
                     btn.textContent = "立即注册";
                 }
             } catch (e) {
-                alert("网络错误");
+                showRegError('网络错误，请检查网络后重试');
                 btn.disabled = false;
                 btn.textContent = "立即注册";
             }
