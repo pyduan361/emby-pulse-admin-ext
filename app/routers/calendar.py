@@ -3,6 +3,7 @@ from fastapi import APIRouter, Request, Depends
 from pydantic import BaseModel
 from app.services.calendar_service import calendar_service
 from app.core.config import templates, cfg
+from app.routers.views import get_common_vars
 
 router = APIRouter()
 
@@ -25,14 +26,9 @@ async def calendar_page(request: Request):
     public_url = cfg.get("emby_public_url") or cfg.get("emby_public_host") or cfg.get("emby_host")
     if public_url and public_url.endswith('/'): public_url = public_url[:-1]
 
-    return templates.TemplateResponse("calendar.html", {
-        "request": request, 
-        "user": request.session.get("user") or request.session.get("req_user"),
-        "is_admin": bool((request.session.get("user") or {}).get("is_admin")),
-        "active_page": "calendar",
+    return templates.TemplateResponse("calendar.html", get_common_vars(request, "calendar", {
         "emby_public_url": public_url,
-        "version": APP_VERSION  # 🔥 核心修复：把版本号变量注入到模板中
-    })
+    }))
 
 @router.get("/api/calendar/weekly")
 def get_weekly_calendar(request: Request, refresh: bool = False, offset: int = 0):

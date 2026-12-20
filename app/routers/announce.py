@@ -17,6 +17,7 @@ from pydantic import BaseModel
 from app.core.config import cfg, templates
 from app.core.database import query_db
 from app.services.bot_service import bot
+from app.routers.views import get_common_vars
 
 router = APIRouter()
 logger = logging.getLogger("uvicorn")
@@ -66,9 +67,7 @@ async def announce_page(request: Request):
     user = _admin(request)
     if not user:
         return templates.TemplateResponse("login.html", {"request": request})
-    return templates.TemplateResponse("announce.html", {
-        "request": request, "user": user, "active_page": "announce", "version": APP_VERSION,
-    })
+    return templates.TemplateResponse("announce.html", get_common_vars(request, "announce"))
 
 
 @router.get("/api/announce/active")

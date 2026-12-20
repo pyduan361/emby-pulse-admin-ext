@@ -11,6 +11,7 @@ from app.core.config import cfg, templates
 from app.core.database import DB_PATH, query_db, add_sys_notification, get_notify_prefs
 from app.core.media_adapter import media_api
 from app.services.bot_service import bot
+from app.routers.views import get_common_vars
 
 router = APIRouter()
 APP_VERSION = os.environ.get("APP_VERSION", "1.2.0.Dev")
@@ -55,12 +56,7 @@ async def points_page(request: Request):
     if not request.session.get("user"):
         return templates.TemplateResponse("login.html", {"request": request})
     
-    return templates.TemplateResponse("points.html", {
-        "request": request, 
-        "user": request.session.get("user"), 
-        "active_page": "points",
-        "version": APP_VERSION  # 🔥 3. 这里补上版本号变量
-    })
+    return templates.TemplateResponse("points.html", get_common_vars(request, "points"))
 
 @router.get("/api/points/config")
 def get_points_config(request: Request):

@@ -28,6 +28,7 @@ from pydantic import BaseModel
 from app.core.config import cfg, templates
 from app.core.database import query_db
 from app.services import cards_service as svc
+from app.routers.views import get_common_vars
 
 router = APIRouter()
 logger = logging.getLogger("uvicorn")
@@ -66,12 +67,10 @@ async def cards_page(request: Request):
     user = _admin(request)
     if not user:
         return templates.TemplateResponse("login.html", {"request": request})
-    return templates.TemplateResponse("cards.html", {
-        "request": request, "user": user, "active_page": "cards",
-        "version": APP_VERSION,
+    return templates.TemplateResponse("cards.html", get_common_vars(request, "cards", {
         "default_days": cfg.get("card_default_days", 30),
         "default_prefix": cfg.get("card_prefix", "ML"),
-    })
+    }))
 
 
 @router.get("/api/cards")

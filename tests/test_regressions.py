@@ -4793,6 +4793,22 @@ class PageDesignConsistencyTest(unittest.TestCase):
         self.assertIn("/static/css/pulse.css?v=16", layout)
         self.assertIn("/static/css/mobile-dock.css?v=6", layout)
 
+    def test_site_pages_all_get_common_layout_vars(self):
+        # 公告中心 / 卡密 / 茉莉币 / 追剧日历 都要走 get_common_vars，否则 is_admin 丢失只剩会员侧栏
+        for name, page in (("announce.py", "announce"), ("cards.py", "cards"),
+                           ("points.py", "points"), ("calendar.py", "calendar")):
+            src = open(os.path.join(APP_ROOT, "app", "routers", name), encoding="utf-8").read()
+            self.assertIn("from app.routers.views import get_common_vars", src, name)
+            self.assertIn(f'get_common_vars(request, "{page}"', src, name)
+            tpl = self._read(TEMPLATES_DIR, f"{page}.html")
+            if page != "calendar":
+                self.assertIn("p-head", tpl, name)
+        # 其余页面路由也统一走公共变量
+        for name in ("views.py", "announce.py", "cards.py", "points.py", "calendar.py"):
+            src = open(os.path.join(APP_ROOT, "app", "routers", name), encoding="utf-8").read()
+            for lit in ('"active_page": "cards"', '"active_page": "points"', '"active_page": "calendar"', '"active_page": "announce"'):
+                self.assertNotIn(lit, src, name)
+
     def test_admin_site_pages_share_green_hero(self):
         css = self._read(APP_ROOT, "static", "css", "pulse.css")
         for k in (".p-page-head, .lt-head, .p-head {",
