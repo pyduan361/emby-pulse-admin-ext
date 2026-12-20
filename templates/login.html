@@ -243,12 +243,12 @@
             position: relative; z-index: 10;
             width: min(1140px, 100% - 64px);
             margin: 0 auto;
-            flex: 1 0 auto;
+            flex: 1 1 auto;
             display: grid;
             grid-template-columns: minmax(0, 1.06fr) minmax(0, 432px);
             align-items: center;
             column-gap: 78px;
-            padding: 64px 0 84px;
+            padding: 40px 0 56px;
         }
 
         /* ---------- 左栏：品牌叙事 ----------
@@ -387,22 +387,33 @@
         }
 
         /* 表单字段 */
+        #login-form { display: flex; flex-direction: column; }
         .field { margin-bottom: 18px; }
-        .field-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 8px; padding: 0 2px; }
+        /* 标签与输入框合为一体：左侧固定标签列 + 输入区，整体一个圆角框 */
+        .field-head { display: flex; align-items: center; min-height: 0; margin: 0; padding: 0; }
         .field-label {
-            display: inline-block;
-            font-size: 12.5px; font-weight: 600; letter-spacing: 0.05em;
+            flex: none;
+            display: inline-flex; align-items: center; gap: 6px;
+            min-width: 52px;
+            padding: 0 14px 0 16px;
+            height: 100%;
+            font-size: 13px; font-weight: 600; letter-spacing: 0.04em;
             color: var(--label);
-            transition: color .2s ease;
+            border-right: 1px solid var(--control-border);
+            white-space: nowrap;
+            transition: color .2s ease, border-color .22s ease;
+            cursor: pointer;
         }
-        .field:focus-within .field-label { color: var(--jade-bright); }
-        .field.invalid .field-label { color: var(--err); }
+        .field:focus-within .field-label { color: var(--jade-bright); border-right-color: rgba(143, 224, 182, 0.42); }
+        .field.invalid .field-label { color: var(--err); border-right-color: var(--err-border); }
         .field-hint {
             font-size: 11px; letter-spacing: 0.04em;
-            color: var(--muted); opacity: 0.82;
-            display: inline-flex; align-items: center; gap: 5px;
-            transition: opacity .2s ease;
+            color: var(--err);
+            display: inline-flex; align-items: center; gap: 4px;
+            margin-left: 10px;
+            white-space: nowrap;
         }
+        .field-hint[hidden] { display: none; }
         .control {
             position: relative;
             display: flex; align-items: center;
@@ -428,7 +439,7 @@
             box-shadow: 0 0 0 4px var(--err-ring);
         }
         .control-icon {
-            flex: none; width: 46px; text-align: center;
+            flex: none; width: 40px; padding-left: 6px; text-align: center;
             font-size: 14px;
             color: var(--muted);
             transition: color .22s ease, transform .22s ease;
@@ -437,9 +448,9 @@
         .field.invalid .control-icon,
         .field.invalid .control:focus-within .control-icon { color: var(--err); }
         .control-input {
-            flex: 1 1 auto; min-width: 0;
+            flex: 1 1 0; width: 0; min-width: 0;
             height: 100%;
-            padding: 0 16px 0 0;
+            padding: 0 14px 0 0;
             border: 0; outline: 0; background: transparent;
             font-size: 15px; font-weight: 500; letter-spacing: 0.01em;
             color: var(--text);
@@ -501,7 +512,7 @@
         /* 主按钮 */
         .submit {
             position: relative;
-            width: 100%; height: 56px; margin-top: 6px;
+            width: 100%; height: 56px; margin-top: 14px;
             display: inline-flex; align-items: center; justify-content: center; gap: 10px;
             border: 1px solid rgba(143, 224, 182, 0.28);
             border-radius: 16px;
@@ -610,54 +621,99 @@
         }
 
         /* ===== 响应式 ===== */
+        /* 输入框获得焦点时，移动端只滚动输入框本身，不把下面的按钮顶出屏幕 */
+        .control-input { scroll-margin-bottom: 120px; }
         @media (max-width: 1024px) {
             .auth-shell { grid-template-columns: minmax(0, 1fr) minmax(0, 400px); column-gap: 44px; }
             .hero-title { font-size: clamp(32px, 4vw, 42px); }
         }
         @media (max-width: 900px) {
-            /* 移动端：单列紧凑排布，品牌 + 表单尽量一屏装下，不用上下滑动 */
+            /* 移动端：品牌贴顶、表单在剩余空间里垂直居中，底部落款收尾，
+               去掉上下大片空白；字段之间与密码框/登录按钮之间留足呼吸感。 */
             .auth-shell {
+                flex: 1 1 auto;
+                display: flex;
+                flex-direction: column;
                 grid-template-columns: minmax(0, 1fr);
-                row-gap: 20px;
+                align-items: stretch;
                 width: min(460px, 100% - 40px);
-                padding: 56px 0 28px;
-                align-content: center;
+                padding: max(22px, env(safe-area-inset-top, 0px)) 0 10px;
+                row-gap: 0;
             }
-            .brand-mark { margin-bottom: 0; }
-            .brand-col { gap: 0; }
-            .hero-copy { margin-top: 14px; }
-            .hero-eyebrow { margin-bottom: 10px; font-size: 11px; }
-            .hero-title { font-size: 28px; margin-bottom: 0; line-height: 1.16; }
-            .hero-meta, .brand-rule, .brand-foot { display: none; }
-            .card-rule { margin-bottom: 12px; }
+            .brand-col, .form-col { width: 100%; }
+            .brand-col { flex: none; gap: 0; }
+            /* 右上角是主题切换按钮，品牌行右侧留出空间避免窄屏文字压到按钮上 */
+            .brand-mark { margin-bottom: 0; padding-right: 50px; }
+            .brand-kicker { font-size: 9px; letter-spacing: 0.12em; }
+            .hero-copy { margin-top: 18px; }
+            .hero-eyebrow { margin-bottom: 12px; font-size: 11px; }
+            .hero-title { font-size: 30px; margin-bottom: 0; line-height: 1.16; }
+            .hero-meta { display: flex; margin: 18px 0 0; gap: 8px 18px; font-size: 12px; }
+            .brand-rule, .brand-foot { display: none; }
+            .form-col {
+                flex: 1 1 auto;
+                display: flex;
+                flex-direction: column;
+                justify-content: center;
+                padding: 16px 0 6px;
+            }
+            .auth-card { width: 100%; }
+            .card-rule { margin-bottom: 14px; }
             .card-kicker { margin-bottom: 4px; font-size: 11px; }
-            .card-title { font-size: 21px; margin-bottom: 4px; }
-            .card-sub { margin-bottom: 16px; font-size: 12.5px; }
-            .field { margin-bottom: 12px; }
-            .field-head { margin-bottom: 6px; }
-            .control { height: 48px; border-radius: 14px; }
-            .submit { height: 50px; margin-top: 2px; border-radius: 14px; }
-            .card-foot { margin-top: 14px; padding-top: 14px; gap: 8px; }
-            .invite-link { height: 38px; }
-            #bg-status { bottom: 14px; }
-            .page-foot { display: none; }
+            .card-title { font-size: 22px; margin-bottom: 6px; }
+            .card-sub { margin-bottom: 22px; font-size: 12.5px; }
+            .field { margin-bottom: 14px; }
+            .field-label { min-width: 48px; padding: 0 12px 0 14px; font-size: 12.5px; }
+            .control { height: 50px; border-radius: 14px; }
+            .submit { height: 52px; margin-top: 14px; border-radius: 14px; }
+            .card-foot { margin-top: 20px; padding-top: 18px; gap: 10px; }
+            .invite-link { height: 40px; }
+            #bg-status { bottom: 44px; }
+            .page-foot { display: block; padding: 0 16px calc(12px + env(safe-area-inset-bottom, 0px)); }
         }
         @media (max-width: 420px) {
-            .auth-shell { width: calc(100% - 32px); row-gap: 16px; padding: 52px 0 24px; }
-            .hero-title { font-size: 25px; }
+            .auth-shell { width: calc(100% - 32px); padding: max(18px, env(safe-area-inset-top, 0px)) 0 8px; }
+            .hero-copy { margin-top: 18px; }
+            .hero-title { font-size: 27px; }
+            .form-col { padding: 16px 0 6px; }
             .auth-card { padding: 0; }
-        }
-        @media (max-width: 900px) and (max-height: 700px) {
-            /* 矮屏手机：再压一档，保证首屏能看到表单与按钮 */
-            .auth-shell { row-gap: 12px; padding: 44px 0 16px; }
-            .brand-logo { width: 40px; height: 40px; }
+            .brand-logo { width: 44px; height: 44px; }
             .brand-name { font-size: 18px; }
-            .brand-kicker { font-size: 9.5px; }
-            .hero-title { font-size: 23px; }
+            .brand-kicker { font-size: 8.5px; letter-spacing: 0.10em; }
+            .field-label { min-width: 46px; padding: 0 11px 0 13px; font-size: 12px; }
+            .control-icon { width: 34px; padding-left: 4px; }
+        }
+        @media (max-width: 900px) and (min-height: 760px) {
+            /* 高屏手机：把富余高度分给字段与按钮间距，避免品牌区与表单之间出现大片空洞 */
+            .hero-copy { margin-top: 26px; }
+            .hero-meta { margin-top: 22px; }
+            .form-col { padding: 24px 0 10px; }
+            .card-rule { margin-bottom: 18px; }
+            .card-title { font-size: 23px; margin-bottom: 8px; }
+            .card-sub { margin-bottom: 30px; font-size: 13px; }
+            .field { margin-bottom: 18px; }
+            .control { height: 52px; }
+            .submit { height: 54px; margin-top: 18px; }
+            .card-foot { margin-top: 26px; padding-top: 22px; gap: 12px; }
+            .invite-link { height: 42px; }
+        }
+        @media (max-width: 900px) and (max-height: 620px) {
+            /* 超矮屏（如 320x568）：隐藏底部落款，保证首屏一屏装下 */
+            .page-foot { display: none; }
+        }
+        @media (max-width: 900px) and (max-height: 720px) {
+            /* 矮屏手机：压一档，保证首屏能完整看到表单与按钮 */
+            .auth-shell { padding-top: max(14px, env(safe-area-inset-top, 0px)); }
+            .hero-copy { margin-top: 14px; }
+            .hero-meta { display: none; }
+            .hero-title { font-size: 24px; }
+            .form-col { padding: 14px 0 4px; justify-content: space-evenly; }
             .card-rule, .card-sub { display: none; }
+            .card-title { margin-bottom: 12px; font-size: 20px; }
+            .field { margin-bottom: 10px; }
             .control { height: 44px; }
-            .submit { height: 46px; }
-            .card-foot { margin-top: 10px; padding-top: 10px; }
+            .submit { height: 46px; margin-top: 12px; }
+            .card-foot { margin-top: 12px; padding-top: 12px; gap: 8px; }
             .invite-link { height: 36px; }
         }
         @media (max-height: 560px) and (min-width: 901px) {
@@ -712,18 +768,15 @@
                 <h2 class="card-title">登录你的账户</h2>
                 <p class="card-sub">使用 Emby 账号与密码进入你的放映厅</p>
 
-                <form id="login-form" class="space-y-0" onsubmit="handleLogin(event)" novalidate>
+                <form id="login-form" onsubmit="handleLogin(event)" novalidate>
                     <div id="form-alert" class="form-alert" role="alert" hidden>
                         <i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i>
                         <span id="form-alert-text"></span>
                     </div>
 
                     <div class="field" id="field-username">
-                        <div class="field-head">
-                            <label class="field-label" for="username">账号</label>
-                            <span class="field-hint">Emby 用户名</span>
-                        </div>
                         <div class="control">
+                            <label class="field-label" for="username">账号</label>
                             <i class="fa-solid fa-user control-icon" aria-hidden="true"></i>
                             <input type="text" id="username" name="username" required autocomplete="username"
                                 class="control-input" placeholder="输入你的账号"
@@ -733,15 +786,13 @@
                     </div>
 
                     <div class="field" id="field-password">
-                        <div class="field-head">
-                            <label class="field-label" for="password">密码</label>
-                            <span class="field-hint" id="caps-hint" hidden><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>大写锁定已开启</span>
-                        </div>
                         <div class="control">
+                            <label class="field-label" for="password">密码</label>
                             <i class="fa-solid fa-lock control-icon" aria-hidden="true"></i>
                             <input type="password" id="password" name="password" required autocomplete="current-password"
                                 class="control-input" placeholder="输入登录密码"
                                 aria-describedby="password-err">
+                            <span class="field-hint" id="caps-hint" hidden><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>大写锁定</span>
                             <button type="button" id="pw-toggle" class="pw-toggle" aria-label="显示密码" aria-pressed="false" title="显示密码">
                                 <i class="fa-solid fa-eye" aria-hidden="true"></i>
                             </button>

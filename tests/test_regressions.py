@@ -5328,6 +5328,36 @@ class LoginPageRedesignTest(unittest.TestCase):
             self.assertIn(k, login)
         # 不再使用会甩动的 toast，错误留在卡片内
         self.assertNotIn("animate-bounce", login)
+        # 账号/密码标签与输入框合为一体，不再有右侧的「Emby 用户名」提示
+        self.assertNotIn("Emby 用户名", login)
+        self.assertNotIn('class="field-hint">', login)
+        for fid in ('id="field-username"', 'id="field-password"'):
+            i = login.index(fid)
+            seg = login[i:i + 700]
+            c = seg.index('class="control"')
+            lab = seg.index('class="field-label"')
+            self.assertLess(c, lab, "标签应放在 .control 内")
+        self.assertIn("min-width: 52px;", login)
+
+    def test_logout_back_navigation_guard(self):
+        layout = self._read(TEMPLATES_DIR, "layout.html")
+        myfreq = self._read(TEMPLATES_DIR, "myfreq.html")
+        auth = self._read("app", "routers", "auth.py")
+        main = self._read("app", "main.py")
+        # 页面级回退保护：pageshow/visibilitychange 时用 /api/session 校验会话
+        for src in (layout, myfreq):
+            self.assertIn("/api/session", src)
+            self.assertIn("window.location.replace('/login')", src)
+            self.assertIn("window.addEventListener('pageshow', function (e) { if (e.persisted) guardSession(); });", src)
+        # 会话探测接口：未登录返回 401 且不缓存
+        self.assertIn('@router.get("/api/session")', auth)
+        self.assertIn('headers={"Cache-Control": "no-store"}', auth)
+        self.assertIn('resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"', auth)
+        # 守卫放行 /api/session，并给所有 HTML 响应加 no-store，避免退出后历史回退看到旧页
+        self.assertIn('"/api/session"', main)
+        self.assertIn("def _no_store_html(resp):", main)
+        self.assertIn('resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"', main)
+        self.assertIn("return _no_store_html(await call_next(request))", main)
 
     def test_login_responsive(self):
         login = self._login()

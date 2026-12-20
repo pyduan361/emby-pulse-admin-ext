@@ -200,6 +200,7 @@ _MEMBER_PATHS = (
     "/api/register",
     "/api/invite/check",
     "/api/login",
+    "/api/session",
     "/api/user/card",
     "/api/watch",
     "/api/announce",
@@ -215,6 +216,7 @@ _MEMBER_PATHS = (
 _PUBLIC_PATHS = (
     "/login",
     "/api/login",
+    "/api/session",
     "/api/register",
     "/api/invite/check",
     "/api/wallpaper",
@@ -233,20 +235,30 @@ _PUBLIC_PATHS = (
 )
 
 
+def _no_store_html(resp):
+    """HTML 页面一律不缓存：退出登录后点浏览器返回，不会从缓存/历史里翻出已登录页面。"""
+    ctype = (resp.headers.get("content-type") or "").lower()
+    if ctype.startswith("text/html"):
+        resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+        resp.headers["Pragma"] = "no-cache"
+        resp.headers["Expires"] = "0"
+    return resp
+
+
 class RoleGate(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):
         path = request.url.path
 
         # 1) 管理员：全放行
         if request.session.get("user"):
-            return await call_next(request)
+            return _no_store_html(await call_next(request))
 
         # 2) 会员：放行个人功能及白名单内的普通只读页面，越界就送回 /me
         if request.session.get("req_user"):
             if path == "/":
                 return RedirectResponse("/me", status_code=302)
             if _path_in(path, _MEMBER_PATHS):
-                return await call_next(request)
+                return _no_store_html(await call_next(request))
             if path.startswith("/api/"):
                 return JSONResponse(
                     {"status": "error", "message": "无权访问该接口（会员账号只能用个人中心与求片）"},
@@ -256,7 +268,7 @@ class RoleGate(BaseHTTPMiddleware):
 
         # 3) 未登录
         if _path_in(path, _PUBLIC_PATHS):
-            return await call_next(request)
+            return _no_store_html(await call_next(request))
         if path.startswith("/api/"):
             return JSONResponse({"status": "error", "message": "未登录"}, status_code=401)
         return RedirectResponse("/login", status_code=302)

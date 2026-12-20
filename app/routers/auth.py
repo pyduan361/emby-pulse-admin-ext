@@ -278,7 +278,32 @@ async def api_login(data: LoginModel, request: Request):
     except Exception as e: return JSONResponse(content={"status": "error", "message": f"登录异常: {str(e)}"})
 
 
+@router.get("/api/session")
+async def api_session(request: Request):
+    """轻量会话探测：前端从 bfcache 返回已退出页面时用它确认登录态。"""
+    user = request.session.get("user")
+    req_user = request.session.get("req_user")
+    if user:
+        role = "admin"
+    elif req_user:
+        role = "member"
+    else:
+        return JSONResponse(
+            {"status": "error", "message": "未登录"},
+            status_code=401,
+            headers={"Cache-Control": "no-store"},
+        )
+    return JSONResponse(
+        {"status": "success", "role": role},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 @router.get("/logout")
 async def api_logout(request: Request):
     request.session.clear()
-    return RedirectResponse("/login", status_code=302)
+    resp = RedirectResponse("/login", status_code=302)
+    # 退出后禁止浏览器缓存回退页/复用旧页面
+    resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+    resp.headers["Pragma"] = "no-cache"
+    return resp

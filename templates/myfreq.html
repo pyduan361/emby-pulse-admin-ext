@@ -697,5 +697,22 @@ const EP_IS_ADMEN = {% if is_admin %}true{% else %}false{% endif %};
     });
 })();
 </script>
+<script>
+/* 退出登录后的回退保护：从缓存/bfcache 恢复时确认会话仍在 */
+(function () {
+    var lastAt = 0;
+    function guardSession() {
+        if (!window.fetch) return;
+        lastAt = Date.now();
+        fetch('/api/session', { credentials: 'same-origin', cache: 'no-store' })
+            .then(function (r) { if (r.status === 401) window.location.replace('/login'); })
+            .catch(function () {});
+    }
+    window.addEventListener('pageshow', function (e) { if (e.persisted) guardSession(); });
+    document.addEventListener('visibilitychange', function () {
+        if (!document.hidden && Date.now() - lastAt > 30000) guardSession();
+    });
+})();
+</script>
 </body>
 </html>

@@ -663,7 +663,27 @@ function URLSearchParams(input) {
     </div>
 
     {% block scripts %}{% endblock %}
-    
+
+    <script>
+        /* 退出登录后的回退保护：浏览器从缓存/bfcache 恢复旧页面时，
+           先用 /api/session 确认会话还在，不在就立刻替换回登录页。 */
+        (function () {
+            var lastAt = 0;
+            function guardSession() {
+                if (!window.fetch) return;
+                lastAt = Date.now();
+                fetch('/api/session', { credentials: 'same-origin', cache: 'no-store' })
+                    .then(function (r) { if (r.status === 401) window.location.replace('/login'); })
+                    .catch(function () {});
+            }
+            /* 正常首屏加载已由服务端守卫校验，这里只在 bfcache 恢复或切回标签页时复核 */
+            window.addEventListener('pageshow', function (e) { if (e.persisted) guardSession(); });
+            document.addEventListener('visibilitychange', function () {
+                if (!document.hidden && Date.now() - lastAt > 30000) guardSession();
+            });
+        })();
+    </script>
+
     <script>
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
