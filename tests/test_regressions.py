@@ -4834,25 +4834,29 @@ class PageDesignConsistencyTest(unittest.TestCase):
             tpl = self._read(TEMPLATES_DIR, name)
             self.assertIn("max-width: 1080px", tpl, name)
 
-    def test_auth_pages_and_global_palette_unified_green(self):
+    def test_auth_pages_kept_legacy_style_and_site_palette_green(self):
+        # 登录/注册页按用户要求保持原有视觉风格，不参与站内茉莉绿统一
         login = self._read(TEMPLATES_DIR, "login.html")
-        for k in ('content="#14663d"', "brand: { 50: '#eef6f0'", "rgba(20, 102, 61",
-                  "rgba(26, 122, 74", "border-radius: 24px"):
-            self.assertIn(k, login)
-        self.assertNotIn("#4f46e5", login)
+        self.assertIn("brand: { 50: '#eef2ff'", login)
+        self.assertIn("使用邀请码注册", login)
+        self.assertIn('href="/register"', login)
         reg = self._read(TEMPLATES_DIR, "register.html")
-        for k in ('content="#14663d"', "linear-gradient(135deg, #0e4d2e 0%, #1a7a4a 100%)",
-                  "border-radius: 24px", "#14663d", "0 6px 24px rgba(14, 77, 46, .07)",
-                  "使用邀请码注册", "立即注册"):
-            self.assertIn(k, reg)
-        self.assertNotIn("indigo-", reg)
+        self.assertIn("from-indigo-100/60", reg)
+        self.assertIn("bg-indigo-600", reg)
+        self.assertIn("使用邀请码注册", reg)
+        self.assertIn("立即注册", reg)
+        self.assertIn("invite-code", reg)
+        self.assertIn('href="/register?invite=1"', reg)
         layout = self._read(TEMPLATES_DIR, "layout.html")
         self.assertIn('content="#14663d"', layout)
         self.assertIn("brand: { 50: '#eef6f0', 100: '#e3f0e6'", layout)
-        # 全站模板不再残留旧蓝/紫/青工具类
+        # 站内模板不再残留旧蓝/紫/青工具类（认证页除外）
         import glob
         legacy = re.compile(r"-(?:indigo|blue|sky|purple|violet|cyan)-\d{2,3}")
         for path in glob.glob(os.path.join(TEMPLATES_DIR, "*.html")):
+            name = os.path.basename(path)
+            if name in ("login.html", "register.html"):
+                continue
             with open(path, encoding="utf-8") as f:
                 src = f.read()
-            self.assertFalse(legacy.search(src), os.path.basename(path))
+            self.assertFalse(legacy.search(src), name)
