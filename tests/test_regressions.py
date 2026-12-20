@@ -4828,8 +4828,8 @@ class PageDesignConsistencyTest(unittest.TestCase):
             self.assertIn(name, heads)
         # 已有专属绿色头图的页面保持原样，不叠加两块头图
         self.assertNotIn('class="p-head ', self._read(TEMPLATES_DIR, "requests_admin.html"))
-        for name, key in (("index.html", 'class="p-page-head"'),
-                          ("reqfreq.html", 'class="p-page-head"'),
+        for name, key in (("index.html", 'class="p-page-head p-head-index"'),
+                          ("reqfreq.html", 'class="p-page-head p-head-rf"'),
                           ("loadtriage.html", 'class="lt-head"'),
                           ("playreport.html", "pr-hero pr-hero-admin"),
                           ("requests_admin.html", 'class="rq-hero"')):
@@ -4899,8 +4899,8 @@ class PageDesignConsistencyTest(unittest.TestCase):
                 ("requests_admin.html", ".rq-prog-top { display: flex; align-items: center;")):
             self.assertIn(key, self._read(TEMPLATES_DIR, name), name)
         # 长横条索引页头共用同一页头类（居中由公共样式统一生效）
-        for name, key in (("index.html", 'class="p-page-head"'),
-                          ("reqfreq.html", 'class="p-page-head"'),
+        for name, key in (("index.html", 'class="p-page-head p-head-index"'),
+                          ("reqfreq.html", 'class="p-page-head p-head-rf"'),
                           ("loadtriage.html", 'class="lt-head"')):
             self.assertIn(key, self._read(TEMPLATES_DIR, name), name)
         # 头像+资料行、客户端名单行、任务卡与用户卡头行：左右两侧垂直居中
