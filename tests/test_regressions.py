@@ -1441,12 +1441,12 @@ class MobileDockVisualTest(unittest.TestCase):
         tpl = self._read(TEMPLATES_DIR, "myfreq.html")
         self.assertIn("fa-solid", tpl)               # 页面底栏确实用图标字体
         self.assertIn("/static/vendor/fa/all.min.css", tpl)
-        self.assertIn("/static/css/mobile-dock.css?v=6", tpl)
+        self.assertIn("/static/css/mobile-dock.css?v=7", tpl)
 
     def test_layout_includes_fontawesome_and_bumped_dock_css(self):
         tpl = self._read(TEMPLATES_DIR, "layout.html")
         self.assertIn("/static/vendor/fa/all.min.css", tpl)
-        self.assertIn("/static/css/mobile-dock.css?v=6", tpl)
+        self.assertIn("/static/css/mobile-dock.css?v=7", tpl)
 
 
 class MyFreqUiApiTest(unittest.TestCase):
@@ -4792,8 +4792,8 @@ class PageDesignConsistencyTest(unittest.TestCase):
                   "border-radius: 20px", "border: none", "border-radius: 999px"):
             self.assertIn(k, css)
         layout = self._read(TEMPLATES_DIR, "layout.html")
-        self.assertIn("/static/css/pulse.css?v=18", layout)
-        self.assertIn("/static/css/mobile-dock.css?v=6", layout)
+        self.assertIn("/static/css/pulse.css?v=19", layout)
+        self.assertIn("/static/css/mobile-dock.css?v=7", layout)
 
     def test_site_pages_all_get_common_layout_vars(self):
         # 公告中心 / 卡密 / 茉莉币 / 追剧日历 都要走 get_common_vars，否则 is_admin 丢失只剩会员侧栏
@@ -5215,3 +5215,38 @@ class ThemeSwitchPlacementTest(unittest.TestCase):
         # 菜单页开关也跟随切换
         menu = self._read(TEMPLATES_DIR, "menu.html")
         self.assertIn("window.addEventListener('theme-changed', initDark);", menu)
+
+
+class EditUserModalMobileScrollTest(unittest.TestCase):
+    """手机浏览器工具栏会吃掉 vh：用户管理弹窗必须按可视高度收口，底部按钮不能被挡住。"""
+
+    def _read(self, *parts):
+        with open(os.path.join(*parts), encoding="utf-8") as f:
+            return f.read()
+
+    def test_modal_overlays_use_visual_viewport_height(self):
+        html = self._read(TEMPLATES_DIR, "users.html")
+        css = self._read(APP_ROOT, "static", "css", "pulse.css")
+        # 用户管理页 6 个弹窗遮罩统一挂上 ep-modal-dvh（h-screen 仅作旧浏览器回退）
+        self.assertIn('id="edit-user-modal" class="ep-modal-dvh fixed', html)
+        self.assertEqual(html.count("ep-modal-dvh fixed inset-0 z-[100]"), 6)
+        # 核心修复：用 dvh/svh 而不是 vh，卡片高度扣除遮罩内边距；窄屏再扣安全区
+        self.assertIn(".ep-modal-dvh {", css)
+        self.assertIn("height: 100dvh;", css)
+        self.assertIn(".ep-modal-dvh > div {", css)
+        self.assertIn("max-height: calc(100dvh - 48px);", css)
+        self.assertIn("@media (max-width: 767px) {", css)
+        self.assertIn("max-height: calc(100dvh - 24px - env(safe-area-inset-bottom, 0px));", css)
+
+    def test_modal_inner_scroll_still_works(self):
+        html = self._read(TEMPLATES_DIR, "users.html")
+        css = self._read(APP_ROOT, "static", "css", "pulse.css")
+        # 原有结构不动：标题/页签 shrink-0，内容 flex-1 可滚，底部按钮 shrink-0
+        self.assertIn('id="edit-user-modal"', html)
+        self.assertIn('class="p-6 overflow-y-auto mac-scrollbar flex-1', html)
+        self.assertIn('id="save-user-btn"', html)
+        self.assertIn("shrink-0 bg-white dark:bg-apple-cardDark rounded-b-2xl", html)
+        # 防止 flex 子项 min-height:auto 撑开容器；触摸滚动留在弹窗内，不串到背景
+        self.assertIn("min-height: 0;", css)
+        self.assertIn("overscroll-behavior: contain;", css)
+        self.assertIn("-webkit-overflow-scrolling: touch;", css)

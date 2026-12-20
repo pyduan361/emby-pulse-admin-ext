@@ -1323,3 +1323,33 @@ main[data-page="reqfreq"] .rf-grid2 > .p-card > .p-card-body {
 }
 html.dark .field:focus { box-shadow: 0 0 0 4px rgba(46, 160, 104, .22); }
 .field[disabled] { opacity: .56; cursor: not-allowed; }
+
+/* ==========================================================================
+   弹窗在手机浏览器里的可视高度
+   --------------------------------------------------------------------------
+   手机浏览器（含地址栏/底部工具栏）里 100vh 取的是 layout viewport，
+   比真正能看见的 visual viewport 高，导致 h-screen + max-h-[90vh] 的弹窗
+   底部（保存/取消按钮）被浏览器工具栏挡住，看起来像「滚不到底」。
+   这里统一改用 dvh/svh，并把内部滚动区 min-height 归零，保证能滚到底。
+   ========================================================================== */
+.ep-modal-dvh {
+    height: 100vh;
+    height: 100svh;
+    height: 100dvh;
+}
+.ep-modal-dvh > div {
+    max-height: calc(100vh - 48px);
+    max-height: calc(100svh - 48px);
+    max-height: calc(100dvh - 48px);
+}
+.ep-modal-dvh > div > div.overflow-y-auto {
+    min-height: 0;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+}
+@media (max-width: 767px) {
+    .ep-modal-dvh { padding: 12px 10px calc(12px + env(safe-area-inset-bottom, 0px)); }
+    .ep-modal-dvh > div {
+        max-height: calc(100dvh - 24px - env(safe-area-inset-bottom, 0px));
+    }
+}
