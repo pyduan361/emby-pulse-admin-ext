@@ -74,7 +74,7 @@
     .me-req-panel { margin-top: 10px; padding: 12px 10px 4px; border-top: 1px solid var(--line); }
     .me-req-panel[hidden] { display: none; }
     .me-req-panel-hd { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 2px 6px; }
-    .me-req-panel-hd .me-card-t { font-size: 16.5px; }
+    .me-req-panel-meta { display: flex; align-items: center; gap: 6px; min-width: 0; }
     .me-req-panel-acts { display: flex; align-items: center; gap: 12px; flex: 0 0 auto; }
     .me-req-fold { border: none; background: transparent; padding: 4px 0; color: var(--muted); font-size: 12.5px; cursor: pointer; }
     .me-tile-btn { display: flex; flex-direction: column; align-items: center; gap: 6px; border: none; background: transparent; padding: 4px 0; text-decoration: none; color: var(--ink); min-width: 0; cursor: pointer; }
@@ -402,16 +402,16 @@
     <div class="me-quick" id="meQuick">
         <div class="me-quick-grid">
             <a class="me-tile-btn" href="/reqs"><span class="me-tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18M7 5v14M17 5v14"/></svg></span><span class="me-tile-lbl">求片</span></a>
-            <button type="button" class="me-tile-btn" id="myReqEntry" aria-controls="myReqPanel" aria-expanded="true" onclick="showMyReqs()"><span class="me-tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12v18l-6-4.5L6 21z"/></svg></span><span class="me-tile-lbl">我的求片</span></button>
+            <button type="button" class="me-tile-btn" id="myReqEntry" aria-controls="myReqPanel" aria-expanded="false" onclick="showMyReqs()"><span class="me-tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12v18l-6-4.5L6 21z"/></svg></span><span class="me-tile-lbl">我的求片</span></button>
             <a class="me-tile-btn" href="/playreport"><span class="me-tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l6-3.5z"/></svg></span><span class="me-tile-lbl">播放记录</span></a>
             <a class="me-tile-btn" href="/me/favs"><span class="me-tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20.5C7 16.5 3.5 13.3 3.5 9.6A4.6 4.6 0 0 1 12 6.7a4.6 4.6 0 0 1 8.5 2.9c0 3.7-3.5 6.9-8.5 10.9z"/></svg></span><span class="me-tile-lbl">收藏</span></a>
         </div>
-        <div class="me-req-panel" id="myReqPanel">
+        <div class="me-req-panel" id="myReqPanel" hidden>
             <div class="me-req-panel-hd">
-                <div class="me-card-t">我的求片 <span class="me-count" id="myReqPanelCount"></span> <span class="me-quota-ic hidden" id="myReqQuota"></span></div>
+                <div class="me-req-panel-meta"><span class="me-count" id="myReqPanelCount"></span><span class="me-quota-ic hidden" id="myReqQuota"></span></div>
                 <div class="me-req-panel-acts">
                     <a class="me-all" href="/reqs">去求片 ›</a>
-                    <button type="button" class="me-req-fold" id="myReqFold" aria-controls="myReqPanel" aria-expanded="true" onclick="toggleMyReqs()">收起</button>
+                    <button type="button" class="me-req-fold" id="myReqFold" aria-controls="myReqPanel" aria-expanded="false" onclick="toggleMyReqs()">收起</button>
                 </div>
             </div>
             <div id="reqList"><div class="p-empty"><i class="fa-solid fa-rotate fa-spin"></i><span>加载中…</span></div></div>
@@ -809,7 +809,7 @@ async function loadIdentity() {
 }
 
 /* ---------- 我的求片（入口与内容同一模块，统一状态） ---------- */
-const REQ_MOD = { open: true, loaded: false };
+const REQ_MOD = { open: false, loaded: false };
 async function loadReqs() {
     const el = document.getElementById('reqList');
     const d = await getJSON('/api/requests/app_my');
@@ -860,27 +860,16 @@ function _syncReqPanel() {
     }
     if (entry) entry.setAttribute('aria-expanded', REQ_MOD.open ? 'true' : 'false');
 }
-/* 点击「我的求片」：直接展示并定位到集成在同卡片里的求片内容 */
+/* 点击「我的求片」：在当前卡片内展开求片内容（不滚动、不跳转，不改变页面区块顺序） */
 function showMyReqs() {
     REQ_MOD.open = true;
     _syncReqPanel();
     if (!REQ_MOD.loaded) loadReqs();
-    const panel = document.getElementById('myReqPanel');
-    if (panel && panel.scrollIntoView) {
-        try { panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch (e) {}
-    }
 }
 function toggleMyReqs() {
-    if (REQ_MOD.open) {
-        REQ_MOD.open = false;
-        _syncReqPanel();
-        const entry = document.getElementById('myReqEntry');
-        if (entry && entry.scrollIntoView) {
-            try { entry.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch (e) {}
-        }
-    } else {
-        showMyReqs();
-    }
+    REQ_MOD.open = !REQ_MOD.open;
+    _syncReqPanel();
+    if (REQ_MOD.open && !REQ_MOD.loaded) loadReqs();
 }
 
 /* ---------- 改号 ---------- */
@@ -1389,6 +1378,7 @@ async function uploadAvatar() {
 
 /* ---------- 启动 ---------- */
 function loadMe() {
+    _syncReqPanel();
     Promise.all([loadProfile(), loadIdentity(), loadReqs()]).then(() => {
         try {
             const pm = localStorage.getItem('ml_pending_medal');

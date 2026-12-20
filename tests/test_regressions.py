@@ -4077,18 +4077,25 @@ class MyReqIntegratedModuleTest(unittest.TestCase):
                   'aria-controls="myReqPanel"', 'onclick="showMyReqs()"',
                   'id="myReqFold"', 'onclick="toggleMyReqs()"',
                   "function showMyReqs(", "function toggleMyReqs(",
-                  "function _syncReqPanel(", "REQ_MOD.open",
+                  "function _syncReqPanel(", "REQ_MOD = { open: false, loaded: false }",
                   'id="myReqPanelCount"', "me-req-panel"):
             self.assertIn(k, tpl)
         # 旧跳转与勋章下方独立卡片已移除，避免重复内容
         self.assertNotIn("scrollToReqs", tpl)
+        self.assertNotIn("scrollIntoView", tpl)
         self.assertNotIn('id="myReqCard"', tpl)
+        # 默认收起：页面区块顺序保持原样（快捷入口 → 勋章），点入口再在卡片内展开
+        self.assertIn('class="me-req-panel" id="myReqPanel" hidden', tpl)
+        self.assertIn('id="myReqEntry" aria-controls="myReqPanel" aria-expanded="false"', tpl)
         i = tpl.index('id="meQuick"')
         entry = tpl.index('id="myReqEntry"', i)
         panel = tpl.index('id="myReqPanel"', i)
         medal = tpl.index('id="me-medal-card"', i)
         self.assertLess(entry, panel)
         self.assertLess(panel, medal)
+        # 面板内不再重复标题「我的求片」，入口即标题，避免看起来像第二个框
+        panel_seg = tpl[panel:tpl.index('id="reqList"', panel)]
+        self.assertNotIn("我的求片", panel_seg)
         # 勋章卡不再包含求片列表
         seg = tpl[medal:tpl.index("me-rows", medal)]
         self.assertNotIn('id="reqList"', seg)
@@ -4097,9 +4104,13 @@ class MyReqIntegratedModuleTest(unittest.TestCase):
         body = tpl[j:j + 1200]
         for k in ("reqCount", "myReqPanelCount", "REQ_MOD.loaded = true"):
             self.assertIn(k, body)
-        # 点击「我的求片」= 展开并定位，不是跳到别的卡片
+        # 点击「我的求片」= 同一卡片内展开/收起，不滚动定位、不跳转到别的卡片
         k = tpl.index("function showMyReqs()")
         seg = tpl[k:k + 420]
         self.assertIn("REQ_MOD.open = true", seg)
         self.assertIn("_syncReqPanel()", seg)
-        self.assertIn("scrollIntoView", seg)
+        self.assertNotIn("scrollIntoView", seg)
+        k2 = tpl.index("function toggleMyReqs()")
+        seg2 = tpl[k2:k2 + 420]
+        self.assertIn("REQ_MOD.open = !REQ_MOD.open", seg2)
+        self.assertNotIn("scrollIntoView", seg2)
