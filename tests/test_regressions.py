@@ -5006,6 +5006,11 @@ class PageDesignConsistencyTest(unittest.TestCase):
         self.assertIn("立即注册", reg)
         self.assertIn("invite-code", reg)
         self.assertIn('href="/register?invite=1"', reg)
+        # 三行表单（邀请码 / 用户名 / 密码）左侧标签列固定等宽，保证图标与输入区上下对齐
+        self.assertIn("width: 72px;\n            box-sizing: border-box;", reg)
+        self.assertIn(".field-label { width: 68px;", reg)
+        self.assertIn(".field-label { width: 64px;", reg)
+        self.assertNotIn("min-width: 52px;", reg)
         # 与登录页同源的流动海报墙背景、主题变量与深浅切换
         for k in ("@keyframes posters-slide", 'class="bg-stage"', "bg-veil", "bg-grain",
                   "function wRowMetrics()", "--stage-bg: #e9f1ec;", "html.dark {",
