@@ -166,15 +166,55 @@ button.ep-dock-item {
     font-size: 17px;
 }
 
-/* 底栏内的深色模式开关（替代原先的右下角悬浮药丸） */
+/* 底栏内的深色模式开关：整格高亮 + 真实滑块 + 月/日图标，手机端一眼可见 */
 .ep-dock-theme {
-    flex: 0 0 46px;
+    flex: 0 0 56px;
     border-left: 1px solid var(--ep-dock-sep);
     margin-left: 2px;
     border-radius: 16px;
     color: var(--ep-dock-text);
+    background: #eaf3ed;
 }
-html.dark .ep-dock-theme .ep-dock-icon i { color: #e7c26a; }
+html.dark .ep-dock-theme { background: rgba(46, 160, 104, .16); }
+.ep-dock-item .ep-dock-theme-track {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    width: 36px;
+    height: 21px;
+    padding-right: 4px;
+    border-radius: 999px;
+    background: #d6e2d9;
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, .16);
+    font-size: 10px;
+    color: #14663d;
+}
+.ep-dock-theme-knob {
+    position: absolute;
+    left: 2px;
+    top: 2px;
+    width: 17px;
+    height: 17px;
+    border-radius: 999px;
+    background: #fff;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, .3);
+    transition: transform .2s ease;
+}
+.ep-dock-theme .fa-sun,
+.ep-dock-theme .ep-dock-theme-dark { display: none; }
+html.dark .ep-dock-theme-track {
+    background: #1a7a4a;
+    justify-content: flex-start;
+    padding-left: 4px;
+    padding-right: 0;
+    color: #ffd479;
+}
+html.dark .ep-dock-theme-knob { transform: translateX(15px); }
+html.dark .ep-dock-theme .fa-sun,
+html.dark .ep-dock-theme .ep-dock-theme-dark { display: inline-block; }
+html.dark .ep-dock-theme .fa-moon,
+html.dark .ep-dock-theme .ep-dock-theme-light { display: none; }
 
 .ep-dock-badge {
     position: absolute;
@@ -227,7 +267,9 @@ html.dark .ep-dock-badge { border-color: #1c1c22; }
     }
     .ep-dock-item .ep-dock-text { font-size: 9.5px; }
     .ep-dock-menu { flex-basis: 48px; }
-    .ep-dock-theme { flex-basis: 42px; }
+    .ep-dock-theme { flex-basis: 48px; }
+    .ep-dock-item .ep-dock-theme-track { width: 32px; height: 20px; }
+    html.dark .ep-dock-theme-knob { transform: translateX(11px); }
 }
 
 /* ==========================================================================

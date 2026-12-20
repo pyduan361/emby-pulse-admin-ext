@@ -5189,11 +5189,18 @@ class ThemeSwitchPlacementTest(unittest.TestCase):
             self.assertIn('class="ep-dock-item ep-dock-theme"', html)
             self.assertIn('onclick="toggleThemeSync()"', html)
             self.assertTrue(html.index('id="ep-dock-theme-btn"') < html.index('id="ep-dock-menu-btn"'))
-        # 独立页 /myfreq 没有公共 layout 的脚本，自带切换函数与图标互换样式
+        # 独立页 /myfreq 没有公共 layout 的脚本，自带切换函数
         self.assertIn("window.toggleThemeSync = function ()", myfreq)
-        self.assertIn("html.dark #ep-dock-theme-btn .fa-sun { display: inline-block; }", myfreq)
+        # 手机端：高亮格 + 真实滑块 + 月/日图标 + 「深色/浅色」文案，一眼可见
+        for html in (layout, myfreq):
+            self.assertIn('class="ep-dock-icon ep-dock-theme-track"', html)
+            self.assertIn('class="ep-dock-theme-knob"', html)
+            self.assertIn('class="ep-dock-theme-light">深色', html)
+            self.assertIn('class="ep-dock-theme-dark">浅色', html)
         self.assertIn(".ep-dock-theme {", dock_css)
-        self.assertIn("html.dark .ep-dock-theme .ep-dock-icon i { color: #e7c26a; }", dock_css)
+        self.assertIn("background: #eaf3ed;", dock_css)
+        self.assertIn(".ep-dock-item .ep-dock-theme-track {", dock_css)
+        self.assertIn("html.dark .ep-dock-theme-knob { transform: translateX(15px); }", dock_css)
 
     def test_sheet_dark_row_and_multi_switch_sync(self):
         layout = self._read(TEMPLATES_DIR, "layout.html")
