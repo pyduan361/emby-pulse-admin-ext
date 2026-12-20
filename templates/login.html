@@ -1183,16 +1183,20 @@
         DOM.pass.addEventListener('input', () => { clearPassError(); hideAlert(); });
 
         /* 密码可见性切换：保持焦点与光标位置 */
+        DOM.pwToggle.addEventListener('mousedown', (e) => { e.preventDefault(); });
         DOM.pwToggle.addEventListener('click', () => {
+            const wasFocused = document.activeElement === DOM.pass;
             const show = DOM.pass.type === 'password';
             DOM.pass.type = show ? 'text' : 'password';
             DOM.pwToggle.setAttribute('aria-pressed', show ? 'true' : 'false');
             DOM.pwToggle.setAttribute('aria-label', show ? '隐藏密码' : '显示密码');
             DOM.pwToggle.setAttribute('title', show ? '隐藏密码' : '显示密码');
             DOM.pwToggle.querySelector('i').className = show ? 'fa-solid fa-eye-slash' : 'fa-solid fa-eye';
-            const pos = DOM.pass.value.length;
-            DOM.pass.focus();
-            try { DOM.pass.setSelectionRange(pos, pos); } catch (e) {}
+            if (wasFocused) {
+                const pos = DOM.pass.value.length;
+                DOM.pass.focus();
+                try { DOM.pass.setSelectionRange(pos, pos); } catch (e) {}
+            }
         });
 
         /* 大写锁定提示 */

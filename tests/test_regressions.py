@@ -5011,6 +5011,10 @@ class PageDesignConsistencyTest(unittest.TestCase):
         self.assertIn(".field-label { width: 68px;", reg)
         self.assertIn(".field-label { width: 64px;", reg)
         self.assertNotIn("min-width: 52px;", reg)
+        # 密码可见性按钮点击不主动聚焦输入框（手机上不弹键盘）
+        self.assertIn("btn.addEventListener('mousedown', (e) => { e.preventDefault(); });", reg)
+        self.assertIn("const wasFocused = document.activeElement === pw;", reg)
+        self.assertIn("DOM.pwToggle.addEventListener('mousedown', (e) => { e.preventDefault(); });", login)
         # 与登录页同源的流动海报墙背景、主题变量与深浅切换
         for k in ("@keyframes posters-slide", 'class="bg-stage"', "bg-veil", "bg-grain",
                   "function wRowMetrics()", "--stage-bg: #e9f1ec;", "html.dark {",

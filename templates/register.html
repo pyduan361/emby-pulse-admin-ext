@@ -1461,21 +1461,25 @@
             _inviteTimer = setTimeout(() => checkInvite(true), 350);
         }
 
-        /* 注册页密码可见性切换 */
+        /* 注册页密码可见性切换（不抢焦点：输入框原本未聚焦时点击不弹键盘） */
         (function () {
             const pw = document.getElementById('password');
             const btn = document.getElementById('reg-pw-toggle');
             if (!pw || !btn) return;
+            btn.addEventListener('mousedown', (e) => { e.preventDefault(); });
             btn.addEventListener('click', () => {
+                const wasFocused = document.activeElement === pw;
                 const show = pw.type === 'password';
                 pw.type = show ? 'text' : 'password';
                 btn.setAttribute('aria-pressed', show ? 'true' : 'false');
                 btn.setAttribute('aria-label', show ? '隐藏密码' : '显示密码');
                 btn.setAttribute('title', show ? '隐藏密码' : '显示密码');
                 btn.querySelector('i').className = show ? 'fa-solid fa-eye-slash' : 'fa-solid fa-eye';
-                const pos = pw.value.length;
-                pw.focus();
-                try { pw.setSelectionRange(pos, pos); } catch (e) {}
+                if (wasFocused) {
+                    const pos = pw.value.length;
+                    pw.focus();
+                    try { pw.setSelectionRange(pos, pos); } catch (e) {}
+                }
             });
         })();
 
