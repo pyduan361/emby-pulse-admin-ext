@@ -2758,8 +2758,8 @@ class UsersConfigFlixPilotTest(unittest.TestCase):
         self.assertTrue(tpl.find('id="batch-action-bar"') < tpl.find('id="user-list-body-desktop"'))
         self.assertNotIn("md:left-1/2 md:right-auto", tpl)
         self.assertIn("#batch-action-bar.bar-on", tpl)
-        self.assertIn("position: sticky", tpl)
-        self.assertIn("top: 72px", tpl)
+        self.assertIn("position: fixed; top: auto; bottom: 22px; left: 0; right: 0;", tpl)
+        self.assertIn("bottom: 22px", tpl)
         self.assertIn("'bar-on'", tpl)
 
     def test_update_route_writes_policy_quota_gift_and_notice(self):
