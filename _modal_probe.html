@@ -1,0 +1,77 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<script src="static/vendor/tailwind.min.js"></script>
+<link rel="stylesheet" href="static/vendor/fa/all.min.css">
+<link rel="stylesheet" href="static/css/pulse.css?v=20">
+</head><body>
+<div id="edit-user-modal" class="ep-modal-dvh fixed inset-0 z-[100] hidden items-center justify-center h-screen w-screen bg-black/50 backdrop-blur-sm px-4 py-6">
+    <div class="bg-white dark:bg-apple-cardDark rounded-2xl shadow-2xl w-full max-w-md flex flex-col max-h-[90vh] transform transition-all border border-gray-100 dark:border-white/5">
+        <div class="p-6 pb-0 shrink-0 border-b border-gray-100 dark:border-white/5">
+            <h3 class="text-xl font-bold text-gray-900 dark:text-white mb-5 flex items-center gap-2"><i class="fa-solid fa-user-gear text-brand-500"></i> 编辑用户配置<button type="button" onclick="closeEditUserModal()" class="ml-auto -mr-1 -mt-1 p-1.5 rounded-lg text-gray-400 hover:text-red-500 hover:bg-gray-100 dark:hover:bg-white/10 transition" aria-label="关闭弹窗" title="关闭"><i class="fa-solid fa-xmark text-lg"></i></button></h3>
+            <div class="flex gap-6">
+                <button onclick="switchEditTab('basic')" id="tab-btn-basic" class="pb-3 text-[13px] font-bold text-brand-500 border-b-2 border-brand-500 transition-all">基础资料</button>
+                <button onclick="switchEditTab('library')" id="tab-btn-library" class="pb-3 text-[13px] font-medium text-gray-500 border-b-2 border-transparent hover:text-gray-700 dark:text-gray-300 transition-all">库权限</button>
+                <button onclick="switchEditTab('policy')" id="tab-btn-policy" class="pb-3 text-[13px] font-medium text-gray-500 border-b-2 border-transparent hover:text-gray-700 dark:text-gray-300 transition-all">Emby 权限</button>
+            </div>
+        </div>
+        <input type="hidden" id="edit-userid">
+        <div class="p-6 overflow-y-auto mac-scrollbar flex-1 bg-gray-50/30 dark:bg-black/10">
+            <div id="edit-tab-basic" class="block space-y-6">
+                <div class="flex flex-col items-center pb-6 border-b border-gray-100 dark:border-white/5">
+                    <div class="relative group mb-4">
+                        <div id="edit-avatar-fallback" class="w-24 h-24 rounded-full border-4 border-white dark:border-apple-hoverDark shadow-xl bg-brand-500 text-white flex items-center justify-center text-[28px] font-bold uppercase overflow-hidden">?</div>
+                        <img id="edit-avatar-preview" src="" style="display:none" class="absolute inset-0 w-24 h-24 rounded-full border-4 border-white dark:border-apple-hoverDark shadow-xl object-cover bg-gray-100 dark:bg-gray-800" onerror="this.style.display='none'">
+                        <input type="file" id="edit-avatar-file" accept="image/*" class="hidden" onchange="previewFileAvatar()">
+                    </div>
+                    <div class="flex gap-2 mb-4">
+                        <button onclick="generateRandomAvatar()" class="px-3 py-1.5 bg-gray-100 dark:bg-apple-hoverDark text-gray-600 dark:text-gray-300 font-medium text-xs rounded-lg hover:bg-gray-200 dark:hover:bg-apple-activeDark transition shadow-sm"><i class="fa-solid fa-dice mr-1"></i> 随机生成</button>
+                        <button onclick="document.getElementById('edit-avatar-file').click()" class="px-3 py-1.5 bg-gray-100 dark:bg-apple-hoverDark text-gray-600 dark:text-gray-300 font-medium text-xs rounded-lg hover:bg-gray-200 dark:hover:bg-apple-activeDark transition shadow-sm"><i class="fa-solid fa-upload mr-1"></i> 上传图片</button>
+                    </div>
+                    <div class="grid grid-cols-4 gap-4 mt-2">
+                        <img onclick="setAvatarPreset('micah')" src="https://api.dicebear.com/9.x/micah/png?seed=Felix" class="w-10 h-10 rounded-full cursor-pointer hover:scale-110 transition border border-gray-200/50 dark:border-white/10 shadow-sm">
+                        <img onclick="setAvatarPreset('bottts')" src="https://api.dicebear.com/9.x/bottts/png?seed=Zoe" class="w-10 h-10 rounded-full cursor-pointer hover:scale-110 transition border border-gray-200/50 dark:border-white/10 shadow-sm">
+                        <img onclick="setAvatarPreset('avataaars')" src="https://api.dicebear.com/9.x/avataaars/png?seed=Jack" class="w-10 h-10 rounded-full cursor-pointer hover:scale-110 transition border border-gray-200/50 dark:border-white/10 shadow-sm">
+                        <img onclick="setAvatarPreset('notionists')" src="https://api.dicebear.com/9.x/notionists/png?seed=Abby" class="w-10 h-10 rounded-full cursor-pointer hover:scale-110 transition border border-gray-200/50 dark:border-white/10 shadow-sm">
+                        <img onclick="setAvatarPreset('fun-emoji')" src="https://api.dicebear.com/9.x/fun-emoji/png?seed=Leo" class="w-10 h-10 rounded-full cursor-pointer hover:scale-110 transition border border-gray-200/50 dark:border-white/10 shadow-sm">
+                        <img onclick="setAvatarPreset('lorelei')" src="https://api.dicebear.com/9.x/lorelei/png?seed=Sasha" class="w-10 h-10 rounded-full cursor-pointer hover:scale-110 transition border border-gray-200/50 dark:border-white/10 shadow-sm">
+                        <img onclick="setAvatarPreset('open-peeps')" src="https://api.dicebear.com/9.x/open-peeps/png?seed=Sam" class="w-10 h-10 rounded-full cursor-pointer hover:scale-110 transition border border-gray-200/50 dark:border-white/10 shadow-sm">
+                        <img onclick="setAvatarPreset('adventurer')" src="https://api.dicebear.com/9.x/adventurer/png?seed=Max" class="w-10 h-10 rounded-full cursor-pointer hover:scale-110 transition border border-gray-200/50 dark:border-white/10 shadow-sm">
+                    </div>
+                </div>
+                <div class="space-y-4">
+                    <div>
+                        <label class="block text-[11px] font-bold text-gray-500 mb-1.5 uppercase tracking-wider">当前用户名</label>
+                        <input type="text" id="edit-username" class="w-full px-4 py-2.5 rounded-xl border border-transparent bg-gray-100/50 dark:bg-black/20 text-gray-500 cursor-not-allowed text-[13px]" disabled>
+                    </div>
+                    <div>
+                        <label class="block text-[11px] font-bold text-gray-500 mb-1.5 uppercase tracking-wider">用户备注 (选填)</label>
+                        <input type="text" id="edit-remark" class="w-full px-4 py-2.5 rounded-xl border border-gray-200/80 dark:border-white/10 bg-white dark:bg-black/20 focus:ring-2 focus:ring-brand-500 outline-none transition-all text-[13px] shadow-sm" placeholder="添加备注，仅管理员可见...">
+                    </div>
+                    <div class="grid grid-cols-2 gap-4">
+                        <div>
+                            <label class="block text-[11px] font-bold text-gray-500 mb-1.5 uppercase tracking-wider">每月求片额度</label>
+                            <input type="number" id="edit-req-quota" class="w-full px-4 py-2.5 rounded-xl border border-gray-200/80 dark:border-white/10 bg-white dark:bg-black/20 focus:ring-2 focus:ring-brand-500 outline-none transition-all text-[13px] shadow-sm" placeholder="留空 = 不限；0 = 禁止求片">
+                            <div class="text-[10px] text-gray-400 mt-1">-1 / 留空 = 不限 · 0 = 不允许求片 · N = 剩余 N 次</div>
+                        </div>
+                        <div>
+                            <label class="block text-[11px] font-bold text-gray-500 mb-1.5 uppercase tracking-wider">当前余额（茉莉币）</label>
+                            <div class="w-full px-4 py-2.5 rounded-xl border border-gray-200/80 dark:border-white/10 bg-gray-50 dark:bg-black/20 text-[13px] font-bold text-gray-800 dark:text-gray-100 shadow-inner"><span id="edit-points">—</span></div>
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block text-[11px] font-bold text-gray-500 mb-1.5 uppercase tracking-wider">赠送茉莉币（本次）</label>
+                        <input type="number" id="edit-gift-points" class="w-full px-4 py-2.5 rounded-xl border border-gray-200/80 dark:border-white/10 bg-white dark:bg-black/20 focus:ring-2 focus:ring-brand-500 outline-none transition-all text-[13px] shadow-sm" placeholder="留空或 0 = 本次不赠送；负数可扣减">
+                        <div class="text-[10px] text-gray-400 mt-1">保存时同步记入茉莉币流水并站内通知用户；余额通过本次赠送追加，不直接覆盖上面显示的余额。</div>
+                    </div>
+<script>
+document.documentElement.style.setProperty('--ep-vvh','907px');
+var m=document.getElementById('edit-user-modal');m.classList.remove('hidden');m.classList.add('flex');
+setTimeout(function(){
+ var r=function(e){var b=e.getBoundingClientRect();return {t:Math.round(b.top),b:Math.round(b.bottom),h:Math.round(b.height)}};
+ var card=m.children[0], title=card.querySelector('h3'), gear=title.querySelector('i'), x=title.querySelector('button i'),
+  imgs=Array.prototype.map.call(card.querySelectorAll('img[onclick]'),function(im){return {src:im.getAttribute('src').slice(0,40),complete:im.complete,nat:im.naturalWidth}});
+ var o={vh:innerHeight,card:r(card),title:r(title),gear:r(gear),gearCSS:getComputedStyle(gear).fontFamily,
+  xbtn:r(x),avatars:imgs.slice(0,8)};
+ document.title='RESULT '+JSON.stringify(o);
+},3000);
+</script></body></html>

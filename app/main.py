@@ -2,6 +2,7 @@ import os
 import asyncio
 import threading
 import socket
+import mimetypes
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
@@ -278,7 +279,40 @@ app.add_middleware(
 app.add_middleware(TextGZipMiddleware, minimum_size=1024, level=6)
 
 # 静态文件
-app.mount("/static", StaticFiles(directory="static"), name="static")
+# Python 内置 mimetypes 不认识 woff2/woff 等字体扩展名，会把 Font Awesome 的
+# webfont 以 text/plain 返回，浏览器拒绝当作字体加载，导致全站图标渲染成乱码。
+# 这里显式注册字体 MIME，并按目录后缀覆盖，保证 .woff2 返回 font/woff2。
+for _ext, _mime in (
+    (".woff2", "font/woff2"),
+    (".woff", "font/woff"),
+    (".ttf", "font/ttf"),
+    (".otf", "font/otf"),
+    (".eot", "application/vnd.ms-fontobject"),
+):
+    mimetypes.add_type(_mime, _ext)
+
+
+class _FontMimeStaticFiles(StaticFiles):
+    """对 fonts/ 目录下的字体文件强制正确的 Content-Type。"""
+
+    async def get_response(self, path, scope):
+        resp = await super().get_response(path, scope)
+        low = path.lower()
+        if "fonts/" in low or low.endswith((".woff2", ".woff", ".ttf", ".otf", ".eot")):
+            ext = low.rsplit(".", 1)[-1] if "." in low else ""
+            mimes = {
+                "woff2": "font/woff2",
+                "woff": "font/woff",
+                "ttf": "font/ttf",
+                "otf": "font/otf",
+                "eot": "application/vnd.ms-fontobject",
+            }
+            if ext in mimes:
+                resp.headers["content-type"] = mimes[ext]
+        return resp
+
+
+app.mount("/static", _FontMimeStaticFiles(directory="static"), name="static")
 
 # 注册路由
 app.include_router(views.router)
