@@ -25,6 +25,18 @@
     .req-title-check { position: absolute; right: 12px; top: 50%; width: 22px; height: 22px; margin-top: -11px; color: #1a7a4a; opacity: 0; transform: scale(.4); transition: transform .24s cubic-bezier(.34, 1.56, .64, 1), opacity .18s ease; pointer-events: none; }
     .req-title-check.show { opacity: 1; transform: scale(1); }
     .req-title-check svg { width: 22px; height: 22px; display: block; }
+    /* 片名搜索建议 */
+    .req-sug-list { position: absolute; left: 0; right: 0; top: calc(100% + 6px); z-index: 40; max-height: 306px; overflow-y: auto; padding: 4px; background: #fff; border: 1px solid #e2ece5; border-radius: 16px; box-shadow: 0 14px 34px rgba(14, 77, 46, .18); }
+    .req-sug-list.hidden { display: none; }
+    .req-sug-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 8px; border: none; border-radius: 12px; background: transparent; text-align: left; cursor: pointer; }
+    .req-sug-row:active { background: #eef6f0; }
+    .req-sug-poster { width: 40px; height: 56px; flex: 0 0 auto; border-radius: 8px; overflow: hidden; background: #e3f0e6; display: flex; align-items: center; justify-content: center; color: #14663d; font-size: 13px; font-weight: 700; }
+    .req-sug-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .req-sug-main { flex: 1 1 auto; min-width: 0; }
+    .req-sug-title { display: block; font-size: 14.5px; font-weight: 700; color: #1c2b21; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .req-sug-meta { display: block; margin-top: 2px; font-size: 11.5px; color: #7c8a80; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .req-sug-rate { flex: 0 0 auto; font-size: 12px; font-weight: 700; color: #d99a16; }
+    .req-sug-empty { padding: 12px 10px; text-align: center; font-size: 12.5px; color: #7c8a80; }
     .req-field.invalid .req-inp { border-color: #c0392b; box-shadow: 0 0 0 3px rgba(192, 57, 43, .12); }
     .req-err { display: none; margin-top: 5px; font-size: 12px; color: #c0392b; }
     .req-field.invalid .req-err { display: block; }
@@ -150,6 +162,11 @@
     html.dark .req-seg button { color: #98a89d; }
     html.dark .req-seg button.on { background: #22332a; color: #8fe0b3; box-shadow: 0 2px 8px rgba(0, 0, 0, .3); }
     html.dark .req-title-check { color: #7fd3a3; }
+    html.dark .req-sug-list { background: #161f1a; border-color: #26332b; box-shadow: 0 14px 34px rgba(0, 0, 0, .5); }
+    html.dark .req-sug-row:active { background: #1c2e23; }
+    html.dark .req-sug-poster { background: #1c2e23; color: #7fd3a3; }
+    html.dark .req-sug-title { color: #e6efe9; }
+    html.dark .req-sug-meta, html.dark .req-sug-empty { color: #98a89d; }
     html.dark .hot-row { border-color: #26332b; }
     html.dark .hot-poster { background: #1c2e23; color: #7fd3a3; box-shadow: none; }
     html.dark .hot-title { color: #e6efe9; }
@@ -191,6 +208,7 @@
                 <span class="req-title-check" id="titleCheck" aria-hidden="true">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 12.5l5 5L19.5 7"/></svg>
                 </span>
+                <div class="req-sug-list hidden" id="reqSuggest" role="listbox" aria-label="片名搜索建议"></div>
             </div>
             <div class="req-err" id="titleErr">请先填写片名</div>
         </div>
@@ -332,12 +350,112 @@ function rollNumber(el, from, to, dur) {
 }
 
 /* ---------- 表单 ---------- */
+let PICKED = null;          // 从搜索建议里选中的 TMDB 条目（带 tmdb_id / poster_path / year / rating）
+let _sugTimer = null;
+let _sugSeq = 0;
+let _sugRows = [];
+const _sugCache = {};
+function hideSuggest() {
+    const box = document.getElementById('reqSuggest');
+    if (box) box.classList.add('hidden');
+}
+function clearPicked() { PICKED = null; }
+function _sugPoster(r, title) {
+    if (!r.poster_path) return esc(String(title || '?').slice(0, 1));
+    return '<img src="' + esc(posterUrl(r.poster_path, 200)) + '" alt="" loading="lazy" onerror="this.style.display=\'none\'">';
+}
+function renderSuggest(rows, q) {
+    const box = document.getElementById('reqSuggest');
+    if (!box) return;
+    _sugRows = rows;
+    if (!rows.length) {
+        box.innerHTML = '<div class="req-sug-empty">没有找到匹配「' + esc(q) + '」的片名，可直接提交，管理员帮你找</div>';
+        box.classList.remove('hidden');
+        return;
+    }
+    box.innerHTML = rows.slice(0, 8).map((r, i) => {
+        const title = String(r.title || '—');
+        const mt = r.media_type === 'tv' ? '剧集' : '电影';
+        const meta = [r.year || '', mt].filter(x => x).join(' · ');
+        const rate = r.vote_average ? ('★ ' + Number(r.vote_average).toFixed(1)) : '';
+        return '<button type="button" class="req-sug-row" role="option" data-i="' + i + '" onclick="pickSuggest(' + i + ')">'
+            + '<span class="req-sug-poster">' + _sugPoster(r, title) + '</span>'
+            + '<span class="req-sug-main"><span class="req-sug-title">' + esc(title) + '</span>'
+            + '<span class="req-sug-meta">' + esc(meta) + '</span></span>'
+            + (rate ? '<span class="req-sug-rate">' + esc(rate) + '</span>' : '')
+            + '</button>';
+    }).join('');
+    box.classList.remove('hidden');
+}
+function pickSuggest(i) {
+    const r = _sugRows[i];
+    if (!r) return;
+    const inp = document.getElementById('reqTitle');
+    inp.value = String(r.title || '');
+    PICKED = {
+        tmdb_id: Number(r.tmdb_id || 0),
+        title: String(r.title || ''),
+        year: String(r.year || ''),
+        poster_path: String(r.poster_path || ''),
+        rating: r.vote_average ? Number(r.vote_average) : 0,
+        media_type: r.media_type === 'tv' ? 'tv' : 'movie'
+    };
+    // 选了剧集就切到「剧集」；动漫/纪录片保留用户手选类型
+    if (PICKED.media_type === 'tv') {
+        if (REQ_TYPE !== '剧集') pickTypeByValue('剧集');
+    } else if (REQ_TYPE !== '电影' && REQ_TYPE !== '动漫' && REQ_TYPE !== '纪录片') {
+        pickTypeByValue('电影');
+    }
+    document.getElementById('titleCount').textContent = String(inp.value.length) + ' / 40';
+    document.getElementById('titleCheck').classList.add('show');
+    document.getElementById('titleField').classList.remove('invalid');
+    hideSuggest();
+    inp.blur();
+}
+function pickTypeByValue(label) {
+    const btns = document.querySelectorAll('#typeSeg button');
+    btns.forEach(b => b.classList.toggle('on', (b.dataset.type || '电影') === label));
+    const on = document.querySelector('#typeSeg button.on');
+    REQ_TYPE = (on && on.dataset.type) || label || '电影';
+}
 function onTitleInput() {
     const inp = document.getElementById('reqTitle');
+    const q = String(inp.value || '').trim();
     document.getElementById('titleCount').textContent = String(inp.value.length) + ' / 40';
-    document.getElementById('titleCheck').classList.toggle('show', inp.value.trim().length >= 1);
+    document.getElementById('titleCheck').classList.toggle('show', q.length >= 1);
     document.getElementById('titleField').classList.remove('invalid');
+    if (PICKED && q !== PICKED.title) PICKED = null;
+    if (_sugTimer) clearTimeout(_sugTimer);
+    if (q.length < 1) { hideSuggest(); return; }
+    _sugTimer = setTimeout(() => fetchSuggest(q), 320);
 }
+async function fetchSuggest(q) {
+    const seq = ++_sugSeq;
+    if (_sugCache[q]) { renderSuggest(_sugCache[q], q); return; }
+    let d = null;
+    try {
+        const r = await fetch('/api/requests/search?query=' + encodeURIComponent(q));
+        d = await r.json();
+    } catch (e) { d = null; }
+    if (seq !== _sugSeq) return;
+    const cur = String((document.getElementById('reqTitle') || {}).value || '').trim();
+    if (cur !== q) return;
+    if (!d || d.status !== 'success') {
+        const box = document.getElementById('reqSuggest');
+        if (box) {
+            box.innerHTML = '<div class="req-sug-empty">搜索建议暂时不可用，可直接提交</div>';
+            box.classList.remove('hidden');
+        }
+        return;
+    }
+    const rows = Array.isArray(d.data) ? d.data : [];
+    _sugCache[q] = rows;
+    renderSuggest(rows, q);
+}
+document.addEventListener('click', function (ev) {
+    const field = document.getElementById('titleField');
+    if (field && ev.target && !field.contains(ev.target)) hideSuggest();
+});
 function pickType(btn) {
     document.querySelectorAll('#typeSeg button').forEach(b => b.classList.remove('on'));
     btn.classList.add('on');
@@ -357,7 +475,15 @@ async function doSubmit(ev) {
     const btn = document.getElementById('submitBtn');
     btn.classList.add('disabled');
     btn.textContent = '提交中…';
-    const d = await postJSON('/api/requests/app_submit', { title: title, type: REQ_TYPE, note: note });
+    const payload = { title: title, type: REQ_TYPE, note: note };
+    // 从搜索建议中选过条目则把 TMDB 信息一并提交，后端据此保存海报与真实 tmdb_id
+    if (PICKED && PICKED.title === title && PICKED.tmdb_id > 0) {
+        payload.tmdb_id = PICKED.tmdb_id;
+        payload.poster_path = PICKED.poster_path || '';
+        payload.year = PICKED.year || '';
+        payload.rating = PICKED.rating || '';
+    }
+    const d = await postJSON('/api/requests/app_submit', payload);
     btn.classList.remove('disabled');
     btn.textContent = '提交求片';
     if (!d || d.status !== 'success') { toast((d && d.message) || '提交失败，请重试'); return; }
@@ -366,6 +492,8 @@ async function doSubmit(ev) {
     document.getElementById('formNote').textContent = '提交消耗 5 茉莉币 · 当前余额 ' + COINS;
     document.getElementById('reqTitle').value = '';
     document.getElementById('reqNote').value = '';
+    PICKED = null;
+    hideSuggest();
     onTitleInput();
     openTicket(t);
 }
@@ -610,6 +738,8 @@ loadRank();
 document.addEventListener('keydown', function (ev) {
     if (!ev) return;
     if (ev.key === 'Escape') {
+        const sug = document.getElementById('reqSuggest');
+        if (sug && !sug.classList.contains('hidden')) hideSuggest();
         const ov = document.getElementById('ticketOverlay');
         if (ov && !ov.classList.contains('hidden')) closeTicket();
     }

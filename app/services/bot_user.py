@@ -3484,13 +3484,19 @@ def _notify_new_request(tid, season, title, username, kind="movie"):
     if web:
         kbd.append([_view_btn("💻 网页工单大厅", f"{web}/requests_admin")])
 
+    try:
+        tid_num = int(tid)
+    except Exception:
+        tid_num = 0
+    tmdb_line = (f"🆔 TMDB：<code>tmdb.{tid_num}</code>" if tid_num > 0
+                 else "🆔 TMDB：<i>未匹配（人工求片）</i>")
     text = (
         "🎯 <b>收到新求片</b>\n"
         "━━━━━━━━━━━━━━\n"
         f"👤 用户：{_e(username)}\n"
         f"📺 内容：<b>{_e(title)}</b>"
         f"{f' 第{season}季' if season else ('（整部剧）' if kind == 'tv' else '')}\n"
-        f"🆔 TMDB：<code>tmdb.{tid}</code>\n\n"
+        f"{tmdb_line}\n\n"
         f"{tail}"
     )
     result = {"sent": 0, "failed": 0, "skipped": 0}
@@ -3815,11 +3821,16 @@ def _submit_tmdb(bot, cid, platform, item, season: int = 0):
     tail = f"\n进度：{web}/reqs" if web else "\n进度可在 /start 面板「🎬 求片」里看。"
     if left > 0:
         tail += f"\n剩余额度：<b>{left - 1}</b> 次"
+    try:
+        tid_num = int(tid)
+    except Exception:
+        tid_num = 0
+    tmdb_txt = (f"TMDB ID：<code>{tid_num}</code>" if tid_num > 0 else "TMDB：未匹配（人工求片）")
     _say(
         bot, cid,
         f"✅ <b>求片已提交</b>\n\n"
         f"{icon} <b>{_e(title)}</b>{f'（{year}）' if year else ''}{season_txt}\n"
-        f"TMDB ID：<code>{tid}</code>{tail}",
+        f"{tmdb_txt}{tail}",
         platform, _req_kb(cid),
     )
 

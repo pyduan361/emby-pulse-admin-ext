@@ -623,6 +623,88 @@ def get_my_requests(request: Request):
 _APP_TYPE_MAP = {"电影": "movie", "剧集": "tv", "动漫": "anime", "纪录片": "documentary"}
 
 
+def _tmdb_poster_url(path) -> str:
+    """TMDB poster_path 归一成可用的完整海报地址。"""
+    p = str(path or "").strip()
+    if not p:
+        return ""
+    if p.startswith("http://") or p.startswith("https://"):
+        return p
+    if p.startswith("/"):
+        return "https://image.tmdb.org/t/p/w500" + p
+    return ""
+
+
+def _tmdb_meta_from_item(item, media_type) -> dict:
+    mt = "tv" if (media_type == "tv" or item.get("media_type") == "tv") else "movie"
+    title = item.get("title") or item.get("name") or ""
+    date = item.get("release_date") or item.get("first_air_date") or ""
+    rating = item.get("vote_average")
+    try:
+        rating_txt = (format(round(float(rating), 1), "g") if rating not in (None, "") and float(rating) > 0 else "")
+    except Exception:
+        rating_txt = ""
+    return {
+        "tmdb_id": int(item.get("id") or 0),
+        "media_type": mt,
+        "title": str(title or ""),
+        "year": str(date or "")[:4],
+        "poster_path": _tmdb_poster_url(item.get("poster_path")),
+        "rating": rating_txt,
+    }
+
+
+def _tmdb_meta_lookup(title, typ="电影", tmdb_id=None) -> dict:
+    """求片：按已选 tmdb_id 或片名从 TMDB 补全真实 tmdb_id / 海报 / 年份 / 评分；失败返回 {}。"""
+    try:
+        key = cfg.get("tmdb_api_key")
+        if not key:
+            return {}
+        proxy = cfg.get("proxy_url")
+        proxies = {"https": proxy, "http": proxy} if proxy else None
+        base = "https://api.themoviedb.org/3"
+        try:
+            tid = int(tmdb_id or 0)
+        except Exception:
+            tid = 0
+        if tid > 0:
+            prefer = "tv" if typ == "剧集" else ("movie" if typ in ("电影", "纪录片") else "")
+            for mt in ([prefer] if prefer else []) + ["movie", "tv"]:
+                if not mt:
+                    continue
+                try:
+                    r = requests.get(base + "/" + mt + "/" + str(tid),
+                                     params={"api_key": key, "language": "zh-CN"},
+                                     proxies=proxies, timeout=6)
+                    if getattr(r, "status_code", 0) == 200:
+                        item = r.json() or {}
+                        if item.get("id"):
+                            meta = _tmdb_meta_from_item(item, mt)
+                            if meta.get("poster_path"):
+                                return meta
+                except Exception:
+                    continue
+        q = str(title or "").strip()
+        if not q:
+            return {}
+        r = requests.get(base + "/search/multi",
+                         params={"api_key": key, "language": "zh-CN", "query": q},
+                         proxies=proxies, timeout=6)
+        if getattr(r, "status_code", 0) != 200:
+            return {}
+        results = (r.json() or {}).get("results") or []
+        cand = [i for i in results if isinstance(i, dict) and i.get("media_type") in ("movie", "tv")]
+        if not cand:
+            return {}
+        prefer = "tv" if typ == "剧集" else ("movie" if typ in ("电影", "纪录片") else None)
+        pick = next((i for i in cand if not prefer or i.get("media_type") == prefer), cand[0])
+        meta = _tmdb_meta_from_item(pick, pick.get("media_type"))
+        return meta if meta.get("tmdb_id") else {}
+    except Exception as e:
+        logger.warning(f"[求片] TMDB 信息补全失败: {e}")
+        return {}
+
+
 @router.post("/api/requests/app_submit")
 async def app_submit_request(request: Request):
     """新版求片表单（片名 + 类型四选一 + 备注）：普通用户扣 5 茉莉币、成长 +10；无限额度用户不扣茉莉币。"""
@@ -644,6 +726,33 @@ async def app_submit_request(request: Request):
         if vres.get("blocked"):
             return {"status": "error", "message": _req_policy_block_message(False)}
 
+        mtype = _APP_TYPE_MAP.get(typ, "movie")
+        # 搜索建议选中的 TMDB 信息（tmdb_id / 海报 / 年份 / 评分）；没选或字段缺失则按片名向后端补全
+        try:
+            in_tid = int(data.get("tmdb_id") or 0)
+        except Exception:
+            in_tid = 0
+        in_poster = _tmdb_poster_url(data.get("poster_path") or "")
+        in_year = str(data.get("year") or "").strip()[:4]
+        try:
+            in_rating = float(data.get("rating") or 0)
+        except Exception:
+            in_rating = 0
+        in_rating_txt = (format(round(in_rating, 1), "g") if in_rating > 0 else "")
+        meta = {}
+        if in_tid > 0 and in_poster:
+            meta = {"tmdb_id": in_tid, "media_type": mtype, "poster_path": in_poster,
+                    "year": in_year, "rating": in_rating_txt}
+        else:
+            meta = _tmdb_meta_lookup(title, typ, in_tid or None) or {}
+            if meta:
+                if in_poster:
+                    meta["poster_path"] = in_poster
+                if in_year and not meta.get("year"):
+                    meta["year"] = in_year
+                if in_rating_txt and not meta.get("rating"):
+                    meta["rating"] = in_rating_txt
+
         conn = sqlite3.connect(DB_PATH); c = conn.cursor()
         cost = 5
         c.execute("SELECT value FROM point_config WHERE key = 'req_form_cost'")
@@ -663,18 +772,30 @@ async def app_submit_request(request: Request):
             conn.close()
             return {"status": "error", "message": "茉莉币不足，明天签到再来求片"}
 
-        c.execute("SELECT MIN(tmdb_id) AS m FROM media_requests")
-        mn = c.fetchone()
-        min_id = mn[0] if mn else None
-        new_id = (int(min_id) if min_id is not None else 0) - 1
-        if new_id >= 0: new_id = -1
-        mtype = _APP_TYPE_MAP.get(typ, "movie")
-        c.execute("INSERT OR IGNORE INTO media_requests (tmdb_id, media_type, title, year, poster_path, status, season, rating, genre, note) VALUES (?, ?, ?, '', '', 0, 0, '', ?, ?)",
-                  (new_id, mtype, title, typ, note))
+        if meta and int(meta.get("tmdb_id") or 0) > 0:
+            req_tid = int(meta["tmdb_id"])
+            req_poster = meta.get("poster_path") or ""
+            req_year = meta.get("year") or ""
+            req_rating = str(meta.get("rating") or "")
+        else:
+            c.execute("SELECT MIN(tmdb_id) AS m FROM media_requests")
+            mn = c.fetchone()
+            min_id = mn[0] if mn else None
+            req_tid = (int(min_id) if min_id is not None else 0) - 1
+            if req_tid >= 0: req_tid = -1
+            req_poster = ""
+            req_year = ""
+            req_rating = ""
+        c.execute("INSERT OR IGNORE INTO media_requests (tmdb_id, media_type, title, year, poster_path, status, season, rating, genre, note) VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?, ?)",
+                  (req_tid, mtype, title, req_year, req_poster, req_rating, typ, note))
+        if req_tid > 0 and (req_poster or req_year or req_rating):
+            # 同名工单已存在但缺字段时顺手补齐，不覆盖已有值
+            c.execute("UPDATE media_requests SET poster_path = CASE WHEN COALESCE(poster_path,'')='' THEN ? ELSE poster_path END, year = CASE WHEN COALESCE(year,'')='' THEN ? ELSE year END, rating = CASE WHEN COALESCE(rating,'')='' THEN ? ELSE rating END WHERE tmdb_id = ? AND season = 0",
+                      (req_poster, req_year, req_rating, req_tid))
         c.execute("INSERT OR IGNORE INTO request_users (tmdb_id, user_id, username, season) VALUES (?, ?, ?, 0)",
-                  (new_id, uid, uname))
+                  (req_tid, uid, uname))
         c.execute("INSERT INTO app_requests (tmdb_id, user_id, username, title, type, note) VALUES (?, ?, ?, ?, ?, ?)",
-                  (new_id, uid, uname, title, typ, note))
+                  (req_tid, uid, uname, title, typ, note))
 
         points_after = points_before
         if cost > 0:
@@ -697,7 +818,7 @@ async def app_submit_request(request: Request):
 
         try:
             add_sys_notification("request", "收到新求片: " + title, "用户 " + uname + " 提交了新的求片", "/requests_admin")
-            bot_user._notify_new_request(new_id, 0, title, uname, mtype)
+            bot_user._notify_new_request(req_tid, 0, title, uname, mtype)
         except Exception as e:
             logger.warning(f"[求片] 新表单通知异常: {e}")
 
@@ -706,8 +827,8 @@ async def app_submit_request(request: Request):
         elif total == 20: medall = "request-20"
         elif total == 50: medall = "request-50"
         ticket = {
-            "id": new_id, "queue_no": queue_no, "title": title, "type": typ,
-            "note": note, "poster_path": "", "year": "", "rating": "",
+            "id": req_tid, "queue_no": queue_no, "title": title, "type": typ,
+            "note": note, "poster_path": req_poster, "year": req_year, "rating": req_rating,
             "status": 0, "user": uname, "cost": cost, "points_before": points_before,
             "points_after": points_after, "growth": growth + 10, "growth_before": growth,
             "submitted_at": submitted_at, "total": total,
@@ -738,8 +859,30 @@ def get_app_my_requests(request: Request):
                 r["title"] = (r.get("title") or "") + " 第 " + str(r.get("season")) + " 季"
             r["type"] = typ; r["note"] = r.get("note") or ""
             rows.append(r)
-        conn.close()
         rows.sort(key=lambda x: str(x.get("created_at") or ""), reverse=True)
+        # 历史/手动求片缺海报：按片名向 TMDB 补齐（每次最多 3 条，成功后写回库）
+        changed = 0
+        for r in [x for x in rows if not (x.get("poster_path") or "")][:3]:
+            gtyp = "剧集" if (str(r.get("media_type") or "") in ("tv", "剧集")) else str(r.get("type") or "电影")
+            meta = _tmdb_meta_lookup(str(r.get("title") or ""), gtyp) or {}
+            if not meta or not meta.get("poster_path"):
+                continue
+            r["poster_path"] = meta.get("poster_path") or ""
+            if not r.get("year") and meta.get("year"):
+                r["year"] = meta["year"]
+            if not r.get("rating") and meta.get("rating"):
+                r["rating"] = meta["rating"]
+            try:
+                c.execute("UPDATE media_requests SET poster_path = CASE WHEN COALESCE(poster_path,'')='' THEN ? ELSE poster_path END, year = CASE WHEN COALESCE(year,'')='' THEN ? ELSE year END, rating = CASE WHEN COALESCE(rating,'')='' THEN ? ELSE rating END WHERE tmdb_id = ? AND season = ?",
+                          (meta.get("poster_path") or "", meta.get("year") or "", meta.get("rating") or "",
+                           r.get("id"), int(r.get("season") or 0)))
+                changed += 1
+            except Exception:
+                pass
+        if changed:
+            try: conn.commit()
+            except Exception: pass
+        conn.close()
         return {"status": "success", "data": rows, "total": len(rows)}
     except Exception as e:
         logger.warning(f"[我的求片] {type(e).__name__}: {e}")

@@ -34,6 +34,8 @@
     .mr-tag { flex: 0 0 auto; display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap; }
     .mr-tag-done { background: #e2f2e6; color: #1a7a4a; }
     .mr-tag-doing { background: #fdf0dc; color: #b97a1a; }
+    .mr-tag-upload { background: #e6f0fb; color: #2563a8; }
+    .mr-tag-reject { background: #fdeceb; color: #c0392b; }
     .mr-empty { padding: 26px 6px 20px; text-align: center; font-size: 12.5px; color: #7c8a80; line-height: 1.9; }
     .mr-empty a { display: inline-block; margin-top: 8px; padding: 8px 20px; border-radius: 999px; background: #14663d; color: #fff; font-size: 13px; font-weight: 700; text-decoration: none; }
 
@@ -58,6 +60,8 @@
     html.dark .mr-meta { color: #7f8e84; }
     html.dark .mr-tag-done { background: #1e3a29; color: #7fd3a3; }
     html.dark .mr-tag-doing { background: #2c2416; color: #e0b060; }
+    html.dark .mr-tag-upload { background: #18283a; color: #7fb4ee; }
+    html.dark .mr-tag-reject { background: #2b1d1b; color: #f08a7a; }
     html.dark .mr-empty a { background: #2f8f5c; }
 </style>
 {% endblock %}
@@ -118,7 +122,14 @@ function mrPoster(r, title) {
         + '<span class="mr-ph" style="display:none">' + initial + '</span>';
 }
 function reqTap(st, title) {
-    mrToast('《' + title + '》' + (st === 2 ? '已入库，去 Emby 里看吧' : '正在处理中，入库后会通知你'));
+    const msg = {
+        0: '已提交，等待管理员处理',
+        1: '已通过，等待下载入库',
+        2: '已入库，去 Emby 里看吧',
+        3: '已被拒绝，有问题可联系管理员',
+        4: '已接单，管理员正在上片'
+    }[st] || '正在处理中，入库后会通知你';
+    mrToast('《' + title + '》' + msg);
 }
 async function loadMyReqs() {
     const box = document.getElementById('myReqList');
@@ -144,8 +155,16 @@ async function loadMyReqs() {
     }
     box.innerHTML = rows.map(r => {
         const st = Number(r.status == null ? 0 : r.status);
-        const done = st === 2;
-        const tag = '<span class="mr-tag ' + (done ? 'mr-tag-done' : 'mr-tag-doing') + '">' + (done ? '已入库' : '处理中') + '</span>';
+        // 0 待处理 / 1 已通过待下载 / 2 已入库 / 3 已拒绝 / 4 已接单正在上片
+        const stMap = {
+            0: ['待处理', 'mr-tag-doing'],
+            1: ['已通过 · 待下载', 'mr-tag-upload'],
+            2: ['已入库', 'mr-tag-done'],
+            3: ['已拒绝', 'mr-tag-reject'],
+            4: ['正在上片', 'mr-tag-upload']
+        };
+        const stInfo = stMap[st] || ['处理中', 'mr-tag-doing'];
+        const tag = '<span class="mr-tag ' + stInfo[1] + '">' + stInfo[0] + '</span>';
         const title = String(r.title || '—');
         const subParts = [];
         if (r.year) subParts.push(String(r.year));

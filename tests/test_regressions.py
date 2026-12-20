@@ -2495,6 +2495,7 @@ class UnlimtedQuotaNoCostTest(unittest.TestCase):
         with mock.patch.object(M, "sqlite3", sqlf), \
                 mock.patch.object(M, "add_sys_notification"), \
                 mock.patch.object(M, "bot_user", Bot()), \
+                mock.patch.object(M, "_tmdb_meta_lookup", return_value={}), \
                 mock.patch.object(M, "check_request_policy", return_value={"blocked": False}):
             return asyncio.run(M.app_submit_request(self._req(payload)))
 
@@ -2542,6 +2543,69 @@ class UnlimtedQuotaNoCostTest(unittest.TestCase):
         self.assertTrue("茉莉币不足" in (d.get("message") or ""))
         self.assertEqual(db.users["u1"]["points"], 26)
         self.assertEqual(db.users["u1"]["quota"], 2)
+
+    def test_app_submit_keeps_picked_tmdb_poster_and_meta(self):
+        db, sqlf = self._db()
+        db.users["u1"] = {"points": 20, "quota": -1, "growth": 10}
+        d = self._run_app(db, sqlf, {
+            "title": "带海报片", "type": "电影", "note": "",
+            "tmdb_id": 98765, "poster_path": "https://image.tmdb.org/t/p/w500/abc.jpg",
+            "year": "2025", "rating": 8.2,
+        })
+        self.assertEqual(d.get("status"), "success")
+        ticket = d.get("ticket") or {}
+        self.assertEqual(ticket.get("id"), 98765)
+        self.assertEqual(ticket.get("poster_path"), "https://image.tmdb.org/t/p/w500/abc.jpg")
+        self.assertEqual(ticket.get("year"), "2025")
+        self.assertEqual(ticket.get("rating"), "8.2")
+        sqls = [c[0] for c in db.calls]
+        self.assertTrue(any("INSERT OR IGNORE INTO media_requests" in s for s in sqls))
+        ins = [c for c in db.calls if "INSERT OR IGNORE INTO media_requests" in c[0]]
+        self.assertEqual(ins[0][1][0], 98765)
+        self.assertEqual(ins[0][1][4], "https://image.tmdb.org/t/p/w500/abc.jpg")
+
+    def test_tmdb_meta_lookup_normalizes_poster(self):
+        from app.routers import media_request as M
+        class Resp:
+            status_code = 200
+            def json(self_inner):
+                return {"results": [{"media_type": "movie", "id": 123, "title": "测试片",
+                                     "release_date": "2024-05-01", "poster_path": "/p.jpg",
+                                     "vote_average": 7.26}]}
+        with mock.patch.object(M, "requests") as R, \
+                mock.patch.object(M, "cfg", {"tmdb_api_key": "k"}):
+            R.get.return_value = Resp()
+            meta = M._tmdb_meta_lookup("测试片", "电影")
+        self.assertEqual(meta.get("tmdb_id"), 123)
+        self.assertEqual(meta.get("year"), "2024")
+        self.assertEqual(meta.get("poster_path"), "https://image.tmdb.org/t/p/w500/p.jpg")
+        self.assertEqual(meta.get("rating"), "7.3")
+        self.assertEqual(meta.get("media_type"), "movie")
+
+    def test_reqs_search_suggest_and_status_labels(self):
+        with open(os.path.join(TEMPLATES_DIR, "reqs.html"), encoding="utf-8") as f:
+            tpl = f.read()
+        for k in ('id="reqSuggest"', "/api/requests/search?query=", "function pickSuggest(",
+                  "function fetchSuggest(", "function hideSuggest(", "payload.tmdb_id",
+                  "payload.poster_path", "req-sug-row", "没有找到匹配"):
+            self.assertIn(k, tpl)
+        with open(os.path.join(TEMPLATES_DIR, "me_reqs.html"), encoding="utf-8") as f:
+            page = f.read()
+        for k in ("待处理", "已通过 · 待下载", "已入库", "已拒绝", "正在上片",
+                  "mr-tag-upload", "mr-tag-reject"):
+            self.assertIn(k, page)
+        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                               "app", "routers", "media_request.py"), encoding="utf-8") as f:
+            src = f.read()
+        for k in ("def _tmdb_meta_lookup(", "def _tmdb_poster_url(", "req_poster",
+                  "in_poster", "app_requests"):
+            self.assertIn(k, src)
+        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                               "app", "services", "bot_user.py"), encoding="utf-8") as f:
+            bot = f.read()
+        # 未匹配 TMDB 的工单不再向管理员展示负数假 tmdb 号
+        self.assertIn("未匹配（人工求片）", bot)
+        self.assertNotIn('🆔 TMDB：<code>tmdb.{tid}</code>', bot)
 
     def test_app_submit_unlimted_quota_does_not_charge_and_grows(self):
         db, sqlf = self._db()
