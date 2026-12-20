@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Request
 from app.schemas.models import SettingsModel
 from app.core.config import cfg, save_config
+from app.core.register_policy import open_reg_enabled
 import requests
 
 router = APIRouter()
@@ -27,7 +28,8 @@ def api_get_settings(request: Request):
             "playback_data_mode": cfg.get("playback_data_mode", "sqlite"), # 🔥 就是这里之前少了个逗号
             "notify_user_login": cfg.get("notify_user_login", False),
             "notify_item_deleted": cfg.get("notify_item_deleted", False),
-            "reg_limit": cfg.get("reg_limit", 0)
+            "reg_limit": cfg.get("reg_limit", 0),
+            "open_reg": 1 if open_reg_enabled() else 0
         }
     }
 
@@ -63,6 +65,7 @@ def api_update_settings(data: SettingsModel, request: Request):
     cfg["notify_user_login"] = getattr(data, "notify_user_login", False)
     cfg["notify_item_deleted"] = getattr(data, "notify_item_deleted", False)
     cfg["reg_limit"] = getattr(data, "reg_limit", 0) or 0
+    cfg["open_reg"] = 1 if getattr(data, "open_reg", 0) else 0
     
     save_config()
     

@@ -152,6 +152,16 @@
                 </div>
                 
                 <div class="flex flex-col space-y-5">
+                    <label class="flex items-center justify-between p-3.5 border border-gray-100 dark:border-white/5 bg-gray-50/50 dark:bg-apple-hoverDark rounded-xl cursor-pointer hover:bg-gray-100 dark:hover:bg-apple-activeDark transition-all shadow-sm group">
+                        <div>
+                            <div class="text-[13px] font-bold text-gray-800 dark:text-gray-100 flex items-center gap-1.5"><i class="fa-solid fa-user-plus text-gray-400 group-hover:text-brand-500 transition-colors"></i> 开放注册入口</div>
+                            <div class="text-[10px] text-gray-500 mt-1">开启后普通用户可自助注册；关闭时注册入口隐藏，后端拒绝普通注册，仍可使用有效邀请码注册</div>
+                        </div>
+                        <div class="relative shrink-0 ml-3">
+                            <input type="checkbox" id="open_reg" class="sr-only peer">
+                            <div class="w-10 h-5 bg-gray-200 peer-focus:outline-none rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-brand-500"></div>
+                        </div>
+                    </label>
                     <div>
                         <label class="block text-[11px] font-bold text-gray-500 dark:text-gray-400 mb-2 uppercase tracking-wider pl-1">开放注册名额 (0 = 不限)</label>
                         <input type="number" id="reg_limit" min="0" step="1" class="w-full px-4 py-3 rounded-xl border border-transparent bg-gray-100 hover:bg-gray-200 dark:bg-apple-hoverDark dark:hover:bg-apple-activeDark text-[13px] font-mono text-gray-800 dark:text-gray-100 focus:bg-white dark:focus:bg-black/30 focus:ring-2 focus:ring-emerald-500/50 outline-none transition-all placeholder-gray-400" placeholder="例如 1000">
@@ -381,6 +391,7 @@ async function loadSettings() {
 
         document.getElementById('notify_user_login').checked = d.notify_user_login || false;
         document.getElementById('notify_item_deleted').checked = d.notify_item_deleted || false;
+        document.getElementById('open_reg').checked = Number(d.open_reg) === 1;
         document.getElementById('reg_limit').value = (d.reg_limit === undefined || d.reg_limit === null) ? 0 : d.reg_limit;
 
         const srvType = d.server_type || 'emby';
@@ -606,7 +617,8 @@ async function saveSettings() {
         playback_data_mode: document.querySelector('input[name="playback_data_mode"]:checked')?.value || 'sqlite',
         notify_user_login: document.getElementById('notify_user_login').checked,
         notify_item_deleted: document.getElementById('notify_item_deleted').checked,
-        reg_limit: parseInt(document.getElementById('reg_limit').value, 10) || 0
+        reg_limit: parseInt(document.getElementById('reg_limit').value, 10) || 0,
+        open_reg: document.getElementById('open_reg').checked ? 1 : 0
     };
 
     const btnBtn = document.getElementById('top-save-btn');

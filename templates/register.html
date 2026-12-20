@@ -23,7 +23,7 @@
         <div id="register-form">
             <div class="text-center mb-8">
                 <h1 class="text-2xl font-bold text-gray-800">🎉 欢迎加入</h1>
-                <p class="text-gray-500 text-sm mt-2">注册您的专属 Emby 账号</p>
+                <p class="text-gray-500 text-sm mt-2">{% if open_mode|default(false) %}当前开放自助注册，填写后即可创建您的专属 Emby 账号{% else %}注册您的专属 Emby 账号{% endif %}</p>
             </div>
 
             {% if valid %}
@@ -50,6 +50,13 @@
                 <button onclick="register()" id="reg-btn" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2.5 rounded-lg transition shadow-md mt-4">
                     立即注册
                 </button>
+            </div>
+            {% elif closed|default(false) %}
+            <div class="text-center py-8">
+                <div class="text-4xl mb-4">🔒</div>
+                <h3 class="text-lg font-bold text-gray-700">暂未开放注册</h3>
+                <p class="text-gray-500 text-sm mt-2">{{ closed_msg or '用户暂未开放注册，请使用邀请码注册' }}</p>
+                <a href="/login" class="inline-block mt-5 text-xs font-bold text-indigo-600 hover:underline">返回登录</a>
             </div>
             {% else %}
             <div class="text-center py-8">

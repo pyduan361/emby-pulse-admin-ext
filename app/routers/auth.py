@@ -7,6 +7,13 @@ from app.core.config import cfg
 from app.core.database import DB_PATH, query_db
 from app.core import guard
 from app.core.password_policy import check_password
+from app.core.register_policy import (
+    REGISTER_CLOSED_MSG,
+    REGISTER_QUOTA_FULL_MSG,
+    registration_open,
+    open_days,
+    open_registration_full,
+)
 from app.schemas.models import LoginModel, UserRegisterModel
 
 router = APIRouter()
@@ -40,15 +47,25 @@ async def api_register(data: UserRegisterModel):
         if not ok_pw:
             return JSONResponse(content={"status": "error", "message": f"密码不符合要求：{why_pw}"})
 
-        invite = query_db("SELECT * FROM invitations WHERE code = ?", (data.code,), one=True)
-        if not invite:
-            return JSONResponse(content={"status": "error", "message": "无效的邀请码"})
+        code = (data.code or "").strip()
+        invite = None
+        if code:
+            # 邀请码注册：不受「普通注册入口」开关影响，未开放时仍可用有效邀请码完成注册
+            invite = query_db("SELECT * FROM invitations WHERE code = ?", (code,), one=True)
+            if not invite:
+                return JSONResponse(content={"status": "error", "message": "无效的邀请码"})
 
-        used_count = invite['used_count'] if invite['used_count'] is not None else 0
-        max_uses = invite['max_uses'] if invite['max_uses'] is not None else 1
-        
-        if used_count >= max_uses:
-            return JSONResponse(content={"status": "error", "message": "邀请码已被使用或超过最大次数"})
+            used_count = invite['used_count'] if invite['used_count'] is not None else 0
+            max_uses = invite['max_uses'] if invite['max_uses'] is not None else 1
+
+            if used_count >= max_uses:
+                return JSONResponse(content={"status": "error", "message": "邀请码已被使用或超过最大次数"})
+        else:
+            # 普通注册（免邀请码）：只有管理员在后台开启注册入口（或限时注册进行中）才放行
+            if not registration_open():
+                return JSONResponse(content={"status": "error", "message": REGISTER_CLOSED_MSG})
+            if open_registration_full():
+                return JSONResponse(content={"status": "error", "message": REGISTER_QUOTA_FULL_MSG})
 
         host = cfg.get("emby_host"); key = cfg.get("emby_api_key")
         if not host or not key:
@@ -71,7 +88,7 @@ async def api_register(data: UserRegisterModel):
         policy['IsDisabled'] = False
         policy['LoginAttemptsBeforeLockout'] = -1
         
-        template_id = invite['template_user_id'] if 'template_user_id' in invite.keys() else None
+        template_id = (invite['template_user_id'] if 'template_user_id' in invite.keys() else None) if invite is not None else None
         
         if template_id:
             try:
@@ -99,7 +116,7 @@ async def api_register(data: UserRegisterModel):
         requests.post(f"{host}/emby/Users/{new_id}/Policy?api_key={key}", json=policy)
 
         expire_date = None
-        inv_days = int(invite['days'] or 0)
+        inv_days = int(invite['days'] or 0) if invite is not None else open_days()
         if inv_days > 0:
             expire_dt = datetime.datetime.now() + datetime.timedelta(days=inv_days)
             expire_date = expire_dt.strftime("%Y-%m-%d")
@@ -112,11 +129,12 @@ async def api_register(data: UserRegisterModel):
                 (new_id, datetime.datetime.now().isoformat()),
             )
 
-        used_at = datetime.datetime.now().isoformat()
-        query_db(
-            "UPDATE invitations SET used_count = COALESCE(used_count, 0) + 1, used_by = ?, used_at = ?, status = 1 WHERE code = ?", 
-            (data.username, used_at, data.code)
-        )
+        if invite is not None:
+            used_at = datetime.datetime.now().isoformat()
+            query_db(
+                "UPDATE invitations SET used_count = COALESCE(used_count, 0) + 1, used_by = ?, used_at = ?, status = 1 WHERE code = ?", 
+                (data.username, used_at, code)
+            )
 
         public_url = cfg.get("emby_public_url") or host 
         welcome_msg = cfg.get("welcome_message") or "请妥善保管您的账号密码。"

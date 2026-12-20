@@ -258,6 +258,12 @@
                 <i id="btn-icon" class="fa-solid fa-arrow-right-to-bracket text-[14px] opacity-80"></i>
             </button>
         </form>
+
+        {% if open_reg|default(false) %}
+        <div class="text-center mt-5">
+            <a href="/register" class="text-[12px] font-bold text-brand-600 dark:text-brand-400 hover:underline">还没有账号？立即注册</a>
+        </div>
+        {% endif %}
     </div>
 
     <div class="absolute bottom-6 text-center z-10 w-full drop-shadow-md pointer-events-none">

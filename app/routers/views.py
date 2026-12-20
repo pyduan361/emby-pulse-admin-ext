@@ -8,6 +8,12 @@ from fastapi.responses import HTMLResponse, RedirectResponse, FileResponse, JSON
 from fastapi.templating import Jinja2Templates
 from app.core.config import cfg
 from app.core.database import query_db
+from app.core.register_policy import (
+    REGISTER_CLOSED_MSG,
+    registration_open,
+    open_days,
+    open_registration_full,
+)
 import logging
 import random
 import hashlib
@@ -265,7 +271,36 @@ async def index(request: Request):
 async def login_page(request: Request):
     if check_login(request): return RedirectResponse("/")
     if request.session.get("req_user"): return RedirectResponse("/me")
-    return templates.TemplateResponse("login.html", {"request": request, "version": APP_VERSION})
+    # 注册入口仅在管理员后台开启（或限时注册进行中）时显示；关闭时登录页不出现注册链接
+    return templates.TemplateResponse("login.html", {
+        "request": request, "version": APP_VERSION,
+        "open_reg": registration_open(),
+    })
+
+
+@router.get("/register", response_class=HTMLResponse)
+async def register_page(request: Request):
+    """普通（免邀请码）注册页：未开放时入口隐藏，直接访问也给出明确提示。"""
+    client_url = cfg.get("client_download_url") or "https://emby.media/download.html"
+    if not registration_open():
+        return templates.TemplateResponse("register.html", {
+            "request": request, "code": "", "valid": False, "closed": True,
+            "closed_msg": REGISTER_CLOSED_MSG, "days": 0,
+            "client_download_url": client_url, "version": APP_VERSION,
+        })
+    if open_registration_full():
+        from app.core.register_policy import REGISTER_QUOTA_FULL_MSG
+        return templates.TemplateResponse("register.html", {
+            "request": request, "code": "", "valid": False, "closed": True,
+            "closed_msg": REGISTER_QUOTA_FULL_MSG, "days": 0,
+            "client_download_url": client_url, "version": APP_VERSION,
+        })
+    return templates.TemplateResponse("register.html", {
+        "request": request, "code": "", "valid": True, "closed": False,
+        "open_mode": True, "days": open_days(),
+        "client_download_url": client_url, "version": APP_VERSION,
+    })
+
 
 @router.get("/invite/{code}", response_class=HTMLResponse)
 async def invite_page(code: str, request: Request):
@@ -273,7 +308,12 @@ async def invite_page(code: str, request: Request):
     valid = False; days = 0
     if invite and invite['used_count'] < invite['max_uses']: valid = True; days = invite['days']
     client_url = cfg.get("client_download_url") or "https://emby.media/download.html"
-    return templates.TemplateResponse("register.html", {"request": request, "code": code, "valid": valid, "days": days, "client_download_url": client_url, "version": APP_VERSION})
+    # 邀请码注册不受普通注册开关影响：未开放注册时有效邀请码仍可完成注册
+    return templates.TemplateResponse("register.html", {
+        "request": request, "code": code, "valid": valid, "closed": False,
+        "open_mode": False, "days": days,
+        "client_download_url": client_url, "version": APP_VERSION,
+    })
 
 @router.get("/playreport", response_class=HTMLResponse)
 async def playreport_page(request: Request):

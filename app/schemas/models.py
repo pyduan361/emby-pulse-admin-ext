@@ -27,6 +27,7 @@ class SettingsModel(BaseModel):
     enable_risk_control: Optional[bool] = False         # 全局风控总开关
     default_max_concurrent: Optional[int] = 2           # 全局默认允许并发数
     reg_limit: Optional[int] = 0                        # 开放注册名额，0 = 不限
+    open_reg: Optional[int] = 0                         # 后台开放注册入口开关：1=开启，0=关闭（关闭仍可用邀请码注册）
 
 class BotSettingsModel(BaseModel):
     tg_bot_token: str
@@ -112,7 +113,7 @@ class InviteGenModel(BaseModel):
     count: Optional[int] = 1
 
 class UserRegisterModel(BaseModel):
-    code: str
+    code: Optional[str] = ""     # 邀请码；留空表示普通（开放）注册，需后台开启注册入口
     username: str
     password: str
 

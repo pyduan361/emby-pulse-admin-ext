@@ -2981,11 +2981,12 @@ class SecondLevelSettingsMenusTest(unittest.TestCase):
 class BotStartKeyboardTest(unittest.TestCase):
     """用户 Bot 主面板按参考图排版；管理员多一个「管理菜单」。"""
 
-    def _kb(self, bound=True, manage=False):
+    def _kb(self, bound=True, manage=False, reg_open=True):
         from app.services import bot_user as BU
         binding = {"user_id": 1, "username": "u"} if bound else None
         with mock.patch.object(BU, "get_binding", return_value=binding), \
-                mock.patch.object(BU, "_can_manage", return_value=manage):
+                mock.patch.object(BU, "_can_manage", return_value=manage), \
+                mock.patch.object(BU, "_reg_allowed", return_value=reg_open):
             return BU._start_kb("10001")["inline_keyboard"]
 
     def test_bound_user_main_menu_matches_reference(self):
@@ -3035,6 +3036,15 @@ class BotStartKeyboardTest(unittest.TestCase):
             self.assertIn(k, flat)
         for gone in ("p_members", "u_status", "p_req_new", "u_checkin", "u_count"):
             self.assertNotIn(gone, flat)
+
+    def test_unbound_hides_free_register_entry_when_closed(self):
+        kb = self._kb(bound=False, manage=False, reg_open=False)
+        flat = [b["callback_data"] for row in kb for b in row]
+        # 未开放普通注册：隐藏「创建账户」，但保留凭邀请码的「使用注册码」
+        self.assertIn("u_reg_code", flat)
+        self.assertNotIn("u_create", flat)
+        for k in ("u_bind_help", "u_rebind", "u_help"):
+            self.assertIn(k, flat)
 
     def test_help_text_lists_new_panel_buttons(self):
         with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -3701,3 +3711,282 @@ class FavoritesApiBehaviorTest(unittest.TestCase):
         self.assertEqual(out["status"], "error")
         req2 = self._req({})
         self.assertEqual(favorites.list_user_favorites(req2)["status"], "error")
+
+
+class RegistrationGateTest(unittest.TestCase):
+    """注册权限：后台开启注册入口后才允许普通注册；未开放时入口隐藏、后端拒绝，
+    有效邀请码注册在任何时候（含未开放普通注册时）仍可完成。"""
+
+    CLOSED_MSG = "用户暂未开放注册，请使用邀请码注册"
+
+    def _read(self, *parts):
+        with open(os.path.join(APP_ROOT, *parts), encoding="utf-8") as f:
+            return f.read()
+
+    def _bot(self):
+        class Bot:
+            def __init__(self_inner):
+                self_inner.sent = []
+            def send_message(self_inner, cid, text, platform="tg", reply_markup=None):
+                self_inner.sent.append((str(cid), text))
+        return Bot()
+
+    def _resp(self, code=200, payload=None):
+        r = mock.Mock(status_code=code)
+        r.json.return_value = payload if payload is not None else {}
+        return r
+
+    def test_policy_closed_by_default_and_open_switch_or_timing(self):
+        from app.core import register_policy as P
+        self.assertEqual(P.REGISTER_CLOSED_MSG, self.CLOSED_MSG)
+        with mock.patch.dict(P.cfg.config, {"open_reg": 0, "timing_end": 0}):
+            self.assertFalse(P.open_reg_enabled())
+            self.assertFalse(P.timing_active())
+            self.assertFalse(P.registration_open())
+        for v in (1, "1", "true", "on", "yes", True):
+            with mock.patch.dict(P.cfg.config, {"open_reg": v, "timing_end": 0}):
+                self.assertTrue(P.registration_open(), str(v))
+        with mock.patch.dict(P.cfg.config, {"open_reg": 0, "timing_end": 0}):
+            with mock.patch.object(P.time, "time", return_value=1000.0):
+                self.assertFalse(P.timing_active())
+            with mock.patch.dict(P.cfg.config, {"timing_end": time.time() + 300}):
+                self.assertTrue(P.registration_open())
+
+    def test_policy_open_registration_cap_prefers_timing(self):
+        from app.core import register_policy as P
+        with mock.patch.dict(P.cfg.config, {"open_reg": 0, "timing_end": time.time() + 300,
+                                           "timing_total": 50, "reg_limit": 100}):
+            self.assertEqual(P.open_registration_cap(), 50)
+        with mock.patch.dict(P.cfg.config, {"timing_end": 0, "reg_limit": 100}):
+            self.assertEqual(P.open_registration_cap(), 100)
+            with mock.patch.object(P, "emby_user_total", return_value=100):
+                self.assertTrue(P.open_registration_full())
+            with mock.patch.object(P, "emby_user_total", return_value=99):
+                self.assertFalse(P.open_registration_full())
+        with mock.patch.dict(P.cfg.config, {"timing_end": 0, "reg_limit": 0}):
+            self.assertFalse(P.open_registration_full())
+
+    def test_bot_flow_create_rejects_when_closed_with_exact_message(self):
+        from app.services import bot_user as B
+        bot = self._bot()
+        with mock.patch.object(B, "get_binding", return_value=None), \
+                mock.patch.object(B, "_reg_allowed", return_value=False), \
+                mock.patch.object(B, "_create_emby_user") as create, \
+                mock.patch.object(B, "_start_kb", return_value=None):
+            B._flow_create(bot, "c-closed", "tg", "newbie")
+        create.assert_not_called()
+        msg = bot.sent[0][1]
+        self.assertIn(self.CLOSED_MSG, msg)
+        self.assertIn("/register 邀请码 用户名", msg)
+
+    def test_bot_flow_create_still_asks_username_when_open(self):
+        from app.services import bot_user as B
+        bot = self._bot()
+        with mock.patch.object(B, "get_binding", return_value=None), \
+                mock.patch.object(B, "_reg_allowed", return_value=True), \
+                mock.patch.object(B, "_reg_quota", return_value=("不限", 5)), \
+                mock.patch.object(B, "_ask") as ask, \
+                mock.patch.object(B, "_start_kb", return_value=None):
+            B._flow_create(bot, "c-open", "tg", "")
+        self.assertTrue(ask.called)
+        self.assertEqual(ask.call_args[0][3], "create")
+
+    def test_bot_flow_create_quota_full_mentions_invite(self):
+        from app.services import bot_user as B
+        bot = self._bot()
+        with mock.patch.object(B, "get_binding", return_value=None), \
+                mock.patch.object(B, "_reg_allowed", return_value=True), \
+                mock.patch.object(B, "_reg_quota", return_value=("10", 0)), \
+                mock.patch.object(B, "_timing_on", return_value=False), \
+                mock.patch.object(B, "_start_kb", return_value=None):
+            B._flow_create(bot, "c-full", "tg", "newbie")
+        msg = bot.sent[0][1]
+        self.assertIn("名额已满", msg)
+        self.assertIn("/register 邀请码 用户名", msg)
+
+    def test_bot_panel_text_unbound_closed_shows_invite_notice(self):
+        from app.services import bot_user as B
+        with mock.patch.object(B, "get_binding", return_value=None), \
+                mock.patch.object(B, "_reg_quota", return_value=("不限", 2)), \
+                mock.patch.object(B, "_timing_left", return_value=0), \
+                mock.patch.object(B, "_reg_allowed", return_value=False):
+            txt = B._panel_text("c1")
+        self.assertIn(self.CLOSED_MSG, txt)
+        self.assertIn("邀请码席位", txt)
+
+    def test_bot_panel_text_unbound_open_shows_normal_quota(self):
+        from app.services import bot_user as B
+        with mock.patch.object(B, "get_binding", return_value=None), \
+                mock.patch.object(B, "_reg_quota", return_value=("不限", 5)), \
+                mock.patch.object(B, "_timing_left", return_value=0), \
+                mock.patch.object(B, "_reg_allowed", return_value=True):
+            txt = B._panel_text("c1")
+        self.assertIn("总注册限制", txt)
+        self.assertNotIn(self.CLOSED_MSG, txt)
+
+    def test_bot_invite_register_works_when_closed_and_quota_full(self):
+        """未开放普通注册 + reg_limit 满额时，有效邀请码仍可建号。"""
+        from app.services import bot_user as B
+        bot = self._bot()
+        created = []
+        saved = []
+
+        class FakeSql:
+            def connect(self_inner, *a, **kw):
+                class Conn:
+                    def execute(self_inner, *a, **kw): pass
+                    def commit(self_inner): pass
+                    def close(self_inner): pass
+                return Conn()
+
+        def create_user(name, pw, days):
+            created.append((name, pw, days))
+            return True, "uid-inv"
+
+        def fake_q(sql, *a, **kw):
+            if "FROM invitations" in str(sql):
+                return {"code": "ABC123", "days": 30, "used_count": 0, "max_uses": 1}
+            return None
+
+        with mock.patch.object(B, "get_binding", return_value=None), \
+                mock.patch.object(B, "_reg_allowed", return_value=False), \
+                mock.patch.object(B, "_reg_quota", return_value=("5", 0)), \
+                mock.patch.object(B, "query_db", side_effect=fake_q), \
+                mock.patch.object(B, "sqlite3", FakeSql()), \
+                mock.patch.object(B, "_create_emby_user", side_effect=create_user), \
+                mock.patch.object(B, "_save_binding", side_effect=lambda *a: saved.append(a)), \
+                mock.patch.object(B, "_start_kb", return_value=None):
+            B.cmd_register(bot, "c-inv", ["ABC123", "invitee"], "tg")
+        self.assertEqual(len(created), 1)
+        self.assertEqual(created[0][0], "invitee")
+        self.assertIn("注册成功", bot.sent[0][1])
+        self.assertEqual(saved[0][1], "uid-inv")
+
+    def test_web_api_closed_rejects_plain_register_with_exact_message(self):
+        from app.routers import auth as A
+        from app.schemas.models import UserRegisterModel
+        import asyncio, json
+        for payload in ({"username": "plainuser", "password": "pulse2026!"},
+                        {"code": "", "username": "plainuser", "password": "pulse2026!"}):
+            data = UserRegisterModel(**payload)
+            with mock.patch.object(A, "check_password", return_value=(True, "")), \
+                    mock.patch.object(A, "registration_open", return_value=False), \
+                    mock.patch.object(A, "query_db") as q, \
+                    mock.patch.object(A.requests, "post") as post:
+                resp = asyncio.run(A.api_register(data))
+            body = json.loads(resp.body.decode("utf-8"))
+            self.assertEqual(body["status"], "error")
+            self.assertEqual(body["message"], self.CLOSED_MSG)
+            q.assert_not_called()
+            post.assert_not_called()
+
+    def test_web_api_closed_still_allows_valid_invite(self):
+        from app.routers import auth as A
+        from app.schemas.models import UserRegisterModel
+        import asyncio, json
+        data = UserRegisterModel(code="ABC123", username="invitee", password="pulse2026!")
+        invite = {"code": "ABC123", "days": 30, "used_count": 0, "max_uses": 1,
+                  "template_user_id": None}
+        sqls = []
+        def fake_q(sql, *a, **kw):
+            sqls.append(str(sql))
+            if "FROM invitations" in str(sql):
+                return invite
+            return None
+        def fake_get(k, default=None):
+            return {"emby_host": "http://emby.test", "emby_api_key": "k",
+                    "emby_public_url": "http://pub.test", "welcome_message": "hi"}.get(k, default)
+        with mock.patch.object(A, "check_password", return_value=(True, "")), \
+                mock.patch.object(A, "registration_open", return_value=False), \
+                mock.patch.object(A, "query_db", side_effect=fake_q), \
+                mock.patch.object(A.cfg, "get", side_effect=fake_get), \
+                mock.patch.object(A.requests, "post",
+                                  side_effect=[self._resp(200, {"Id": "newid"}),
+                                               self._resp(204), self._resp(200)]) as post, \
+                mock.patch.object(A.requests, "get", return_value=self._resp(200, {"Policy": {}})):
+            resp = asyncio.run(A.api_register(data))
+        body = json.loads(resp.body.decode("utf-8"))
+        self.assertEqual(body["status"], "success")
+        self.assertEqual(body["server_url"], "http://pub.test")
+        self.assertEqual(post.call_args_list[0][0][0], "http://emby.test/emby/Users/New?api_key=k")
+        self.assertTrue(any("UPDATE invitations" in s for s in sqls))
+
+    def test_web_api_open_allows_plain_register_with_open_days(self):
+        from app.routers import auth as A
+        from app.schemas.models import UserRegisterModel
+        import asyncio, json
+        data = UserRegisterModel(username="plainuser", password="pulse2026!")
+        sqls = []
+        def fake_q(sql, *a, **kw):
+            sqls.append(str(sql))
+            return None
+        def fake_get(k, default=None):
+            return {"emby_host": "http://emby.test", "emby_api_key": "k"}.get(k, default)
+        with mock.patch.object(A, "check_password", return_value=(True, "")), \
+                mock.patch.object(A, "registration_open", return_value=True), \
+                mock.patch.object(A, "open_registration_full", return_value=False), \
+                mock.patch.object(A, "open_days", return_value=15), \
+                mock.patch.object(A, "query_db", side_effect=fake_q), \
+                mock.patch.object(A.cfg, "get", side_effect=fake_get), \
+                mock.patch.object(A.requests, "post",
+                                  side_effect=[self._resp(200, {"Id": "newid"}),
+                                               self._resp(204), self._resp(200)]) as post, \
+                mock.patch.object(A.requests, "get", return_value=self._resp(200, {"Policy": {}})):
+            resp = asyncio.run(A.api_register(data))
+        body = json.loads(resp.body.decode("utf-8"))
+        self.assertEqual(body["status"], "success")
+        self.assertEqual(post.call_args_list[0][0][0], "http://emby.test/emby/Users/New?api_key=k")
+        self.assertTrue(any("INSERT INTO users_meta" in s for s in sqls))
+        self.assertFalse(any("FROM invitations" in s or "UPDATE invitations" in s for s in sqls))
+
+    def test_web_api_open_quota_full_rejects_before_creating(self):
+        from app.routers import auth as A
+        from app.schemas.models import UserRegisterModel
+        import asyncio, json
+        data = UserRegisterModel(code="", username="plainuser", password="pulse2026!")
+        with mock.patch.object(A, "check_password", return_value=(True, "")), \
+                mock.patch.object(A, "registration_open", return_value=True), \
+                mock.patch.object(A, "open_registration_full", return_value=True), \
+                mock.patch.object(A.requests, "post") as post:
+            resp = asyncio.run(A.api_register(data))
+        body = json.loads(resp.body.decode("utf-8"))
+        self.assertEqual(body["status"], "error")
+        self.assertIn("名额已满", body["message"])
+        self.assertIn("邀请码", body["message"])
+        post.assert_not_called()
+
+    def test_admin_backend_and_templates_wire_open_reg_switch(self):
+        settings = self._read("templates", "settings.html")
+        for k in ('id="open_reg"', "开放注册入口", "open_reg: document.getElementById('open_reg').checked"):
+            self.assertIn(k, settings)
+        sys_py = self._read("app", "routers", "system.py")
+        self.assertIn('cfg["open_reg"] = 1 if', sys_py)
+        self.assertIn('"open_reg": 1 if open_reg_enabled() else 0', sys_py)
+        models = self._read("app", "schemas", "models.py")
+        self.assertIn("open_reg: Optional[int] = 0", models)
+        self.assertIn('code: Optional[str] = ""', models)
+
+    def test_login_register_entry_hidden_when_closed_and_shown_when_open(self):
+        login = self._read("templates", "login.html")
+        self.assertIn("{% if open_reg|default(false) %}", login)
+        self.assertIn('href="/register"', login)
+        i = login.index("{% if open_reg|default(false) %}")
+        j = login.index("{% endif %}", i)
+        self.assertIn('href="/register"', login[i:j])
+        views = self._read("app", "routers", "views.py")
+        vi = views.index("async def login_page")
+        self.assertIn('"open_reg": registration_open()', views[vi:vi + 600])
+        self.assertIn('@router.get("/register"', views)
+        ri = views.index("async def register_page")
+        self.assertIn("closed_msg", views[ri:ri + 1200])
+        self.assertIn("REGISTER_CLOSED_MSG", views[ri:ri + 1200])
+        # 注册页未开放时显示明确提示；邀请页不受普通注册开关影响
+        reg = self._read("templates", "register.html")
+        self.assertIn("{% elif closed|default(false) %}", reg)
+        self.assertIn("用户暂未开放注册，请使用邀请码注册", reg)
+        ii = views.index("async def invite_page")
+        self.assertIn('"closed": False', views[ii:ii + 900])
+        main_py = self._read("app", "main.py")
+        self.assertIn('"/register"', main_py)
+        # 未登录/会员均可访问注册页与注册接口
+        self.assertIn('"/api/register"', main_py)

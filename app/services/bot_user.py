@@ -37,6 +37,7 @@ import requests
 from app.core.config import cfg
 from app.core.database import DB_PATH, query_db, get_notify_prefs, add_sys_notification
 from app.core.password_policy import check_password, describe_rules
+from app.core.register_policy import REGISTER_CLOSED_MSG, REGISTER_QUOTA_FULL_MSG, registration_open
 from app.services.request_policy import (
     REQUEST_POLICY_REJECT_REASON,
     block_message as _req_policy_block_message,
@@ -488,11 +489,19 @@ def _start_kb(cid, bound=None) -> dict:
     else:
         # 未绑定的人只留「注册 / 绑定 / 帮助」：兑换商店要扣币、状态页线路要身份，
         # 放在这里点了必然失败，属于无效按钮。
-        rows = [
-            [("🎟 使用注册码", "u_reg_code"), ("👑 创建账户", "u_create")],
-            [("🔍 绑定TG", "u_bind_help"), ("⭕ 换绑TG", "u_rebind")],
-            [("❓ 使用帮助", "u_help")],
-        ]
+        # 注册入口权限：后台未开启普通注册时隐藏「创建账户」，只保留凭邀请码的「使用注册码」。
+        if _reg_allowed():
+            rows = [
+                [("🎟 使用注册码", "u_reg_code"), ("👑 创建账户", "u_create")],
+                [("🔍 绑定TG", "u_bind_help"), ("⭕ 换绑TG", "u_rebind")],
+                [("❓ 使用帮助", "u_help")],
+            ]
+        else:
+            rows = [
+                [("🎟 使用注册码", "u_reg_code")],
+                [("🔍 绑定TG", "u_bind_help"), ("⭕ 换绑TG", "u_rebind")],
+                [("❓ 使用帮助", "u_help")],
+            ]
     kb_rows = [[_btn(b[0], b[1]) if isinstance(b, tuple) else b for b in r] for r in rows]
     if bound:
         kb_rows.append([_view_btn("🌐 网页版用户中心", _USER_CENTER_URL)])
@@ -3954,6 +3963,13 @@ def _panel_text(cid) -> str:
         except Exception:
             pass
         return base
+    if not _reg_allowed():
+        return (
+            f"{base}\n"
+            f"🔘 注册状态 | 未注册\n"
+            f"🔒 普通注册 | {REGISTER_CLOSED_MSG}\n"
+            f"🎟 邀请码席位 | {seats}"
+        )
     return (
         f"{base}\n"
         f"🔘 注册状态 | 未注册\n"
@@ -4124,14 +4140,8 @@ def cmd_register(bot, cid, args, platform="tg"):
     # 新注册用户由 bot 随机生成强密码（无需用户手填）
     password = _gen_strong_password(username)
 
-    limit_txt, seats = _reg_quota()
-    if limit_txt != "不限" and seats <= 0:
-        return _say(
-            bot, cid,
-            f"❌ 注册名额已满（开放名额 {limit_txt}），暂时无法开通新账号。\n请联系管理员。",
-            platform,
-        )
-
+    # 邀请码注册不受「普通注册入口」开关与 reg_limit 影响：
+    # 即使后台未开放普通注册，只要邀请码有效且未用完就照常建号。
     inv = query_db("SELECT * FROM invitations WHERE code = ?", (code,), one=True)
     if not inv:
         return _say(bot, cid, "❌ 邀请码无效", platform)
@@ -4191,7 +4201,10 @@ def cmd_help(bot, cid, args, platform="tg"):
     lines.append("　📊 媒体库统计　📁 播放记录　🔐 修改密码")
     lines.append("　🖊 服务器状态　🌐 网页版用户中心")
     lines.append("　个人中心里：🔐 安全码　🆘 忘记密码　🔑 改密码　💠 我的设备　📋 求片进度查询")
-    lines.append("　未绑定的人：🎟 使用注册码　👑 创建账户　🔍 绑定TG　⭕ 换绑TG")
+    if _reg_allowed():
+        lines.append("　未绑定的人：🎟 使用注册码　👑 创建账户　🔍 绑定TG　⭕ 换绑TG")
+    else:
+        lines.append("　未绑定的人：🎟 使用注册码（邀请码注册）　🔍 绑定TG　⭕ 换绑TG")
     lines.append("")
     lines.append(
         "习惯打字的也都能用：<code>/checkin</code> <code>/coins</code> "
@@ -4306,6 +4319,15 @@ def _create_hint(bot, cid, platform="tg"):
             f"用 /me 看到期时间，用 /quota 看并发配额。",
             platform,
         )
+    if not _reg_allowed():
+        return _say(
+            bot, cid,
+            f"🔒 <b>{REGISTER_CLOSED_MSG}</b>\n\n"
+            "当前未开放普通注册，已有邀请码可直接发：\n"
+            "<code>/register 邀请码 用户名</code>\n\n"
+            "没有邀请码请向管理员索取。",
+            platform, _start_kb(cid),
+        )
     base = (cfg.get("panel_url") or "").rstrip("/")
     web_line = (
         f"② 手机浏览器打开注册页填表\n{base}/invite/你的邀请码"
@@ -4381,7 +4403,8 @@ def _can_manage(cid) -> bool:
 
 
 def _open_reg_on() -> bool:
-    return str(cfg.get("open_reg") or "0").strip().lower() in ("1", "true", "on", "yes")
+    from app.core.register_policy import open_reg_enabled
+    return open_reg_enabled()
 
 
 def _set_conf(**kv):
@@ -4447,8 +4470,8 @@ def _fmt_left(sec: int) -> str:
 
 
 def _reg_allowed() -> bool:
-    """能不能自助建号：自由注册开着，或定时注册进行中。"""
-    return _open_reg_on() or _timing_on()
+    """能不能自助建号：自由注册开着，或定时注册进行中（统一走 register_policy）。"""
+    return registration_open()
 
 
 _timing_lock = threading.Lock()
@@ -5358,7 +5381,7 @@ def _admin_toggle_open(bot, cid, platform):
         ("🟢 <b>自由注册已开启</b>\n\n未注册的人点「👑 创建账户」，回一句"
          "「用户名」就能直接开通（密码由 bot 自动生成，仍受注册限制约束）。"
          if new else
-         "🔴 <b>自由注册已关闭</b>\n\n新用户只能靠邀请码注册。"),
+         f"🔴 <b>自由注册已关闭</b>\n\n注册入口已隐藏，{REGISTER_CLOSED_MSG}。"),
         platform, _admin_open_panel()[1],
     )
     _notify_admins(
@@ -6244,9 +6267,9 @@ def _flow_create(bot, cid, platform, text):
     if not _reg_allowed():
         return _say(
             bot, cid,
-            "🔒 <b>当前未开放自助建号</b>\n\n"
-            "开通账号需要一枚注册码，请找管理员索取。\n\n"
-            "拿到码后发：<code>/register 注册码 用户名</code>（自动生成随机强密码）",
+            f"🔒 <b>注册入口未开放</b>\n\n{REGISTER_CLOSED_MSG}\n\n"
+            "已有有效邀请码可直接发：\n<code>/register 邀请码 用户名</code>（自动生成随机强密码）\n"
+            "没有邀请码请向管理员索取。",
             platform, _start_kb(cid),
         )
 
@@ -6256,8 +6279,8 @@ def _flow_create(bot, cid, platform, text):
         when = f"剩 {_fmt_left(_timing_left())}" if _timing_on() else "名额已满"
         return _say(
             bot, cid,
-            f"🔒 <b>本轮名额已经用完</b>（{when}）\n\n"
-            "等管理员再开放，或找他要一枚注册码。",
+            f"🔒 <b>{REGISTER_QUOTA_FULL_MSG}</b>（{when}）\n\n"
+            "等管理员再开放，或找他要一枚邀请码：\n<code>/register 邀请码 用户名</code>",
             platform, _start_kb(cid),
         )
     seat_txt = "不限" if limit_txt == "不限" else seats
