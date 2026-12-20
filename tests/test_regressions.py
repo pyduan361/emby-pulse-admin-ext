@@ -4666,7 +4666,8 @@ class PageDesignConsistencyTest(unittest.TestCase):
 
     def test_playreport_admin_and_member_share_green_hero(self):
         tpl = self._read(TEMPLATES_DIR, "playreport.html")
-        self.assertEqual(tpl.count('class="pr-hero'), 2)
+        self.assertEqual(tpl.count('<header class="pr-hero pr-hero-admin">'), 1)
+        self.assertEqual(tpl.count('<header class="pr-hero">'), 1)
         # 旧版重复/损坏的媒体查询块已清理
         self.assertNotIn(".dark @media", tpl)
         self.assertNotIn("@media (max-width: 640px) {\n    .pr-hide-sm { display: none !important; }\n    .pr-dur-bar { display: none !important; }\n    .pr-page .p-table { font-size: 12px; }\n    .pr-page .p-table th, .pr-page .p-table td { padding-left: 8px; padding-right: 8px; }\n    .pr-dur-bar { display: none !important; }", tpl)
