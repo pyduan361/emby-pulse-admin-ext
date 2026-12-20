@@ -4395,31 +4395,52 @@ class RequestFrequencyScopeTest(unittest.TestCase):
         sig = inspect.signature(A.api_my_freq)
         self.assertEqual(sig.parameters["scope"].default, "mine")
 
-    def test_unified_page_has_admin_scope_toggle_and_member_fixed_mine(self):
+    def test_member_freq_page_keeps_previous_green_card_design_own_only(self):
         tpl = self._read("templates", "myfreq.html")
         self.assertIn("<title>请求频率 - 茉莉 Emby</title>", tpl)
         self.assertIn("<h1>请求频率</h1>", tpl)
-        self.assertIn("{% if is_admin %}", tpl)
-        self.assertIn('id="scope-seg"', tpl)
-        self.assertIn('data-s="all"', tpl)
-        self.assertIn('data-s="mine"', tpl)
-        self.assertIn("function applyScopeLabels()", tpl)
-        self.assertIn("全站请求", tpl)
-        self.assertIn("我的请求", tpl)
-        self.assertIn("&scope=", tpl)
-        self.assertIn("scope-seg", tpl)
-        # 管理员/会员入口共用同一套样式，不再把「我的」写死在标题
-        self.assertNotIn("<h1>我的请求频率</h1>", tpl)
-        self.assertNotIn("我的请求频率", tpl)
+        for k in ("我的请求总数", "我的播放器", "我的请求类型",
+                  "我的峰值分钟 TOP10", "我的异常记录", "每分钟请求量"):
+            self.assertIn(k, tpl)
+        # 会员版只带时间范围，不带全站/我的切换，也不传 scope 参数
+        self.assertIn('id="seg"', tpl)
+        self.assertNotIn("scope-seg", tpl)
+        self.assertNotIn("applyScopeLabels", tpl)
+        self.assertNotIn("&scope=", tpl)
+        self.assertIn("/api/load/myfreq?range=", tpl)
 
-    def test_routes_share_unified_page_with_role_default_scope(self):
+    def test_admin_freq_page_restores_admin_dashboard_design_with_scope(self):
+        tpl = self._read("templates", "reqfreq.html")
+        self.assertIn('{% extends "layout.html" %}', tpl)
+        self.assertIn("<title>请求频率 - 茉莉 Emby</title>", tpl)
+        self.assertIn('<h1 class="p-page-title">请求频率</h1>', tpl)
+        for k in ("总览", "峰值 TOP 10", "请求密度趋势", "播放器请求排行",
+                  "请求类型分布", "rf-grid2", 'id="scope-seg"',
+                  'data-scope="all"', 'data-scope="mine"',
+                  "/api/load/myfreq?range=", "&scope=", "peak-badge"):
+            self.assertIn(k, tpl)
+        self.assertNotIn("setTimout", tpl)
+        # 管理入口默认全站；我的入口默认我的
+        self.assertIn("scope|default('all')", tpl)
+        self.assertIn("scope: '{{ scope|default(\"all\") }}'", tpl)
+
+    def test_routes_render_admin_design_for_admin_and_own_page_for_member(self):
         views = self._read("app", "routers", "views.py")
-        self.assertIn("def _freq_page_vars(", views)
-        self.assertIn('templates.TemplateResponse("myfreq.html", _freq_page_vars(request, "all"))', views)
-        self.assertIn('templates.TemplateResponse("myfreq.html", _freq_page_vars(request, "mine"))', views)
-        self.assertFalse(os.path.exists(os.path.join(APP_ROOT, "templates", "reqfreq.html")))
+        self.assertTrue(os.path.exists(os.path.join(APP_ROOT, "templates", "reqfreq.html")))
+        i = views.index("async def reqfreq_page")
+        seg = views[i:i + 520]
+        self.assertIn('"reqfreq.html"', seg)
+        self.assertIn("check_login", seg)
+        j = views.index("async def myfreq_page")
+        seg2 = views[j:j + 780]
+        self.assertIn("is_admin", seg2)
+        self.assertIn('"reqfreq.html"', seg2)
+        self.assertIn('"myfreq.html"', seg2)
         me = self._read("templates", "me.html")
         self.assertIn('href="/myfreq"><span>请求频率</span>', me)
+        # 接口补充种类计数供总览表使用
+        ana = self._read("app", "routers", "analytics.py")
+        self.assertIn('"uas": len(cli), "types": len(cls_cnt)', ana)
 
 
 class SidebarDuplicatesCleanupTest(unittest.TestCase):

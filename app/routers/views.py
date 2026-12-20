@@ -322,40 +322,43 @@ async def playreport_page(request: Request):
         return RedirectResponse("/login")
     return templates.TemplateResponse("playreport.html", get_common_vars(request, "playreport"))
 
-def _freq_page_vars(request: Request, default_scope: str = "mine"):
-    """请求频率页上下文：会员恒为「我的」，管理员可按入口默认全站/我的并切换。"""
-    user = request.session.get("user") or {}
-    rq = request.session.get("req_user") or {}
-    is_admin = bool(user.get("is_admin"))
-    scope = "all" if (is_admin and default_scope == "all") else "mine"
-    return {
-        "request": request,
-        "version": APP_VERSION,
-        "req_user": rq or None,
-        "is_admin": is_admin,
-        "scope": scope,
-        "display_name": str(rq.get("Name") or user.get("name") or ""),
-        "freq_back": ("/" if scope == "all" else "/me"),
-        "freq_back_label": ("后台首页" if scope == "all" else "个人中心"),
-    }
-
-
 @router.get("/reqfreq", response_class=HTMLResponse)
-async def reqfreq_page(request: Request):
-    """请求频率（管理入口）：管理员默认看全站，页内可切「我的」；会员回 /myfreq。"""
+async def reqfreq_page(request: Request, scope: str = "all"):
+    """请求频率（管理端页面）：沿用管理端后台布局的仪表盘设计。
+
+    管理员默认看全站，可切「我的」；普通会员无权进入，直接回自己的 /myfreq。
+    """
     if not check_login(request):
         if request.session.get("req_user"):
             return RedirectResponse("/myfreq")
         return RedirectResponse("/login")
-    return templates.TemplateResponse("myfreq.html", _freq_page_vars(request, "all"))
+    sc = "mine" if str(scope or "").lower() == "mine" else "all"
+    return templates.TemplateResponse("reqfreq.html",
+                                      get_common_vars(request, "reqfreq", {"scope": sc}))
 
 
 @router.get("/myfreq", response_class=HTMLResponse)
 async def myfreq_page(request: Request):
-    """请求频率（个人中心入口）：会员只看自己；管理员默认看自己，可切全站。"""
+    """请求频率（个人中心入口）。
+
+    会员：沿用个人中心的绿色卡片独立页，只按会话 uid 展示自己的请求；
+    管理员：打开管理端仪表盘并默认「我的」范围，仍可切到「全站」。
+    """
     if not (request.session.get("user") or request.session.get("req_user")):
         return RedirectResponse("/login")
-    return templates.TemplateResponse("myfreq.html", _freq_page_vars(request, "mine"))
+    user = request.session.get("user") or {}
+    if user.get("is_admin"):
+        return templates.TemplateResponse("reqfreq.html",
+                                          get_common_vars(request, "reqfreq", {"scope": "mine"}))
+    rq = request.session.get("req_user") or {}
+    return templates.TemplateResponse("myfreq.html", get_common_vars(request, "myfreq", {
+        "req_user": rq or None,
+        "scope": "mine",
+        "is_admin": False,
+        "display_name": str(rq.get("Name") or ""),
+        "freq_back": "/me",
+        "freq_back_label": "个人中心",
+    }))
 
 @router.get("/loadtriage", response_class=HTMLResponse)
 async def loadtriage_page(request: Request):
