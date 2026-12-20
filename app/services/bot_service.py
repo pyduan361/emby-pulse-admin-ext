@@ -1504,11 +1504,16 @@ class NotificationBot:
         # 海报取所属剧集：单集自身一般没有 Primary 图
         primary_io = self._download_emby_image(poster_id, "Primary") if poster_id else None
         backdrop_io = self._download_emby_image(poster_id, "Backdrop") if poster_id else None
+        img_io = primary_io or backdrop_io
+        if img_io is None and poster_id:
+            # 重试后仍取不到封面：宁可发纯文字，也不把外站通用兜底图当成这部的海报
+            # （2026-12-20 上游 502 期间整批通知全挂同一张通用图，用户看到「海报不对」）
+            logger.warning(f"[入库通知] 封面未取到，改发纯文字: {poster_id}")
         # 不挂「立即播放」按钮：按钮 URL 带公网地址，发到频道等于公开入口
         bot_ok, chan = self.send_library(
             caption,
-            primary_io or backdrop_io or REPORT_COVER_URL,
-            wecom_photo_io=backdrop_io or primary_io or REPORT_COVER_URL,
+            img_io,
+            wecom_photo_io=backdrop_io or primary_io,
             kind=kind,
         )
         # send_library 返回 (全部送达, (成功数, 错误列表))；这里拆开一起往上传，
@@ -2085,14 +2090,30 @@ class NotificationBot:
         return loc
 
     def _download_emby_image(self, item_id, img_type='Primary', image_tag=None):
+        """取 Emby 条目图片；上游 502/503 或网络抖动时短重试，避免通知集体掉通用封面。
+
+        2026-12-20 15:58 库扫描一次补推 34 条，上游恰好 502，原来单次静默返回 None，
+        整批入库通知都拿到同一张外站通用兜底图（看起来就是「海报不对」）。
+        """
         key = cfg.get("emby_api_key"); host = cfg.get("emby_host")
-        if not key or not host: return None
-        try:
-            url = f"{host}/emby/Items/{item_id}/Images/{img_type}?maxHeight=800&maxWidth=600&quality=90"
-            url += f"&tag={image_tag}" if image_tag else f"&api_key={key}"
-            res = requests.get(url, timeout=15)
-            if res.status_code == 200: return io.BytesIO(res.content)
-        except: pass
+        if not key or not host or not item_id: return None
+        url = f"{host}/emby/Items/{item_id}/Images/{img_type}?maxHeight=800&maxWidth=600&quality=90"
+        url += f"&tag={image_tag}" if image_tag else f"&api_key={key}"
+        last = ""
+        for attempt in range(3):
+            try:
+                res = requests.get(url, timeout=12)
+                if res.status_code == 200 and res.content:
+                    return io.BytesIO(res.content)
+                last = f"HTTP {res.status_code}"
+                # 404/401 这类确定性失败重试无益，直接放弃
+                if res.status_code not in (429, 500, 502, 503, 504):
+                    break
+            except Exception as e:
+                last = type(e).__name__
+            if attempt < 2:
+                time.sleep(0.4 * (attempt + 1))
+        logger.warning(f"[图片] 取图失败 {item_id}/{img_type}: {last or '空响应'}")
         return None
 
     def _get_wecom_token(self):

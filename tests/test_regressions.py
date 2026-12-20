@@ -5016,3 +5016,52 @@ class PageDesignConsistencyTest(unittest.TestCase):
             with open(path, encoding="utf-8") as f:
                 src = f.read()
             self.assertFalse(legacy.search(src), name)
+
+
+class LibraryPosterRetryTest(unittest.TestCase):
+    """入库通知封面：上游 502 短重试；彻底取不到就发纯文字，绝不挂外站通用图。"""
+
+    def _cfg(self, k, default=None):
+        return {"emby_api_key": "k", "emby_host": "http://emby.test"}.get(k, default)
+
+    def test_download_image_retries_on_502(self):
+        from app.services import bot_service as BS
+        nb = BS.NotificationBot()
+        bad = mock.Mock(status_code=502, content=b"")
+        good = mock.Mock(status_code=200, content=b"JPEGDATA")
+        with mock.patch.object(BS.cfg, "get", side_effect=self._cfg), \
+                mock.patch.object(BS.requests, "get", side_effect=[bad, bad, good]) as g, \
+                mock.patch.object(BS.time, "sleep"):
+            out = nb._download_emby_image("123", "Primary")
+        self.assertIsNotNone(out)
+        self.assertEqual(g.call_count, 3)
+        out.seek(0)
+        self.assertEqual(out.read(), b"JPEGDATA")
+
+    def test_download_image_gives_up_on_404(self):
+        from app.services import bot_service as BS
+        nb = BS.NotificationBot()
+        gone = mock.Mock(status_code=404, content=b"")
+        with mock.patch.object(BS.cfg, "get", side_effect=self._cfg), \
+                mock.patch.object(BS.requests, "get", return_value=gone) as g, \
+                mock.patch.object(BS.time, "sleep"):
+            out = nb._download_emby_image("123", "Primary")
+        self.assertIsNone(out)
+        self.assertEqual(g.call_count, 1)
+
+    def test_push_library_entry_never_sends_generic_cover(self):
+        from app.services import bot_service as BS
+        nb = BS.NotificationBot()
+        seen = {}
+
+        def fake_send(caption, photo_io=None, reply_markup=None, kind="library_new", wecom_photo_io=None):
+            seen["photo"] = photo_io
+            seen["wcom"] = wecom_photo_io
+            return True, (1, [])
+
+        with mock.patch.object(nb, "_download_emby_image", return_value=None), \
+                mock.patch.object(nb, "_lib_caption_single", return_value="cap"), \
+                mock.patch.object(nb, "send_library", side_effect=fake_send):
+            nb._push_library_entry({"Id": "e1", "Type": "Episode", "SeriesId": "s1", "Name": "x"})
+        self.assertIsNone(seen.get("photo"))
+        self.assertIsNone(seen.get("wcom"))
