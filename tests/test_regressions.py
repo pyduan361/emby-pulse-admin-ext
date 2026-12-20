@@ -4412,7 +4412,7 @@ class RequestFrequencyScopeTest(unittest.TestCase):
     def test_admin_freq_page_restores_admin_dashboard_design_with_scope(self):
         tpl = self._read("templates", "reqfreq.html")
         self.assertIn('{% extends "layout.html" %}', tpl)
-        self.assertIn("<title>请求频率 - 茉莉 Emby</title>", tpl)
+        self.assertIn("{% block title %}请求频率 - 茉莉 Emby{% endblock %}", tpl)
         self.assertIn('<h1 class="p-page-title">请求频率</h1>', tpl)
         for k in ("总览", "峰值 TOP 10", "请求密度趋势", "播放器请求排行",
                   "请求类型分布", "rf-grid2", 'id="scope-seg"',
