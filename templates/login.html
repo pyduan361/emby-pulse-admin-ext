@@ -11,7 +11,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="茉莉 Emby">
-    <meta name="theme-color" content="#4f46e5">
+    <meta name="theme-color" content="#14663d">
     <script src="/static/vendor/tailwind.min.js"></script>
     <link rel="stylesheet" href="/static/vendor/fa/all.min.css">
     <script>
@@ -21,7 +21,7 @@
                 extend: {
                     colors: {
                         apple: { cardDark: '#1C1C1E', hoverDark: '#2C2C2E', activeDark: '#3A3A3C' },
-                        brand: { 50: '#eef2ff', 100: '#e0e7ff', 200: '#c7d2fe', 300: '#a5b4fc', 400: '#818cf8', 500: '#6366f1', 600: '#4f46e5', 700: '#4338ca', 800: '#3730a3', 900: '#312e81' },
+                        brand: { 50: '#eef6f0', 100: '#e3f0e6', 200: '#c6e3d1', 300: '#9dd3b2', 400: '#3aa76c', 500: '#14663d', 600: '#0e4d2e', 700: '#0a3a23', 800: '#082e1c', 900: '#062417' },
                     },
                     fontFamily: { sans: ['Noto Sans SC', 'sans-serif'] }
                 }
@@ -29,7 +29,7 @@
         }
     </script>
     <style>
-        body { background-color: #06060c; transition: background-color 0.5s ease; }
+        body { background-color: #07130d; transition: background-color 0.5s ease; }
         @media (prefers-reduced-motion: reduce) {
             *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
         }
@@ -40,7 +40,7 @@
         /* ===== 背景：电影海报卡片流动墙 ===== */
         .bg-stage {
             position: fixed; inset: 0; z-index: -2; overflow: hidden;
-            background-color: #07070e;
+            background-color: #07130d;
             pointer-events: none;
         }
         .bg-row {
@@ -80,15 +80,15 @@
 
         .bg-veil {
             position: fixed; inset: 0; z-index: -1; pointer-events: none;
-            background-color: rgba(6, 6, 12, 0.46);
+            background-color: rgba(7, 19, 13, 0.46);
             transition: background-color 0.5s ease;
         }
 
         .bg-fader {
             position: fixed; inset: 0; z-index: 0; pointer-events: none;
             background-image:
-                linear-gradient(to bottom, rgba(7, 7, 14, 0.92) 0%, rgba(7, 7, 14, 0.30) 16%, rgba(7, 7, 14, 0) 38%, rgba(7, 7, 14, 0) 62%, rgba(7, 7, 14, 0.35) 84%, rgba(7, 7, 14, 0.92) 100%),
-                radial-gradient(circle at 50% 48%, rgba(7, 7, 14, 0) 0%, rgba(7, 7, 14, 0.18) 55%, rgba(7, 7, 14, 0.55) 100%);
+                linear-gradient(to bottom, rgba(7, 19, 13, 0.92) 0%, rgba(7, 19, 13, 0.30) 16%, rgba(7, 19, 13, 0) 38%, rgba(7, 19, 13, 0) 62%, rgba(7, 19, 13, 0.35) 84%, rgba(7, 19, 13, 0.92) 100%),
+                radial-gradient(circle at 50% 48%, rgba(7, 19, 13, 0) 0%, rgba(7, 19, 13, 0.18) 55%, rgba(7, 19, 13, 0.55) 100%);
         }
 
         @media (max-width: 640px) {
@@ -99,20 +99,20 @@
         .apple-glass {
             position: relative;
             overflow: hidden;
-            background-color: rgba(255, 255, 255, 0.52);
+            background-color: rgba(255, 255, 255, 0.64);
             background-image: linear-gradient(to bottom, rgba(255,255,255,0.60) 0%, rgba(255,255,255,0.22) 30%, rgba(255,255,255,0.04) 62%, rgba(255,255,255,0) 100%);
             backdrop-filter: blur(36px) saturate(190%) brightness(1.06);
             -webkit-backdrop-filter: blur(36px) saturate(190%) brightness(1.06);
             border: 1px solid rgba(255, 255, 255, 0.62);
-            border-radius: 34px;
+            border-radius: 24px;
             box-shadow: 0 30px 80px -22px rgba(0, 0, 0, 0.50), inset 0 1px 0 rgba(255, 255, 255, 0.85), inset 0 -1px 0 rgba(255, 255, 255, 0.14), inset 0 0 30px rgba(255, 255, 255, 0.20);
             transition: all 0.5s cubic-bezier(0.4, 0, 0.2, 1);
         }
         html.dark .apple-glass {
-            background-color: rgba(24, 24, 32, 0.52);
+            background-color: rgba(18, 30, 23, 0.58);
             background-image: linear-gradient(to bottom, rgba(255,255,255,0.12) 0%, rgba(255,255,255,0.03) 34%, rgba(255,255,255,0) 100%);
             border: 1px solid rgba(255, 255, 255, 0.16);
-            box-shadow: 0 34px 90px -20px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.18), inset 0 -1px 0 rgba(255, 255, 255, 0.04), inset 0 0 30px rgba(120, 120, 255, 0.08);
+            box-shadow: 0 34px 90px -20px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.18), inset 0 -1px 0 rgba(255, 255, 255, 0.04), inset 0 0 30px rgba(94, 196, 143, 0.10);
         }
         .apple-glass:hover {
             border: 1px solid rgba(255, 255, 255, 0.76);
@@ -128,12 +128,12 @@
             filter: blur(26px);
         }
         html.dark .glass-orb {
-            background-image: radial-gradient(circle at 50% 50%, rgba(140, 130, 255, 0.30) 0%, rgba(140, 130, 255, 0.06) 42%, rgba(140, 130, 255, 0) 72%);
+            background-image: radial-gradient(circle at 50% 50%, rgba(94, 196, 143, 0.24) 0%, rgba(94, 196, 143, 0.06) 42%, rgba(94, 196, 143, 0) 72%);
         }
         .glass-orb-2 {
             position: absolute; width: 240px; height: 240px; bottom: -120px; left: -100px;
             border-radius: 50%; pointer-events: none; z-index: -1;
-            background-image: radial-gradient(circle at 50% 50%, rgba(120, 140, 255, 0.30) 0%, rgba(120, 140, 255, 0.05) 45%, rgba(120, 140, 255, 0) 74%);
+            background-image: radial-gradient(circle at 50% 50%, rgba(58, 167, 108, 0.24) 0%, rgba(58, 167, 108, 0.05) 45%, rgba(58, 167, 108, 0) 74%);
             filter: blur(30px);
         }
         .glass-highlight {
@@ -168,21 +168,21 @@
         }
         .glass-field:focus-within {
             background-color: rgba(255, 255, 255, 0.82);
-            border: 1px solid rgba(99, 102, 241, 0.72);
-            box-shadow: inset 0 1px 0 rgba(255,255,255,0.85), 0 0 0 4px rgba(99, 102, 241, 0.16), 0 12px 26px -10px rgba(79, 70, 229, 0.28);
+            border: 1px solid rgba(26, 122, 74, 0.72);
+            box-shadow: inset 0 1px 0 rgba(255,255,255,0.85), 0 0 0 4px rgba(26, 122, 74, 0.16), 0 12px 26px -10px rgba(20, 102, 61, 0.26);
         }
         html.dark .glass-field:focus-within {
             background-color: rgba(28, 28, 40, 0.72);
-            border: 1px solid rgba(129, 140, 248, 0.62);
-            box-shadow: inset 0 1px 0 rgba(255,255,255,0.16), 0 0 0 4px rgba(99, 102, 241, 0.22), 0 12px 28px -10px rgba(0, 0, 0, 0.6);
+            border: 1px solid rgba(94, 196, 143, 0.62);
+            box-shadow: inset 0 1px 0 rgba(255,255,255,0.16), 0 0 0 4px rgba(94, 196, 143, 0.20), 0 12px 28px -10px rgba(0, 0, 0, 0.6);
         }
 
         .glass-btn {
-            box-shadow: 0 10px 28px -8px rgba(79, 70, 229, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.42), inset 0 -1px 0 rgba(0, 0, 0, 0.14);
+            box-shadow: 0 10px 28px -8px rgba(20, 102, 61, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.42), inset 0 -1px 0 rgba(0, 0, 0, 0.14);
             transition: all 0.28s cubic-bezier(0.4, 0, 0.2, 1);
         }
         .glass-btn:hover {
-            box-shadow: 0 16px 36px -8px rgba(79, 70, 229, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.55), inset 0 -1px 0 rgba(0, 0, 0, 0.16);
+            box-shadow: 0 16px 36px -8px rgba(20, 102, 61, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.55), inset 0 -1px 0 rgba(0, 0, 0, 0.16);
         }
 
         .shake { animation: shake 0.5s cubic-bezier(.36,.07,.19,.97) both; }
@@ -519,7 +519,7 @@
                     btnIcon.className = "fa-solid fa-check text-[14px]";
                     btn.classList.replace('bg-brand-600', 'bg-emerald-500');
                     btn.classList.replace('border-brand-500', 'border-emerald-400');
-                    btn.classList.replace('shadow-[0_8px_20px_rgba(79,70,229,0.3)]', 'shadow-[0_8px_20px_rgba(16,185,129,0.3)]');
+                    btn.classList.replace('shadow-[0_8px_20px_rgba(20,102,61,0.3)]', 'shadow-[0_8px_20px_rgba(16,185,129,0.3)]');
                     setTimeout(() => window.location.href = (json.redirect || '/'), 400);
                 } else {
                     throw new Error(json.message);

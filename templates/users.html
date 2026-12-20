@@ -46,7 +46,7 @@
 
     <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 w-full">
         <div class="flex items-center gap-4 shrink-0">
-            <div class="w-12 h-12 rounded-[14px] bg-gradient-to-br from-indigo-500 to-purple-600 text-white flex items-center justify-center text-xl shadow-lg shadow-indigo-500/30 shrink-0">
+            <div class="w-12 h-12 rounded-[14px] bg-gradient-to-br from-brand-500 to-brand-600 text-white flex items-center justify-center text-xl shadow-lg shadow-brand-500/30 shrink-0">
                 <i class="fa-solid fa-users"></i>
             </div>
             <div>
@@ -58,15 +58,15 @@
         </div>
 
         <div class="flex gap-2 flex-wrap items-center">
-            <button onclick="syncFromEmby(this)" class="md:flex-none flex items-center justify-center gap-2 whitespace-nowrap bg-sky-50 hover:bg-sky-100 dark:bg-sky-500/10 dark:hover:bg-sky-500/20 text-sky-600 dark:text-sky-400 px-3 py-2 rounded-xl transition-colors shadow-sm font-semibold text-[13px] border border-sky-200/50 dark:border-sky-500/20">
+            <button onclick="syncFromEmby(this)" class="md:flex-none flex items-center justify-center gap-2 whitespace-nowrap bg-brand-50 hover:bg-brand-100 dark:bg-brand-500/10 dark:hover:bg-brand-500/20 text-brand-600 dark:text-brand-400 px-3 py-2 rounded-xl transition-colors shadow-sm font-semibold text-[13px] border border-brand-200/50 dark:border-brand-500/20">
                 <i class="fa-solid fa-cloud-arrow-down"></i>
                 <span>从 Emby 导入</span>
             </button>
-            <button onclick="syncTgProfiles(this)" class="md:flex-none flex items-center justify-center gap-2 whitespace-nowrap bg-sky-50 hover:bg-sky-100 dark:bg-sky-500/10 dark:hover:bg-sky-500/20 text-sky-600 dark:text-sky-400 px-3 py-2 rounded-xl transition-colors shadow-sm font-semibold text-[13px] border border-sky-200/50 dark:border-sky-500/20" title="给已绑定但很久没和 bot 说话的用户补拉 @用户名">
+            <button onclick="syncTgProfiles(this)" class="md:flex-none flex items-center justify-center gap-2 whitespace-nowrap bg-brand-50 hover:bg-brand-100 dark:bg-brand-500/10 dark:hover:bg-brand-500/20 text-brand-600 dark:text-brand-400 px-3 py-2 rounded-xl transition-colors shadow-sm font-semibold text-[13px] border border-brand-200/50 dark:border-brand-500/20" title="给已绑定但很久没和 bot 说话的用户补拉 @用户名">
                 <i class="fa-brands fa-telegram"></i>
                 <span>同步 TG 资料</span>
             </button>
-            <button onclick="exportUsersCsv()" class="md:flex-none flex items-center justify-center gap-2 whitespace-nowrap bg-violet-50 hover:bg-violet-100 dark:bg-violet-500/10 dark:hover:bg-violet-500/20 text-violet-600 dark:text-violet-400 px-3 py-2 rounded-xl transition-colors shadow-sm font-semibold text-[13px] border border-violet-200/50 dark:border-violet-500/20">
+            <button onclick="exportUsersCsv()" class="md:flex-none flex items-center justify-center gap-2 whitespace-nowrap bg-brand-50 hover:bg-brand-100 dark:bg-brand-500/10 dark:hover:bg-brand-500/20 text-brand-600 dark:text-brand-400 px-3 py-2 rounded-xl transition-colors shadow-sm font-semibold text-[13px] border border-brand-200/50 dark:border-brand-500/20">
                 <i class="fa-solid fa-file-arrow-down"></i>
                 <span>导出 CSV</span>
             </button>
@@ -90,9 +90,9 @@
             <div class="text-gray-500 dark:text-gray-400 text-[11px] font-bold mb-1.5 uppercase tracking-widest"><i class="fa-solid fa-users mr-1"></i>总用户数</div>
             <div class="text-2xl md:text-3xl font-black text-gray-900 dark:text-white font-mono" id="stat-total">0</div>
         </div>
-        <div onclick="setFilter('vip')" class="apple-card p-5 !rounded-2xl cursor-pointer hover:border-purple-300 dark:hover:border-purple-500 group">
-            <div class="text-purple-500 text-[11px] font-bold mb-1.5 uppercase tracking-widest"><i class="fa-solid fa-crown mr-1"></i>VIP 会员</div>
-            <div class="text-2xl md:text-3xl font-black text-purple-600 dark:text-purple-400 font-mono" id="stat-vip">0</div>
+        <div onclick="setFilter('vip')" class="apple-card p-5 !rounded-2xl cursor-pointer hover:border-brand-300 dark:hover:border-brand-500 group">
+            <div class="text-brand-500 text-[11px] font-bold mb-1.5 uppercase tracking-widest"><i class="fa-solid fa-crown mr-1"></i>VIP 会员</div>
+            <div class="text-2xl md:text-3xl font-black text-brand-600 dark:text-brand-400 font-mono" id="stat-vip">0</div>
         </div>
         <div onclick="setFilter('active')" class="apple-card p-5 !rounded-2xl cursor-pointer hover:border-green-300 dark:hover:border-green-500 group">
             <div class="text-green-500 text-[11px] font-bold mb-1.5 uppercase tracking-widest"><i class="fa-solid fa-circle-check mr-1"></i>活跃正常</div>
@@ -136,15 +136,15 @@
 
 <div id="batch-action-bar" class="fixed bottom-[88px] left-4 right-4 z-40 bg-white/90 dark:bg-apple-hoverDark/90 backdrop-blur-2xl text-gray-800 dark:text-white border border-gray-200/60 dark:border-white/10 shadow-[0_16px_40px_rgba(0,0,0,0.12)] dark:shadow-[0_16px_40px_rgba(0,0,0,0.6)] rounded-2xl px-3 py-3 md:px-5 flex items-center justify-between md:justify-start gap-2 md:gap-5 transform translate-y-32 opacity-0 transition-all duration-400 ease-out overflow-x-auto mac-scrollbar">
     <div class="flex items-center shrink-0 pl-1">
-        <div id="batch-count" class="bg-indigo-100 dark:bg-indigo-900/50 text-indigo-600 dark:text-indigo-400 font-black h-7 md:h-8 min-w-[1.75rem] md:min-w-[2rem] px-2 rounded-lg flex items-center justify-center text-sm shadow-inner">0</div>
+        <div id="batch-count" class="bg-brand-100 dark:bg-brand-900/50 text-brand-600 dark:text-brand-400 font-black h-7 md:h-8 min-w-[1.75rem] md:min-w-[2rem] px-2 rounded-lg flex items-center justify-center text-sm shadow-inner">0</div>
         <span class="text-sm font-bold text-gray-600 dark:text-gray-300 ml-2 hidden sm:inline whitespace-nowrap">项已选</span>
     </div>
     <div class="w-px h-5 bg-gray-200 dark:bg-gray-700 hidden md:block shrink-0"></div>
     <div class="flex items-center gap-1.5 md:gap-2 shrink-0">
-        <button onclick="openBatchRenewModal()" class="flex items-center gap-1.5 px-3 md:px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs md:text-[13px] font-bold transition shadow-md active:scale-95 whitespace-nowrap">
+        <button onclick="openBatchRenewModal()" class="flex items-center gap-1.5 px-3 md:px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-xs md:text-[13px] font-bold transition shadow-md active:scale-95 whitespace-nowrap">
             <i class="fa-solid fa-calendar-plus"></i><span class="hidden sm:inline">批量续期</span><span class="sm:hidden">续期</span>
         </button>
-        <button onclick="openBatchTemplateModal()" class="flex items-center gap-1.5 px-3 md:px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs md:text-[13px] font-bold transition shadow-md active:scale-95 whitespace-nowrap">
+        <button onclick="openBatchTemplateModal()" class="flex items-center gap-1.5 px-3 md:px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-xs md:text-[13px] font-bold transition shadow-md active:scale-95 whitespace-nowrap">
             <i class="fa-solid fa-wand-magic-sparkles"></i><span class="hidden sm:inline">批量套用</span><span class="sm:hidden">套用</span>
         </button>
         <button onclick="batchAction('enable')" class="flex items-center gap-1.5 px-2.5 md:px-3 py-2 bg-green-50 dark:bg-green-900/20 hover:bg-green-100 dark:hover:bg-green-900/40 text-green-600 dark:text-green-400 rounded-xl text-xs md:text-[13px] font-bold transition whitespace-nowrap border border-transparent hover:border-green-200 dark:hover:border-green-800/50 active:scale-95">
@@ -153,19 +153,19 @@
         <button onclick="batchAction('disable')" class="flex items-center gap-1.5 px-2.5 md:px-3 py-2 bg-amber-50 dark:bg-amber-900/20 hover:bg-amber-100 dark:hover:bg-amber-900/40 text-amber-600 dark:text-amber-400 rounded-xl text-xs md:text-[13px] font-bold transition whitespace-nowrap border border-transparent hover:border-amber-200 dark:hover:border-amber-800/50 active:scale-95">
             <i class="fa-solid fa-pause"></i><span>禁用</span>
         </button>
-        <button onclick="batchAction('vip_on')" class="flex items-center gap-1.5 px-2.5 md:px-3 py-2 bg-purple-50 dark:bg-purple-900/20 hover:bg-purple-100 dark:hover:bg-purple-900/40 text-purple-600 dark:text-purple-400 rounded-xl text-xs md:text-[13px] font-bold transition whitespace-nowrap border border-transparent hover:border-purple-200 dark:hover:border-purple-800/50 active:scale-95">
+        <button onclick="batchAction('vip_on')" class="flex items-center gap-1.5 px-2.5 md:px-3 py-2 bg-brand-50 dark:bg-brand-900/20 hover:bg-brand-100 dark:hover:bg-brand-900/40 text-brand-600 dark:text-brand-400 rounded-xl text-xs md:text-[13px] font-bold transition whitespace-nowrap border border-transparent hover:border-brand-200 dark:hover:border-brand-800/50 active:scale-95">
             <i class="fa-solid fa-crown"></i><span>VIP 开</span>
         </button>
         <button onclick="batchAction('vip_off')" class="flex items-center gap-1.5 px-2.5 md:px-3 py-2 bg-gray-50 dark:bg-gray-800/40 hover:bg-gray-100 dark:hover:bg-gray-800/70 text-gray-600 dark:text-gray-300 rounded-xl text-xs md:text-[13px] font-bold transition whitespace-nowrap border border-transparent hover:border-gray-200 dark:hover:border-gray-700 active:scale-95">
             <i class="fa-solid fa-crown"></i><span>VIP 关</span>
         </button>
-        <button onclick="batchPoints()" class="flex items-center gap-1.5 px-2.5 md:px-3 py-2 bg-sky-50 dark:bg-sky-900/20 hover:bg-sky-100 dark:hover:bg-sky-900/40 text-sky-600 dark:text-sky-400 rounded-xl text-xs md:text-[13px] font-bold transition whitespace-nowrap border border-transparent hover:border-sky-200 dark:hover:border-sky-800/50 active:scale-95">
+        <button onclick="batchPoints()" class="flex items-center gap-1.5 px-2.5 md:px-3 py-2 bg-brand-50 dark:bg-brand-900/20 hover:bg-brand-100 dark:hover:bg-brand-900/40 text-brand-600 dark:text-brand-400 rounded-xl text-xs md:text-[13px] font-bold transition whitespace-nowrap border border-transparent hover:border-brand-200 dark:hover:border-brand-800/50 active:scale-95">
             <i class="fa-solid fa-coins"></i><span>加积分</span>
         </button>
         <button onclick="batchQuota()" class="flex items-center gap-1.5 px-2.5 md:px-3 py-2 bg-teal-50 dark:bg-teal-900/20 hover:bg-teal-100 dark:hover:bg-teal-900/40 text-teal-600 dark:text-teal-400 rounded-xl text-xs md:text-[13px] font-bold transition whitespace-nowrap border border-transparent hover:border-teal-200 dark:hover:border-teal-800/50 active:scale-95">
             <i class="fa-solid fa-ticket"></i><span>求片额度</span>
         </button>
-        <button onclick="exportSelectedCsv()" class="flex items-center gap-1.5 px-2.5 md:px-3 py-2 bg-violet-50 dark:bg-violet-900/20 hover:bg-violet-100 dark:hover:bg-violet-900/40 text-violet-600 dark:text-violet-400 rounded-xl text-xs md:text-[13px] font-bold transition whitespace-nowrap border border-transparent hover:border-violet-200 dark:hover:border-violet-800/50 active:scale-95">
+        <button onclick="exportSelectedCsv()" class="flex items-center gap-1.5 px-2.5 md:px-3 py-2 bg-brand-50 dark:bg-brand-900/20 hover:bg-brand-100 dark:hover:bg-brand-900/40 text-brand-600 dark:text-brand-400 rounded-xl text-xs md:text-[13px] font-bold transition whitespace-nowrap border border-transparent hover:border-brand-200 dark:hover:border-brand-800/50 active:scale-95">
             <i class="fa-solid fa-file-arrow-down"></i><span>导出</span>
         </button>
         <button onclick="batchAction('delete')" class="flex items-center justify-center w-8 h-8 md:w-9 md:h-9 bg-red-50 dark:bg-red-900/20 hover:bg-red-100 dark:hover:bg-red-900/40 text-red-500 rounded-xl transition ml-0.5 shrink-0 active:scale-95 border border-transparent hover:border-red-200 dark:hover:border-red-800/50" title="批量删除">
@@ -276,14 +276,14 @@
                 <label class="block text-xs font-bold text-gray-500 dark:text-gray-400 mb-1.5 uppercase">专属并发限制 (可选)</label>
                 <input type="number" id="new-max-concurrent" min="1" class="w-full px-4 py-3 rounded-xl border border-gray-200/80 dark:border-white/10 bg-gray-50 dark:bg-black/20 focus:ring-2 focus:ring-brand-500 outline-none transition-all text-[13px]" placeholder="留空则使用全局默认限制">
             </div>
-            <label class="flex items-center justify-between p-3 border border-purple-200/80 dark:border-purple-500/30 bg-purple-50 dark:bg-purple-900/10 rounded-xl cursor-pointer hover:bg-purple-100 dark:hover:bg-purple-900/20 transition-all shadow-sm mt-2">
+            <label class="flex items-center justify-between p-3 border border-brand-200/80 dark:border-brand-500/30 bg-brand-50 dark:bg-brand-900/10 rounded-xl cursor-pointer hover:bg-brand-100 dark:hover:bg-brand-900/20 transition-all shadow-sm mt-2">
                 <div>
-                    <div class="text-[13px] font-bold text-purple-700 dark:text-purple-400"><i class="fa-solid fa-crown mr-1"></i>设为 VIP 账号</div>
-                    <div class="text-[10px] text-purple-500 mt-0.5">开启后拥有免踢护身符及大盘专属标识</div>
+                    <div class="text-[13px] font-bold text-brand-700 dark:text-brand-400"><i class="fa-solid fa-crown mr-1"></i>设为 VIP 账号</div>
+                    <div class="text-[10px] text-brand-500 mt-0.5">开启后拥有免踢护身符及大盘专属标识</div>
                 </div>
                 <div class="relative">
                     <input type="checkbox" id="new-is-vip" class="sr-only peer">
-                    <div class="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-purple-500"></div>
+                    <div class="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-brand-500"></div>
                 </div>
             </label>
             <div class="p-4 bg-brand-50/50 dark:bg-brand-500/5 rounded-xl border border-brand-100 dark:border-brand-500/10">
@@ -464,14 +464,14 @@
                     </div>
                 </div>
 
-                <label class="flex items-center justify-between p-4 border border-purple-200/80 dark:border-purple-500/30 bg-purple-50 dark:bg-purple-900/10 rounded-xl cursor-pointer hover:bg-purple-100 dark:hover:bg-purple-900/20 transition-all shadow-sm">
+                <label class="flex items-center justify-between p-4 border border-brand-200/80 dark:border-brand-500/30 bg-brand-50 dark:bg-brand-900/10 rounded-xl cursor-pointer hover:bg-brand-100 dark:hover:bg-brand-900/20 transition-all shadow-sm">
                     <div>
-                        <div class="text-[13px] font-bold text-purple-700 dark:text-purple-400"><i class="fa-solid fa-crown mr-1"></i>设为 VIP / 白名单账号（永久会员）</div>
-                        <div class="text-[11px] text-purple-500 mt-1">开启后拥有免踢护身符及大盘专属标识</div>
+                        <div class="text-[13px] font-bold text-brand-700 dark:text-brand-400"><i class="fa-solid fa-crown mr-1"></i>设为 VIP / 白名单账号（永久会员）</div>
+                        <div class="text-[11px] text-brand-500 mt-1">开启后拥有免踢护身符及大盘专属标识</div>
                     </div>
                     <div class="relative">
                         <input type="checkbox" id="edit-is-vip" class="sr-only peer">
-                        <div class="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-purple-500"></div>
+                        <div class="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-brand-500"></div>
                     </div>
                 </label>
             </div>
@@ -527,29 +527,29 @@
 <div id="batch-template-modal" class="fixed inset-0 z-[100] hidden items-center justify-center h-screen w-screen bg-black/50 backdrop-blur-sm px-4 py-6">
     <div class="bg-white dark:bg-apple-cardDark rounded-2xl shadow-2xl w-full max-w-md p-6 transform transition-all border border-gray-100 dark:border-white/5 max-h-[90vh] overflow-y-auto mac-scrollbar">
         <h3 class="text-xl font-bold text-gray-900 dark:text-white mb-4 flex items-center gap-2">
-            <i class="fa-solid fa-wand-magic-sparkles text-purple-500"></i> 批量全量克隆模板
+            <i class="fa-solid fa-wand-magic-sparkles text-brand-500"></i> 批量全量克隆模板
         </h3>
-        <p class="text-[13px] text-gray-500 mb-5">将指定用户的全部策略，瞬间同步到已选的 <span id="batch-template-count" class="font-bold text-purple-500"></span> 个账号。</p>
+        <p class="text-[13px] text-gray-500 mb-5">将指定用户的全部策略，瞬间同步到已选的 <span id="batch-template-count" class="font-bold text-brand-500"></span> 个账号。</p>
 
         <div class="space-y-5">
             <div>
                 <label class="block text-[11px] font-bold text-gray-500 mb-2 uppercase">选择模板来源</label>
-                <select id="batch-template-select" class="w-full px-4 py-3 rounded-xl border border-gray-200/80 dark:border-white/10 bg-gray-50 dark:bg-black/20 focus:ring-2 focus:ring-purple-500 outline-none appearance-none cursor-pointer text-[13px] shadow-sm"></select>
+                <select id="batch-template-select" class="w-full px-4 py-3 rounded-xl border border-gray-200/80 dark:border-white/10 bg-gray-50 dark:bg-black/20 focus:ring-2 focus:ring-brand-500 outline-none appearance-none cursor-pointer text-[13px] shadow-sm"></select>
             </div>
 
-            <div class="p-4 bg-purple-50/50 dark:bg-purple-500/5 rounded-xl border border-purple-100 dark:border-purple-500/10">
-                <label class="block text-[11px] font-bold text-purple-600 dark:text-purple-400 mb-3 uppercase tracking-wide">请勾选需要克隆的模块</label>
+            <div class="p-4 bg-brand-50/50 dark:bg-brand-500/5 rounded-xl border border-brand-100 dark:border-brand-500/10">
+                <label class="block text-[11px] font-bold text-brand-600 dark:text-brand-400 mb-3 uppercase tracking-wide">请勾选需要克隆的模块</label>
                 <div class="flex flex-col gap-y-3 px-1">
-                    <label class="flex items-center gap-2 text-[13px] font-bold text-purple-700 dark:text-purple-300 cursor-pointer">
-                        <input type="checkbox" id="batch-opt-lib" checked class="w-4 h-4 rounded text-purple-600 focus:ring-purple-500">
+                    <label class="flex items-center gap-2 text-[13px] font-bold text-brand-700 dark:text-brand-300 cursor-pointer">
+                        <input type="checkbox" id="batch-opt-lib" checked class="w-4 h-4 rounded text-brand-600 focus:ring-brand-500">
                         媒体库访问 <span class="text-[11px] text-gray-400 font-normal ml-auto">同步可见库</span>
                     </label>
-                    <label class="flex items-center gap-2 text-[13px] font-bold text-purple-700 dark:text-purple-300 cursor-pointer">
-                        <input type="checkbox" id="batch-opt-pol" checked class="w-4 h-4 rounded text-purple-600 focus:ring-purple-500">
+                    <label class="flex items-center gap-2 text-[13px] font-bold text-brand-700 dark:text-brand-300 cursor-pointer">
+                        <input type="checkbox" id="batch-opt-pol" checked class="w-4 h-4 rounded text-brand-600 focus:ring-brand-500">
                         全部底层策略 <span class="text-[11px] text-gray-400 font-normal ml-auto">转码/投屏等所有设置</span>
                     </label>
-                    <label class="flex items-center gap-2 text-[13px] font-bold text-purple-700 dark:text-purple-300 cursor-pointer">
-                        <input type="checkbox" id="batch-opt-par" checked class="w-4 h-4 rounded text-purple-600 focus:ring-purple-500">
+                    <label class="flex items-center gap-2 text-[13px] font-bold text-brand-700 dark:text-brand-300 cursor-pointer">
+                        <input type="checkbox" id="batch-opt-par" checked class="w-4 h-4 rounded text-brand-600 focus:ring-brand-500">
                         家长控制 <span class="text-[11px] text-gray-400 font-normal ml-auto">同步年龄与标签</span>
                     </label>
                 </div>
@@ -558,7 +558,7 @@
 
         <div class="flex justify-end gap-3 mt-8">
             <button onclick="closeBatchTemplateModal()" class="px-5 py-2.5 bg-gray-100 dark:bg-apple-hoverDark text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-apple-activeDark rounded-xl text-[13px] font-bold transition">取消</button>
-            <button onclick="submitBatchTemplate()" id="batch-template-btn" class="px-6 py-2.5 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-[13px] font-bold shadow-md transition active:scale-95">
+            <button onclick="submitBatchTemplate()" id="batch-template-btn" class="px-6 py-2.5 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-[13px] font-bold shadow-md transition active:scale-95">
                 执行套用
             </button>
         </div>
@@ -793,9 +793,9 @@ function setFilter(filter) {
 function syncChips() {
     document.querySelectorAll('#filter-chips .filter-chip').forEach(b => {
         const on = b.dataset.chip === currentFilter;
-        b.style.borderColor = on ? '#6366f1' : '';
-        b.style.color = on ? '#4f46e5' : '';
-        b.style.background = on ? 'rgba(99,102,241,0.10)' : '';
+        b.style.borderColor = on ? '#1a7a4a' : '';
+        b.style.color = on ? '#14663d' : '';
+        b.style.background = on ? 'rgba(20,102,61,0.10)' : '';
         b.style.fontWeight = on ? '800' : '';
     });
 }
@@ -903,7 +903,7 @@ function renderUsers() {
         else badge = '<span class="px-2 py-1 rounded bg-green-50 text-green-600 dark:bg-green-500/10 dark:text-green-400 text-[11px] font-bold">活跃</span>';
 
         const isChecked = selectedUsers.has(u.Id) ? 'checked' : '';
-        const vipBadge = u.IsVIP ? '<span class="text-[9px] font-bold bg-purple-100 text-purple-800 dark:bg-purple-500/20 dark:text-purple-400 px-1.5 py-0.5 rounded ml-1"><i class="fa-solid fa-crown mr-0.5"></i>VIP</span>' : '';
+        const vipBadge = u.IsVIP ? '<span class="text-[9px] font-bold bg-brand-100 text-brand-800 dark:bg-brand-500/20 dark:text-brand-400 px-1.5 py-0.5 rounded ml-1"><i class="fa-solid fa-crown mr-0.5"></i>VIP</span>' : '';
         const remarkVal = u.remark || u.Remark || "";
         const remarkHtml = remarkVal ? `<span class="text-[12px] font-normal text-gray-400 dark:text-gray-500 ml-1.5 truncate max-w-[120px] inline-block align-bottom" title="${remarkVal}">(${remarkVal})</span>` : '';
 
@@ -919,8 +919,8 @@ function renderUsers() {
         let concurrentText = "";
         let concurrentTextMob = "";
         if (u.IsVIP) {
-            concurrentText = '<span class="text-purple-500 font-bold"><i class="fa-solid fa-infinity text-[10px] mr-1"></i> 无限</span>';
-            concurrentTextMob = '<span class="text-purple-500 font-bold">无限</span>';
+            concurrentText = '<span class="text-brand-500 font-bold"><i class="fa-solid fa-infinity text-[10px] mr-1"></i> 无限</span>';
+            concurrentTextMob = '<span class="text-brand-500 font-bold">无限</span>';
         } else if (u.MaxConcurrent !== null && u.MaxConcurrent !== undefined && u.MaxConcurrent !== "") {
             concurrentText = `<span class="text-brand-500 font-bold">${u.MaxConcurrent} 台</span>`;
             concurrentTextMob = `<span class="text-brand-500 font-bold">${u.MaxConcurrent}台</span>`;
@@ -948,7 +948,7 @@ function renderUsers() {
                     ${u.TgChatId
                         ? `<span class="inline-flex flex-col leading-tight gap-0.5" title="${u.TgSyncedAt ? '资料同步于 ' + escHtml(u.TgSyncedAt) : '尚未同步 TG 资料'}">
                                ${u.TgUsername
-                                   ? `<span class="text-sky-600 dark:text-sky-400 font-bold">@${escHtml(u.TgUsername)}</span>`
+                                   ? `<span class="text-brand-600 dark:text-brand-400 font-bold">@${escHtml(u.TgUsername)}</span>`
                                    : (u.TgSyncedAt
                                        ? `<span class="text-gray-600 dark:text-gray-300 font-bold">${escHtml(u.TgFirstName || '未设用户名')}</span>`
                                        : `<span class="text-amber-600 dark:text-amber-400 font-bold">${u.TgFirstName ? escHtml(u.TgFirstName) : '已绑定·未同步'}</span>`)}
@@ -965,7 +965,7 @@ function renderUsers() {
                 </td>
                 <td class="px-4 py-3 text-center text-[12px] whitespace-nowrap">
                     ${u.EnableVideoTranscoding
-                        ? '<span class="px-2 py-0.5 rounded bg-sky-50 dark:bg-sky-500/10 text-sky-600 dark:text-sky-400 text-[11px] font-bold">转码开</span>'
+                        ? '<span class="px-2 py-0.5 rounded bg-brand-50 dark:bg-brand-500/10 text-brand-600 dark:text-brand-400 text-[11px] font-bold">转码开</span>'
                         : '<span class="px-2 py-0.5 rounded bg-gray-100 dark:bg-white/5 text-gray-500 dark:text-gray-400 text-[11px] font-bold">仅直连</span>'}
                     ${u.EnableDownloading ? '' : '<span class="ml-1 px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-500/10 text-amber-600 dark:text-amber-400 text-[10px] font-bold">禁下载</span>'}
                 </td>
@@ -990,8 +990,8 @@ function renderUsers() {
                             <div>
                                 <div class="font-bold text-gray-900 dark:text-white text-[15px] flex items-center max-w-full overflow-hidden">${u.Name} ${vipBadge} ${remarkHtml}</div>
                                 ${u.TgChatId ? `<div class="text-[10px] mt-1 flex items-center gap-1 flex-wrap">
-                                    <i class="fa-brands fa-telegram text-sky-500"></i>
-                                    <span class="${u.TgUsername ? 'text-sky-600 dark:text-sky-400' : (u.TgSyncedAt ? 'text-gray-600 dark:text-gray-300' : 'text-amber-600 dark:text-amber-400')} font-bold">${u.TgUsername ? '@' + escHtml(u.TgUsername) : escHtml(u.TgFirstName || (u.TgSyncedAt ? '未设用户名' : '已绑定·未同步'))}</span>
+                                    <i class="fa-brands fa-telegram text-brand-500"></i>
+                                    <span class="${u.TgUsername ? 'text-brand-600 dark:text-brand-400' : (u.TgSyncedAt ? 'text-gray-600 dark:text-gray-300' : 'text-amber-600 dark:text-amber-400')} font-bold">${u.TgUsername ? '@' + escHtml(u.TgUsername) : escHtml(u.TgFirstName || (u.TgSyncedAt ? '未设用户名' : '已绑定·未同步'))}</span>
                                     <span class="text-gray-400 font-mono">${escHtml(u.TgChatId)}</span>
                                 </div>` : ''}
                                 <div class="text-[10px] text-gray-400 uppercase font-mono mt-0.5 flex gap-2">

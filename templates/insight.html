@@ -6,8 +6,8 @@
     .bento-card { transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1); cursor: pointer; }
     .bento-card:hover { transform: translateY(-4px); box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1); }
     .bento-card:active { transform: scale(0.97); }
-    .bento-active { border-color: #6366f1 !important; box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.2) !important; background-color: rgba(99, 102, 241, 0.05) !important; }
-    .dark .bento-active { border-color: #818cf8 !important; background-color: rgba(99, 102, 241, 0.1) !important; }
+    .bento-active { border-color: #1a7a4a !important; box-shadow: 0 0 0 2px rgba(26, 122, 74, 0.18) !important; background-color: rgba(26, 122, 74, 0.05) !important; }
+    .dark .bento-active { border-color: #5ec48f !important; background-color: rgba(94, 196, 143, 0.12) !important; }
     .energy-bar { height: 4px; border-radius: 2px; transition: width 1s ease-out; }
     
     .modal-enter { animation: modalEnter 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
@@ -23,11 +23,11 @@
 
     <div class="flex flex-col md:flex-row justify-between items-center mb-8 gap-4 bg-white dark:bg-gray-800 p-4 rounded-2xl shadow-sm border border-gray-100 dark:border-gray-700">
         <div class="flex items-center gap-3">
-            <div class="w-12 h-12 rounded-[14px] bg-gradient-to-br from-blue-500 to-indigo-600 text-white flex items-center justify-center text-xl shadow-lg shadow-blue-500/30 shrink-0"><i class="fa-solid fa-microchip"></i></div>
+            <div class="w-12 h-12 rounded-[14px] bg-gradient-to-br from-brand-500 to-brand-600 text-white flex items-center justify-center text-xl shadow-lg shadow-brand-500/30 shrink-0"><i class="fa-solid fa-microchip"></i></div>
             <div>
                 <div class="flex items-center gap-2">
                     <h1 class="text-xl md:text-[22px] font-bold tracking-tight text-gray-900 dark:text-white">全景画质盘点</h1>
-                    <span class="text-[10px] font-bold bg-indigo-100 dark:bg-indigo-900 text-indigo-600 dark:text-indigo-400 px-2 py-0.5 rounded-md border border-indigo-200 dark:border-indigo-800 shadow-sm" id="total-count-badge">总计: 0 部</span>
+                    <span class="text-[10px] font-bold bg-brand-100 dark:bg-brand-900 text-brand-600 dark:text-brand-400 px-2 py-0.5 rounded-md border border-brand-200 dark:border-brand-800 shadow-sm" id="total-count-badge">总计: 0 部</span>
                 </div>
                 <p class="text-xs text-gray-500 mt-0.5" id="scan-time">点击卡片切换视图，探索媒体库质量</p>
             </div>
@@ -36,14 +36,14 @@
             <button onclick="openIgnoreModal()" class="px-4 py-2 text-sm font-bold text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 rounded-xl transition shadow-sm flex items-center gap-2 border border-transparent hover:border-gray-300 dark:hover:border-gray-500">
                 <i class="fa-solid fa-trash-can-arrow-up"></i> <span class="hidden sm:inline">回收站</span>
             </button>
-            <button onclick="loadQualityData(true)" id="refresh-btn" class="px-5 py-2 text-sm font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-md transition active:scale-95 flex items-center gap-2">
+            <button onclick="loadQualityData(true)" id="refresh-btn" class="px-5 py-2 text-sm font-bold text-white bg-brand-600 hover:bg-brand-700 rounded-xl shadow-md transition active:scale-95 flex items-center gap-2">
                 <i class="fa-solid fa-rotate" id="refresh-icon"></i> 深度重扫
             </button>
         </div>
     </div>
 
     <div id="loading" class="text-center py-32 text-gray-400">
-        <i class="fa-solid fa-circle-notch fa-spin text-4xl mb-4 text-indigo-500"></i>
+        <i class="fa-solid fa-circle-notch fa-spin text-4xl mb-4 text-brand-500"></i>
         <p class="text-sm font-bold">正在极速加载并生成质量快照...</p>
     </div>
 
@@ -51,7 +51,7 @@
         
         <div class="bg-white dark:bg-gray-800 rounded-3xl p-5 md:p-6 shadow-sm border border-gray-100 dark:border-gray-700">
             <h3 class="text-sm font-black text-gray-800 dark:text-gray-100 mb-4 flex items-center gap-2 uppercase tracking-wide">
-                <i class="fa-solid fa-expand text-blue-500"></i> 分辨率矩阵
+                <i class="fa-solid fa-expand text-brand-500"></i> 分辨率矩阵
             </h3>
             
             <div class="grid grid-cols-2 gap-3 md:gap-4">
@@ -59,13 +59,13 @@
                     <div class="absolute -right-4 -top-4 opacity-[0.03] dark:opacity-10 pointer-events-none"><i class="fa-solid fa-tv text-8xl"></i></div>
                     <div class="text-gray-500 dark:text-gray-400 text-xs font-bold mb-1">Ultra HD</div>
                     <div class="text-2xl font-black text-gray-900 dark:text-white flex items-end gap-1" id="stat-4k">0 <span class="text-xs text-gray-400 font-normal pb-1.5">部</span></div>
-                    <div class="w-full bg-gray-100 dark:bg-gray-700 mt-3 rounded-full overflow-hidden"><div class="energy-bar bg-blue-500 w-0" id="bar-4k"></div></div>
+                    <div class="w-full bg-gray-100 dark:bg-gray-700 mt-3 rounded-full overflow-hidden"><div class="energy-bar bg-brand-500 w-0" id="bar-4k"></div></div>
                 </div>
                 
                 <div class="bento-card border border-gray-200 dark:border-gray-700 rounded-2xl p-4 relative overflow-hidden" onclick="switchView('1080p', this)">
                     <div class="text-gray-500 dark:text-gray-400 text-xs font-bold mb-1">1080P Full HD</div>
                     <div class="text-2xl font-black text-gray-900 dark:text-white flex items-end gap-1" id="stat-1080p">0 <span class="text-xs text-gray-400 font-normal pb-1.5">部</span></div>
-                    <div class="w-full bg-gray-100 dark:bg-gray-700 mt-3 rounded-full overflow-hidden"><div class="energy-bar bg-cyan-500 w-0" id="bar-1080p"></div></div>
+                    <div class="w-full bg-gray-100 dark:bg-gray-700 mt-3 rounded-full overflow-hidden"><div class="energy-bar bg-brand-500 w-0" id="bar-1080p"></div></div>
                 </div>
                 
                 <div class="bento-card border border-gray-200 dark:border-gray-700 rounded-2xl p-4 relative overflow-hidden" onclick="switchView('720p', this)">
@@ -84,13 +84,13 @@
 
         <div class="bg-white dark:bg-gray-800 rounded-3xl p-5 md:p-6 shadow-sm border border-gray-100 dark:border-gray-700">
             <h3 class="text-sm font-black text-gray-800 dark:text-gray-100 mb-4 flex items-center gap-2 uppercase tracking-wide">
-                <i class="fa-solid fa-eye text-purple-500"></i> 光影与动态范围
+                <i class="fa-solid fa-eye text-brand-500"></i> 光影与动态范围
             </h3>
             
             <div class="grid grid-cols-1 md:grid-cols-2 gap-3 md:gap-4 h-[calc(100%-2rem)] pb-1.5">
-                <div class="bento-card border border-purple-200 dark:border-purple-800 bg-gradient-to-br from-purple-50/50 to-fuchsia-50/50 dark:from-purple-900/20 dark:to-fuchsia-900/20 rounded-2xl p-5 relative overflow-hidden flex flex-col justify-between" onclick="switchView('dolby_vision', this)">
-                    <div class="absolute -right-2 top-2 opacity-10 pointer-events-none"><i class="fa-solid fa-certificate text-6xl text-purple-500"></i></div>
-                    <div class="text-purple-600 dark:text-purple-400 text-sm font-black tracking-widest mb-1">DOLBY VISION</div>
+                <div class="bento-card border border-brand-200 dark:border-brand-800 bg-gradient-to-br from-brand-50/50 to-fuchsia-50/50 dark:from-brand-900/20 dark:to-fuchsia-900/20 rounded-2xl p-5 relative overflow-hidden flex flex-col justify-between" onclick="switchView('dolby_vision', this)">
+                    <div class="absolute -right-2 top-2 opacity-10 pointer-events-none"><i class="fa-solid fa-certificate text-6xl text-brand-500"></i></div>
+                    <div class="text-brand-600 dark:text-brand-400 text-sm font-black tracking-widest mb-1">DOLBY VISION</div>
                     <div>
                         <div class="text-3xl font-black text-gray-900 dark:text-white mt-2" id="stat-dv">0</div>
                         <p class="text-[10px] text-gray-500 mt-1 font-mono">顶级HDR体验</p>
@@ -125,7 +125,7 @@
                 <label id="batch-ignore-checkbox" class="hidden flex items-center gap-1.5 text-xs font-bold text-gray-600 cursor-pointer pl-1">
                     <input type="checkbox" onchange="toggleAllListView(this)" class="w-4 h-4 text-rose-500 rounded border-gray-300 focus:ring-rose-500"> 全选
                 </label>
-                <h3 class="font-bold text-indigo-600 dark:text-indigo-400 text-sm flex items-center gap-2 border-l-2 border-indigo-500 pl-3 ml-1" id="list-title">
+                <h3 class="font-bold text-brand-600 dark:text-brand-400 text-sm flex items-center gap-2 border-l-2 border-brand-500 pl-3 ml-1" id="list-title">
                     当前视图: 4K Ultra HD
                 </h3>
             </div>
@@ -145,16 +145,16 @@
     <div class="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl w-full max-w-2xl flex flex-col max-h-[85vh] modal-enter">
         <div class="p-5 border-b border-gray-100 dark:border-gray-700 flex justify-between items-center bg-gray-50 dark:bg-gray-800/50 rounded-t-2xl shrink-0">
             <h3 class="font-black text-gray-900 dark:text-white flex items-center gap-2">
-                <i class="fa-solid fa-trash-can-arrow-up text-indigo-500"></i> 回收站 (已忽略的影片)
+                <i class="fa-solid fa-trash-can-arrow-up text-brand-500"></i> 回收站 (已忽略的影片)
             </h3>
             <button onclick="closeIgnoreModal()" class="text-gray-400 hover:text-red-500 transition w-8 h-8 rounded-full hover:bg-gray-200 dark:hover:bg-gray-700 flex items-center justify-center"><i class="fa-solid fa-xmark text-lg"></i></button>
         </div>
         
         <div class="p-3 border-b border-gray-100 dark:border-gray-700 flex justify-between items-center shrink-0 bg-white dark:bg-gray-800">
             <label class="flex items-center gap-2 text-sm font-bold text-gray-600 dark:text-gray-300 cursor-pointer pl-2">
-                <input type="checkbox" id="select-all-ignores" onchange="toggleAllIgnores(this)" class="w-4 h-4 text-indigo-600 rounded cursor-pointer focus:ring-indigo-500"> 全选
+                <input type="checkbox" id="select-all-ignores" onchange="toggleAllIgnores(this)" class="w-4 h-4 text-brand-600 rounded cursor-pointer focus:ring-brand-500"> 全选
             </label>
-            <button onclick="batchRestore()" id="btn-restore" disabled class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition shadow-sm disabled:opacity-50 disabled:cursor-not-allowed active:scale-95">
+            <button onclick="batchRestore()" id="btn-restore" disabled class="px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-xs font-bold transition shadow-sm disabled:opacity-50 disabled:cursor-not-allowed active:scale-95">
                 批量恢复所选
             </button>
         </div>
@@ -312,7 +312,7 @@
                 ${checkHtml}
                 <img src="${imgUrl}" class="w-10 h-14 rounded shadow-sm object-cover bg-gray-200 dark:bg-gray-800 mr-4 shrink-0" loading="lazy">
                 <div class="flex-1 min-w-0 pr-4">
-                    <h4 class="text-sm font-bold text-gray-800 dark:text-gray-200 truncate group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition">${m.Name}</h4>
+                    <h4 class="text-sm font-bold text-gray-800 dark:text-gray-200 truncate group-hover:text-brand-600 dark:group-hover:text-brand-400 transition">${m.Name}</h4>
                     <div class="flex items-center gap-3 text-[10px] md:text-xs text-gray-500 dark:text-gray-400 font-mono mt-1">
                         <span class="bg-white dark:bg-gray-800 px-1.5 py-0.5 rounded text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700 shadow-sm font-bold">${m.Resolution}</span>
                         <span class="truncate opacity-60"><i class="fa-solid fa-folder-open mr-1"></i>${m.Path}</span>
@@ -397,7 +397,7 @@
 
     async function loadIgnoreList() {
         const c = document.getElementById('ignore-list-content');
-        c.innerHTML = '<div class="py-10 text-center"><i class="fa-solid fa-spinner fa-spin text-indigo-500 text-2xl"></i></div>';
+        c.innerHTML = '<div class="py-10 text-center"><i class="fa-solid fa-spinner fa-spin text-brand-500 text-2xl"></i></div>';
         try {
             const res = await fetch('/api/insight/ignores');
             const json = await res.json();
@@ -408,7 +408,7 @@
                     const dStr = new Date(item.ignored_at).toLocaleDateString();
                     html += `
                     <label class="flex items-center p-3 hover:bg-gray-50 dark:hover:bg-gray-800/80 rounded-xl transition cursor-pointer border border-transparent hover:border-gray-200 dark:hover:border-gray-700">
-                        <input type="checkbox" value="${item.item_id}" class="ignore-checkbox w-4 h-4 text-indigo-600 rounded mr-3 focus:ring-indigo-500" onchange="toggleSelectIgnore('${item.item_id}', this.checked)" ${isChecked}>
+                        <input type="checkbox" value="${item.item_id}" class="ignore-checkbox w-4 h-4 text-brand-600 rounded mr-3 focus:ring-brand-500" onchange="toggleSelectIgnore('${item.item_id}', this.checked)" ${isChecked}>
                         <div class="flex-1 min-w-0">
                             <div class="text-sm font-bold text-gray-800 dark:text-gray-200 truncate">${item.item_name}</div>
                             <div class="text-[10px] font-mono text-gray-400 mt-0.5">归档时间: ${dStr}</div>

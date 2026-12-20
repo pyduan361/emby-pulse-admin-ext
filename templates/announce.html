@@ -84,7 +84,7 @@
 {% block scripts %}
 <script>
 const LEVEL_META = {
-    info:    {icon:'fa-circle-info', color:'text-sky-500',     label:'通知'},
+    info:    {icon:'fa-circle-info', color:'text-brand-500',     label:'通知'},
     success: {icon:'fa-circle-check', color:'text-emerald-500',label:'好消息'},
     warn:    {icon:'fa-triangle-exclamation', color:'text-amber-500', label:'提醒'},
     danger:  {icon:'fa-bullhorn', color:'text-rose-500',       label:'重要'}
@@ -121,7 +121,7 @@ async function loadList() {
                 + '<div class="text-[11px] text-gray-400 mt-2">' + esc(a.created_at || '') + (a.created_by ? ' · ' + esc(a.created_by) : '') + ' ' + pushed + '</div>'
                 + '</div></div>'
                 + '<div class="flex flex-wrap items-center gap-2 mt-3 pt-3 border-t border-gray-50 dark:border-white/5">'
-                + '<button onclick="pushOne(' + a.id + ')" class="px-3 py-1.5 rounded-lg bg-sky-50 dark:bg-sky-500/10 text-sky-600 dark:text-sky-400 text-[11px] font-bold"><i class="fa-brands fa-telegram mr-1"></i>推送到 TG</button>'
+                + '<button onclick="pushOne(' + a.id + ')" class="px-3 py-1.5 rounded-lg bg-brand-50 dark:bg-brand-500/10 text-brand-600 dark:text-brand-400 text-[11px] font-bold"><i class="fa-brands fa-telegram mr-1"></i>推送到 TG</button>'
                 + '<button onclick="openEdit(' + a.id + ')" class="px-3 py-1.5 rounded-lg bg-gray-100 dark:bg-white/10 text-gray-600 dark:text-gray-300 text-[11px] font-bold">编辑</button>'
                 + '<button onclick="toggleOne(' + a.id + ')" class="px-3 py-1.5 rounded-lg bg-gray-100 dark:bg-white/10 text-gray-600 dark:text-gray-300 text-[11px] font-bold">' + (on ? '下线' : '上线') + '</button>'
                 + '<button onclick="delOne(' + a.id + ')" class="px-3 py-1.5 rounded-lg text-rose-500 text-[11px] font-bold hover:bg-rose-50 dark:hover:bg-rose-500/10">删除</button>'

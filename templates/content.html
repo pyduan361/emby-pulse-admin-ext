@@ -22,7 +22,7 @@
 <div class="w-full max-w-7xl mx-auto px-4 sm:px-6 md:px-8 pt-5 pb-32">
     
     <div class="flex flex-col md:flex-row justify-between items-center mb-10 gap-4">
-        <div class="flex items-center gap-4"><div class="w-12 h-12 rounded-[14px] bg-gradient-to-br from-blue-500 to-indigo-600 text-white flex items-center justify-center text-xl shadow-lg shadow-blue-500/30 shrink-0"><i class="fa-solid fa-trophy"></i></div><div>
+        <div class="flex items-center gap-4"><div class="w-12 h-12 rounded-[14px] bg-gradient-to-br from-brand-500 to-brand-600 text-white flex items-center justify-center text-xl shadow-lg shadow-brand-500/30 shrink-0"><i class="fa-solid fa-trophy"></i></div><div>
 <h1 class="text-xl md:text-[22px] font-bold tracking-tight text-gray-900 dark:text-white">年度风云榜</h1>
 <p class="text-[12px] text-gray-500 dark:text-gray-400 mt-1 font-medium">全服播放热度与时长综合排行</p>
 </div></div>
@@ -37,7 +37,7 @@
             <div class="h-4 w-px bg-gray-200 dark:bg-gray-700 mx-1"></div>
             
             <div class="flex bg-gray-50 dark:bg-gray-900 rounded-lg p-0.5 border border-gray-100 dark:border-gray-700 shadow-inner">
-                <button onclick="setSort('count')" class="sort-btn px-2.5 py-1 rounded text-[11px] font-bold transition bg-white dark:bg-gray-700 text-indigo-600 dark:text-indigo-400 shadow-sm" data-sort="count"><i class="fa-solid fa-fire mr-1"></i>播放量</button>
+                <button onclick="setSort('count')" class="sort-btn px-2.5 py-1 rounded text-[11px] font-bold transition bg-white dark:bg-gray-700 text-brand-600 dark:text-brand-400 shadow-sm" data-sort="count"><i class="fa-solid fa-fire mr-1"></i>播放量</button>
                 <button onclick="setSort('time')" class="sort-btn px-2.5 py-1 rounded text-[11px] font-bold transition text-gray-400 hover:text-gray-700 dark:hover:text-gray-300" data-sort="time"><i class="fa-regular fa-clock mr-1"></i>总时长</button>
             </div>
             
@@ -97,7 +97,7 @@
         state.sortBy = sortType;
         document.querySelectorAll('.sort-btn').forEach(btn => {
             if(btn.dataset.sort === sortType) {
-                btn.className = "sort-btn px-2.5 py-1 rounded text-[11px] font-bold transition bg-white dark:bg-gray-700 text-indigo-600 dark:text-indigo-400 shadow-sm";
+                btn.className = "sort-btn px-2.5 py-1 rounded text-[11px] font-bold transition bg-white dark:bg-gray-700 text-brand-600 dark:text-brand-400 shadow-sm";
             } else {
                 btn.className = "sort-btn px-2.5 py-1 rounded text-[11px] font-bold transition text-gray-400 hover:text-gray-700 dark:hover:text-gray-300";
             }
@@ -227,16 +227,16 @@
             const imgUrl = `/api/proxy/smart_image?item_id=${item.ItemId}&name=${encodeURIComponent(item.ItemName)}&type=Primary`;
 
             // 动态高亮
-            let countIconColor = state.sortBy === 'count' ? 'text-indigo-500' : 'text-gray-400';
-            let countTextColor = state.sortBy === 'count' ? 'text-indigo-600 dark:text-indigo-400 font-bold' : 'text-gray-500 dark:text-gray-400';
-            let timeIconColor = state.sortBy === 'time' ? 'text-indigo-500' : 'text-gray-400';
-            let timeTextColor = state.sortBy === 'time' ? 'text-indigo-600 dark:text-indigo-400 font-bold' : 'text-gray-500 dark:text-gray-400';
+            let countIconColor = state.sortBy === 'count' ? 'text-brand-500' : 'text-gray-400';
+            let countTextColor = state.sortBy === 'count' ? 'text-brand-600 dark:text-brand-400 font-bold' : 'text-gray-500 dark:text-gray-400';
+            let timeIconColor = state.sortBy === 'time' ? 'text-brand-500' : 'text-gray-400';
+            let timeTextColor = state.sortBy === 'time' ? 'text-brand-600 dark:text-brand-400 font-bold' : 'text-gray-500 dark:text-gray-400';
 
             // 去除热度渐变底，纯净卡片
             html += `
-            <div class="relative bg-white dark:bg-gray-800 rounded-2xl p-2.5 md:p-3 flex items-center gap-3 md:gap-4 border border-gray-100 dark:border-gray-700 shadow-sm hover:shadow-md hover:-translate-y-0.5 hover:border-indigo-200 dark:hover:border-indigo-800 transition-all duration-300 overflow-hidden group cursor-default">
+            <div class="relative bg-white dark:bg-gray-800 rounded-2xl p-2.5 md:p-3 flex items-center gap-3 md:gap-4 border border-gray-100 dark:border-gray-700 shadow-sm hover:shadow-md hover:-translate-y-0.5 hover:border-brand-200 dark:hover:border-brand-800 transition-all duration-300 overflow-hidden group cursor-default">
                 
-                <div class="w-7 md:w-10 text-center font-black text-xl md:text-2xl italic text-gray-300 dark:text-gray-600 group-hover:text-indigo-400 transition-colors">
+                <div class="w-7 md:w-10 text-center font-black text-xl md:text-2xl italic text-gray-300 dark:text-gray-600 group-hover:text-brand-400 transition-colors">
                     ${rank}
                 </div>
                 
@@ -245,7 +245,7 @@
                 </div>
                 
                 <div class="flex-1 min-w-0 pr-2">
-                    <h4 class="text-sm md:text-base font-bold text-gray-800 dark:text-gray-100 truncate mb-1.5 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">${item.ItemName}</h4>
+                    <h4 class="text-sm md:text-base font-bold text-gray-800 dark:text-gray-100 truncate mb-1.5 group-hover:text-brand-600 dark:group-hover:text-brand-400 transition-colors">${item.ItemName}</h4>
                     
                     <div class="flex items-center gap-2 md:gap-3 text-[10px] md:text-xs">
                         <span class="bg-gray-50 dark:bg-gray-900/50 px-2 py-1 rounded-md flex items-center gap-1.5 border border-gray-100 dark:border-gray-700/50 ${countTextColor}">

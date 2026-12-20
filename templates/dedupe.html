@@ -12,7 +12,7 @@
         
         <div class="flex flex-col md:flex-row md:items-center justify-between gap-6 relative z-10">
             <div>
-                <div class="flex items-center gap-4"><div class="w-12 h-12 rounded-[14px] bg-gradient-to-br from-blue-500 to-indigo-600 text-white flex items-center justify-center text-xl shadow-lg shadow-blue-500/30 shrink-0"><i class="fa-solid fa-clone"></i></div><div>
+                <div class="flex items-center gap-4"><div class="w-12 h-12 rounded-[14px] bg-gradient-to-br from-brand-500 to-brand-600 text-white flex items-center justify-center text-xl shadow-lg shadow-brand-500/30 shrink-0"><i class="fa-solid fa-clone"></i></div><div>
 <h1 class="text-xl md:text-[22px] font-bold tracking-tight text-gray-900 dark:text-white">去重管理</h1>
 <p class="text-[12px] text-gray-500 dark:text-gray-400 mt-1 font-medium">释放无效的存储空间，永远为您保留最极致的视听体验。</p>
 </div></div>
@@ -131,7 +131,7 @@
 
         <div class="border-t border-gray-200 dark:border-white/10 pt-6">
             <div class="flex items-center justify-between mb-4 cursor-pointer select-none" onclick="toggleCustomPanel()">
-                <div class="font-bold text-[14px] text-gray-800 dark:text-gray-200"><i class="fa-solid fa-code-branch text-indigo-500 mr-2"></i>极客自定义权重</div>
+                <div class="font-bold text-[14px] text-gray-800 dark:text-gray-200"><i class="fa-solid fa-code-branch text-brand-500 mr-2"></i>极客自定义权重</div>
                 <input type="checkbox" id="custom-toggle" class="ep-checkbox">
             </div>
             <div id="custom-panel" class="hidden space-y-5 bg-gray-50 dark:bg-black/20 p-5 rounded-2xl border border-gray-100 dark:border-white/5 mt-2">
@@ -162,7 +162,7 @@
 <div id="whitelist-modal" class="fixed inset-0 z-[100] hidden flex items-center justify-center bg-black/50 backdrop-blur-sm opacity-0 transition-opacity duration-300 px-4">
     <div class="bg-white dark:bg-apple-cardDark w-full max-w-2xl rounded-[28px] shadow-2xl p-6 transform scale-95 transition-transform duration-300 border border-white/50 dark:border-white/5 flex flex-col max-h-[80vh]">
         <div class="mb-4 flex justify-between items-center shrink-0">
-            <h3 class="text-lg font-black text-gray-900 dark:text-white"><i class="fa-solid fa-shield-halved text-indigo-500 mr-2"></i>永久豁免白名单</h3>
+            <h3 class="text-lg font-black text-gray-900 dark:text-white"><i class="fa-solid fa-shield-halved text-brand-500 mr-2"></i>永久豁免白名单</h3>
             <button onclick="closeWhitelistModal()" class="text-gray-400 hover:text-gray-600 dark:hover:text-white transition-colors"><i class="fa-solid fa-xmark text-lg"></i></button>
         </div>
         <p class="text-xs text-gray-500 mb-4 shrink-0">被加入白名单的影视剧，系统扫描时将永远直接跳过，保护您的特殊收藏。</p>
@@ -211,11 +211,11 @@
         box-shadow: inset 1em 1em white; transform-origin: center; clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0%, 43% 62%);
     }
     .ep-checkbox:checked { background-color: #EF4444; border-color: #EF4444; }
-    .ep-checkbox.brand-cb:checked { background-color: #007AFF; border-color: #007AFF; }
+    .ep-checkbox.brand-cb:checked { background-color: #14663d; border-color: #14663d; }
     .ep-checkbox:checked::before { transform: scale(1); }
     .ep-checkbox:disabled { opacity: 0.5; cursor: not-allowed; }
     
-    .strategy-card.active { border-color: #007AFF; background-color: rgba(0,122,255,0.05); }
+    .strategy-card.active { border-color: #14663d; background-color: rgba(20,102,61,0.06); }
     .strategy-card { border-color: transparent; }
 </style>
 
@@ -480,15 +480,15 @@
                     const sizeStr = formatBytes(item.size_bytes);
                     const vCodec = item.video_codec || "未知"; const aCodec = item.audio_codec || "未知";
                     let badgesHtml = '';
-                    if (item.resolution === '4K') badgesHtml += `<span class="bg-purple-100 text-purple-600 dark:bg-purple-500/20 dark:text-purple-400 px-1.5 py-0.5 rounded-[4px] text-[9px] font-bold whitespace-nowrap border border-purple-200 dark:border-purple-500/30">4K</span>`;
-                    else if (item.resolution === '1080P') badgesHtml += `<span class="bg-blue-100 text-blue-600 dark:bg-blue-500/20 dark:text-blue-400 px-1.5 py-0.5 rounded-[4px] text-[9px] font-bold whitespace-nowrap border border-blue-200 dark:border-blue-500/30">1080P</span>`;
+                    if (item.resolution === '4K') badgesHtml += `<span class="bg-brand-100 text-brand-600 dark:bg-brand-500/20 dark:text-brand-400 px-1.5 py-0.5 rounded-[4px] text-[9px] font-bold whitespace-nowrap border border-brand-200 dark:border-brand-500/30">4K</span>`;
+                    else if (item.resolution === '1080P') badgesHtml += `<span class="bg-brand-100 text-brand-600 dark:bg-brand-500/20 dark:text-brand-400 px-1.5 py-0.5 rounded-[4px] text-[9px] font-bold whitespace-nowrap border border-brand-200 dark:border-brand-500/30">1080P</span>`;
                     else badgesHtml += `<span class="bg-gray-100 text-gray-600 dark:bg-white/10 dark:text-gray-300 px-1.5 py-0.5 rounded-[4px] text-[9px] font-bold whitespace-nowrap border border-gray-200 dark:border-white/10">${item.resolution}</span>`;
                     
                     if (item.has_dovi === 1) badgesHtml += `<span class="bg-yellow-100 text-yellow-600 dark:bg-yellow-500/20 dark:text-yellow-400 px-1.5 py-0.5 rounded-[4px] text-[9px] font-bold whitespace-nowrap border border-yellow-200 dark:border-yellow-500/30"><i class="fa-solid fa-wand-magic-sparkles mr-0.5"></i>DoVi</span>`;
                     if (item.has_ass_sub === 1) badgesHtml += `<span class="bg-green-100 text-green-600 dark:bg-green-500/20 dark:text-green-400 px-1.5 py-0.5 rounded-[4px] text-[9px] font-bold whitespace-nowrap border border-green-200 dark:border-green-500/30">中字 ASS</span>`;
 
                     let isChecked = false; let disabledAttr = ''; let rowBg = ''; let actionBtnHtml = '';
-                    if (item.is_exempt === 1) { disabledAttr = 'disabled'; actionBtnHtml = `<span class="text-[10px] font-bold text-indigo-500">豁免</span>`; } 
+                    if (item.is_exempt === 1) { disabledAttr = 'disabled'; actionBtnHtml = `<span class="text-[10px] font-bold text-brand-500">豁免</span>`; } 
                     else if (item.is_recommended_del === 1) { isChecked = true; rowBg = 'bg-red-50/50 dark:bg-red-500/10'; selectedItems.set(item.item_id, item.size_bytes); actionBtnHtml = `<span class="text-[10px] font-bold text-red-500"><i class="fa-solid fa-trash-can"></i> 清理</span>`; } 
                     else if (item.score === dg.items[0].score) { actionBtnHtml = `<span class="text-[10px] font-bold text-brand-500"><i class="fa-solid fa-trophy"></i> 最佳</span>`; }
 
@@ -586,8 +586,8 @@
                         const itemDisabled = item.is_exempt === 1 ? 'disabled' : '';
                         
                         let badgesHtml = '';
-                        if (item.resolution === '4K') badgesHtml += `<span class="text-purple-500 border border-purple-200 dark:border-purple-500/30 px-1 py-0.5 rounded text-[8px] font-bold">4K</span>`;
-                        else if (item.resolution === '1080P') badgesHtml += `<span class="text-blue-500 border border-blue-200 dark:border-blue-500/30 px-1 py-0.5 rounded text-[8px] font-bold">1080P</span>`;
+                        if (item.resolution === '4K') badgesHtml += `<span class="text-brand-500 border border-brand-200 dark:border-brand-500/30 px-1 py-0.5 rounded text-[8px] font-bold">4K</span>`;
+                        else if (item.resolution === '1080P') badgesHtml += `<span class="text-brand-500 border border-brand-200 dark:border-brand-500/30 px-1 py-0.5 rounded text-[8px] font-bold">1080P</span>`;
 
                         let tagHtml = item.is_recommended_del ? `<span class="text-[9px] text-red-500 ml-1">清理项</span>` : `<span class="text-[9px] text-brand-500 ml-1">保留项</span>`;
 

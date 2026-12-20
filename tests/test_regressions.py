@@ -20,6 +20,7 @@ python -m unittest discover -s tests）。
 14. clients._cc_get/_cc_set —— 设备表/会话/分布各自短 TTL 缓存。
 """
 import os
+import re
 import sys
 import time
 import unittest
@@ -4832,3 +4833,26 @@ class PageDesignConsistencyTest(unittest.TestCase):
         for name in ("me_coins.html", "me_lines.html", "me_pwd.html", "menu.html", "rank.html", "about.html", "calendar.html"):
             tpl = self._read(TEMPLATES_DIR, name)
             self.assertIn("max-width: 1080px", tpl, name)
+
+    def test_auth_pages_and_global_palette_unified_green(self):
+        login = self._read(TEMPLATES_DIR, "login.html")
+        for k in ('content="#14663d"', "brand: { 50: '#eef6f0'", "rgba(20, 102, 61",
+                  "rgba(26, 122, 74", "border-radius: 24px"):
+            self.assertIn(k, login)
+        self.assertNotIn("#4f46e5", login)
+        reg = self._read(TEMPLATES_DIR, "register.html")
+        for k in ('content="#14663d"', "linear-gradient(135deg, #0e4d2e 0%, #1a7a4a 100%)",
+                  "border-radius: 24px", "#14663d", "0 6px 24px rgba(14, 77, 46, .07)",
+                  "使用邀请码注册", "立即注册"):
+            self.assertIn(k, reg)
+        self.assertNotIn("indigo-", reg)
+        layout = self._read(TEMPLATES_DIR, "layout.html")
+        self.assertIn('content="#14663d"', layout)
+        self.assertIn("brand: { 50: '#eef6f0', 100: '#e3f0e6'", layout)
+        # 全站模板不再残留旧蓝/紫/青工具类
+        import glob
+        legacy = re.compile(r"-(?:indigo|blue|sky|purple|violet|cyan)-\d{2,3}")
+        for path in glob.glob(os.path.join(TEMPLATES_DIR, "*.html")):
+            with open(path, encoding="utf-8") as f:
+                src = f.read()
+            self.assertFalse(legacy.search(src), os.path.basename(path))

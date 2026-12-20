@@ -95,7 +95,7 @@
     {% if is_admin %}
     <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 w-full">
         <div class="flex items-center gap-4 shrink-0">
-            <div class="w-12 h-12 rounded-[14px] bg-gradient-to-br from-blue-500 to-indigo-600 text-white flex items-center justify-center text-xl shadow-lg shadow-blue-500/30 shrink-0">
+            <div class="w-12 h-12 rounded-[14px] bg-gradient-to-br from-brand-500 to-brand-600 text-white flex items-center justify-center text-xl shadow-lg shadow-brand-500/30 shrink-0">
                 <i class="fa-solid fa-calendar-days"></i>
             </div>
             <div>
@@ -332,7 +332,7 @@ function generateCardHtml(item) {
         'ready': { color: 'bg-emerald-50 text-emerald-600 dark:bg-emerald-500/10 dark:text-emerald-400 border border-emerald-200/50 dark:border-emerald-500/20', text: '已入库', dot: 'bg-emerald-500' },
         'missing': { color: 'bg-red-50 text-red-600 dark:bg-red-500/10 dark:text-red-400 border border-red-200/50 dark:border-red-500/20', text: '待补货', dot: 'bg-red-500 animate-pulse' },
         'today': { color: 'bg-brand-50 text-brand-600 dark:bg-brand-500/10 dark:text-brand-400 border border-brand-200/50 dark:border-brand-500/20', text: '今日更新', dot: 'bg-brand-500 animate-pulse' },
-        'upcoming': { color: 'bg-blue-50 text-blue-600 dark:bg-blue-500/10 dark:text-blue-400 border border-blue-200/50 dark:border-blue-500/20', text: '待播出', dot: 'bg-blue-500' }
+        'upcoming': { color: 'bg-brand-50 text-brand-600 dark:bg-brand-500/10 dark:text-brand-400 border border-brand-200/50 dark:border-brand-500/20', text: '待播出', dot: 'bg-brand-500' }
     };
     const s = statusMap[item.status] || { color: 'bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-400 border-transparent', text: '未知', dot: 'bg-gray-500' };
     const poster = item.poster_path ? (imgBase + item.poster_path) : 'https://via.placeholder.com/300x450?text=No+Poster';
@@ -482,7 +482,7 @@ function showDetails(item) {
     
     const isReady = item.status === 'ready';
     badge.textContent = isReady ? "已入库" : item.status === 'upcoming' ? "待播出" : "待补货";
-    badge.className = `px-2 py-1 rounded-md text-[10px] md:text-[11px] font-bold uppercase tracking-widest text-white shadow-sm ${isReady ? "bg-emerald-500" : item.status === 'upcoming' ? "bg-blue-500" : "bg-red-500"}`;
+    badge.className = `px-2 py-1 rounded-md text-[10px] md:text-[11px] font-bold uppercase tracking-widest text-white shadow-sm ${isReady ? "bg-emerald-500" : item.status === 'upcoming' ? "bg-brand-500" : "bg-red-500"}`;
 
     if (isReady) {
         actions.innerHTML = `

@@ -88,10 +88,10 @@
 .lt-badge { display: inline-block; padding: 0 6px; border-radius: 999px; font-size: 10px;
             line-height: 1.75; border: 1px solid transparent; font-weight: 600; }
 .lt-b-user   { background: rgba(20,102,61,.12);  color: #14663d; }
-.lt-b-device { background: rgba(8,145,178,.14);  color: #0e7490; }
+.lt-b-device { background: #eef6f0; color: #1a7a4a; }
 .lt-b-ip     { background: var(--p-surface-3);   color: var(--p-text-2); }
 .lt-b-iploc  { background: rgba(217,119,6,.14);  color: #b45309; }
-.lt-b-sys    { background: rgba(139,92,246,.14); color: #7c3aed; }
+.lt-b-sys    { background: #fdf0dc; color: #b97a1a; }
 .lt-b-high   { background: rgba(220,38,38,.12);  color: var(--lt-strong); }
 .lt-b-mid    { background: rgba(217,119,6,.14);  color: var(--lt-mid); }
 /* 推断出来的身份：虚线边框，和日志里直接读到的名字区分开 */
@@ -763,8 +763,8 @@
                     { label: '用户', data: s.user || [], borderColor: '#14663d',
                       backgroundColor: 'rgba(20,102,61,.14)', borderWidth: 2, fill: true,
                       tension: .3, pointRadius: 0, pointHoverRadius: 4 },
-                    { label: '系统', data: s.sys || [], borderColor: '#8b5cf6',
-                      backgroundColor: 'rgba(139,92,246,.10)', borderWidth: 1.6, fill: true,
+                    { label: '系统', data: s.sys || [], borderColor: '#b97a1a',
+                      backgroundColor: 'rgba(185,122,26,.10)', borderWidth: 1.6, fill: true,
                       tension: .3, pointRadius: 0, pointHoverRadius: 4, spanGaps: true },
                     { label: '慢请求', data: s.slow || [], borderColor: '#dc2626',
                       borderWidth: 1.4, borderDash: [4, 3], fill: false,
@@ -791,7 +791,7 @@
             data: {
                 labels: n.labels || [],
                 datasets: [
-                    { label: 'load1', data: n.load1 || [], borderColor: '#0ea5e9',
+                    { label: 'load1', data: n.load1 || [], borderColor: '#14663d',
                       borderWidth: 2, tension: .3, pointRadius: 0, yAxisID: 'y', spanGaps: true },
                     { label: 'CPU %', data: n.cpu || [], borderColor: '#f59e0b',
                       borderWidth: 1.6, tension: .3, pointRadius: 0, yAxisID: 'y1', spanGaps: true },
@@ -815,7 +815,7 @@
                     x: axis(isDark).x,
                     y: { beginAtZero: true, position: 'left',
                          grid: { color: isDark ? 'rgba(255,255,255,.06)' : 'rgba(0,0,0,.05)' },
-                         ticks: { color: '#0ea5e9', font: { size: 10 }, maxTicksLimit: 5 } },
+                         ticks: { color: '#14663d', font: { size: 10 }, maxTicksLimit: 5 } },
                     y1: { beginAtZero: true, position: 'right', suggestedMax: 100,
                           grid: { display: false },
                           ticks: { color: '#f59e0b', font: { size: 10 }, maxTicksLimit: 5 } },

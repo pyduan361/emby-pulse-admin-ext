@@ -52,7 +52,7 @@
     
     <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 w-full">
         <div class="flex items-center gap-4 shrink-0">
-            <div class="w-12 h-12 rounded-[14px] bg-gradient-to-br from-blue-500 to-cyan-500 text-white flex items-center justify-center text-xl shadow-lg shadow-cyan-500/30 shrink-0">
+            <div class="w-12 h-12 rounded-[14px] bg-gradient-to-br from-brand-600 to-brand-500 text-white flex items-center justify-center text-xl shadow-lg shadow-brand-500/30 shrink-0">
                 <i class="fa-solid fa-desktop"></i>
             </div>
             <div>
@@ -89,7 +89,7 @@
         <div class="apple-card flex flex-col lg:col-span-1 p-5 md:p-6">
             <h3 class="text-[15px] font-bold text-gray-800 dark:text-gray-200 mb-4 flex items-center justify-between">
                 <span class="flex items-center gap-2">
-                    <div class="w-7 h-7 rounded-lg bg-blue-50 dark:bg-blue-500/10 text-blue-500 flex items-center justify-center shadow-sm"><i class="fa-solid fa-chart-pie text-xs"></i></div> 生态分布
+                    <div class="w-7 h-7 rounded-lg bg-brand-50 dark:bg-brand-500/10 text-brand-500 flex items-center justify-center shadow-sm"><i class="fa-solid fa-chart-pie text-xs"></i></div> 生态分布
                 </span>
                 <span class="text-[10px] text-gray-400 font-medium">点击图块筛选</span>
             </h3>
@@ -120,7 +120,7 @@
                 </h3>
                 <div id="filter-tag-container"></div>
             </div>
-            <button onclick="fetchClientsData()" class="text-[12px] bg-white dark:bg-apple-hoverDark border border-gray-200/80 dark:border-white/5 px-3 py-1.5 rounded-lg text-gray-600 dark:text-gray-300 hover:text-indigo-500 font-bold flex items-center gap-1.5 transition-colors shadow-sm active:scale-95">
+            <button onclick="fetchClientsData()" class="text-[12px] bg-white dark:bg-apple-hoverDark border border-gray-200/80 dark:border-white/5 px-3 py-1.5 rounded-lg text-gray-600 dark:text-gray-300 hover:text-brand-500 font-bold flex items-center gap-1.5 transition-colors shadow-sm active:scale-95">
                 <i class="fa-solid fa-rotate"></i> 刷新列表
             </button>
         </div>
@@ -130,7 +130,7 @@
                 <i class="fa-solid fa-user absolute left-3 top-1/2 -translate-y-1/2 text-[11px] text-gray-400 pointer-events-none"></i>
                 <input id="flt-user" list="flt-user-list" autocomplete="off" spellcheck="false" placeholder="按用户筛选…"
                     oninput="onUserFilterInput()"
-                    class="w-full pl-8 pr-8 py-2 rounded-xl bg-gray-50 dark:bg-black/20 border border-gray-200/80 dark:border-white/10 text-[12px] font-bold text-gray-800 dark:text-gray-100 placeholder:text-gray-400 placeholder:font-medium outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-400/15 transition-all">
+                    class="w-full pl-8 pr-8 py-2 rounded-xl bg-gray-50 dark:bg-black/20 border border-gray-200/80 dark:border-white/10 text-[12px] font-bold text-gray-800 dark:text-gray-100 placeholder:text-gray-400 placeholder:font-medium outline-none focus:border-brand-400 focus:ring-2 focus:ring-brand-400/15 transition-all">
                 <button onclick="clearUserFilter()" id="flt-user-x" title="清除用户筛选"
                     class="absolute right-1.5 top-1/2 -translate-y-1/2 w-6 h-6 items-center justify-center rounded-lg text-gray-400 hover:text-gray-700 dark:hover:text-white transition-colors" style="display:none">
                     <i class="fa-solid fa-circle-xmark text-[11px]"></i>
@@ -140,7 +140,7 @@
             <div class="relative flex-1 min-w-[180px]">
                 <i class="fa-solid fa-compact-disc absolute left-3 top-1/2 -translate-y-1/2 text-[11px] text-gray-400 pointer-events-none"></i>
                 <select id="flt-app" onchange="onAppFilterChange()"
-                    class="w-full pl-8 pr-8 py-2 rounded-xl bg-gray-50 dark:bg-black/20 border border-gray-200/80 dark:border-white/10 text-[12px] font-bold text-gray-800 dark:text-gray-100 outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-400/15 transition-all appearance-none cursor-pointer">
+                    class="w-full pl-8 pr-8 py-2 rounded-xl bg-gray-50 dark:bg-black/20 border border-gray-200/80 dark:border-white/10 text-[12px] font-bold text-gray-800 dark:text-gray-100 outline-none focus:border-brand-400 focus:ring-2 focus:ring-brand-400/15 transition-all appearance-none cursor-pointer">
                     <option value="">全部播放器</option>
                 </select>
                 <i class="fa-solid fa-chevron-down absolute right-3 top-1/2 -translate-y-1/2 text-[9px] text-gray-400 pointer-events-none"></i>
@@ -162,7 +162,7 @@
                 <tbody id="devices-tbody" class="divide-y divide-gray-50 dark:divide-white/5">
                     <tr>
                         <td colspan="5" class="px-6 py-16 text-center text-gray-400">
-                            <i class="fa-solid fa-circle-notch fa-spin text-2xl text-indigo-500 mb-3 block"></i>
+                            <i class="fa-solid fa-circle-notch fa-spin text-2xl text-brand-500 mb-3 block"></i>
                             <span class="text-xs font-bold tracking-widest animate-pulse">正在提取终端指纹信息...</span>
                         </td>
                     </tr>
@@ -190,7 +190,7 @@
                     <option value="3">近 3 天</option>
                     <option value="7">近 7 天</option>
                 </select>
-                <button onclick="fetchShared()" class="text-[12px] bg-white dark:bg-apple-hoverDark border border-gray-200/80 dark:border-white/5 px-3 py-1.5 rounded-lg text-gray-600 dark:text-gray-300 hover:text-indigo-500 font-bold flex items-center gap-1.5 transition-colors shadow-sm active:scale-95">
+                <button onclick="fetchShared()" class="text-[12px] bg-white dark:bg-apple-hoverDark border border-gray-200/80 dark:border-white/5 px-3 py-1.5 rounded-lg text-gray-600 dark:text-gray-300 hover:text-brand-500 font-bold flex items-center gap-1.5 transition-colors shadow-sm active:scale-95">
                     <i class="fa-solid fa-rotate"></i> 刷新
                 </button>
             </div>
@@ -208,7 +208,7 @@
 
         <div class="px-6 pt-5 pb-4 border-b border-gray-100 dark:border-white/5 flex items-center justify-between">
             <div class="flex items-center gap-2.5">
-                <i class="fa-solid fa-user-shield text-indigo-500 text-lg"></i>
+                <i class="fa-solid fa-user-shield text-brand-500 text-lg"></i>
                 <h3 class="text-[15px] font-black text-gray-900 dark:text-white tracking-tight">客户端准入策略</h3>
             </div>
             <button onclick="togglePolicyModal()" class="w-8 h-8 flex items-center justify-center rounded-full hover:bg-gray-100 dark:hover:bg-white/10 text-gray-400 transition-colors">
@@ -256,7 +256,7 @@
                 <p class="text-[11px] text-gray-400 dark:text-gray-500 leading-relaxed">
                     白名单模式下，<b class="text-gray-600 dark:text-gray-300">只有名单内放行</b>；新客户端会被踢进「待确认」。
                 </p>
-                <button onclick="seedWhitelist()" class="shrink-0 ml-3 text-[11px] font-black px-3 py-1.5 rounded-lg bg-indigo-50 text-indigo-600 hover:bg-indigo-100 dark:bg-indigo-500/10 dark:text-indigo-400 border border-indigo-100 dark:border-indigo-800/30 transition-colors">
+                <button onclick="seedWhitelist()" class="shrink-0 ml-3 text-[11px] font-black px-3 py-1.5 rounded-lg bg-brand-50 text-brand-600 hover:bg-brand-100 dark:bg-brand-500/10 dark:text-brand-400 border border-brand-100 dark:border-brand-800/30 transition-colors">
                     导入现有客户端
                 </button>
             </div>
@@ -429,7 +429,7 @@ function renderCharts(charts) {
             labels: charts.pie.labels,
             datasets: [{
                 data: charts.pie.data,
-                backgroundColor: ['#3b82f6', '#6366f1', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#14b8a6', '#94a3b8'],
+                backgroundColor: ['#14663d', '#3aa76c', '#b97a1a', '#2563a8', '#c0392b', '#8fbf6f', '#1a7a4a', '#7c8a80', '#a7b3aa'],
                 borderWidth: isDark ? 2 : 3,
                 borderColor: isDark ? '#1C1C1E' : '#ffffff',
                 hoverOffset: 6
@@ -597,7 +597,7 @@ function applyDeviceFilters(resetPage) {
 function renderFilterChips() {
     const c = document.getElementById('filter-tag-container');
     if (!c) return;
-    const chip = (label, text, fn) => `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 text-[11px] font-bold border border-indigo-100 dark:border-indigo-800/50 shadow-sm animate-pulse-once"><i class="fa-solid fa-filter"></i> ${label}: ${escapeHtml(text)}<button onclick="${fn}" class="ml-1 text-indigo-400 hover:text-indigo-600 dark:hover:text-white transition-colors"><i class="fa-solid fa-xmark"></i></button></span>`;
+    const chip = (label, text, fn) => `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-brand-50 dark:bg-brand-900/30 text-brand-600 dark:text-brand-400 text-[11px] font-bold border border-brand-100 dark:border-brand-800/50 shadow-sm animate-pulse-once"><i class="fa-solid fa-filter"></i> ${label}: ${escapeHtml(text)}<button onclick="${fn}" class="ml-1 text-brand-400 hover:text-brand-600 dark:hover:text-white transition-colors"><i class="fa-solid fa-xmark"></i></button></span>`;
     const out = [];
     if (devView.user) out.push(chip('用户', devView.user, 'clearUserFilter()'));
     if (devView.app) out.push(chip('播放器', devView.app, 'clearAppFilter()'));
@@ -627,7 +627,7 @@ function renderPager(pages) {
     const info = `<span class="text-[11px] font-bold text-gray-500 dark:text-gray-400">${filtering ? '筛选出' : '共'} <b class="text-gray-800 dark:text-gray-200 font-mono">${total}</b> 台${filtering ? ` / ${allDevicesData.length}` : ''}${total ? ` · 第 ${from}–${to} 条` : ''}</span>`;
 
     const cls = (active, disabled) => active
-        ? 'bg-indigo-500 text-white shadow-sm shadow-indigo-500/30'
+        ? 'bg-brand-500 text-white shadow-sm shadow-brand-500/30'
         : disabled ? 'text-gray-300 dark:text-gray-600 cursor-not-allowed'
         : 'text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-white/10 active:scale-95';
     const pageBtn = (label, p, active) => `<button ${active ? 'disabled' : `onclick="gotoPage(${p})"`} class="min-w-[30px] h-[30px] px-2 rounded-lg text-[11px] font-black transition-all ${cls(active, false)}">${label}</button>`;
@@ -664,7 +664,7 @@ function renderTable(devices) {
         tbody.innerHTML = '<tr><td colspan="5" class="px-6 py-12 text-center text-gray-400 text-[13px] font-bold">'
             + `<i class="fa-solid ${filtering ? 'fa-magnifying-glass' : 'fa-ghost'} mr-2 opacity-50"></i>`
             + (filtering ? '没有符合条件的设备' : '还没有设备接入记录')
-            + (filtering ? '<div class="mt-2"><button onclick="clearFilter()" class="text-[11px] font-black text-indigo-500 hover:text-indigo-600 underline underline-offset-2">清空筛选</button></div>' : '')
+            + (filtering ? '<div class="mt-2"><button onclick="clearFilter()" class="text-[11px] font-black text-brand-500 hover:text-brand-600 underline underline-offset-2">清空筛选</button></div>' : '')
             + '</td></tr>';
         return;
     }
@@ -684,7 +684,7 @@ function renderTable(devices) {
                 </div>
             </td>
             <td class="px-4 py-3">
-                <span class="px-2.5 py-1 rounded-md bg-blue-50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400 font-mono text-[11px] font-bold border border-blue-100/50 dark:border-blue-800/30 whitespace-nowrap shadow-sm">${d.app_name}</span>
+                <span class="px-2.5 py-1 rounded-md bg-brand-50 dark:bg-brand-900/20 text-brand-600 dark:text-brand-400 font-mono text-[11px] font-bold border border-brand-100/50 dark:border-brand-800/30 whitespace-nowrap shadow-sm">${d.app_name}</span>
             </td>
             <td class="px-4 py-3 text-[11px] font-mono text-gray-500 dark:text-gray-400 whitespace-nowrap tracking-tight">${d.last_active}</td>
             <td class="px-4 py-3 text-right whitespace-nowrap">
@@ -990,7 +990,7 @@ async function switchMode(mode) {
 
 function switchPolicyTab(tab) {
     policyTab = tab;
-    const on = 'px-3 pb-2.5 text-[12px] font-black border-b-2 transition-colors border-indigo-500 text-indigo-600 dark:text-indigo-400';
+    const on = 'px-3 pb-2.5 text-[12px] font-black border-b-2 transition-colors border-brand-500 text-brand-600 dark:text-brand-400';
     const off = 'px-3 pb-2.5 text-[12px] font-black border-b-2 transition-colors border-transparent text-gray-400 hover:text-gray-600 dark:hover:text-gray-200';
     const t1 = document.getElementById('tab-wl');
     const t2 = document.getElementById('tab-pending');
@@ -1178,7 +1178,7 @@ async function fetchShared() {
         const html = items.map(it => {
             const [label, cls] = RISK_STYLE[it.risk] || RISK_STYLE.low;
             const ips = (it.ips || []).map(x => `<span class="px-1.5 py-0.5 rounded bg-gray-100 dark:bg-white/10 text-gray-500 dark:text-gray-400 text-[10px] font-mono">${escapeHtml(x.ip)}</span>`).join('');
-            const cls2 = (it.clients || []).map(x => `<span class="px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 text-[10px] font-bold">${escapeHtml(x.name)} ×${x.devices}</span>`).join('');
+            const cls2 = (it.clients || []).map(x => `<span class="px-1.5 py-0.5 rounded bg-brand-50 dark:bg-brand-500/10 text-brand-600 dark:text-brand-400 text-[10px] font-bold">${escapeHtml(x.name)} ×${x.devices}</span>`).join('');
             return `<div class="px-4 py-3 rounded-xl border ${cls} mb-2">
                 <div class="flex items-center justify-between gap-3">
                     <div class="flex items-center gap-2.5 min-w-0">

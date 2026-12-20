@@ -60,40 +60,40 @@
         
         <div class="apple-card flex flex-col h-full p-5 md:p-6">
             <h3 class="text-[15px] font-bold text-gray-800 dark:text-gray-200 mb-6 flex items-center shrink-0">
-                <div class="w-8 h-8 rounded-lg bg-indigo-50 dark:bg-indigo-500/10 text-indigo-500 flex items-center justify-center mr-3 shadow-sm"><i class="fa-solid fa-server text-sm"></i></div> 
+                <div class="w-8 h-8 rounded-lg bg-brand-50 dark:bg-brand-500/10 text-brand-500 flex items-center justify-center mr-3 shadow-sm"><i class="fa-solid fa-server text-sm"></i></div> 
                 媒体服务器核心
             </h3>
             <div class="flex-1 flex flex-col justify-between space-y-5">
                 <div>
                     <label class="block text-[11px] font-bold text-gray-500 dark:text-gray-400 mb-2 uppercase tracking-wider pl-1">服务器类型</label>
                     <div class="grid grid-cols-2 gap-3">
-                        <label class="relative flex items-center justify-center p-3 rounded-xl cursor-pointer transition-all bg-gray-50 hover:bg-gray-100 dark:bg-apple-hoverDark dark:hover:bg-apple-activeDark border border-transparent has-[:checked]:border-indigo-500 has-[:checked]:bg-indigo-50/50 dark:has-[:checked]:bg-indigo-900/20 shadow-sm">
+                        <label class="relative flex items-center justify-center p-3 rounded-xl cursor-pointer transition-all bg-gray-50 hover:bg-gray-100 dark:bg-apple-hoverDark dark:hover:bg-apple-activeDark border border-transparent has-[:checked]:border-brand-500 has-[:checked]:bg-brand-50/50 dark:has-[:checked]:bg-brand-900/20 shadow-sm">
                             <input type="radio" name="server_type" value="emby" class="peer sr-only" checked>
                             <div class="text-center flex items-center justify-center gap-2">
-                                <i class="fa-solid fa-play block text-lg text-gray-400 peer-checked:text-indigo-500 transition-colors"></i>
-                                <span class="text-[12px] font-bold text-gray-600 dark:text-gray-400 peer-checked:text-indigo-600 dark:peer-checked:text-indigo-400 block">Emby</span>
+                                <i class="fa-solid fa-play block text-lg text-gray-400 peer-checked:text-brand-500 transition-colors"></i>
+                                <span class="text-[12px] font-bold text-gray-600 dark:text-gray-400 peer-checked:text-brand-600 dark:peer-checked:text-brand-400 block">Emby</span>
                             </div>
-                            <i class="fa-solid fa-circle-check absolute top-2 right-2 text-indigo-500 opacity-0 peer-checked:opacity-100 transition-opacity text-[11px]"></i>
+                            <i class="fa-solid fa-circle-check absolute top-2 right-2 text-brand-500 opacity-0 peer-checked:opacity-100 transition-opacity text-[11px]"></i>
                         </label>
-                        <label class="relative flex items-center justify-center p-3 rounded-xl cursor-pointer transition-all bg-gray-50 hover:bg-gray-100 dark:bg-apple-hoverDark dark:hover:bg-apple-activeDark border border-transparent has-[:checked]:border-purple-500 has-[:checked]:bg-purple-50/50 dark:has-[:checked]:bg-purple-900/20 shadow-sm">
+                        <label class="relative flex items-center justify-center p-3 rounded-xl cursor-pointer transition-all bg-gray-50 hover:bg-gray-100 dark:bg-apple-hoverDark dark:hover:bg-apple-activeDark border border-transparent has-[:checked]:border-brand-500 has-[:checked]:bg-brand-50/50 dark:has-[:checked]:bg-brand-900/20 shadow-sm">
                             <input type="radio" name="server_type" value="jellyfin" class="peer sr-only">
                             <div class="text-center flex items-center justify-center gap-2">
-                                <i class="fa-solid fa-j block text-lg text-gray-400 peer-checked:text-purple-500 transition-colors"></i>
-                                <span class="text-[12px] font-bold text-gray-600 dark:text-gray-400 peer-checked:text-purple-600 dark:peer-checked:text-purple-400 block">Jellyfin</span>
+                                <i class="fa-solid fa-j block text-lg text-gray-400 peer-checked:text-brand-500 transition-colors"></i>
+                                <span class="text-[12px] font-bold text-gray-600 dark:text-gray-400 peer-checked:text-brand-600 dark:peer-checked:text-brand-400 block">Jellyfin</span>
                             </div>
-                            <i class="fa-solid fa-circle-check absolute top-2 right-2 text-purple-500 opacity-0 peer-checked:opacity-100 transition-opacity text-[11px]"></i>
+                            <i class="fa-solid fa-circle-check absolute top-2 right-2 text-brand-500 opacity-0 peer-checked:opacity-100 transition-opacity text-[11px]"></i>
                         </label>
                     </div>
                 </div>
                 <div>
                     <label class="block text-[11px] font-bold text-gray-500 dark:text-gray-400 mb-2 uppercase tracking-wider pl-1">内网通信地址 (Host)</label>
-                    <input type="text" id="emby_host" class="w-full px-4 py-3 rounded-xl border border-transparent bg-gray-100 hover:bg-gray-200 dark:bg-apple-hoverDark dark:hover:bg-apple-activeDark text-[13px] font-mono text-gray-800 dark:text-gray-100 focus:bg-white dark:focus:bg-black/30 focus:ring-2 focus:ring-indigo-500/50 outline-none transition-all placeholder-gray-400" placeholder="http://172.17.0.1:8096">
+                    <input type="text" id="emby_host" class="w-full px-4 py-3 rounded-xl border border-transparent bg-gray-100 hover:bg-gray-200 dark:bg-apple-hoverDark dark:hover:bg-apple-activeDark text-[13px] font-mono text-gray-800 dark:text-gray-100 focus:bg-white dark:focus:bg-black/30 focus:ring-2 focus:ring-brand-500/50 outline-none transition-all placeholder-gray-400" placeholder="http://172.17.0.1:8096">
                 </div>
                 <div>
                     <label class="block text-[11px] font-bold text-gray-500 dark:text-gray-400 mb-2 uppercase tracking-wider pl-1">系统 API Key</label>
                     <div class="relative">
-                        <input type="password" id="emby_api_key" class="w-full px-4 pr-10 py-3 rounded-xl border border-transparent bg-gray-100 hover:bg-gray-200 dark:bg-apple-hoverDark dark:hover:bg-apple-activeDark text-[13px] font-mono text-gray-800 dark:text-gray-100 focus:bg-white dark:focus:bg-black/30 focus:ring-2 focus:ring-indigo-500/50 outline-none transition-all">
-                        <button type="button" onclick="toggleShow('emby_api_key')" class="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 text-gray-400 hover:text-indigo-500 transition-colors flex items-center justify-center">
+                        <input type="password" id="emby_api_key" class="w-full px-4 pr-10 py-3 rounded-xl border border-transparent bg-gray-100 hover:bg-gray-200 dark:bg-apple-hoverDark dark:hover:bg-apple-activeDark text-[13px] font-mono text-gray-800 dark:text-gray-100 focus:bg-white dark:focus:bg-black/30 focus:ring-2 focus:ring-brand-500/50 outline-none transition-all">
+                        <button type="button" onclick="toggleShow('emby_api_key')" class="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 text-gray-400 hover:text-brand-500 transition-colors flex items-center justify-center">
                             <i id="icon-emby_api_key" class="fa-solid fa-eye text-sm"></i>
                         </button>
                     </div>
@@ -103,13 +103,13 @@
                         数据获取引擎 <i class="fa-solid fa-circle-info text-gray-400 cursor-help" title="若挂载了 PlaybackReporting.db 选本地直读（性能最好）；否则选 API 穿透"></i>
                     </label>
                     <div class="grid grid-cols-2 gap-3">
-                        <label class="relative flex items-center justify-center p-3 rounded-xl cursor-pointer transition-all bg-gray-50 hover:bg-gray-100 dark:bg-apple-hoverDark dark:hover:bg-apple-activeDark border border-transparent has-[:checked]:border-indigo-500 has-[:checked]:bg-indigo-50/50 dark:has-[:checked]:bg-indigo-900/20 shadow-sm">
+                        <label class="relative flex items-center justify-center p-3 rounded-xl cursor-pointer transition-all bg-gray-50 hover:bg-gray-100 dark:bg-apple-hoverDark dark:hover:bg-apple-activeDark border border-transparent has-[:checked]:border-brand-500 has-[:checked]:bg-brand-50/50 dark:has-[:checked]:bg-brand-900/20 shadow-sm">
                             <input type="radio" name="playback_data_mode" value="sqlite" class="peer sr-only">
                             <div class="text-center">
-                                <i class="fa-solid fa-hard-drive block text-lg mb-1.5 text-gray-400 peer-checked:text-indigo-500 transition-colors"></i>
-                                <span class="text-[11px] font-bold text-gray-600 dark:text-gray-400 peer-checked:text-indigo-600 dark:peer-checked:text-indigo-400 block">直读挂载库</span>
+                                <i class="fa-solid fa-hard-drive block text-lg mb-1.5 text-gray-400 peer-checked:text-brand-500 transition-colors"></i>
+                                <span class="text-[11px] font-bold text-gray-600 dark:text-gray-400 peer-checked:text-brand-600 dark:peer-checked:text-brand-400 block">直读挂载库</span>
                             </div>
-                            <i class="fa-solid fa-circle-check absolute top-2 right-2 text-indigo-500 opacity-0 peer-checked:opacity-100 transition-opacity text-[11px]"></i>
+                            <i class="fa-solid fa-circle-check absolute top-2 right-2 text-brand-500 opacity-0 peer-checked:opacity-100 transition-opacity text-[11px]"></i>
                         </label>
                         <label class="relative flex items-center justify-center p-3 rounded-xl cursor-pointer transition-all bg-gray-50 hover:bg-gray-100 dark:bg-apple-hoverDark dark:hover:bg-apple-activeDark border border-transparent has-[:checked]:border-emerald-500 has-[:checked]:bg-emerald-50/50 dark:has-[:checked]:bg-emerald-900/20 shadow-sm">
                             <input type="radio" name="playback_data_mode" value="api" class="peer sr-only">
@@ -142,7 +142,7 @@
                     <div id="routes-container" class="space-y-2 flex-1 overflow-y-auto mac-scrollbar min-h-[150px] pr-1"></div>
                     
                     <div class="flex gap-2 mt-3 shrink-0">
-                        <button type="button" onclick="pingAllAdmin()" class="flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl border border-gray-200 dark:border-white/10 text-gray-500 hover:text-blue-500 hover:bg-blue-50 dark:hover:bg-blue-500/10 transition-colors text-[12px] font-bold active:scale-[0.98]">
+                        <button type="button" onclick="pingAllAdmin()" class="flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl border border-gray-200 dark:border-white/10 text-gray-500 hover:text-brand-500 hover:bg-brand-50 dark:hover:bg-brand-500/10 transition-colors text-[12px] font-bold active:scale-[0.98]">
                             <i class="fa-solid fa-satellite-dish"></i> 测速验证
                         </button>
                         <button type="button" onclick="addRouteRow()" class="flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl border border-dashed border-emerald-300 dark:border-emerald-500/30 text-emerald-600 dark:text-emerald-400 bg-emerald-50/50 dark:bg-emerald-500/5 hover:bg-emerald-100 dark:hover:bg-emerald-500/20 transition-colors text-[12px] font-bold active:scale-[0.98]">
@@ -181,53 +181,53 @@
 
         <div class="apple-card flex flex-col h-full p-5 md:p-6">
             <h3 class="text-[15px] font-bold text-gray-800 dark:text-gray-200 mb-6 flex items-center shrink-0">
-                <div class="w-8 h-8 rounded-lg bg-purple-50 dark:bg-purple-500/10 text-purple-500 flex items-center justify-center mr-3 shadow-sm"><i class="fa-solid fa-bolt text-sm"></i></div> 
+                <div class="w-8 h-8 rounded-lg bg-brand-50 dark:bg-brand-500/10 text-brand-500 flex items-center justify-center mr-3 shadow-sm"><i class="fa-solid fa-bolt text-sm"></i></div> 
                 MoviePilot 自动化联控
             </h3>
             <div class="flex-1 flex flex-col justify-between space-y-5">
                 <div>
                     <label class="block text-[11px] font-bold text-gray-500 dark:text-gray-400 mb-2 uppercase tracking-wider pl-1">MP 通信地址</label>
-                    <input type="text" id="moviepilot_url" class="w-full px-4 py-3 rounded-xl border border-transparent bg-gray-100 hover:bg-gray-200 dark:bg-apple-hoverDark dark:hover:bg-apple-activeDark text-[13px] font-mono text-gray-800 dark:text-gray-100 focus:bg-white dark:focus:bg-black/30 focus:ring-2 focus:ring-purple-500/50 outline-none transition-all placeholder-gray-400" placeholder="http://192.168.31.2:3000">
+                    <input type="text" id="moviepilot_url" class="w-full px-4 py-3 rounded-xl border border-transparent bg-gray-100 hover:bg-gray-200 dark:bg-apple-hoverDark dark:hover:bg-apple-activeDark text-[13px] font-mono text-gray-800 dark:text-gray-100 focus:bg-white dark:focus:bg-black/30 focus:ring-2 focus:ring-brand-500/50 outline-none transition-all placeholder-gray-400" placeholder="http://192.168.31.2:3000">
                 </div>
                 <div>
                     <label class="block text-[11px] font-bold text-gray-500 dark:text-gray-400 mb-2 uppercase tracking-wider pl-1">API Token</label>
                     <div class="relative">
-                        <input type="password" id="moviepilot_token" class="w-full px-4 pr-10 py-3 rounded-xl border border-transparent bg-gray-100 hover:bg-gray-200 dark:bg-apple-hoverDark dark:hover:bg-apple-activeDark text-[13px] font-mono text-gray-800 dark:text-gray-100 focus:bg-white dark:focus:bg-black/30 focus:ring-2 focus:ring-purple-500/50 outline-none transition-all">
-                        <button type="button" onclick="toggleShow('moviepilot_token')" class="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 text-gray-400 hover:text-purple-500 transition-colors flex items-center justify-center">
+                        <input type="password" id="moviepilot_token" class="w-full px-4 pr-10 py-3 rounded-xl border border-transparent bg-gray-100 hover:bg-gray-200 dark:bg-apple-hoverDark dark:hover:bg-apple-activeDark text-[13px] font-mono text-gray-800 dark:text-gray-100 focus:bg-white dark:focus:bg-black/30 focus:ring-2 focus:ring-brand-500/50 outline-none transition-all">
+                        <button type="button" onclick="toggleShow('moviepilot_token')" class="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 text-gray-400 hover:text-brand-500 transition-colors flex items-center justify-center">
                             <i id="icon-moviepilot_token" class="fa-solid fa-eye text-sm"></i>
                         </button>
                     </div>
                 </div>
                 <div>
-                    <button type="button" onclick="testMPConnection(this)" class="w-full flex items-center justify-center gap-2 px-5 py-3 bg-purple-50 text-purple-600 hover:bg-purple-100 dark:bg-purple-900/20 dark:text-purple-400 dark:hover:bg-purple-900/40 rounded-xl text-[13px] font-bold shadow-sm transition-all active:scale-95 border border-purple-100 dark:border-purple-800/30">
+                    <button type="button" onclick="testMPConnection(this)" class="w-full flex items-center justify-center gap-2 px-5 py-3 bg-brand-50 text-brand-600 hover:bg-brand-100 dark:bg-brand-900/20 dark:text-brand-400 dark:hover:bg-brand-900/40 rounded-xl text-[13px] font-bold shadow-sm transition-all active:scale-95 border border-brand-100 dark:border-brand-800/30">
                         <i class="fa-solid fa-plug"></i> 探测连通性
                     </button>
                 </div>
                 <div class="pt-2 border-t border-gray-100 dark:border-white/5">
                     <label class="block text-[11px] font-bold text-gray-500 dark:text-gray-400 mb-2 uppercase tracking-wider pl-1">Pulse 审批回跳地址</label>
-                    <input type="text" id="pulse_url" class="w-full px-4 py-3 rounded-xl border border-transparent bg-gray-100 hover:bg-gray-200 dark:bg-apple-hoverDark dark:hover:bg-apple-activeDark text-[13px] font-mono text-gray-800 dark:text-gray-100 focus:bg-white dark:focus:bg-black/30 focus:ring-2 focus:ring-purple-500/50 outline-none transition-all placeholder-gray-400" placeholder="当前系统对外的公网地址">
+                    <input type="text" id="pulse_url" class="w-full px-4 py-3 rounded-xl border border-transparent bg-gray-100 hover:bg-gray-200 dark:bg-apple-hoverDark dark:hover:bg-apple-activeDark text-[13px] font-mono text-gray-800 dark:text-gray-100 focus:bg-white dark:focus:bg-black/30 focus:ring-2 focus:ring-brand-500/50 outline-none transition-all placeholder-gray-400" placeholder="当前系统对外的公网地址">
                 </div>
             </div>
         </div>
 
         <div class="apple-card flex flex-col h-full p-5 md:p-6">
             <h3 class="text-[15px] font-bold text-gray-800 dark:text-gray-200 mb-6 flex items-center shrink-0">
-                <div class="w-8 h-8 rounded-lg bg-blue-50 dark:bg-blue-500/10 text-blue-500 flex items-center justify-center mr-3 shadow-sm"><i class="fa-solid fa-database text-sm"></i></div> 
+                <div class="w-8 h-8 rounded-lg bg-brand-50 dark:bg-brand-500/10 text-brand-500 flex items-center justify-center mr-3 shadow-sm"><i class="fa-solid fa-database text-sm"></i></div> 
                 TMDB & 数据库体检
             </h3>
             <div class="flex-1 flex flex-col justify-between space-y-5">
                 <div>
                     <label class="block text-[11px] font-bold text-gray-500 dark:text-gray-400 mb-2 uppercase tracking-wider pl-1">TMDB API Key (v3)</label>
                     <div class="relative">
-                        <input type="password" id="tmdb_api_key" class="w-full px-4 pr-10 py-3 rounded-xl border border-transparent bg-gray-100 hover:bg-gray-200 dark:bg-apple-hoverDark dark:hover:bg-apple-activeDark text-[13px] font-mono text-gray-800 dark:text-gray-100 focus:bg-white dark:focus:bg-black/30 focus:ring-2 focus:ring-blue-500/50 outline-none transition-all">
-                        <button type="button" onclick="toggleShow('tmdb_api_key')" class="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 text-gray-400 hover:text-blue-500 transition-colors flex items-center justify-center">
+                        <input type="password" id="tmdb_api_key" class="w-full px-4 pr-10 py-3 rounded-xl border border-transparent bg-gray-100 hover:bg-gray-200 dark:bg-apple-hoverDark dark:hover:bg-apple-activeDark text-[13px] font-mono text-gray-800 dark:text-gray-100 focus:bg-white dark:focus:bg-black/30 focus:ring-2 focus:ring-brand-500/50 outline-none transition-all">
+                        <button type="button" onclick="toggleShow('tmdb_api_key')" class="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 text-gray-400 hover:text-brand-500 transition-colors flex items-center justify-center">
                             <i id="icon-tmdb_api_key" class="fa-solid fa-eye text-sm"></i>
                         </button>
                     </div>
                 </div>
                 <div>
                     <label class="block text-[11px] font-bold text-gray-500 dark:text-gray-400 mb-2 uppercase tracking-wider pl-1">全局科学代理 (可选)</label>
-                    <input type="text" id="proxy_url" class="w-full px-4 py-3 rounded-xl border border-transparent bg-gray-100 hover:bg-gray-200 dark:bg-apple-hoverDark dark:hover:bg-apple-activeDark text-[13px] font-mono text-gray-800 dark:text-gray-100 focus:bg-white dark:focus:bg-black/30 focus:ring-2 focus:ring-blue-500/50 outline-none transition-all placeholder-gray-400" placeholder="http://127.0.0.1:7890">
+                    <input type="text" id="proxy_url" class="w-full px-4 py-3 rounded-xl border border-transparent bg-gray-100 hover:bg-gray-200 dark:bg-apple-hoverDark dark:hover:bg-apple-activeDark text-[13px] font-mono text-gray-800 dark:text-gray-100 focus:bg-white dark:focus:bg-black/30 focus:ring-2 focus:ring-brand-500/50 outline-none transition-all placeholder-gray-400" placeholder="http://127.0.0.1:7890">
                 </div>
                 <div class="pt-4 border-t border-gray-100 dark:border-white/5 mt-auto">
                     <button onclick="runHealthCheck(this)" class="w-full flex items-center justify-center gap-2 px-5 py-3 bg-rose-50 text-rose-600 hover:bg-rose-100 dark:bg-rose-900/20 dark:text-rose-400 dark:hover:bg-rose-900/40 rounded-[14px] text-[13px] font-bold shadow-sm transition-all active:scale-95 border border-rose-100 dark:border-rose-800/30">
@@ -312,7 +312,7 @@
         <div class="p-6 md:p-8">
             <div class="flex items-center justify-between mb-8">
                 <div class="flex items-center gap-3.5">
-                    <div class="w-12 h-12 bg-indigo-50 dark:bg-indigo-900/30 rounded-2xl flex items-center justify-center text-indigo-500 border border-indigo-100 dark:border-indigo-800/50 shadow-sm">
+                    <div class="w-12 h-12 bg-brand-50 dark:bg-brand-900/30 rounded-2xl flex items-center justify-center text-brand-500 border border-brand-100 dark:border-brand-800/50 shadow-sm">
                         <i class="fa-solid fa-stethoscope text-xl"></i>
                     </div>
                     <div>
@@ -448,7 +448,7 @@ function renderRoutes() {
         const trashBtnClass = isMain ? 'opacity-30 cursor-not-allowed' : 'hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10';
         
         const badgeHtml = isMain 
-            ? `<div class="px-2 py-1 rounded-md bg-indigo-50 text-indigo-600 dark:bg-indigo-500/20 dark:text-indigo-400 text-[10px] font-black shrink-0 border border-indigo-200/50 dark:border-transparent whitespace-nowrap flex items-center gap-1 shadow-sm"><i class="fa-solid fa-thumbtack"></i> 核心主线路</div>`
+            ? `<div class="px-2 py-1 rounded-md bg-brand-50 text-brand-600 dark:bg-brand-500/20 dark:text-brand-400 text-[10px] font-black shrink-0 border border-brand-200/50 dark:border-transparent whitespace-nowrap flex items-center gap-1 shadow-sm"><i class="fa-solid fa-thumbtack"></i> 核心主线路</div>`
             : `<div class="px-2 py-1 rounded-md bg-gray-100 text-gray-500 dark:bg-white/10 dark:text-gray-400 text-[10px] font-bold shrink-0 border border-gray-200 dark:border-transparent whitespace-nowrap shadow-sm">备用节点</div>`;
 
         container.innerHTML += `
@@ -458,7 +458,7 @@ function renderRoutes() {
                     ${badgeHtml}
                     <div class="flex items-center gap-1.5">
                         <span id="admin-ping-txt-mob-${index}" class="text-[10px] font-mono font-bold text-gray-400 w-12 text-right sm:hidden">未测</span>
-                        <button type="button" onclick="pingRouteAdmin(${index})" class="w-7 h-7 rounded-lg text-gray-500 bg-white dark:bg-apple-hoverDark border border-gray-200/80 dark:border-white/10 shadow-sm flex justify-center items-center hover:text-blue-500 hover:bg-blue-50 transition-colors" title="测试此线路延迟"><i class="fa-solid fa-satellite-dish text-[11px]"></i></button>
+                        <button type="button" onclick="pingRouteAdmin(${index})" class="w-7 h-7 rounded-lg text-gray-500 bg-white dark:bg-apple-hoverDark border border-gray-200/80 dark:border-white/10 shadow-sm flex justify-center items-center hover:text-brand-500 hover:bg-brand-50 transition-colors" title="测试此线路延迟"><i class="fa-solid fa-satellite-dish text-[11px]"></i></button>
                         <button type="button" onclick="removeRoute(${index})" class="w-7 h-7 rounded-lg text-gray-400 bg-white dark:bg-apple-hoverDark border border-gray-200/80 dark:border-white/10 shadow-sm flex justify-center items-center transition-colors ${trashBtnClass}" ${isMain ? 'disabled title="主线路不可删除"' : 'title="移除线路"'}><i class="fa-solid fa-trash text-[11px]"></i></button>
                     </div>
                 </div>
@@ -507,7 +507,7 @@ function pingRouteAdmin(index) {
         if(txtMob) { txtMob.innerText = msg; txtMob.className = cls + " w-12 text-right sm:hidden"; }
     };
 
-    setTxt("测速中", "text-[11px] font-mono font-bold text-blue-500 animate-pulse");
+    setTxt("测速中", "text-[11px] font-mono font-bold text-brand-500 animate-pulse");
 
     const start = Date.now();
     const img = new Image();
@@ -722,7 +722,7 @@ async function runHealthCheck(btn) {
         listContainer.innerHTML = items.map(item => `
             <div class="flex items-center justify-between p-3.5 bg-gray-50 dark:bg-apple-hoverDark rounded-xl border border-gray-100 dark:border-white/5 shadow-sm">
                 <span class="text-[12px] font-bold text-gray-700 dark:text-gray-300 flex items-center gap-2"><i class="fa-solid fa-database text-gray-400"></i> ${item.name}</span>
-                <i class="fa-solid fa-circle-notch fa-spin text-indigo-500 text-sm" id="check-icon-${item.id}"></i>
+                <i class="fa-solid fa-circle-notch fa-spin text-brand-500 text-sm" id="check-icon-${item.id}"></i>
             </div>
         `).join('');
 
