@@ -191,15 +191,14 @@ function URLSearchParams(input) {
         @media (prefers-reduced-motion: reduce) {
             *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
         }
-        /* 顶栏只在管理端「数据与分析」页面保留；会员端全撤，管理端其他页面也撤。
-           （数据页面：仪表盘 / 播放报表 / 请求频率 / 负载排查 / 内容排行 / 数据洞察 / 播放历史） */
+        /* 顶栏只在管理端仪表盘页面保留；会员端全撤，管理端其他页面也撤。 */
         body.is-member .p-topbar,
         body.no-topbar .p-topbar { display: none !important; }
     </style>
     {% block head %}{% endblock %}
 </head>
 
-{% set _topbar_keep = {'dashboard': 1, 'playreport': 1, 'reqfreq': 1, 'loadtriage': 1, 'content': 1, 'details': 1, 'history': 1} %}
+{% set _topbar_keep = {'dashboard': 1} %}
 <body class="has-mobile-dock{% if not is_admin %} is-member{% endif %}{% if is_admin and not _topbar_keep.get(active_page) %} no-topbar{% endif %} text-gray-900 dark:text-gray-100 min-h-screen flex overflow-hidden transition-colors duration-300">
 
     <aside class="p-side hidden md:flex">

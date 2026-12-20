@@ -5134,7 +5134,7 @@ class MemberTopbarUnitsAndDarkBackTest(unittest.TestCase):
 
 
 class AdminTopbarOnlyOnDataPagesTest(unittest.TestCase):
-    """管理后台顶栏只保留在「数据与分析」页面，其他管理页与会员页一样收起。"""
+    """管理后台顶栏只保留在仪表盘页面，其他管理页与会员页一样收起。"""
 
     def _read(self):
         with open(os.path.join(TEMPLATES_DIR, "layout.html"), encoding="utf-8") as f:
@@ -5142,9 +5142,9 @@ class AdminTopbarOnlyOnDataPagesTest(unittest.TestCase):
 
     def test_admin_topbar_only_on_data_pages(self):
         layout = self._read()
-        # 数据页面白名单（侧栏「数据与分析」分组）才保留顶栏
+        # 仅仪表盘保留顶栏
         self.assertIn(
-            "{% set _topbar_keep = {'dashboard': 1, 'playreport': 1, 'reqfreq': 1, 'loadtriage': 1, 'content': 1, 'details': 1, 'history': 1} %}",
+            "{% set _topbar_keep = {'dashboard': 1} %}",
             layout,
         )
         self.assertIn("{% if is_admin and not _topbar_keep.get(active_page) %} no-topbar{% endif %}", layout)
