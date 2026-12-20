@@ -4528,7 +4528,7 @@ class AdminRequestPageDesignTest(unittest.TestCase):
         tpl = self._read("templates", "requests_admin.html")
         for k in ("求片管理", "rq-shell", "rq-hero", "rq-grid", "rq-card", "rq-poster",
                   "rq-pill", "rq-prog", "待审核", "已入库", "已拒绝",
-                  "同意", "完成入库", "拒绝", "删除",
+                  "同意", "完成上片并标记已入库", "拒绝", "删除",
                   "ep_done", "ep_total", "base_title", "reqCounts", "reqPct",
                   "linear-gradient(135deg, #0e4d2e 0%, #1a7a4a 100%)",
                   "0 6px 24px rgba(14, 77, 46, .07)", "border-radius: 20px"):
