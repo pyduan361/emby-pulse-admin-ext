@@ -840,16 +840,71 @@ async def app_submit_request(request: Request):
         return {"status": "error", "message": "提交失败: " + str(e)}
 
 
+def _app_req_all_scope(uid: str = ""):
+    """管理员账号在求片页切「全站求片」时用的全站列表（字段与会员端「我的求片」一致）。"""
+    try:
+        conn = sqlite3.connect(DB_PATH); conn.row_factory = sqlite3.Row; c = conn.cursor()
+        c.execute(
+            "SELECT m.tmdb_id, m.media_type, m.title, COALESCE(m.season, 0) AS season, "
+            "COALESCE(m.status, 0) AS status, COALESCE(m.poster_path, '') AS poster_path, "
+            "COALESCE(m.rating, '') AS rating, COALESCE(m.genre, '') AS genre, COALESCE(m.year, '') AS year, "
+            "COALESCE(m.reject_reason, '') AS reject_reason, COALESCE(m.created_at, '') AS created_at, "
+            "COUNT(r.user_id) AS cnt, GROUP_CONCAT(COALESCE(r.username, '系统用户'), ', ') AS requested_by "
+            "FROM media_requests m LEFT JOIN request_users r ON m.tmdb_id = r.tmdb_id AND m.season = r.season "
+            "GROUP BY m.tmdb_id, m.season ORDER BY m.created_at DESC LIMIT 120")
+        rows = [dict(x) for x in c.fetchall()]
+        mine_cnt = 0
+        if uid:
+            try:
+                c.execute(
+                    "SELECT COUNT(DISTINCT m.tmdb_id || ':' || COALESCE(m.season, 0)) FROM media_requests m "
+                    "JOIN request_users r ON m.tmdb_id = r.tmdb_id AND m.season = r.season WHERE r.user_id = ?", (uid,))
+                mine_cnt = int(c.fetchone()[0] or 0)
+            except Exception:
+                mine_cnt = 0
+        conn.close()
+        result = []
+        for r in rows:
+            tid = int(r.get("tmdb_id") or 0); sea = int(r.get("season") or 0)
+            mtype = str(r.get("media_type") or "movie"); st = int(r.get("status") or 0)
+            ep_done, ep_total = (0, 0)
+            if mtype == "tv" and st == 2 and tid > 0:
+                ep_done, ep_total = _req_episode_progress(tid, mtype, sea)
+            result.append({
+                "tmdb_id": tid, "title": str(r.get("title") or "—"),
+                "base_title": str(r.get("title") or "—"),
+                "year": str(r.get("year") or ""), "poster_path": str(r.get("poster_path") or ""),
+                "rating": str(r.get("rating") or ""), "genre": str(r.get("genre") or ""),
+                "type": {"tv": "剧集", "anime": "动漫", "documentary": "纪录片"}.get(mtype, "电影"),
+                "media_type": mtype, "season": sea, "status": st,
+                "created_at": str(r.get("created_at") or ""), "note": "",
+                "reject_reason": str(r.get("reject_reason") or ""),
+                "ep_done": ep_done, "ep_total": ep_total, "matched": tid > 0,
+                "requested_by": str(r.get("requested_by") or "—"), "request_count": int(r.get("cnt") or 0),
+            })
+        return {"status": "success", "data": result, "total": len(result), "scope": "all",
+                "scope_counts": {"all": len(result), "mine": mine_cnt}}
+    except Exception as e:
+        logger.warning(f"[全站求片] {type(e).__name__}: {e}")
+        return {"status": "error", "message": "全站求片取不到"}
+
+
 @router.get("/api/requests/app_my")
-def get_app_my_requests(request: Request):
+def get_app_my_requests(request: Request, scope: str = "mine"):
     """新版「我的求片」：新表单单 + 旧链路单合并，统一给会员端求片页。
 
     与管理端 / bot 的求片列表同源：负数占位单走 _req_manual_tmdb_fix 懒补全真实 TMDB，
     缺海报/年份的正 id 工单按 tmdb_id 或片名补全并回写，不再让会员端只看到空壳记录。
+    管理员账号可传 scope=all 查看全站求片（普通会员仍只能看本人）。
     """
     user = request.session.get("req_user")
     if not user: return {"status": "error", "message": "未登录"}
     uid = str(user.get("Id", ""))
+    is_admin = bool(request.session.get("user"))
+    if str(scope or "mine").lower() == "all":
+        if not is_admin:
+            return {"status": "error", "message": "无权查看全站求片"}
+        return _app_req_all_scope(uid)
     try:
         conn = sqlite3.connect(DB_PATH); conn.row_factory = sqlite3.Row; c = conn.cursor()
         c.execute(
@@ -968,7 +1023,16 @@ def get_app_my_requests(request: Request):
                 "ep_total": ep_total,
                 "matched": tid > 0,
             })
-        return {"status": "success", "data": result, "total": len(result)}
+        resp = {"status": "success", "data": result, "total": len(result), "scope": "mine"}
+        if is_admin:
+            try:
+                conn2 = sqlite3.connect(DB_PATH); c2 = conn2.cursor()
+                c2.execute("SELECT COUNT(DISTINCT tmdb_id || ':' || COALESCE(season, 0)) FROM media_requests")
+                all_cnt = int(c2.fetchone()[0] or 0); conn2.close()
+            except Exception:
+                all_cnt = len(result)
+            resp["scope_counts"] = {"mine": len(result), "all": all_cnt}
+        return resp
     except Exception as e:
         logger.warning(f"[我的求片] {type(e).__name__}: {e}")
         return {"status": "error", "message": "我的求片取不到"}

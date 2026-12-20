@@ -4606,6 +4606,23 @@ class MemberRequestPageAlignmentTest(unittest.TestCase):
         for gone in ("mr-stats", "mrStatPending", "提交过的求片与入库进度"):
             self.assertNotIn(gone, page)
 
+    def test_member_page_admin_scope_switch(self):
+        page = self._read("templates", "me_reqs.html")
+        # 仅管理员账号可见的 全站求片 / 我的求片 分类
+        for k in ("{% if page_is_admin %}", "mr-scopebar", "mr-scope-btn", "全站求片",
+                  "mrSetScope('mine')", "mrSetScope('all')", "MR_IS_ADMIN", "MR_SCOPE",
+                  "scope_counts", "requested_by", "mr-scope"):
+            self.assertIn(k, page)
+        views = self._read("app", "routers", "views.py")
+        self.assertIn('"page_is_admin": bool(request.session.get("user"))', views)
+        src = self._read("app", "routers", "media_request.py")
+        i = src.index("def get_app_my_requests(")
+        seg = src[i:i + 1500]
+        for k in ('scope: str = "mine"', "is_admin", "_app_req_all_scope", "无权查看全站求片"):
+            self.assertIn(k, seg)
+        self.assertIn("def _app_req_all_scope(", src)
+        self.assertIn('"scope_counts": {"all": len(result), "mine": mine_cnt}', src)
+
     def test_app_my_api_carries_admin_aligned_fields_and_lazy_match(self):
         src = self._read("app", "routers", "media_request.py")
         i = src.index("def get_app_my_requests(")

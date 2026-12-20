@@ -11,6 +11,17 @@
     .m-hero h1 { margin: 0; font-size: 30px; font-weight: 700; line-height: 1.1; }
 
 
+    /* 管理员账号可见：全站求片 / 我的求片 范围切换 */
+    .mr-scopebar { margin-top: 12px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .mr-scope { display: inline-flex; gap: 4px; padding: 3px; border-radius: 999px; background: #eef6f0; max-width: 100%; overflow-x: auto; scrollbar-width: none; -ms-overflow-style: none; }
+    .mr-scope::-webkit-scrollbar { display: none; }
+    .mr-scope-btn { border: none; background: transparent; color: #4c6b58; font-size: 12.5px; font-weight: 700; padding: 8px 14px; border-radius: 999px; white-space: nowrap; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; min-height: 34px; transition: background .18s ease, color .18s ease; }
+    .mr-scope-btn.on { background: #1a7a4a; color: #fff; box-shadow: 0 4px 12px rgba(26, 122, 74, .28); }
+    .mr-scope-btn em { font-style: normal; font-size: 11px; opacity: .78; font-variant-numeric: tabular-nums; }
+    .mr-scope-hint { font-size: 11.5px; color: #7c8a80; }
+    .mr-user { display: flex; align-items: center; gap: 4px; font-size: 11px; color: #7c8a80; min-width: 0; }
+    .mr-user span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
     /* 工具栏：分类切换 + 额度/条数 + 去求片（分组对齐，避免宽屏四散） */
     .mr-toolbar { margin-top: 12px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 10px; padding: 10px 12px; background: #fff; border-radius: 20px; box-shadow: 0 6px 24px rgba(14, 77, 46, .07); }
     .mr-tabs { display: flex; gap: 4px; padding: 3px; border-radius: 999px; background: #eef6f0; overflow-x: auto; max-width: 100%; scrollbar-width: none; -ms-overflow-style: none; }
@@ -85,9 +96,10 @@
     html.dark body { background: #0f1512; }
     html.dark .mr-page { color: #e6efe9; }
     html.dark .mr-toolbar, html.dark .mr-card, html.dark .mr-state { background: #161f1a; box-shadow: 0 6px 24px rgba(0, 0, 0, .35); }
-    html.dark .mr-tabs { background: #1e3a29; }
-    html.dark .mr-tab { color: #9fc4ae; }
-    html.dark .mr-tab.on { background: #2f8f5c; color: #fff; }
+    html.dark .mr-tabs, html.dark .mr-scope { background: #1e3a29; }
+    html.dark .mr-tab, html.dark .mr-scope-btn { color: #9fc4ae; }
+    html.dark .mr-tab.on, html.dark .mr-scope-btn.on { background: #2f8f5c; color: #fff; }
+    html.dark .mr-scope-hint, html.dark .mr-user { color: #98a89d; }
     html.dark .m-go { background: #1e3a29; color: #7fd3a3; }
     html.dark .m-go:hover { background: #244a34; }
     html.dark .m-note, html.dark .mr-state { color: #98a89d; }
@@ -108,8 +120,18 @@
 {% block content %}
 <div class="p-page mr-page">
     <header class="m-hero">
-        <h1>我的求片</h1>
+        <h1 id="mrHeroTitle">我的求片</h1>
     </header>
+
+    {% if page_is_admin %}
+    <div class="mr-scopebar" id="mrScopeBar">
+        <div class="mr-scope" role="tablist" aria-label="求片范围">
+            <button type="button" class="mr-scope-btn on" data-scope="mine" role="tab" aria-selected="true" onclick="mrSetScope('mine')"><i class="fa-solid fa-user"></i>我的求片 <em id="mrScopeMine">0</em></button>
+            <button type="button" class="mr-scope-btn" data-scope="all" role="tab" aria-selected="false" onclick="mrSetScope('all')"><i class="fa-solid fa-globe"></i>全站求片 <em id="mrScopeAll">0</em></button>
+        </div>
+        <span class="mr-scope-hint" id="mrScopeHint">仅显示当前账号提交的求片</span>
+    </div>
+    {% endif %}
 
     <div class="mr-toolbar">
         <div class="mr-tabs" role="tablist" aria-label="求片分类">
@@ -137,6 +159,11 @@
 let _mrToastTimer = null;
 let MR_ROWS = [];
 let MR_FILTER = 'all';
+const MR_IS_ADMIN = {{ 'true' if page_is_admin else 'false' }};
+let MR_SCOPE = 'mine';
+let MR_COUNTS = { mine: 0, all: 0 };
+let MR_LOAD_SEQ = 0;
+const MR_ALL_TAP = { 0: '待审核', 1: '正在自动下载入库', 2: '已入库', 3: '已拒绝', 4: '手动接单中' };
 
 const MR_STATUS_TEXT = { 0: '待审核', 1: '自动下载中', 2: '已入库', 3: '已拒绝', 4: '手动接单中' };
 const MR_TAP_MSG = {
@@ -201,8 +228,33 @@ function mrPct(item) {
     return Math.round(done * 100 / total);
 }
 function reqTap(st, title) {
+    if (MR_SCOPE === 'all') {
+        mrToast('《' + title + '》' + (MR_ALL_TAP[st] || '处理中'));
+        return;
+    }
     const msg = MR_TAP_MSG[st] || '正在处理中，入库后会通知你';
     mrToast('《' + title + '》' + msg);
+}
+function mrSetScope(scope) {
+    const next = scope === 'all' ? 'all' : 'mine';
+    if (next === MR_SCOPE) return;
+    MR_SCOPE = next;
+    mrSyncScopeUI();
+    loadMyReqs();
+}
+function mrSyncScopeUI() {
+    document.querySelectorAll('.mr-scope-btn').forEach(b => {
+        const on = (b.dataset.scope || 'mine') === MR_SCOPE;
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    const title = document.getElementById('mrHeroTitle');
+    if (title) title.textContent = (MR_IS_ADMIN && MR_SCOPE === 'all') ? '全站求片' : '我的求片';
+    const hint = document.getElementById('mrScopeHint');
+    if (hint) hint.textContent = MR_SCOPE === 'all' ? '显示全部用户提交的求片' : '仅显示当前账号提交的求片';
+    const setText = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = String(v); };
+    setText('mrScopeMine', MR_COUNTS.mine);
+    setText('mrScopeAll', MR_COUNTS.all);
 }
 function mrSetFilter(key) {
     MR_FILTER = key || 'all';
@@ -233,15 +285,21 @@ function renderMyReqs() {
     setText('mrTabDone', c.done);
     setText('mrTabReject', c.reject);
     if (cnt) cnt.textContent = '共 ' + c.all + ' 条';
+    mrSyncScopeUI();
 
     if (!MR_ROWS.length) {
-        box.innerHTML = '<div class="mr-state"><i class="fa-solid fa-clapperboard"></i>还没有求片记录<br>想看的片子库里没有？去提交一个吧'
-            + '<br><a class="mr-state-btn" href="/reqs">去求片</a></div>';
+        if (MR_SCOPE === 'all') {
+            box.innerHTML = '<div class="mr-state"><i class="fa-solid fa-clapperboard"></i>全站还没有求片记录<br>用户提交的求片会出现在这里</div>';
+        } else {
+            box.innerHTML = '<div class="mr-state"><i class="fa-solid fa-clapperboard"></i>还没有求片记录<br>想看的片子库里没有？去提交一个吧'
+                + '<br><a class="mr-state-btn" href="/reqs">去求片</a></div>';
+        }
         return;
     }
     const rows = mrFiltered();
     if (!rows.length) {
-        box.innerHTML = '<div class="mr-state"><i class="fa-regular fa-folder-open"></i>当前分类下暂无求片'
+        const label = MR_SCOPE === 'all' ? '当前分类下暂无求片' : '当前分类下暂无求片';
+        box.innerHTML = '<div class="mr-state"><i class="fa-regular fa-folder-open"></i>' + label
             + '<br><button type="button" class="mr-state-btn ghost" onclick="mrSetFilter(\'all\')">查看全部求片</button></div>';
         return;
     }
@@ -269,6 +327,7 @@ function renderMyReqs() {
             + '<div class="mr-body">'
             + '<div class="mr-title" title="' + esc(title) + '">' + esc(title) + '</div>'
             + '<div class="mr-meta">' + meta.join('') + '</div>'
+            + (MR_SCOPE === 'all' && r.requested_by ? '<div class="mr-user"><i class="fa-solid fa-user"></i><span>求片人：' + esc(r.requested_by) + '</span></div>' : '')
             + '<div class="mr-date"><i class="fa-regular fa-clock"></i>' + esc(mrDate(r.created_at)) + '</div>'
             + note + reject
             + '</div></div>';
@@ -278,19 +337,30 @@ async function loadMyReqs() {
     const box = document.getElementById('myReqList');
     const cnt = document.getElementById('myReqCount');
     if (!box) return;
+    const seq = ++MR_LOAD_SEQ;
+    const scope = MR_SCOPE;
     box.innerHTML = '<div class="mr-state">求片记录加载中…</div>';
     let d = null;
     try {
-        const r = await fetch('/api/requests/app_my');
+        const url = '/api/requests/app_my' + (scope === 'all' ? '?scope=all' : '');
+        const r = await fetch(url);
         d = await r.json();
     } catch (e) { d = null; }
+    if (seq !== MR_LOAD_SEQ || scope !== MR_SCOPE) return;
     if (!d || d.status !== 'success') {
-        box.innerHTML = '<div class="mr-state"><i class="fa-solid fa-triangle-exclamation"></i>求片记录加载失败，稍后重试'
+        box.innerHTML = '<div class="mr-state"><i class="fa-solid fa-triangle-exclamation"></i>'
+            + (scope === 'all' ? '全站求片加载失败，稍后重试' : '求片记录加载失败，稍后重试')
             + '<br><button type="button" class="mr-state-btn ghost" onclick="loadMyReqs()">重新加载</button></div>';
         if (cnt) cnt.textContent = '—';
         return;
     }
     MR_ROWS = Array.isArray(d.data) ? d.data : [];
+    if (d.scope_counts) {
+        if (d.scope_counts.mine != null) MR_COUNTS.mine = Number(d.scope_counts.mine);
+        if (d.scope_counts.all != null) MR_COUNTS.all = Number(d.scope_counts.all);
+    } else {
+        MR_COUNTS[scope] = MR_ROWS.length;
+    }
     renderMyReqs();
 }
 loadMyReqs();

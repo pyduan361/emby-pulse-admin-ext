@@ -462,7 +462,7 @@ async def me_reqs_page(request: Request):
     """个人中心二级页：我的求片（独立页面，展示本人提交的求片与入库进度）。"""
     if not (request.session.get("user") or request.session.get("req_user")):
         return RedirectResponse("/login")
-    return templates.TemplateResponse("me_reqs.html", get_common_vars(request, "me"))
+    return templates.TemplateResponse("me_reqs.html", get_common_vars(request, "me", {"page_is_admin": bool(request.session.get("user"))}))
 
 
 @router.get("/request", response_class=HTMLResponse)
