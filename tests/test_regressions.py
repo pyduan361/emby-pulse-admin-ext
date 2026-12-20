@@ -4999,12 +4999,19 @@ class PageDesignConsistencyTest(unittest.TestCase):
         self.assertIn("使用邀请码注册", login)
         self.assertIn('href="/register"', login)
         reg = self._read(TEMPLATES_DIR, "register.html")
-        self.assertIn("from-indigo-100/60", reg)
-        self.assertIn("bg-indigo-600", reg)
+        # 注册页已与登录页统一为茉莉绿海报墙风格，不再使用旧蓝紫工具类
+        self.assertNotIn("from-indigo-100/60", reg)
+        self.assertNotIn("bg-indigo-600", reg)
         self.assertIn("使用邀请码注册", reg)
         self.assertIn("立即注册", reg)
         self.assertIn("invite-code", reg)
         self.assertIn('href="/register?invite=1"', reg)
+        # 与登录页同源的流动海报墙背景、主题变量与深浅切换
+        for k in ("@keyframes posters-slide", 'class="bg-stage"', "bg-veil", "bg-grain",
+                  "function wRowMetrics()", "--stage-bg: #e9f1ec;", "html.dark {",
+                  'onclick="toggleTheme()"', "function themeIsDark()",
+                  "localStorage.setItem('theme', val)"):
+            self.assertIn(k, reg)
         layout = self._read(TEMPLATES_DIR, "layout.html")
         self.assertIn('content="#14663d"', layout)
         self.assertIn("brand: { 50: '#eef6f0', 100: '#e3f0e6'", layout)

@@ -2,158 +2,1372 @@
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="color-scheme" content="only light">
-    <title>加入媒体库</title>
-    <link rel="icon" type="image/png" href="/static/img/favicon-moli.png?v=4">
-    <script src="/static/vendor/tailwind.min.js"></script>
+    <title>加入媒体库 - 茉莉 Emby</title>
+    <link rel="icon" href="/static/img/favicon-moli.png?v=4" type="image/png">
+    <meta name="theme-color" content="#08120e">
+    <script>
+        /* 与登录页 / 站内主题保持一致：优先沿用用户选过的 theme，否则跟随系统明暗 */
+        (function () {
+            var t = '';
+            try {
+                t = localStorage.getItem('theme') || localStorage.theme || '';
+                if (!t && localStorage.getItem('ml_dark') === '1') t = 'dark';
+            } catch (e) {}
+            var dark = t === 'dark' || (!t && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+            if (dark) document.documentElement.classList.add('dark');
+        })();
+    </script>
     <link rel="stylesheet" href="/static/vendor/fa/all.min.css">
     <style>
-        body { font-family: 'Noto Sans SC', sans-serif; }
-        
-        .mac-scrollbar::-webkit-scrollbar { width: 5px; height: 5px; }
-        .mac-scrollbar::-webkit-scrollbar-track { background: transparent; }
-        .mac-scrollbar::-webkit-scrollbar-thumb { background-color: rgba(156, 163, 175, 0.4); border-radius: 10px; }
-        .shake { animation: regShake .45s cubic-bezier(.36,.07,.19,.97) both; }
-        @keyframes regShake { 10%, 90% { transform: translate3d(-1px, 0, 0); } 20%, 80% { transform: translate3d(2px, 0, 0); } 30%, 50%, 70% { transform: translate3d(-4px, 0, 0); } 40%, 60% { transform: translate3d(4px, 0, 0); } }
+        /* ============================================================
+           茉莉放映厅 · 邀请码注册页（与登录页同一套视觉语言）
+           - 背景：流动海报墙 + 缓慢呼吸的绿调光晕 + 暗角与细颗粒
+           - 层次：左侧品牌叙事 / 右侧无框注册表单，移动端收为单列
+           - 配色：墨绿夜色 + 茉莉绿 + 暖米白，深浅双主题
+           ============================================================ */
+        :root {
+            color-scheme: only light;
+            --stage-bg: #e9f1ec;
+            --text: #10231a;
+            --muted: rgba(18, 46, 34, 0.66);
+            --label: rgba(18, 46, 34, 0.82);
+            --jade: #14663d;
+            --jade-bright: #17754a;
+            --jade-soft: #14663d;
+            --jade-glow: rgba(31, 138, 91, .20);
+            --hero-strong: #0d2017;
+            --hero-text: #0d2017;
+            --hero-muted: rgba(18, 46, 34, 0.72);
+            --hero-eyebrow: rgba(18, 46, 34, 0.66);
+            --hero-accent: linear-gradient(100deg, #14663d 0%, #1f9a63 46%, #0e6f45 100%);
+            --hero-shadow: none;
+            --brand-rule: linear-gradient(to right, rgba(20, 102, 61, 0.55), rgba(20, 102, 61, 0.08) 70%, transparent);
+            --brand-foot: rgba(18, 46, 34, 0.52);
+            --logo-border: rgba(20, 50, 38, 0.16);
+            --logo-shadow: 0 10px 26px -12px rgba(0, 0, 0, 0.35);
+            --logo-bg: rgba(255, 255, 255, 0.62);
+            --dot: #1f9a63;
+            --dot-ring: rgba(31, 154, 99, 0.18);
+            --dot-glow: rgba(31, 154, 99, 0.45);
+            --veil:
+                linear-gradient(100deg, rgba(244, 250, 247, 0.64) 0%, rgba(240, 247, 243, 0.52) 42%, rgba(236, 244, 240, 0.44) 68%, rgba(232, 241, 236, 0.38) 100%),
+                radial-gradient(ellipse at 50% 46%, rgba(255, 255, 255, 0.08) 20%, rgba(222, 236, 229, 0.26) 100%);
+            --fader: linear-gradient(to bottom, rgba(246, 250, 248, 0.52) 0%, rgba(246, 250, 248, 0.06) 14%, rgba(246, 250, 248, 0) 34%, rgba(246, 250, 248, 0) 66%, rgba(246, 250, 248, 0.08) 85%, rgba(246, 250, 248, 0.58) 100%);
+            --glow-a: rgba(47, 150, 104, 0.34);
+            --glow-b: rgba(32, 118, 128, 0.26);
+            --status-bg: rgba(255, 255, 255, 0.72);
+            --status-border: rgba(20, 50, 38, 0.14);
+            --status-text: rgba(16, 35, 26, 0.86);
+            --toggle-color: #16382a;
+            --toggle-bg: rgba(255, 255, 255, 0.62);
+            --toggle-border: rgba(20, 50, 38, 0.16);
+            --toggle-shadow: 0 10px 24px -14px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+            --hairline: rgba(20, 60, 42, 0.12);
+            --control-bg: rgba(255, 255, 255, 0.82);
+            --control-border: rgba(20, 50, 38, 0.16);
+            --control-hover: rgba(255, 255, 255, 0.94);
+            --control-focus-bg: #ffffff;
+            --placeholder: rgba(40, 70, 56, 0.46);
+            --err: #c0392b;
+            --err-border: rgba(192, 57, 43, 0.48);
+            --err-ring: rgba(192, 57, 43, 0.14);
+            --alert-bg: rgba(192, 57, 43, 0.08);
+            --alert-border: rgba(192, 57, 43, 0.24);
+            --alert-text: #9e2a1e;
+            --ok: #157a4c;
+            --ok-bg: rgba(31, 154, 99, 0.10);
+            --ok-border: rgba(31, 154, 99, 0.30);
+            --chip-bg: rgba(20, 102, 61, 0.07);
+            --chip-border: rgba(20, 102, 61, 0.18);
+            --ghost-hover: rgba(20, 102, 61, 0.07);
+            --panel-bg: rgba(255, 255, 255, 0.72);
+            --panel-border: rgba(20, 60, 42, 0.12);
+            --row-bg: rgba(255, 255, 255, 0.84);
+            --row-border: rgba(20, 60, 42, 0.10);
+            --note-bg: rgba(20, 102, 61, 0.06);
+            --note-border: rgba(20, 102, 61, 0.16);
+            --note-text: #125c39;
+            --dot-wait: #6f8c7e;
+            --dot-ok: #1f9a63;
+            --dot-warn: #c7912a;
+            --dot-bad: #c0392b;
+        }
+        html.dark {
+            color-scheme: only dark;
+            --stage-bg: #070c0a;
+            --text: #eef5f1;
+            --muted: rgba(224, 238, 231, 0.64);
+            --label: rgba(224, 238, 231, 0.78);
+            --jade-soft: #8fe0b6;
+            --jade-bright: #4fc08a;
+            --jade-glow: rgba(79, 192, 138, 0.24);
+            --hero-strong: #f5faf7;
+            --hero-text: #f7fbf9;
+            --hero-muted: rgba(224, 238, 231, 0.62);
+            --hero-eyebrow: rgba(226, 240, 232, 0.66);
+            --hero-accent: linear-gradient(100deg, #b7f0cf 0%, #6fd9a4 46%, #e9f6ee 100%);
+            --hero-shadow: 0 2px 30px rgba(0, 0, 0, 0.45);
+            --brand-rule: linear-gradient(to right, rgba(143, 224, 182, 0.45), rgba(255, 255, 255, 0.05) 70%, transparent);
+            --brand-foot: rgba(224, 238, 231, 0.42);
+            --logo-border: rgba(255, 255, 255, 0.22);
+            --logo-shadow: 0 12px 30px -10px rgba(0, 0, 0, 0.7), inset 0 0 0 1px rgba(0, 0, 0, 0.2);
+            --logo-bg: rgba(255, 255, 255, 0.06);
+            --dot: #5fd39a;
+            --dot-ring: rgba(95, 211, 154, 0.16);
+            --dot-glow: rgba(95, 211, 154, 0.7);
+            --veil:
+                linear-gradient(100deg, rgba(5, 11, 9, 0.54) 0%, rgba(5, 11, 9, 0.40) 42%, rgba(5, 11, 9, 0.30) 68%, rgba(5, 11, 9, 0.24) 100%),
+                radial-gradient(ellipse at 50% 46%, rgba(5, 11, 9, 0.02) 20%, rgba(5, 11, 9, 0.22) 100%);
+            --fader: linear-gradient(to bottom, rgba(5, 10, 8, 0.56) 0%, rgba(5, 10, 8, 0.10) 14%, rgba(5, 10, 8, 0) 34%, rgba(5, 10, 8, 0) 66%, rgba(5, 10, 8, 0.14) 85%, rgba(5, 10, 8, 0.68) 100%);
+            --glow-a: rgba(47, 150, 104, 0.52);
+            --glow-b: rgba(32, 118, 128, 0.46);
+            --status-bg: rgba(8, 18, 14, 0.55);
+            --status-border: rgba(255, 255, 255, 0.14);
+            --status-text: rgba(238, 247, 242, 0.86);
+            --toggle-color: #eaf4ee;
+            --toggle-bg: rgba(16, 28, 23, 0.46);
+            --toggle-border: rgba(255, 255, 255, 0.14);
+            --toggle-shadow: 0 10px 26px -12px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+            --hairline: rgba(255, 255, 255, 0.10);
+            --control-bg: rgba(255, 255, 255, 0.06);
+            --control-border: rgba(255, 255, 255, 0.16);
+            --control-hover: rgba(255, 255, 255, 0.10);
+            --control-focus-bg: rgba(255, 255, 255, 0.10);
+            --placeholder: rgba(224, 238, 231, 0.42);
+            --err: #ff9d9d;
+            --err-border: rgba(255, 122, 122, 0.62);
+            --err-ring: rgba(255, 110, 110, 0.16);
+            --alert-bg: rgba(255, 110, 110, 0.12);
+            --alert-border: rgba(255, 130, 130, 0.32);
+            --alert-text: #ffb7b7;
+            --ok: #7fe3b4;
+            --ok-bg: rgba(79, 192, 138, 0.12);
+            --ok-border: rgba(79, 192, 138, 0.34);
+            --chip-bg: rgba(255, 255, 255, 0.05);
+            --chip-border: rgba(255, 255, 255, 0.12);
+            --ghost-hover: rgba(255, 255, 255, 0.07);
+            --panel-bg: rgba(9, 19, 15, 0.62);
+            --panel-border: rgba(255, 255, 255, 0.10);
+            --row-bg: rgba(255, 255, 255, 0.05);
+            --row-border: rgba(255, 255, 255, 0.09);
+            --note-bg: rgba(79, 192, 138, 0.10);
+            --note-border: rgba(79, 192, 138, 0.26);
+            --note-text: #b9eed6;
+            --dot-wait: #7f9a8d;
+            --dot-ok: #5fd39a;
+            --dot-warn: #e2b455;
+            --dot-bad: #ff8b8b;
+        }
+
+        * { -webkit-tap-highlight-color: transparent; box-sizing: border-box; }
+        html, body { min-height: 100%; }
+        body {
+            margin: 0;
+            background-color: var(--stage-bg);
+            color: var(--text);
+            font-family: "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+            -webkit-font-smoothing: antialiased;
+            -moz-osx-font-smoothing: grayscale;
+            display: flex;
+            flex-direction: column;
+            min-height: 100vh;
+            min-height: 100svh;
+            overflow-x: hidden;
+            position: relative;
+        }
+        ::selection { background: rgba(79, 192, 138, 0.35); color: #fff; }
+        .hidden { display: none !important; }
+
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+        }
+
+        /* ===== 背景：电影海报流动墙（与登录页同源） ===== */
+        .bg-stage {
+            position: fixed; inset: 0; z-index: -4; overflow: hidden;
+            background-color: var(--stage-bg);
+            pointer-events: none;
+        }
+        .bg-row {
+            position: absolute; display: flex; gap: 16px; width: max-content;
+            will-change: transform;
+            animation: posters-slide 150s linear infinite;
+        }
+        @keyframes posters-slide {
+            0% { transform: translate3d(0, 0, 0); }
+            100% { transform: translate3d(-50%, 0, 0); }
+        }
+        .poster-card {
+            width: 108px; height: 157px; flex: none;
+            border-radius: 13px; overflow: hidden;
+            background-color: rgba(255, 255, 255, 0.07);
+            border: 1px solid rgba(255, 255, 255, 0.16);
+            box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
+        }
+        .poster-card img {
+            width: 100%; height: 100%; display: block;
+            object-fit: cover;
+            filter: saturate(1.04) brightness(1.18) contrast(1.03);
+        }
+        .bg-wall {
+            position: absolute; inset: 0; opacity: 1;
+            transition: opacity 0.9s ease;
+        }
+        .poster-skel {
+            background-image: linear-gradient(to bottom, rgba(255,255,255,0.13) 0%, rgba(255,255,255,0.03) 100%);
+            border: 1px solid rgba(255,255,255,0.08);
+            animation: skel-breathe 1.8s ease-in-out infinite;
+        }
+        @keyframes skel-breathe {
+            0%, 100% { opacity: 0.30; }
+            50% { opacity: 0.78; }
+        }
+        .bg-veil {
+            position: fixed; inset: 0; z-index: -3; pointer-events: none;
+            background: var(--veil);
+        }
+        .bg-glow {
+            position: fixed; z-index: -2; pointer-events: none;
+            border-radius: 50%;
+            filter: blur(90px);
+            opacity: 0.55;
+            will-change: transform;
+        }
+        .bg-glow-a {
+            width: 46vw; height: 46vw; max-width: 620px; max-height: 620px;
+            left: -10vw; top: -12vw;
+            background: radial-gradient(circle at 50% 50%, var(--glow-a) 0%, rgba(47, 150, 104, 0) 70%);
+            animation: glow-drift-a 26s ease-in-out infinite alternate;
+        }
+        .bg-glow-b {
+            width: 40vw; height: 40vw; max-width: 560px; max-height: 560px;
+            right: -8vw; bottom: -14vw;
+            background: radial-gradient(circle at 50% 50%, var(--glow-b) 0%, rgba(32, 118, 128, 0) 70%);
+            animation: glow-drift-b 32s ease-in-out infinite alternate;
+        }
+        @keyframes glow-drift-a {
+            0% { transform: translate3d(0, 0, 0) scale(1); }
+            100% { transform: translate3d(6vw, 5vh, 0) scale(1.12); }
+        }
+        @keyframes glow-drift-b {
+            0% { transform: translate3d(0, 0, 0) scale(1.05); }
+            100% { transform: translate3d(-5vw, -6vh, 0) scale(0.95); }
+        }
+        .bg-fader {
+            position: fixed; inset: 0; z-index: -1; pointer-events: none;
+            background-image: var(--fader);
+        }
+        .bg-grain {
+            position: fixed; inset: 0; z-index: -1; pointer-events: none; opacity: 0.05;
+            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+        }
+        @media (max-width: 640px) {
+            .poster-card { width: 84px; height: 122px; border-radius: 11px; }
+            .bg-row { gap: 10px; }
+            .bg-glow { filter: blur(64px); opacity: 0.42; }
+        }
+
+        /* ===== 主题切换 ===== */
+        .theme-toggle {
+            position: fixed; top: 22px; right: 24px; z-index: 50;
+            width: 44px; height: 44px; border-radius: 50%;
+            display: inline-flex; align-items: center; justify-content: center;
+            color: var(--toggle-color);
+            background: var(--toggle-bg);
+            border: 1px solid var(--toggle-border);
+            backdrop-filter: blur(18px) saturate(150%);
+            -webkit-backdrop-filter: blur(18px) saturate(150%);
+            box-shadow: var(--toggle-shadow);
+            transition: transform .22s cubic-bezier(.2,.7,.2,1), background-color .22s ease, border-color .22s ease;
+            cursor: pointer;
+        }
+        .theme-toggle:hover { transform: translateY(-1px) scale(1.04); border-color: rgba(143, 224, 182, 0.42); background: var(--control-hover); }
+        .theme-toggle:active { transform: scale(0.95); }
+        .theme-toggle:focus-visible { outline: 2px solid var(--jade-bright); outline-offset: 3px; }
+        #theme-icon { font-size: 17px; transition: transform .35s cubic-bezier(.2,.7,.2,1); }
+        .theme-toggle:hover #theme-icon { transform: rotate(-14deg); }
+        @media (max-width: 767px) {
+            .theme-toggle { top: 14px; right: 14px; width: 40px; height: 40px; }
+        }
+
+        /* ===== 主体布局 ===== */
+        .auth-shell {
+            position: relative; z-index: 10;
+            width: min(1140px, 100% - 64px);
+            margin: 0 auto;
+            flex: 1 1 auto;
+            display: grid;
+            grid-template-columns: minmax(0, 1.06fr) minmax(0, 432px);
+            align-items: center;
+            column-gap: 78px;
+            padding: 40px 0 56px;
+        }
+
+        /* ---------- 左栏：品牌叙事 ---------- */
+        .brand-col { display: flex; flex-direction: column; min-width: 0; }
+        .brand-mark { display: flex; align-items: center; gap: 14px; margin-bottom: 54px; }
+        .brand-logo {
+            width: 52px; height: 52px; border-radius: 50%; flex: none; object-fit: cover;
+            border: 1.5px solid var(--logo-border);
+            box-shadow: var(--logo-shadow);
+            background: var(--logo-bg);
+        }
+        .brand-id { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+        .brand-kicker {
+            font-family: Georgia, "Times New Roman", serif;
+            font-style: italic;
+            font-size: 10.5px; letter-spacing: 0.26em; text-transform: uppercase;
+            color: var(--jade-soft);
+            opacity: 0.92;
+            white-space: nowrap;
+        }
+        .brand-name { font-size: 21px; font-weight: 700; letter-spacing: 0.01em; color: var(--hero-strong); line-height: 1.1; }
+        .hero-eyebrow {
+            display: inline-flex; align-items: center; gap: 9px;
+            margin: 0 0 20px;
+            font-size: 12px; letter-spacing: 0.16em; color: var(--hero-eyebrow);
+        }
+        .hero-dot {
+            width: 6px; height: 6px; border-radius: 50%;
+            background: var(--dot);
+            box-shadow: 0 0 0 4px var(--dot-ring), 0 0 14px var(--dot-glow);
+            animation: dot-pulse 2.6s ease-in-out infinite;
+        }
+        @keyframes dot-pulse {
+            0%, 100% { box-shadow: 0 0 0 4px var(--dot-ring), 0 0 12px var(--dot-glow); }
+            50% { box-shadow: 0 0 0 7px transparent, 0 0 20px var(--dot-glow); }
+        }
+        .hero-title {
+            margin: 0 0 22px;
+            font-size: clamp(34px, 3.7vw, 52px);
+            line-height: 1.18;
+            font-weight: 800;
+            letter-spacing: -0.015em;
+            color: var(--hero-text);
+            text-shadow: var(--hero-shadow);
+        }
+        .hero-accent {
+            display: inline-block;
+            background: var(--hero-accent);
+            -webkit-background-clip: text; background-clip: text;
+            -webkit-text-fill-color: transparent;
+            color: transparent;
+            position: relative;
+        }
+        .hero-meta {
+            list-style: none; padding: 0; margin: 0 0 40px;
+            display: flex; flex-wrap: wrap; gap: 10px 22px;
+            font-size: 12.5px; color: var(--hero-muted);
+        }
+        .hero-meta li { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+        .hero-meta i { color: var(--jade-soft); font-size: 12px; opacity: 0.9; }
+        .brand-rule {
+            width: 100%; max-width: 360px; height: 1px; margin-bottom: 18px;
+            background: var(--brand-rule);
+        }
+        .brand-foot { margin: 0; font-size: 11px; letter-spacing: 0.10em; color: var(--brand-foot); }
+
+        /* ---------- 右栏：无框注册区 ---------- */
+        .form-col { min-width: 0; }
+        .auth-card {
+            position: relative;
+            padding: 0;
+            background: transparent;
+            border: 0;
+            box-shadow: none;
+            color: var(--text);
+        }
+        .card-rule {
+            width: 34px; height: 3px; border-radius: 3px; margin-bottom: 18px;
+            background: linear-gradient(90deg, var(--jade-bright), rgba(143, 224, 182, 0.15));
+        }
+        .card-kicker {
+            margin: 0 0 8px;
+            font-family: Georgia, "Times New Roman", serif;
+            font-style: italic;
+            font-size: 12px; letter-spacing: 0.14em;
+            color: var(--jade-bright);
+        }
+        .card-title {
+            margin: 0 0 8px;
+            font-size: 25px; font-weight: 800; letter-spacing: -0.01em;
+            color: var(--text);
+            line-height: 1.25;
+        }
+        .card-sub {
+            margin: 0 0 24px;
+            font-size: 13px; line-height: 1.6;
+            color: var(--muted);
+        }
+
+        /* 表单字段（与登录页同款：左侧固定标签列 + 输入区合为一体） */
+        #register-form { display: flex; flex-direction: column; }
+        .field { margin-bottom: 14px; }
+        .control {
+            position: relative;
+            display: flex; align-items: center;
+            height: 52px;
+            border-radius: 16px;
+            background: var(--control-bg);
+            border: 1px solid var(--control-border);
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 1px 2px rgba(0, 0, 0, 0.06);
+            transition: background-color .22s ease, border-color .22s ease, box-shadow .22s ease;
+        }
+        .control:hover { background: var(--control-hover); border-color: rgba(143, 224, 182, 0.34); }
+        .control:focus-within {
+            background: var(--control-focus-bg);
+            border-color: var(--jade-bright);
+            box-shadow: 0 0 0 4px var(--jade-glow), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+        }
+        .field.invalid .control,
+        .field.invalid .control:focus-within {
+            border-color: var(--err-border);
+            box-shadow: 0 0 0 4px var(--err-ring);
+        }
+        .field-label {
+            flex: none;
+            display: inline-flex; align-items: center; gap: 6px;
+            min-width: 52px;
+            padding: 0 14px 0 16px;
+            height: 100%;
+            font-size: 13px; font-weight: 600; letter-spacing: 0.04em;
+            color: var(--label);
+            border-right: 1px solid var(--control-border);
+            white-space: nowrap;
+            transition: color .2s ease, border-color .22s ease;
+            cursor: pointer;
+        }
+        .control:focus-within .field-label { color: var(--jade-bright); border-right-color: rgba(143, 224, 182, 0.42); }
+        .field.invalid .field-label { color: var(--err); border-right-color: var(--err-border); }
+        .control-icon {
+            flex: none; width: 36px; padding-left: 4px; text-align: center;
+            font-size: 14px;
+            color: var(--muted);
+            transition: color .22s ease, transform .22s ease;
+        }
+        .control:focus-within .control-icon { color: var(--jade-bright); transform: scale(1.06); }
+        .field.invalid .control-icon,
+        .field.invalid .control:focus-within .control-icon { color: var(--err); }
+        .control-input {
+            flex: 1 1 0; width: 0; min-width: 0;
+            height: 100%;
+            padding: 0 12px 0 0;
+            border: 0; outline: 0; background: transparent;
+            font-size: 15px; font-weight: 500; letter-spacing: 0.01em;
+            color: var(--text);
+            font-family: inherit;
+        }
+        .control-input::placeholder { color: var(--placeholder); font-weight: 400; }
+        .control-input:-webkit-autofill,
+        .control-input:-webkit-autofill:hover,
+        .control-input:-webkit-autofill:focus {
+            -webkit-text-fill-color: var(--text) !important;
+            transition: background-color 99999s ease-in-out 0s;
+        }
+        .control-input.code-input { text-transform: uppercase; letter-spacing: 0.08em; font-weight: 600; }
+        .control-input.code-input::placeholder { text-transform: none; letter-spacing: 0.01em; font-weight: 400; }
+
+        /* 输入框内嵌小按钮（邀请码验证 / 密码可见性） */
+        .inline-btn {
+            flex: none; height: 36px; margin-right: 7px;
+            padding: 0 14px;
+            display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+            border: 1px solid var(--chip-border);
+            border-radius: 11px;
+            background: var(--chip-bg);
+            color: var(--jade-soft);
+            font-family: inherit;
+            font-size: 12.5px; font-weight: 700; letter-spacing: 0.04em;
+            cursor: pointer;
+            white-space: nowrap;
+            transition: background-color .2s ease, color .2s ease, border-color .2s ease, transform .15s ease, opacity .2s ease;
+        }
+        .inline-btn:hover { background: var(--ghost-hover); color: var(--text); border-color: rgba(143, 224, 182, 0.46); }
+        .inline-btn:active { transform: scale(0.95); }
+        .inline-btn:focus-visible { outline: 2px solid var(--jade-bright); outline-offset: 1px; }
+        .inline-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+        .pw-toggle {
+            flex: none; width: 38px; height: 38px; margin-right: 6px;
+            display: inline-flex; align-items: center; justify-content: center;
+            border: 0; border-radius: 11px; background: transparent;
+            color: var(--muted);
+            cursor: pointer;
+            transition: color .2s ease, background-color .2s ease, transform .15s ease;
+        }
+        .pw-toggle:hover { color: var(--text); background: var(--ghost-hover); }
+        .pw-toggle:active { transform: scale(0.92); }
+        .pw-toggle:focus-visible { outline: 2px solid var(--jade-bright); outline-offset: 1px; }
+        .pw-toggle i { font-size: 14px; }
+
+        /* 邀请码状态提示 */
+        .invite-msg {
+            margin: 7px 2px 0;
+            font-size: 11.5px; line-height: 1.55;
+            display: flex; align-items: flex-start; gap: 5px;
+            color: var(--muted);
+            min-height: 17px;
+            transition: color .2s ease;
+        }
+        .invite-msg.ok { color: var(--ok); font-weight: 600; }
+        .invite-msg.err { color: var(--err); font-weight: 600; }
+        .invite-msg.mute { color: var(--muted); }
+
+        .field-tip {
+            margin: 7px 2px 0;
+            font-size: 11px; line-height: 1.55;
+            color: var(--muted);
+            opacity: 0.86;
+        }
+
+        /* 有效期信息条 */
+        .days-chip {
+            display: flex; align-items: center; gap: 9px;
+            margin: 2px 0 14px;
+            padding: 10px 13px;
+            border-radius: 13px;
+            background: var(--chip-bg);
+            border: 1px solid var(--chip-border);
+            font-size: 12.5px; color: var(--label);
+        }
+        .days-chip i { color: var(--jade-soft); font-size: 12px; }
+        .days-chip strong { color: var(--text); font-weight: 700; }
+
+        /* 内联错误提示 */
+        .form-alert {
+            display: flex; align-items: flex-start; gap: 9px;
+            margin-bottom: 14px; padding: 11px 14px;
+            border-radius: 14px;
+            font-size: 12.5px; line-height: 1.55; font-weight: 500;
+            background: var(--alert-bg);
+            border: 1px solid var(--alert-border);
+            color: var(--alert-text);
+            animation: alert-in .28s cubic-bezier(.2,.7,.2,1) both;
+        }
+        .form-alert i { flex: none; margin-top: 2px; font-size: 13px; }
+        @keyframes alert-in {
+            from { opacity: 0; transform: translateY(-6px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        /* 主按钮（与登录页同款质感） */
+        .submit {
+            position: relative;
+            width: 100%; height: 54px; margin-top: 8px;
+            display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+            border: 1px solid rgba(143, 224, 182, 0.28);
+            border-radius: 16px;
+            background: linear-gradient(180deg, #2f9f70 0%, #1c7a52 52%, #146039 100%);
+            color: #f4fbf7;
+            font-family: inherit;
+            font-size: 15.5px; font-weight: 700; letter-spacing: 0.06em;
+            cursor: pointer;
+            overflow: hidden;
+            box-shadow: 0 16px 34px -14px rgba(20, 102, 61, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.26), inset 0 -1px 0 rgba(0, 0, 0, 0.28);
+            transition: transform .2s cubic-bezier(.2,.7,.2,1), box-shadow .25s ease, filter .25s ease, opacity .2s ease;
+        }
+        .submit::after {
+            content: ""; position: absolute; top: 0; left: -60%; width: 45%; height: 100%;
+            background: linear-gradient(100deg, rgba(255,255,255,0) 0%, rgba(255,255,255,0.22) 50%, rgba(255,255,255,0) 100%);
+            transform: skewX(-18deg);
+            transition: left .65s cubic-bezier(.2,.7,.2,1);
+            pointer-events: none;
+        }
+        .submit:hover:not(:disabled) { transform: translateY(-1px); filter: brightness(1.06); box-shadow: 0 22px 40px -14px rgba(20, 102, 61, 0.78), inset 0 1px 0 rgba(255, 255, 255, 0.32), inset 0 -1px 0 rgba(0, 0, 0, 0.28); }
+        .submit:hover:not(:disabled)::after { left: 115%; }
+        .submit:active:not(:disabled) { transform: translateY(0) scale(0.985); filter: brightness(0.98); }
+        .submit:focus-visible { outline: 2px solid #9fe7c1; outline-offset: 3px; }
+        .submit:disabled { cursor: not-allowed; opacity: 0.82; transform: none; }
+        .submit i { font-size: 14px; transition: transform .22s ease; }
+        .submit:hover:not(:disabled) i { transform: translateX(3px); }
+
+        /* 卡底链接 */
+        .card-foot {
+            margin-top: 20px; padding-top: 18px;
+            border-top: 1px solid var(--hairline);
+            display: flex; flex-direction: column; gap: 10px;
+        }
+        .foot-line { margin: 0; font-size: 12.5px; color: var(--muted); text-align: center; }
+        .foot-link {
+            color: var(--jade-soft); font-weight: 700; text-decoration: none;
+            border-bottom: 1px solid transparent;
+            transition: border-color .2s ease, color .2s ease;
+            margin-left: 4px;
+        }
+        .foot-link:hover { border-bottom-color: currentColor; }
+        .invite-link {
+            display: flex; align-items: center; justify-content: center; gap: 8px;
+            height: 42px; border-radius: 13px;
+            border: 1px dashed var(--control-border);
+            color: var(--label);
+            font-size: 12.5px; font-weight: 600; letter-spacing: 0.03em;
+            text-decoration: none;
+            transition: border-color .2s ease, color .2s ease, background-color .2s ease;
+        }
+        .invite-link i { font-size: 11px; color: var(--jade-soft); }
+        .invite-link:hover { border-color: rgba(143, 224, 182, 0.48); color: var(--text); background: var(--ghost-hover); }
+        .invite-link:focus-visible { outline: 2px solid var(--jade-bright); outline-offset: 2px; }
+        .text-link {
+            display: inline-flex; align-items: center; gap: 6px;
+            margin-top: 14px;
+            font-size: 12.5px; font-weight: 600;
+            color: var(--jade-soft); text-decoration: none;
+        }
+        .text-link:hover { text-decoration: underline; }
+
+        /* 状态页（未开放 / 链接失效） */
+        .state-box { text-align: center; padding: 12px 0 4px; }
+        .state-icon {
+            width: 64px; height: 64px; margin: 0 auto 18px;
+            border-radius: 50%;
+            display: flex; align-items: center; justify-content: center;
+            font-size: 24px;
+            color: var(--jade-soft);
+            background: var(--chip-bg);
+            border: 1px solid var(--chip-border);
+        }
+        .state-title { margin: 0 0 8px; font-size: 20px; font-weight: 800; color: var(--text); }
+        .state-sub { margin: 0 0 22px; font-size: 13px; line-height: 1.65; color: var(--muted); }
+
+        /* 注册成功视图 */
+        .success-head { text-align: center; margin-bottom: 18px; }
+        .success-badge {
+            width: 60px; height: 60px; margin: 0 auto 14px;
+            border-radius: 50%;
+            display: flex; align-items: center; justify-content: center;
+            font-size: 24px;
+            color: #f4fbf7;
+            background: linear-gradient(180deg, #2f9f70 0%, #146039 100%);
+            box-shadow: 0 16px 34px -14px rgba(20, 102, 61, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.26);
+        }
+        .success-title { margin: 0 0 6px; font-size: 23px; font-weight: 800; color: var(--text); }
+        .success-sub { margin: 0; font-size: 12.5px; color: var(--muted); }
+        .res-note {
+            margin: 8px 0 0; font-size: 11.5px; font-weight: 600; color: var(--ok);
+        }
+        .panel {
+            margin-top: 16px; padding: 14px;
+            border-radius: 16px;
+            background: var(--panel-bg);
+            border: 1px solid var(--panel-border);
+        }
+        .cred-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+        .cred-label {
+            display: flex; align-items: center; gap: 5px;
+            margin-bottom: 5px;
+            font-size: 11px; font-weight: 700; letter-spacing: 0.04em;
+            color: var(--muted);
+        }
+        .cred-label i { color: var(--jade-soft); font-size: 10px; }
+        .cred-box {
+            display: flex; align-items: center; justify-content: space-between; gap: 6px;
+            height: 38px; padding: 0 4px 0 11px;
+            border-radius: 11px;
+            background: var(--row-bg);
+            border: 1px solid var(--row-border);
+        }
+        .cred-box code {
+            font-size: 13px; font-weight: 700; color: var(--text);
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        }
+        .cred-copy {
+            flex: none; width: 28px; height: 28px;
+            display: inline-flex; align-items: center; justify-content: center;
+            border: 0; border-radius: 8px; background: transparent;
+            color: var(--muted); cursor: pointer;
+            transition: background-color .2s ease, color .2s ease;
+        }
+        .cred-copy:hover { background: var(--ghost-hover); color: var(--jade-soft); }
+
+        .route-section { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--hairline); }
+        .route-head {
+            display: flex; align-items: center; gap: 6px;
+            margin-bottom: 9px;
+            font-size: 11px; font-weight: 700; letter-spacing: 0.04em;
+            color: var(--muted);
+        }
+        .route-head i { color: var(--jade-soft); font-size: 11px; }
+        .route-list {
+            display: flex; flex-direction: column; gap: 7px;
+            max-height: 176px; overflow-y: auto; padding-right: 2px;
+        }
+        .route-list::-webkit-scrollbar { width: 4px; }
+        .route-list::-webkit-scrollbar-thumb { background: var(--control-border); border-radius: 8px; }
+        .route-empty { padding: 10px 0; text-align: center; font-size: 11px; color: var(--muted); }
+        .route-item {
+            display: flex; align-items: center; justify-content: space-between; gap: 8px;
+            padding: 9px 10px;
+            border-radius: 12px;
+            background: var(--row-bg);
+            border: 1px solid var(--row-border);
+            transition: border-color .2s ease;
+        }
+        .route-item:hover { border-color: rgba(143, 224, 182, 0.42); }
+        .route-main { display: flex; align-items: center; gap: 9px; min-width: 0; flex: 1 1 auto; }
+        .route-dot {
+            flex: none; width: 8px; height: 8px; border-radius: 50%;
+            background: var(--dot-wait);
+        }
+        .route-dot.is-wait { background: var(--dot-wait); animation: dot-breathe 1.2s ease-in-out infinite; }
+        .route-dot.is-ok { background: var(--dot-ok); }
+        .route-dot.is-warn { background: var(--dot-warn); }
+        .route-dot.is-bad { background: var(--dot-bad); }
+        @keyframes dot-breathe { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
+        .route-info { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
+        .route-name {
+            display: flex; align-items: center; gap: 5px;
+            font-size: 12px; font-weight: 700; color: var(--text);
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        }
+        .route-badge {
+            flex: none; padding: 1px 6px; border-radius: 6px;
+            background: var(--chip-bg); border: 1px solid var(--chip-border);
+            color: var(--jade-soft);
+            font-size: 9px; font-weight: 700;
+        }
+        .route-url {
+            font-size: 10px; color: var(--muted);
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+            user-select: all;
+        }
+        .route-side { flex: none; display: flex; align-items: center; gap: 6px; }
+        .route-ms {
+            min-width: 42px; text-align: right;
+            font-size: 10px; font-weight: 700;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            color: var(--muted);
+        }
+        .route-ms.is-ok { color: var(--dot-ok); }
+        .route-ms.is-warn { color: var(--dot-warn); }
+        .route-ms.is-bad { color: var(--dot-bad); }
+        .route-copy {
+            width: 26px; height: 26px; flex: none;
+            display: inline-flex; align-items: center; justify-content: center;
+            border: 0; border-radius: 8px;
+            background: var(--chip-bg); color: var(--muted);
+            cursor: pointer;
+            transition: background-color .2s ease, color .2s ease;
+        }
+        .route-copy:hover { background: var(--ghost-hover); color: var(--jade-soft); }
+        .route-copy i { font-size: 11px; }
+
+        .welcome-box {
+            display: flex; align-items: flex-start; gap: 10px;
+            margin-top: 14px; padding: 12px 14px;
+            border-radius: 14px;
+            background: var(--note-bg);
+            border: 1px solid var(--note-border);
+            color: var(--note-text);
+            font-size: 12.5px; line-height: 1.65;
+        }
+        .welcome-box > i { flex: none; margin-top: 2px; font-size: 14px; color: var(--jade-soft); }
+        .welcome-box > div { flex: 1 1 auto; min-width: 0; }
+        .download-btn {
+            display: flex; align-items: center; justify-content: center; gap: 9px;
+            height: 48px; margin-top: 16px;
+            border-radius: 14px;
+            background: var(--control-bg);
+            border: 1px solid var(--control-border);
+            color: var(--text);
+            font-size: 13.5px; font-weight: 700; letter-spacing: 0.03em;
+            text-decoration: none;
+            transition: background-color .2s ease, border-color .2s ease, transform .18s ease;
+        }
+        .download-btn:hover { background: var(--control-hover); border-color: rgba(143, 224, 182, 0.46); transform: translateY(-1px); }
+        .download-btn i { font-size: 13px; color: var(--jade-soft); }
+
+        /* 底部海报状态提示 */
+        #bg-status {
+            position: fixed; left: 50%; bottom: 54px; transform: translateX(-50%);
+            z-index: 40; pointer-events: none; text-align: center;
+            width: max-content; max-width: calc(100vw - 32px);
+        }
+        #bg-status.hidden { display: none; }
+        #bg-status-text {
+            display: inline-block;
+            font-size: 11px; font-weight: 500; letter-spacing: 0.04em;
+            color: var(--status-text);
+            background: var(--status-bg);
+            border: 1px solid var(--status-border);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            padding: 6px 14px; border-radius: 999px;
+        }
+        .page-foot {
+            position: relative; z-index: 10;
+            padding: 0 16px calc(18px + env(safe-area-inset-bottom, 0px));
+            text-align: center;
+            pointer-events: none;
+        }
+        #bg-source {
+            margin: 0; display: inline-block;
+            font-size: 10.5px; letter-spacing: 0.12em;
+            color: var(--brand-foot);
+        }
+
+        /* 入场动效 */
+        .rise { animation: rise-in .7s cubic-bezier(.2,.7,.2,1) both; }
+        .brand-col.rise { animation-delay: .05s; }
+        .auth-card.rise { animation-delay: .14s; }
+        @keyframes rise-in {
+            from { opacity: 0; transform: translateY(16px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        .shake { animation: shake 0.5s cubic-bezier(.36,.07,.19,.97) both; }
+        @keyframes shake {
+            10%, 90% { transform: translate3d(-1px, 0, 0); }
+            20%, 80% { transform: translate3d(2px, 0, 0); }
+            30%, 50%, 70% { transform: translate3d(-5px, 0, 0); }
+            40%, 60% { transform: translate3d(5px, 0, 0); }
+        }
+
+        /* ===== 响应式 ===== */
+        .control-input { scroll-margin-bottom: 120px; }
+        @media (max-width: 1024px) {
+            .auth-shell { grid-template-columns: minmax(0, 1fr) minmax(0, 400px); column-gap: 44px; }
+            .hero-title { font-size: clamp(32px, 4vw, 42px); }
+        }
+        @media (max-width: 900px) {
+            .auth-shell {
+                flex: 1 1 auto;
+                display: flex;
+                flex-direction: column;
+                grid-template-columns: minmax(0, 1fr);
+                align-items: stretch;
+                width: min(460px, 100% - 40px);
+                padding: max(58px, env(safe-area-inset-top, 0px)) 0 10px;
+                row-gap: 0;
+            }
+            .brand-col, .form-col { width: 100%; }
+            .brand-col { flex: none; gap: 0; }
+            .brand-mark { margin-bottom: 0; padding-right: 50px; }
+            .brand-kicker { font-size: 9px; letter-spacing: 0.12em; }
+            .hero-copy { margin-top: 18px; }
+            .hero-eyebrow { margin-bottom: 12px; font-size: 11px; }
+            .hero-title { font-size: 30px; margin-bottom: 0; line-height: 1.16; }
+            .hero-meta { display: flex; margin: 18px 0 0; gap: 8px 18px; font-size: 12px; }
+            .brand-rule, .brand-foot { display: none; }
+            .form-col {
+                flex: 1 1 auto;
+                display: flex;
+                flex-direction: column;
+                justify-content: center;
+                padding: 16px 0 6px;
+            }
+            .auth-card { width: 100%; }
+            .card-rule { margin-bottom: 14px; }
+            .card-kicker { margin-bottom: 4px; font-size: 11px; }
+            .card-title { font-size: 22px; margin-bottom: 6px; }
+            .card-sub { margin-bottom: 18px; font-size: 12.5px; }
+            .field { margin-bottom: 12px; }
+            .field-label { min-width: 48px; padding: 0 12px 0 14px; font-size: 12.5px; }
+            .control { height: 50px; border-radius: 14px; }
+            .submit { height: 52px; margin-top: 6px; border-radius: 14px; }
+            .card-foot { margin-top: 16px; padding-top: 14px; gap: 10px; }
+            .invite-link { height: 40px; }
+            .field-tip { font-size: 10.5px; margin-top: 5px; }
+            .days-chip { margin: 0 0 12px; padding: 8px 12px; }
+            .cred-grid { grid-template-columns: 1fr; }
+            #bg-status { bottom: 44px; }
+            .page-foot { display: block; padding: 0 16px calc(12px + env(safe-area-inset-bottom, 0px)); }
+        }
+        @media (max-width: 420px) {
+            .auth-shell { width: calc(100% - 32px); padding: max(52px, env(safe-area-inset-top, 0px)) 0 8px; }
+            .hero-copy { margin-top: 18px; }
+            .hero-title { font-size: 27px; }
+            .form-col { padding: 16px 0 6px; }
+            .brand-logo { width: 44px; height: 44px; }
+            .brand-name { font-size: 18px; }
+            .brand-kicker { font-size: 8.5px; letter-spacing: 0.10em; }
+            .field-label { min-width: 46px; padding: 0 11px 0 13px; font-size: 12px; }
+            .control-icon { width: 32px; }
+            .control-input { font-size: 14px; }
+            .inline-btn { padding: 0 11px; margin-right: 6px; }
+            .cred-grid { grid-template-columns: 1fr; }
+        }
+        @media (max-width: 900px) and (min-height: 760px) {
+            .hero-copy { margin-top: 22px; }
+            .hero-meta { margin-top: 18px; }
+            .form-col { padding: 18px 0 8px; }
+            .card-rule { margin-bottom: 14px; }
+            .card-kicker { margin-bottom: 4px; }
+            .card-title { font-size: 23px; margin-bottom: 6px; }
+            .card-sub { margin-bottom: 16px; font-size: 12.5px; }
+            .field { margin-bottom: 11px; }
+            .control { height: 50px; }
+            .field-tip { margin-top: 5px; font-size: 10.5px; }
+            .days-chip { margin: 0 0 12px; padding: 8px 12px; }
+            .submit { height: 52px; margin-top: 6px; }
+            .card-foot { margin-top: 14px; padding-top: 12px; gap: 10px; }
+            .invite-link { height: 40px; }
+        }
+        @media (max-width: 900px) and (min-height: 760px) and (max-height: 900px) {
+            .hero-meta { display: none; }
+            .hero-copy { margin-top: 16px; }
+            .hero-title { font-size: 27px; }
+            .form-col { padding: 12px 0 6px; }
+            .card-rule { margin-bottom: 10px; }
+            .card-sub { margin-bottom: 12px; }
+            .field { margin-bottom: 9px; }
+            .control { height: 46px; }
+            .days-chip { margin: 0 0 10px; padding: 7px 11px; }
+            .submit { height: 48px; }
+            .card-foot { margin-top: 10px; padding-top: 10px; }
+        }
+        @media (max-width: 900px) and (max-height: 620px) {
+            .page-foot { display: none; }
+        }
+        @media (max-width: 900px) and (max-height: 720px) {
+            .auth-shell { padding-top: max(22px, env(safe-area-inset-top, 0px)); }
+            .hero-copy { margin-top: 14px; }
+            .hero-meta { display: none; }
+            .hero-title { font-size: 24px; }
+            .form-col { padding: 12px 0 4px; justify-content: space-evenly; }
+            .card-rule, .card-sub { display: none; }
+            .card-title { margin-bottom: 10px; font-size: 20px; }
+            .field { margin-bottom: 9px; }
+            .control { height: 44px; }
+            .field-tip { display: none; }
+            .days-chip { margin: 0 0 9px; padding: 7px 11px; }
+            .submit { height: 46px; margin-top: 4px; }
+            .card-foot { margin-top: 12px; padding-top: 12px; gap: 8px; }
+            .invite-link { height: 36px; }
+        }
+        @media (max-height: 560px) and (min-width: 901px) {
+            .auth-shell { padding: 36px 0 56px; }
+            .brand-mark { margin-bottom: 28px; }
+        }
     </style>
 </head>
-<body class="bg-gray-100 flex items-center justify-center min-h-screen p-4">
-    <div class="fixed inset-0 pointer-events-none bg-gradient-to-br from-indigo-100/60 via-white to-sky-100/60"></div>
+<body>
 
-    <div id="main-card" class="relative bg-white/95 backdrop-blur p-8 rounded-2xl shadow-xl border border-white/70 w-full max-w-sm transition-all duration-500">
-        
-        <div id="register-form">
-            <div class="text-center mb-8">
-                <h1 class="text-2xl font-bold text-gray-800">🎉 欢迎加入</h1>
-                <p class="text-gray-500 text-sm mt-2">{% if open_mode|default(false) %}当前开放自助注册，填写后即可创建您的专属 Emby 账号{% elif invite_entry|default(false) %}填写邀请码，创建您的专属 Emby 账号{% else %}注册您的专属 Emby 账号{% endif %}</p>
+    <div id="bg-stage" class="bg-stage"></div>
+    <div class="bg-veil"></div>
+    <div class="bg-glow bg-glow-a"></div>
+    <div class="bg-glow bg-glow-b"></div>
+    <div class="bg-fader"></div>
+    <div class="bg-grain"></div>
+
+    <button type="button" onclick="toggleTheme()" class="theme-toggle" aria-label="切换明暗外观" title="切换明暗外观">
+        <i id="theme-icon" class="fa-solid fa-moon"></i>
+    </button>
+
+    <div id="bg-status" class="hidden">
+        <span id="bg-status-text"></span>
+    </div>
+
+    <main class="auth-shell">
+        <section class="brand-col rise" aria-label="品牌介绍">
+            <div class="brand-mark">
+                <img src="/static/img/logo-moli.gif" alt="茉莉 Emby" class="brand-logo">
+                <div class="brand-id">
+                    <span class="brand-kicker">Jasmine · Private Cinema</span>
+                    <span class="brand-name">茉莉 Emby</span>
+                </div>
             </div>
+            <div class="hero-copy">
+                <p class="hero-eyebrow"><span class="hero-dot" aria-hidden="true"></span>私域流媒体 · 邀请注册</p>
+                <h1 class="hero-title">一张邀请码，<br><span class="hero-accent">开启你的放映厅。</span></h1>
+            </div>
+            <ul class="hero-meta" aria-hidden="true">
+                <li><i class="fa-solid fa-film"></i>私人片库</li>
+                <li><i class="fa-solid fa-clock-rotate-left"></i>观看进度同步</li>
+                <li><i class="fa-solid fa-shield-halved"></i>仅限受邀会员</li>
+            </ul>
+            <div class="brand-rule" aria-hidden="true"></div>
+            <p class="brand-foot">您的专属私域流媒体管家</p>
+        </section>
 
-            {% if valid or open_mode|default(false) or invite_entry|default(false) %}
-            <div class="space-y-4">
-                <div>
-                    <label class="block text-sm font-medium text-gray-700 mb-1" for="invite-code">
-                        邀请码
-                        {% if open_mode|default(false) %}<span class="text-[11px] font-normal text-gray-400">（当前开放注册，可不填）</span>{% else %}<span class="text-[11px] font-normal text-gray-400">（必填，需有效且未使用）</span>{% endif %}
-                    </label>
-                    <div class="flex gap-2">
-                        <input type="text" id="invite-code" value="{{ code|default('')|e }}" autocomplete="off" spellcheck="false"
-                            class="flex-1 min-w-0 px-4 py-2 rounded-lg border border-gray-300 focus:ring-2 focus:ring-indigo-500 outline-none uppercase placeholder:normal-case tracking-wide"
-                            placeholder="请输入邀请码" oninput="onInviteInput()">
-                        <button type="button" id="invite-check-btn" onclick="checkInvite()"
-                            class="shrink-0 px-4 py-2 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[13px] font-bold transition-colors active:scale-95 disabled:opacity-60 disabled:cursor-not-allowed">
-                            验证
-                        </button>
+        <section class="form-col">
+            <div id="main-card" class="auth-card rise">
+
+                <div id="register-form">
+                    {% if valid or open_mode|default(false) or invite_entry|default(false) %}
+                    <div class="card-rule" aria-hidden="true"></div>
+                    <p class="card-kicker">Welcome aboard</p>
+                    <h1 class="card-title">加入茉莉放映厅</h1>
+                    <p class="card-sub">{% if open_mode|default(false) %}当前开放自助注册，填写后即可创建您的专属 Emby 账号{% elif invite_entry|default(false) %}填写邀请码，创建您的专属 Emby 账号{% else %}注册您的专属 Emby 账号{% endif %}</p>
+
+                    <div class="field" id="field-invite">
+                        <div class="control">
+                            <label class="field-label" for="invite-code">邀请码</label>
+                            <i class="fa-solid fa-key control-icon" aria-hidden="true"></i>
+                            <input type="text" id="invite-code" value="{{ code|default('')|e }}" autocomplete="off" spellcheck="false"
+                                class="control-input code-input" placeholder="{% if open_mode|default(false) %}当前开放注册，可不填{% else %}请输入邀请码{% endif %}"
+                                oninput="onInviteInput()">
+                            <button type="button" id="invite-check-btn" onclick="checkInvite()" class="inline-btn">验证</button>
+                        </div>
+                        <p id="invite-msg" class="invite-msg {% if valid %}ok{% else %}mute{% endif %}">{% if valid %}✓ 邀请码有效 · {% if days == -1 %}永久有效{% else %}有效期 {{ days }} 天{% endif %}{% elif open_mode|default(false) %}当前开放自助注册，邀请码可不填{% else %}请输入邀请码，点击「验证」确认可用{% endif %}</p>
                     </div>
-                    <p id="invite-msg" class="text-[11.5px] mt-1.5 leading-relaxed {% if valid %}text-green-600 font-medium{% else %}text-gray-400{% endif %}">{% if valid %}✓ 邀请码有效 · {% if days == -1 %}永久有效{% else %}有效期 {{ days }} 天{% endif %}{% elif open_mode|default(false) %}当前开放自助注册，邀请码可不填{% else %}请输入邀请码，点击「验证」确认可用{% endif %}</p>
-                </div>
 
-                <div>
-                    <label class="block text-sm font-medium text-gray-700 mb-1" for="username">用户名</label>
-                    <input type="text" id="username" autocomplete="username" class="w-full px-4 py-2 rounded-lg border border-gray-300 focus:ring-2 focus:ring-indigo-500 outline-none" placeholder="设置一个好记的名字" oninput="clearRegError()">
-                </div>
-                
-                <div>
-                    <label class="block text-sm font-medium text-gray-700 mb-1" for="password">密码</label>
-                    <input type="password" id="password" autocomplete="new-password" class="w-full px-4 py-2 rounded-lg border border-gray-300 focus:ring-2 focus:ring-indigo-500 outline-none" placeholder="至少 8 位，字母+数字 或 字母+符号" oninput="clearRegError()">
-                    <p class="text-[11px] text-gray-400 mt-1.5 leading-relaxed">
-                        需 ≥8 位且不含空格，字母 / 数字 / 符号至少占 2 类（如 pulse2026、pulse2026!）；
-                        不能包含用户名，也不能是 12345678、abcd1234 这类常见弱密码。
-                    </p>
-                </div>
-
-                <div class="bg-indigo-50 text-indigo-700 text-xs p-3 rounded-lg flex items-center">
-                    <span class="mr-2">⏳</span>
-                    <span>账号有效期：<strong id="days-text">{% if valid %}{{ '永久' if days == -1 else days ~ ' 天' }}{% elif open_mode|default(false) %}{{ '永久' if days == -1 else days ~ ' 天' }}{% else %}验证邀请码后显示{% endif %}</strong></span>
-                </div>
-
-                <div id="reg-error" role="alert" class="hidden bg-red-50 border border-red-200 text-red-600 text-[12.5px] font-medium p-3 rounded-lg flex items-start gap-2 leading-relaxed">
-                    <i class="fa-solid fa-circle-exclamation mt-0.5"></i>
-                    <span id="reg-error-text"></span>
-                </div>
-
-                <button onclick="register()" id="reg-btn" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2.5 rounded-lg transition shadow-md mt-4 disabled:opacity-60 disabled:cursor-not-allowed">
-                    立即注册
-                </button>
-            </div>
-            {% elif closed|default(false) %}
-            <div class="text-center py-8">
-                <div class="text-4xl mb-4">🔒</div>
-                <h3 class="text-lg font-bold text-gray-700">暂未开放注册</h3>
-                <p class="text-gray-500 text-sm mt-2">{{ closed_msg or '用户注册暂未开放，请使用邀请码注册' }}</p>
-                <a href="/register?invite=1" class="inline-flex items-center justify-center gap-2 w-full mt-5 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold py-2.5 rounded-lg transition shadow-md">
-                    <i class="fa-solid fa-user-plus"></i> 使用邀请码注册
-                </a>
-                <a href="/login" class="inline-block mt-4 text-xs font-bold text-indigo-600 hover:underline">返回登录</a>
-            </div>
-            {% else %}
-            <div class="text-center py-8">
-                <div class="text-4xl mb-4">💔</div>
-                <h3 class="text-lg font-bold text-gray-700">链接已失效</h3>
-                <p class="text-gray-500 text-sm mt-2">{{ invite_error or '该邀请链接不存在或已达到使用次数上限。' }}</p>
-                <a href="/register?invite=1" class="inline-flex items-center justify-center gap-2 w-full mt-5 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold py-2.5 rounded-lg transition shadow-md">
-                    <i class="fa-solid fa-key"></i> 重新输入邀请码
-                </a>
-                <a href="/login" class="inline-block mt-4 text-xs font-bold text-indigo-600 hover:underline">返回登录</a>
-            </div>
-            {% endif %}
-
-            <p class="text-center text-xs text-gray-400 mt-8">Powered by 茉莉 Emby</p>
-        </div>
-
-        <div id="success-view" class="hidden text-center">
-            <div class="w-16 h-16 bg-green-100 rounded-full flex items-center justify-center mx-auto mb-4">
-                <i class="fa-solid fa-check text-3xl text-green-500"></i>
-            </div>
-            <h2 class="text-2xl font-bold text-gray-800 mb-2">注册成功！</h2>
-            <p class="text-gray-500 text-[13px] mb-1">请截图保存账号，并在下方选择最快节点登录</p>
-            <p id="res-invite-note" class="hidden text-[11.5px] text-emerald-600 font-medium mb-4">
-                <i class="fa-solid fa-circle-check mr-1"></i>邀请码已使用，账号已创建
-            </p>
-
-            <div class="bg-gray-50 rounded-xl p-4 text-left space-y-3 border border-gray-200">
-                <div class="grid grid-cols-2 gap-3 mb-2">
-                    <div>
-                        <span class="text-xs font-bold text-gray-500 block mb-1">👤 用户名</span>
-                        <div class="flex items-center justify-between bg-white px-2 py-1.5 rounded-lg border border-gray-200 shadow-sm">
-                            <code class="text-sm font-bold text-gray-800 truncate" id="res-user">...</code>
-                            <button onclick="copyText('res-user')" class="text-gray-400 hover:text-indigo-500 ml-2" title="复制用户名"><i class="fa-regular fa-copy"></i></button>
+                    <div class="field" id="field-username">
+                        <div class="control">
+                            <label class="field-label" for="username">用户名</label>
+                            <i class="fa-solid fa-user control-icon" aria-hidden="true"></i>
+                            <input type="text" id="username" autocomplete="username" class="control-input"
+                                placeholder="设置一个好记的名字" oninput="clearRegError()">
                         </div>
                     </div>
-                    <div>
-                        <span class="text-xs font-bold text-gray-500 block mb-1">🔑 密码</span>
-                        <div class="flex items-center justify-between bg-white px-2 py-1.5 rounded-lg border border-gray-200 shadow-sm">
-                            <code class="text-sm font-mono text-gray-800 truncate" id="res-pass">...</code>
+
+                    <div class="field" id="field-password">
+                        <div class="control">
+                            <label class="field-label" for="password">密码</label>
+                            <i class="fa-solid fa-lock control-icon" aria-hidden="true"></i>
+                            <input type="password" id="password" autocomplete="new-password" class="control-input"
+                                placeholder="至少 8 位，字母+数字 / 符号" oninput="clearRegError()">
+                            <button type="button" id="reg-pw-toggle" class="pw-toggle" aria-label="显示密码" aria-pressed="false" title="显示密码">
+                                <i class="fa-solid fa-eye" aria-hidden="true"></i>
+                            </button>
+                        </div>
+                        <p class="field-tip">需 ≥8 位、不含空格；字母 / 数字 / 符号至少占 2 类；不能包含用户名或常见弱密码。</p>
+                    </div>
+
+                    <div class="days-chip">
+                        <i class="fa-solid fa-hourglass-half" aria-hidden="true"></i>
+                        <span>有效期 <strong id="days-text">{% if valid %}{{ '永久' if days == -1 else days ~ ' 天' }}{% elif open_mode|default(false) %}{{ '永久' if days == -1 else days ~ ' 天' }}{% else %}验证邀请码后显示{% endif %}</strong></span>
+                    </div>
+
+                    <div id="reg-error" role="alert" class="form-alert hidden">
+                        <i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i>
+                        <span id="reg-error-text"></span>
+                    </div>
+
+                    <button onclick="register()" id="reg-btn" class="submit">
+                        <span id="reg-btn-text">立即注册</span>
+                        <i class="fa-solid fa-arrow-right" aria-hidden="true"></i>
+                    </button>
+                    {% elif closed|default(false) %}
+                    <div class="card-rule" aria-hidden="true"></div>
+                    <p class="card-kicker">Registrations closed</p>
+                    <div class="state-box">
+                        <div class="state-icon"><i class="fa-solid fa-lock" aria-hidden="true"></i></div>
+                        <h3 class="state-title">暂未开放注册</h3>
+                        <p class="state-sub">{{ closed_msg or '用户注册暂未开放，请使用邀请码注册' }}</p>
+                        <a href="/register?invite=1" class="submit" style="text-decoration:none;">
+                            <i class="fa-solid fa-user-plus" aria-hidden="true"></i><span>使用邀请码注册</span>
+                        </a>
+                        <a href="/login" class="text-link"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i>返回登录</a>
+                    </div>
+                    {% else %}
+                    <div class="card-rule" aria-hidden="true"></div>
+                    <p class="card-kicker">Invite expired</p>
+                    <div class="state-box">
+                        <div class="state-icon"><i class="fa-solid fa-link-slash" aria-hidden="true"></i></div>
+                        <h3 class="state-title">链接已失效</h3>
+                        <p class="state-sub">{{ invite_error or '该邀请链接不存在或已达到使用次数上限。' }}</p>
+                        <a href="/register?invite=1" class="submit" style="text-decoration:none;">
+                            <i class="fa-solid fa-key" aria-hidden="true"></i><span>重新输入邀请码</span>
+                        </a>
+                        <a href="/login" class="text-link"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i>返回登录</a>
+                    </div>
+                    {% endif %}
+
+                    {% if valid or open_mode|default(false) or invite_entry|default(false) %}
+                    <div class="card-foot">
+                        <p class="foot-line">已有账号？<a href="/login" class="foot-link">返回登录</a></p>
+                    </div>
+                    {% endif %}
+                </div>
+
+                <div id="success-view" class="hidden">
+                    <div class="success-head">
+                        <div class="success-badge"><i class="fa-solid fa-check" aria-hidden="true"></i></div>
+                        <h2 class="success-title">注册成功！</h2>
+                        <p class="success-sub">请截图保存账号，并在下方选择最快节点登录</p>
+                        <p id="res-invite-note" class="res-note hidden">
+                            <i class="fa-solid fa-circle-check" aria-hidden="true"></i> 邀请码已使用，账号已创建
+                        </p>
+                    </div>
+
+                    <div class="panel">
+                        <div class="cred-grid">
+                            <div>
+                                <span class="cred-label"><i class="fa-solid fa-user" aria-hidden="true"></i>用户名</span>
+                                <div class="cred-box">
+                                    <code id="res-user">...</code>
+                                    <button onclick="copyText('res-user')" class="cred-copy" title="复制用户名" aria-label="复制用户名"><i class="fa-regular fa-copy" aria-hidden="true"></i></button>
+                                </div>
+                            </div>
+                            <div>
+                                <span class="cred-label"><i class="fa-solid fa-key" aria-hidden="true"></i>密码</span>
+                                <div class="cred-box">
+                                    <code id="res-pass">...</code>
+                                    <button onclick="copyText('res-pass')" class="cred-copy" title="复制密码" aria-label="复制密码"><i class="fa-regular fa-copy" aria-hidden="true"></i></button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div id="server-routes-section" class="route-section">
+                            <div class="route-head">
+                                <i class="fa-solid fa-satellite-dish" aria-hidden="true"></i> 可访问节点 (自动测速)
+                            </div>
+                            <div id="route-list-display" class="route-list"></div>
                         </div>
                     </div>
-                </div>
 
-                <div id="server-routes-section" class="pt-2 border-t border-gray-200">
-                    <div class="flex justify-between items-center mb-2">
-                        <span class="text-xs font-bold text-gray-500"><i class="fa-solid fa-satellite-dish text-indigo-500 mr-1"></i> 可访问节点 (自动测速)</span>
+                    <div id="welcome-msg-box" class="welcome-box hidden">
+                        <i class="fa-solid fa-circle-info" aria-hidden="true"></i>
+                        <div id="res-msg"></div>
                     </div>
-                    <div id="route-list-display" class="space-y-1.5 max-h-48 overflow-y-auto mac-scrollbar pr-1">
-                        </div>
+
+                    <a href="{{ client_download_url }}" target="_blank" rel="noopener" class="download-btn">
+                        <i class="fa-solid fa-download" aria-hidden="true"></i> 下载客户端
+                    </a>
                 </div>
-            </div>
 
-            <div id="welcome-msg-box" class="mt-4 p-4 bg-blue-50/80 border border-blue-100 text-blue-800 text-[13px] rounded-xl text-left hidden shadow-sm leading-relaxed">
-                <div class="flex items-start gap-2.5">
-                    <i class="fa-solid fa-circle-info mt-1 text-blue-500 text-lg"></i> 
-                    <div id="res-msg" class="flex-1 w-full"></div>
-                </div>
             </div>
+        </section>
+    </main>
 
-            <div class="mt-6">
-                <a href="{{ client_download_url }}" target="_blank" class="block w-full bg-gray-800 hover:bg-gray-900 text-white font-bold py-2.5 rounded-lg transition text-sm text-center shadow-md">
-                    <i class="fa-solid fa-download mr-2"></i> 下载客户端
-                </a>
-            </div>
-        </div>
-
+    <div class="page-foot">
+        <p id="bg-source">茉莉 Emby · 每一部好片都值得被遇见</p>
     </div>
 
     <script>
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', () => {
+                navigator.serviceWorker.register('/sw.js');
+            });
+        }
+    </script>
+
+    <script>
+        /* 与登录页 / 站内共用同一份主题存储：
+           localStorage.theme / theme / ml_dark 三处同写，注册页切换后进入后台同样是该模式。 */
+        function themeIsDark() {
+            let t = '';
+            try { t = localStorage.getItem('theme') || localStorage.theme || ''; } catch (e) {}
+            if (!t) { try { t = localStorage.getItem('ml_dark') === '1' ? 'dark' : ''; } catch (e) {} }
+            if (t) return t === 'dark';
+            return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        }
+
+        function applyThemeVisual(isDark) {
+            const html = document.documentElement;
+            html.classList.toggle('dark', isDark);
+            const icon = document.getElementById('theme-icon');
+            if (icon) icon.className = isDark ? 'fa-solid fa-sun' : 'fa-solid fa-moon';
+            const btn = document.querySelector('.theme-toggle');
+            if (btn) btn.setAttribute('aria-pressed', isDark ? 'true' : 'false');
+            const meta = document.querySelector('meta[name="theme-color"]');
+            if (meta) meta.setAttribute('content', isDark ? '#08120e' : '#e9f0ec');
+        }
+
+        function initTheme() {
+            applyThemeVisual(document.documentElement.classList.contains('dark'));
+        }
+
+        function toggleTheme() {
+            const nextDark = !themeIsDark();
+            const val = nextDark ? 'dark' : 'light';
+            applyThemeVisual(nextDark);
+            try { localStorage.setItem('theme', val); } catch (e) {}
+            try { localStorage.theme = val; } catch (e) {}
+            try { localStorage.setItem('ml_dark', nextDark ? '1' : '0'); } catch (e) {}
+        }
+
+        initTheme();
+        function syncThemeFromStorage() { applyThemeVisual(themeIsDark()); }
+        window.addEventListener('pageshow', syncThemeFromStorage);
+        document.addEventListener('visibilitychange', function () { if (!document.hidden) syncThemeFromStorage(); });
+
+        /* ================= 背景海报流动墙（与登录页同源） ================= */
+        const wState = { sig: '', timer: 0, busy: false, fails: 0, mode: '', hasData: false, ttl: 90, wrap: null };
+
+        function wStatus(msg) {
+            const box = document.getElementById('bg-status');
+            const txt = document.getElementById('bg-status-text');
+            if (!box || !txt) return;
+            if (msg) { txt.innerText = msg; box.classList.remove('hidden'); }
+            else { box.classList.add('hidden'); }
+        }
+        function wClearTimer() { if (wState.timer) { clearTimeout(wState.timer); wState.timer = 0; } }
+        function wSchedule(sec) {
+            wClearTimer();
+            const wait = Math.max(5, sec || 30);
+            wState.timer = setTimeout(() => wSyncWall(), wait * 1000);
+        }
+        function wRowMetrics() {
+            const isNarrow = window.matchMedia('(max-width: 640px)').matches;
+            const cardH = isNarrow ? 122 : 157;
+            const rowGap = isNarrow ? 10 : 16;
+            const step = cardH + rowGap;
+            const vh = Math.max(window.innerHeight || 0, document.documentElement.clientHeight || 0, 600);
+            const rows = Math.max(3, Math.ceil((vh + step) / step) + 1);
+            const perRow = Math.max(6, Math.ceil((Math.max(window.innerWidth || 0, 900) + 200) / ((isNarrow ? 84 : 108) + rowGap)));
+            return { rows: rows, perRow: perRow, cardH: cardH, step: step };
+        }
+        function wCollectRows(stage, items) {
+            const m = wRowMetrics();
+            const rows = m.rows;
+            const perRow = m.perRow;
+            const pool = items.slice();
+            for (let i = pool.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                const t = pool[i]; pool[i] = pool[j]; pool[j] = t;
+            }
+            const wrap = document.createElement('div');
+            wrap.className = 'bg-wall';
+            for (let r = 0; r < rows; r++) {
+                const row = document.createElement('div');
+                row.className = 'bg-row';
+                row.style.top = (r * m.step - m.cardH * 0.35) + 'px';
+                row.style.animationDuration = (128 + r * 27) + 's';
+                row.style.animationDirection = (r % 2 ? 'reverse' : 'normal');
+                row.style.opacity = (0.84 + (r % 2) * 0.1);
+                for (let d = 0; d < 2; d++) {
+                    for (let k = 0; k < perRow; k++) {
+                        const it = pool[(r * perRow + k) % pool.length];
+                        const card = document.createElement('div');
+                        card.className = 'poster-card';
+                        const img = document.createElement('img');
+                        img.src = it.poster;
+                        img.loading = 'lazy';
+                        img.alt = it.title || '';
+                        card.appendChild(img);
+                        row.appendChild(card);
+                    }
+                }
+                wrap.appendChild(row);
+            }
+            return wrap;
+        }
+        function wSwapWrap(stage, wrap) {
+            const old = wState.wrap;
+            wrap.style.opacity = 0;
+            stage.appendChild(wrap);
+            setTimeout(() => { wrap.style.opacity = 1; }, 30);
+            if (old) {
+                setTimeout(() => {
+                    old.style.opacity = 0;
+                    setTimeout(() => old.remove(), 1000);
+                }, 90);
+            }
+            wState.wrap = wrap;
+        }
+        function wSkeleton(stage) {
+            const wrap = document.createElement('div');
+            wrap.className = 'bg-wall';
+            const m = wRowMetrics();
+            for (let r = 0; r < m.rows; r++) {
+                const row = document.createElement('div');
+                row.className = 'bg-row';
+                row.style.top = (r * m.step - m.cardH * 0.35) + 'px';
+                row.style.animationDuration = (128 + r * 27) + 's';
+                row.style.animationDirection = (r % 2 ? 'reverse' : 'normal');
+                row.style.opacity = 0.7;
+                for (let k = 0; k < m.perRow * 2; k++) {
+                    const card = document.createElement('div');
+                    card.className = 'poster-card poster-skel';
+                    row.appendChild(card);
+                }
+                wrap.appendChild(row);
+            }
+            wState.wrap = wrap;
+            stage.appendChild(wrap);
+        }
+        function wBuild(items) {
+            const stage = document.getElementById('bg-stage');
+            if (!stage) return;
+            wState.items = items;
+            const rm = wRowMetrics();
+            wState.rowKey = rm.rows + 'x' + rm.perRow;
+            const wrap = wCollectRows(stage, items);
+            wSwapWrap(stage, wrap);
+            stage.style.backgroundImage = 'none';
+            wState.hasData = true;
+            wState.mode = 'wall';
+            wStatus('');
+        }
+        async function wFadeback() {
+            if (wState.mode === 'wall') return;
+            try {
+                const res = await fetch('/api/wallpaper');
+                const j = await res.json();
+                if (j && j.status === 'success' && j.url && wState.mode !== 'wall') {
+                    const stage = document.getElementById('bg-stage');
+                    if (stage) {
+                        stage.style.backgroundImage = "url('" + j.url + "')";
+                        stage.style.backgroundSize = 'cover';
+                        stage.style.backgroundPosition = 'center';
+                    }
+                    wState.mode = 'image';
+                }
+            } catch (e) { console.error('BG fallback error:', e); }
+        }
+        async function wSyncWall() {
+            if (wState.busy) { wSchedule(10); return; }
+            if (document.hidden) { wSchedule(20); return; }
+            wState.busy = true;
+            const stage = document.getElementById('bg-stage');
+            if (!stage) { wState.busy = false; return; }
+            if (!wState.hasData && !wState.wrap) {
+                wSkeleton(stage);
+                wStatus('海报加载中…');
+            }
+            let url = '/api/login/posters?limit=24';
+            if (wState.sig) url += '&since=' + encodeURIComponent(wState.sig);
+            try {
+                const res = await fetch(url);
+                const json = await res.json();
+                if (json && json.status === 'success') {
+                    wState.fails = 0;
+                    wState.ttl = json.ttl || 90;
+                    if (json.version && json.version !== wState.sig) {
+                        const items = json.data || [];
+                        if (items.length) {
+                            wBuild(items);
+                            wState.sig = json.version;
+                        } else {
+                            wState.sig = '';
+                            wStatus('暂无可展示海报 · 稍后自动重试');
+                            if (!wState.hasData) wFadeback();
+                        }
+                    }
+                    if (json.cache_ok !== false && wState.hasData) wStatus('');
+                    if (json.cache_ok === false) wStatus('已使用缓存海报 · 稍后自动重试');
+                    wState.busy = false;
+                    wSchedule(json.ttl || 90);
+                    return;
+                }
+                throw new Error((json && json.message) || '海报源暂不可用');
+            } catch (e) {
+                wState.fails++;
+                wState.busy = false;
+                if (wState.hasData) {
+                    wStatus('海报更新失败，稍后自动重试');
+                } else {
+                    wStatus('海报源暂不可用，稍后自动重试');
+                    wFadeback();
+                }
+                const wait = Math.min(120, 10 * Math.pow(2, Math.min(wState.fails, 3)));
+                wSchedule(wait);
+            }
+        }
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) { wState.fails = 0; wSyncWall(); }
+        });
+        let wResizeTimer = 0;
+        window.addEventListener('resize', () => {
+            if (wResizeTimer) clearTimeout(wResizeTimer);
+            wResizeTimer = setTimeout(() => {
+                if (!wState.hasData || !wState.items || !wState.items.length) return;
+                const m = wRowMetrics();
+                const key = m.rows + 'x' + m.perRow;
+                if (key === wState.rowKey) return;
+                const stage = document.getElementById('bg-stage');
+                if (!stage) return;
+                const wrap = wCollectRows(stage, wState.items);
+                wState.rowKey = key;
+                wSwapWrap(stage, wrap);
+            }, 250);
+        });
+        wSyncWall();
+
+        /* ================= 注册表单交互 ================= */
         const OPEN_MODE = {{ 'true' if open_mode|default(false) else 'false' }};
         const INVITE_VALID = {{ 'true' if valid else 'false' }};
         let _inviteCheckedCode = INVITE_VALID ? (document.getElementById('invite-code') || {}).value || '' : '';
@@ -170,8 +1384,10 @@
             box.classList.remove('hidden');
             const card = document.getElementById('main-card');
             if (card) {
+                card.classList.remove('shake');
+                void card.offsetWidth;
                 card.classList.add('shake');
-                setTimeout(() => card.classList.remove('shake'), 460);
+                setTimeout(() => card.classList.remove('shake'), 520);
             }
         }
         function clearRegError() { setRegError(''); }
@@ -181,10 +1397,7 @@
             const el = document.getElementById('invite-msg');
             if (!el) return;
             el.textContent = text || '';
-            el.className = 'text-[11.5px] mt-1.5 leading-relaxed ' + (
-                kind === 'ok' ? 'text-green-600 font-medium' :
-                kind === 'err' ? 'text-red-500 font-medium' : 'text-gray-400'
-            );
+            el.className = 'invite-msg ' + (kind === 'ok' ? 'ok' : kind === 'err' ? 'err' : 'mute');
         }
         function setDaysText(text) {
             const el = document.getElementById('days-text');
@@ -247,6 +1460,32 @@
             _inviteTimer = setTimeout(() => checkInvite(true), 350);
         }
 
+        /* 注册页密码可见性切换 */
+        (function () {
+            const pw = document.getElementById('password');
+            const btn = document.getElementById('reg-pw-toggle');
+            if (!pw || !btn) return;
+            btn.addEventListener('click', () => {
+                const show = pw.type === 'password';
+                pw.type = show ? 'text' : 'password';
+                btn.setAttribute('aria-pressed', show ? 'true' : 'false');
+                btn.setAttribute('aria-label', show ? '隐藏密码' : '显示密码');
+                btn.setAttribute('title', show ? '隐藏密码' : '显示密码');
+                btn.querySelector('i').className = show ? 'fa-solid fa-eye-slash' : 'fa-solid fa-eye';
+                const pos = pw.value.length;
+                pw.focus();
+                try { pw.setSelectionRange(pos, pos); } catch (e) {}
+            });
+        })();
+
+        function setRegLoading(on, text) {
+            const btn = document.getElementById('reg-btn');
+            const txt = document.getElementById('reg-btn-text');
+            if (!btn) return;
+            btn.disabled = !!on;
+            if (txt) txt.textContent = text || (on ? '注册中…' : '立即注册');
+        }
+
         async function register() {
             const btn = document.getElementById('reg-btn');
             const inp = document.getElementById('invite-code');
@@ -262,9 +1501,9 @@
                 return;
             }
             if (code && _inviteCheckedCode !== code) {
-                btn.disabled = true; btn.textContent = '验证中...';
+                setRegLoading(true, '验证中…');
                 const ok = await checkInvite();
-                btn.disabled = false; btn.textContent = '立即注册';
+                setRegLoading(false, '立即注册');
                 if (!ok) { if (inp) inp.focus(); return; }
             }
             if (!u || !p) { showRegError('请填写完整用户名和密码'); return; }
@@ -275,10 +1514,9 @@
             if (/\s/.test(p)) { showRegError('密码不能包含空格'); return; }
             const classes = [/[A-Za-z]/, /\d/, /[^A-Za-z0-9]/].filter(r => r.test(p)).length;
             if (classes < 2) { showRegError('密码需在字母、数字、符号中至少包含 2 类（如 pulse2026、pulse2026!）'); return; }
-            
-            btn.disabled = true;
-            btn.textContent = "注册中...";
-            
+
+            setRegLoading(true, '注册中…');
+
             try {
                 const res = await fetch('/api/register', {
                     method: 'POST',
@@ -290,18 +1528,18 @@
                     })
                 });
                 const json = await res.json();
-                
+
                 if (json.status === 'success') {
                     document.getElementById('register-form').classList.add('hidden');
                     document.getElementById('success-view').classList.remove('hidden');
-                    
+
                     document.getElementById('res-user').textContent = u;
                     document.getElementById('res-pass').textContent = p;
                     if (code) {
                         const note = document.getElementById('res-invite-note');
                         if (note) note.classList.remove('hidden');
                     }
-                    
+
                     if (json.welcome_message) {
                         const formattedMsg = json.welcome_message.replace(/\n/g, '<br>');
                         document.getElementById('res-msg').innerHTML = formattedMsg;
@@ -313,8 +1551,8 @@
                     let pingRoutes = [];
                     try {
                         pingRoutes = JSON.parse(rawUrlStr);
-                        if(!Array.isArray(pingRoutes)) throw new Error();
-                    } catch(e) {
+                        if (!Array.isArray(pingRoutes)) throw new Error();
+                    } catch (e) {
                         pingRoutes = rawUrlStr ? [{name: "默认推荐节点", url: rawUrlStr, is_main: true}] : [];
                     }
                     renderDisplayRoutes(pingRoutes);
@@ -326,13 +1564,11 @@
                         setInviteMsg(msg, 'err');
                     }
                     showRegError(msg);
-                    btn.disabled = false;
-                    btn.textContent = "立即注册";
+                    setRegLoading(false, '立即注册');
                 }
             } catch (e) {
                 showRegError('网络错误，请检查网络后重试');
-                btn.disabled = false;
-                btn.textContent = "立即注册";
+                setRegLoading(false, '立即注册');
             }
         }
 
@@ -347,29 +1583,37 @@
             navigator.clipboard.writeText(text).then(() => alert('节点地址已复制，去播放器粘贴吧！'));
         }
 
+        function escHtml(s) {
+            return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+            }[c]));
+        }
+
         function renderDisplayRoutes(pingRoutes) {
             const container = document.getElementById('route-list-display');
-            if(pingRoutes.length === 0) {
-                container.innerHTML = '<div class="text-center text-[11px] text-gray-400 py-3">管理员未配置访问节点</div>';
+            if (!container) return;
+            if (!pingRoutes.length) {
+                container.innerHTML = '<div class="route-empty">管理员未配置访问节点</div>';
                 return;
             }
 
             let html = '';
-            pingRoutes.sort((a, b) => (b.is_main ? 1 : 0) - (a.is_main ? 1 : 0)).forEach((r, idx) => {
-                const badge = r.is_main ? '<span class="px-1.5 py-[1px] rounded bg-indigo-100 text-indigo-600 text-[9px] font-bold ml-1">极速推荐</span>' : '';
-                
+            pingRoutes.slice().sort((a, b) => (b.is_main ? 1 : 0) - (a.is_main ? 1 : 0)).forEach((r, idx) => {
+                const badge = r.is_main ? '<span class="route-badge">极速推荐</span>' : '';
+                const url = escHtml(r.url || '');
+                const name = escHtml(r.name || '备用线路');
                 html += `
-                    <div class="flex items-center justify-between bg-white p-2.5 rounded-lg border border-gray-100 shadow-sm group hover:border-indigo-200 transition-colors">
-                        <div class="flex items-center gap-2 overflow-hidden w-full">
-                            <div id="ping-status-${idx}" class="w-2 h-2 rounded-full bg-gray-300 shrink-0"></div>
-                            <div class="flex flex-col truncate w-full">
-                                <div class="text-xs font-bold text-gray-800 flex items-center truncate">${r.name || '备用线路'} ${badge}</div>
-                                <div class="text-[10px] text-gray-400 font-mono truncate mt-0.5 select-all">${r.url}</div>
+                    <div class="route-item">
+                        <div class="route-main">
+                            <span id="ping-status-${idx}" class="route-dot"></span>
+                            <div class="route-info">
+                                <div class="route-name">${name} ${badge}</div>
+                                <div class="route-url">${url}</div>
                             </div>
                         </div>
-                        <div class="flex items-center gap-2 shrink-0 pl-2">
-                            <span id="ping-ms-${idx}" class="text-[10px] font-mono font-bold text-gray-400 w-10 text-right">等待中</span>
-                            <button onclick="copyToBoard('${r.url}')" class="w-6 h-6 rounded bg-gray-50 hover:bg-indigo-50 text-gray-400 hover:text-indigo-500 transition-colors flex justify-center items-center" title="复制地址"><i class="fa-regular fa-copy text-[11px]"></i></button>
+                        <div class="route-side">
+                            <span id="ping-ms-${idx}" class="route-ms">等待中</span>
+                            <button type="button" onclick="copyToBoard('${url.replace(/'/g, "\\'")}')" class="route-copy" title="复制地址" aria-label="复制节点地址"><i class="fa-regular fa-copy" aria-hidden="true"></i></button>
                         </div>
                     </div>
                 `;
@@ -382,40 +1626,42 @@
             pingRoutes.forEach((r, idx) => {
                 const statusDot = document.getElementById(`ping-status-${idx}`);
                 const msText = document.getElementById(`ping-ms-${idx}`);
-                statusDot.className = "w-2 h-2 rounded-full bg-blue-400 animate-pulse shrink-0";
+                if (!statusDot || !msText) return;
+                statusDot.className = "route-dot is-wait";
+                msText.className = "route-ms";
                 msText.innerText = "测速中";
 
                 const start = Date.now();
                 const img = new Image();
                 img.src = `${r.url.replace(/\/$/, '')}/web/favicon.ico?t=${Math.random()}`;
-                
+
                 img.onload = () => {
                     const latency = Date.now() - start;
                     msText.innerText = `${latency}ms`;
-                    if(latency < 80) {
-                        statusDot.className = "w-2 h-2 rounded-full bg-green-500 shrink-0";
-                        msText.className = "text-[10px] font-mono font-bold text-green-500 w-10 text-right";
-                    } else if(latency < 200) {
-                        statusDot.className = "w-2 h-2 rounded-full bg-yellow-500 shrink-0";
-                        msText.className = "text-[10px] font-mono font-bold text-yellow-500 w-10 text-right";
+                    if (latency < 80) {
+                        statusDot.className = "route-dot is-ok";
+                        msText.className = "route-ms is-ok";
+                    } else if (latency < 200) {
+                        statusDot.className = "route-dot is-warn";
+                        msText.className = "route-ms is-warn";
                     } else {
-                        statusDot.className = "w-2 h-2 rounded-full bg-red-500 shrink-0";
-                        msText.className = "text-[10px] font-mono font-bold text-red-500 w-10 text-right";
+                        statusDot.className = "route-dot is-bad";
+                        msText.className = "route-ms is-bad";
                     }
                 };
-                
+
                 img.onerror = () => {
                     msText.innerText = "超时";
-                    statusDot.className = "w-2 h-2 rounded-full bg-red-500 shrink-0";
-                    msText.className = "text-[10px] font-mono font-bold text-red-500 w-10 text-right";
+                    statusDot.className = "route-dot is-bad";
+                    msText.className = "route-ms is-bad";
                 };
 
                 setTimeout(() => {
-                    if(msText.innerText === "测速中") {
+                    if (msText.innerText === "测速中") {
                         img.src = ""; // 强行阻断
                         msText.innerText = "超时";
-                        statusDot.className = "w-2 h-2 rounded-full bg-red-500 shrink-0";
-                        msText.className = "text-[10px] font-mono font-bold text-red-500 w-10 text-right";
+                        statusDot.className = "route-dot is-bad";
+                        msText.className = "route-ms is-bad";
                     }
                 }, 3000);
             });
