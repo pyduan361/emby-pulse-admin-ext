@@ -91,29 +91,6 @@
         </div>
     </div>
 
-    <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-4">
-        <div onclick="setFilter('all')" class="apple-card p-5 !rounded-2xl cursor-pointer hover:border-gray-300 dark:hover:border-gray-500 group">
-            <div class="text-gray-500 dark:text-gray-400 text-[11px] font-bold mb-1.5 uppercase tracking-widest"><i class="fa-solid fa-users mr-1"></i>总用户数</div>
-            <div class="text-2xl md:text-3xl font-black text-gray-900 dark:text-white font-mono" id="stat-total">0</div>
-        </div>
-        <div onclick="setFilter('vip')" class="apple-card p-5 !rounded-2xl cursor-pointer hover:border-brand-300 dark:hover:border-brand-500 group">
-            <div class="text-brand-500 text-[11px] font-bold mb-1.5 uppercase tracking-widest"><i class="fa-solid fa-crown mr-1"></i>VIP 会员</div>
-            <div class="text-2xl md:text-3xl font-black text-brand-600 dark:text-brand-400 font-mono" id="stat-vip">0</div>
-        </div>
-        <div onclick="setFilter('active')" class="apple-card p-5 !rounded-2xl cursor-pointer hover:border-green-300 dark:hover:border-green-500 group">
-            <div class="text-green-500 text-[11px] font-bold mb-1.5 uppercase tracking-widest"><i class="fa-solid fa-circle-check mr-1"></i>活跃正常</div>
-            <div class="text-2xl md:text-3xl font-black text-green-600 dark:text-green-400 font-mono" id="stat-active">0</div>
-        </div>
-        <div onclick="setFilter('expiring')" class="apple-card p-5 !rounded-2xl cursor-pointer hover:border-amber-300 dark:hover:border-amber-500 group">
-            <div class="text-amber-500 text-[11px] font-bold mb-1.5 uppercase tracking-widest"><i class="fa-solid fa-clock mr-1"></i>7天内到期</div>
-            <div class="text-2xl md:text-3xl font-black text-amber-600 dark:text-amber-400 font-mono" id="stat-expiring">0</div>
-        </div>
-        <div onclick="setFilter('error')" class="apple-card p-5 !rounded-2xl cursor-pointer hover:border-red-300 dark:hover:border-red-500 group">
-            <div class="text-red-500 text-[11px] font-bold mb-1.5 uppercase tracking-widest"><i class="fa-solid fa-ban mr-1"></i>已封禁/过期</div>
-            <div class="text-2xl md:text-3xl font-black text-red-600 dark:text-red-400 font-mono" id="stat-error">0</div>
-        </div>
-    </div>
-
     <div class="flex flex-wrap items-center gap-2 mt-1" id="filter-chips">
         <button data-chip="all"      onclick="setFilter('all')"      class="filter-chip px-3.5 py-1.5 rounded-full text-[12px] font-bold bg-white dark:bg-apple-cardDark border border-gray-200 dark:border-white/10 text-gray-600 dark:text-gray-300 transition-all">全部 <span class="opacity-60" id="chip-n-all">0</span></button>
         <button data-chip="bound"    onclick="setFilter('bound')"    class="filter-chip px-3.5 py-1.5 rounded-full text-[12px] font-bold bg-white dark:bg-apple-cardDark border border-gray-200 dark:border-white/10 text-gray-600 dark:text-gray-300 transition-all">🔗 已绑定 TG <span class="opacity-60" id="chip-n-bound">0</span></button>
@@ -823,12 +800,6 @@ function renderUsers() {
     const nVip = users.filter(u => u.IsVIP).length;
     const nBound = users.filter(u => !!u.TgChatId).length;
     const nAdmin = users.filter(u => u.IsAdmin).length;
-
-    document.getElementById('stat-total').innerText = users.length;
-    document.getElementById('stat-vip').innerText = nVip;
-    document.getElementById('stat-active').innerText = nValid;
-    document.getElementById('stat-expiring').innerText = nExpiring;
-    document.getElementById('stat-error').innerText = nDisabled + nExpired;
 
     const setN = (id, v) => { const el = document.getElementById(id); if (el) el.innerText = v; };
     setN('chip-n-all', users.length);
