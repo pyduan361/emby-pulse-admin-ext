@@ -1532,7 +1532,8 @@ class MyFreqUiApiTest(unittest.TestCase):
         self.assertNotIn("位花友 · 入驻", me)
         # 个人中心等会员页的隐藏顶栏由 layout.html 统一处理（body.is-member .p-topbar）
         layout = self._read(TEMPLATES_DIR, "layout.html")
-        self.assertIn("body.is-member .p-topbar { display: none !important; }", layout)
+        self.assertIn("body.is-member .p-topbar,", layout)
+        self.assertIn("body.no-topbar .p-topbar { display: none !important; }", layout)
         # 频率排行已并入求片页；个人中心入口为「请求频率」→ /myfreq
         self.assertNotIn("频率排行", me)
         self.assertNotIn('href="/rank"', me)
@@ -5079,7 +5080,8 @@ class MemberTopbarUnitsAndDarkBackTest(unittest.TestCase):
         layout = self._read(TEMPLATES_DIR, "layout.html")
         # 非管理员页面统一打 is-member 标记，由布局样式统一隐藏旧顶栏
         self.assertIn("{% if not is_admin %} is-member{% endif %}", layout)
-        self.assertIn("body.is-member .p-topbar { display: none !important; }", layout)
+        self.assertIn("body.is-member .p-topbar,", layout)
+        self.assertIn("body.no-topbar .p-topbar { display: none !important; }", layout)
         # 会员页不再各自写局部覆盖，统一走布局规则
         for name in ("me.html", "reqs.html", "menu.html"):
             tpl = self._read(TEMPLATES_DIR, name)
@@ -5129,3 +5131,23 @@ class MemberTopbarUnitsAndDarkBackTest(unittest.TestCase):
         menu = self._read(TEMPLATES_DIR, "menu.html")
         self.assertIn("window.addEventListener('pageshow', initDark);", menu)
         self.assertIn("localStorage.setItem('theme', on ? 'dark' : 'light');", menu)
+
+
+class AdminTopbarOnlyOnDataPagesTest(unittest.TestCase):
+    """管理后台顶栏只保留在「数据与分析」页面，其他管理页与会员页一样收起。"""
+
+    def _read(self):
+        with open(os.path.join(TEMPLATES_DIR, "layout.html"), encoding="utf-8") as f:
+            return f.read()
+
+    def test_admin_topbar_only_on_data_pages(self):
+        layout = self._read()
+        # 数据页面白名单（侧栏「数据与分析」分组）才保留顶栏
+        self.assertIn(
+            "{% set _topbar_keep = {'dashboard': 1, 'playreport': 1, 'reqfreq': 1, 'loadtriage': 1, 'content': 1, 'details': 1, 'history': 1} %}",
+            layout,
+        )
+        self.assertIn("{% if is_admin and not _topbar_keep.get(active_page) %} no-topbar{% endif %}", layout)
+        self.assertIn("body.no-topbar .p-topbar { display: none !important; }", layout)
+        # 会员端隐藏规则仍在
+        self.assertIn("body.is-member .p-topbar,", layout)
