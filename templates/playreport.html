@@ -106,11 +106,17 @@
     <div class="p-page-head">
         <div>
             <h1 class="p-page-title">
-                <i class="fa-solid fa-users-viewfinder text-brand-500 text-[20px]"></i> 播放报表
+                <i class="fa-solid fa-users-viewfinder text-brand-500 text-[20px]"></i> {% if is_admin %}播放报表{% else %}我的播放记录{% endif %}
             </h1>
-            <p class="p-page-desc">按用户看谁在看、看多久、什么时候看 · <span id="range-label">近 7 天</span></p>
+            <p class="p-page-desc">{% if is_admin %}按用户看谁在看、看多久、什么时候看{% else %}只展示我自己的播放统计与观看画像{% endif %} · <span id="range-label">近 7 天</span></p>
         </div>
         <div class="flex items-center gap-2.5 flex-wrap">
+            {% if is_admin %}
+            <div class="p-seg" id="scope-seg" title="数据范围">
+                <button class="p-seg-item active" data-scope="all">全站</button>
+                <button class="p-seg-item" data-scope="mine">我的</button>
+            </div>
+            {% endif %}
             <div class="p-seg" id="range-seg">
                 <button class="p-seg-item" data-range="24h">24 小时</button>
                 <button class="p-seg-item active" data-range="7d">近 7 天</button>
@@ -176,8 +182,8 @@
         <div class="p-card p-col-8" {% if not is_admin %}style="display:none"{% endif %}>
             <div class="p-card-head">
                 <div>
-                    <div class="p-card-title"><i class="fa-solid fa-ranking-star"></i> {% if is_admin %}用户播放排行{% else %}我的播放统计{% endif %}</div>
-                    <div class="p-card-sub">点任意一行看这个人的播放画像</div>
+                    <div class="p-card-title" id="rank-title"><i class="fa-solid fa-ranking-star"></i> {% if is_admin %}用户播放排行{% else %}我的播放统计{% endif %}</div>
+                    <div class="p-card-sub" id="rank-sub">点任意一行看这个人的播放画像</div>
                 </div>
                 <div class="flex items-center gap-2.5 flex-wrap">
                     <div class="pr-search">
@@ -215,7 +221,7 @@
         <div class="p-card p-col-4 pr-hm-card" {% if not is_admin %}style="display:none"{% endif %}>
             <div class="p-card-head">
                 <div>
-                    <div class="p-card-title"><i class="fa-solid fa-grip"></i> {% if is_admin %}各用户时段偏好{% else %}我的时段偏好{% endif %}</div>
+                    <div class="p-card-title" id="hm-title"><i class="fa-solid fa-grip"></i> {% if is_admin %}各用户时段偏好{% else %}我的时段偏好{% endif %}</div>
                     <div class="p-card-sub">颜色越深 = 这个时段播放越多</div>
                 </div>
             </div>
@@ -237,7 +243,7 @@
                     <div class="p-card-sub" id="u-sub">点上方排行的任意一行，这里会展开他的播放画像</div>
                 </div>
             </div>
-            <button onclick="exportCsv()" class="p-btn p-btn-soft p-btn-sm">
+            <button onclick="exportCsv()" class="p-btn p-btn-soft p-btn-sm" id="u-export-btn">
                 <i class="fa-solid fa-download"></i> 导出此人记录
             </button>
         </div>
@@ -248,8 +254,12 @@
 
     <p class="text-[12px] p-muted mb-6" style="line-height:1.7">
         <i class="fa-solid fa-circle-info mr-1"></i>
+        {% if is_admin %}
         这里是「人」的视角：谁看得最多、什么时段活跃、偏爱什么内容。
-        全站概览在「仪表盘」，逐条播放记录在「播放历史」，三个页面各管一段，不重复。
+        右上角可切换「全站 / 我的」；全站概览在「仪表盘」，逐条播放记录在「播放历史」，三个页面各管一段，不重复。
+        {% else %}
+        这里只展示我自己的播放统计、时段偏好与观看画像，不会显示其他用户的记录；可随时导出我自己的播放明细。
+        {% endif %}
     </p>
 
 </div>
@@ -262,7 +272,11 @@
    排行/热力：/api/stats/user_rank      画像：/api/stats/user_report
    导出：    /api/stats/export.csv
    ============================================================ */
-const ST = { range: '7d', start: '', end: '', sort: 'secs', search: '', userId: '', users: [] };
+const ST = {
+    range: '7d', start: '', end: '', sort: 'secs', search: '', userId: '', users: [],
+    isAdmin: {% if is_admin %}true{% else %}false{% endif %},
+    scope: '{% if is_admin %}all{% else %}mine{% endif %}'
+};
 const COLORS = ['#14663d','#06b6d4','#8b5cf6','#f59e0b','#10b981','#ef4444','#ec4899','#64748b'];
 let uChart = null;
 
@@ -281,10 +295,30 @@ function fmtWhen(s) {
     return s.length >= 16 ? s.slice(5, 16) : (s || '—');
 }
 function qs(extra) {
-    const p = new URLSearchParams({ range: ST.range });
+    const p = new URLSearchParams({ range: ST.range, scope: ST.scope });
     if (ST.range === 'custom') { p.set('start', ST.start); p.set('end', ST.end); }
     if (extra) Object.entries(extra).forEach(([k, v]) => v != null && p.set(k, v));
     return p.toString();
+}
+/* 数据范围（管理员可切全站/我的；普通用户固定只看自己） */
+function applyScopeUI() {
+    const mine = ST.scope !== 'all';
+    const rt = document.getElementById('rank-title');
+    if (rt) rt.innerHTML = '<i class="fa-solid fa-ranking-star"></i> ' + (mine ? '我的播放统计' : '用户播放排行');
+    const rs = document.getElementById('rank-sub');
+    if (rs) rs.textContent = mine ? '统计我本人在所选区间的播放情况' : '点任意一行看这个人的播放画像';
+    const ht = document.getElementById('hm-title');
+    if (ht) ht.innerHTML = '<i class="fa-solid fa-grip"></i> ' + (mine ? '我的时段偏好' : '各用户时段偏好');
+    const eb = document.getElementById('u-export-btn');
+    if (eb) eb.innerHTML = '<i class="fa-solid fa-download"></i> ' + (mine ? '导出我的记录' : '导出此人记录');
+    const fu = document.getElementById('foot-users');
+    if (fu) fu.textContent = mine ? '所选区间有播放记录（本人）' : '该区间有播放记录的人';
+    const fd = document.getElementById('foot-dur');
+    if (fd) fd.textContent = mine ? '本人累计' : '全部用户累计';
+    const fa = document.getElementById('foot-avg');
+    if (fa) fa.textContent = mine ? '本人平均每次' : '总时长 ÷ 活跃用户';
+    const fi = document.getElementById('foot-items');
+    if (fi) fi.textContent = mine ? '我播放过的不同影视条目' : '不同影视条目';
 }
 async function getJSON(url) {
     try {
@@ -311,6 +345,7 @@ async function loadAll(manual) {
         return;
     }
     ST.users = d.users || [];
+    applyScopeUI();
     document.getElementById('range-label').textContent = d.label || '';
 
     const t = d.total || {};
@@ -421,9 +456,13 @@ function renderMatrix() {
 
 /* ---------- 单用户画像 ---------- */
 function renderUserEmpty() {
-    document.getElementById('u-title').textContent = '选一个用户';
-    document.getElementById('u-sub').textContent = '点上方排行的任意一行，这里会展开他的播放画像';
-    document.getElementById('u-body').innerHTML = '<div class="pr-empty-mini">还没有选中用户</div>';
+    const mine = ST.scope !== 'all';
+    document.getElementById('u-title').textContent = mine ? '我的播放画像' : '选一个用户';
+    document.getElementById('u-sub').textContent = mine
+        ? '所选区间还没有播放记录'
+        : '点上方排行的任意一行，这里会展开他的播放画像';
+    document.getElementById('u-body').innerHTML = '<div class="pr-empty-mini">'
+        + (mine ? '这个区间还没有我的播放记录' : '还没有选中用户') + '</div>';
 }
 
 async function selectUser(uid, quiet) {
@@ -436,11 +475,14 @@ async function selectUser(uid, quiet) {
     const ava = document.getElementById('u-ava');
     ava.textContent = (meta.name || '?').slice(0, 1).toUpperCase();
     ava.style.background = COLORS[(idx < 0 ? 0 : idx) % COLORS.length];
-    document.getElementById('u-title').textContent = short(meta.name) + ' 的播放画像';
-    document.getElementById('u-sub').textContent = '排行第 ' + (idx + 1) + ' 名 · ' + (meta.client || '未知客户端');
+    const mineMode = ST.scope !== 'all';
+    document.getElementById('u-title').textContent = mineMode ? '我的播放画像' : (short(meta.name) + ' 的播放画像');
+    document.getElementById('u-sub').textContent = mineMode
+        ? ((meta.name || '我') + (meta.client ? (' · ' + meta.client) : ''))
+        : ('排行第 ' + (idx + 1) + ' 名 · ' + (meta.client || '未知客户端'));
     document.getElementById('u-body').innerHTML = '<div class="pr-empty-mini">加载中…</div>';
 
-    const j = await getJSON('/api/stats/user_report?' + qs({ user_id: uid }));
+    const j = await getJSON('/api/stats/user_report?' + qs(mineMode ? {} : { user_id: uid }));
     const d = j && j.data ? j.data : null;
     if (!d) {
         document.getElementById('u-body').innerHTML = '<div class="pr-empty-mini">这个用户的数据读不到</div>';
@@ -550,6 +592,20 @@ function renderUserTrend(d) {
 }
 
 /* ---------- 交互 ---------- */
+document.querySelectorAll('#scope-seg .p-seg-item').forEach(b => {
+    b.onclick = () => {
+        if (ST.scope === b.dataset.scope) return;
+        document.querySelectorAll('#scope-seg .p-seg-item').forEach(x => x.classList.remove('active'));
+        b.classList.add('active');
+        ST.scope = b.dataset.scope;
+        ST.userId = '';
+        ST.search = '';
+        const inp = document.getElementById('rank-search');
+        if (inp) inp.value = '';
+        applyScopeUI();
+        loadAll(true);
+    };
+});
 document.querySelectorAll('#range-seg .p-seg-item').forEach(b => {
     b.onclick = () => {
         document.querySelectorAll('#range-seg .p-seg-item').forEach(x => x.classList.remove('active'));
@@ -574,10 +630,12 @@ function applyCustomRange() {
     loadAll(true);
 }
 function exportCsv() {
-    let url = '/api/stats/export.csv?' + qs({ limit: 20000 });
-    if (ST.userId) url += '&user_id=' + encodeURIComponent(ST.userId);
-    window.location.href = url;
+    // 普通用户 / 管理员「我的」：导出本人明细；管理员「全站」：没选人就导全站，选了人导该用户
+    const extra = { limit: 20000 };
+    if (ST.scope === 'all' && ST.userId) extra.user_id = ST.userId;
+    window.location.href = '/api/stats/export.csv?' + qs(extra);
 }
+applyScopeUI();
 loadAll(false);
 </script>
 {% endblock %}

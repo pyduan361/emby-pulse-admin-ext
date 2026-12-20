@@ -3991,3 +3991,115 @@ class RegistrationGateTest(unittest.TestCase):
         self.assertIn('"/register"', main_py)
         # 未登录/会员均可访问注册页与注册接口
         self.assertIn('"/api/register"', main_py)
+
+
+class PlaybackScopeTest(unittest.TestCase):
+    """播放记录数据范围：普通用户只能看本人，管理员可切换「全站 / 我的」。"""
+
+    def _read(self, *parts):
+        with open(os.path.join(APP_ROOT, *parts), encoding="utf-8") as f:
+            return f.read()
+
+    def _req(self, session):
+        class _Req:
+            pass
+        r = _Req()
+        r.session = session
+        return r
+
+    def _member(self):
+        return self._req({"req_user": {"Id": "m1", "Name": "member"}})
+
+    def _admin(self):
+        return self._req({"user": {"is_admin": True},
+                          "req_user": {"Id": "adm", "Name": "admin"}})
+
+    def test_playreport_template_scope_switch_and_member_copy(self):
+        tpl = self._read("templates", "playreport.html")
+        for k in ('id="scope-seg"', 'data-scope="all"', 'data-scope="mine"',
+                  "我的播放记录", "function applyScopeUI()", "applyScopeUI();",
+                  "scope: ST.scope",
+                  "scope: '{% if is_admin %}all{% else %}mine{% endif %}'",
+                  "我的播放画像", "ST.scope === 'all' && ST.userId",
+                  'id="rank-title"', 'id="hm-title"', 'id="u-export-btn"'):
+            self.assertIn(k, tpl)
+        i = tpl.index('id="scope-seg"')
+        self.assertIn("{% if is_admin %}", tpl[i - 120:i])
+        # 普通用户页面只讲「我的播放记录」，不再提示去仪表盘/播放历史
+        j = tpl.index("只展示我自己的播放统计与观看画像")
+        self.assertIn("{% if is_admin %}", tpl[j - 220:j])
+
+    def test_user_rank_member_always_self_admin_scope(self):
+        from app.routers import analytics as A
+        with mock.patch.object(A, "_swr", side_effect=lambda ck, fn: fn()), \
+                mock.patch.object(A, "_build_user_rank", return_value={"users": []}) as build:
+            A.api_user_rank(self._member(), scope="all", limit=5)
+            self.assertEqual(build.call_args[0][5], "m1")
+            self.assertIn("m1", build.call_args[0][0])
+            A.api_user_rank(self._admin(), scope="all", limit=5)
+            self.assertIsNone(build.call_args[0][5])
+            A.api_user_rank(self._admin(), scope="mine", limit=5)
+            self.assertEqual(build.call_args[0][5], "adm")
+
+    def test_user_report_member_forced_self_admin_scope(self):
+        from app.routers import analytics as A
+        with mock.patch.object(A, "_swr", return_value={"k": 1}) as swr:
+            A.api_user_report(self._member(), "other", range="7d", scope="all")
+            self.assertIn("ur:m1:", swr.call_args[0][0])
+            A.api_user_report(self._admin(), "other", range="7d", scope="all")
+            self.assertIn("ur:other:", swr.call_args[0][0])
+            A.api_user_report(self._admin(), "other", range="7d", scope="mine")
+            self.assertIn("ur:adm:", swr.call_args[0][0])
+
+    def test_export_csv_member_forced_self_admin_scope(self):
+        from app.routers import analytics as A
+        with mock.patch.object(A, "_rows", return_value=[]), \
+                mock.patch.object(A, "_user_name_map", return_value={}), \
+                mock.patch.object(A, "_where", return_value=("", ())) as wh:
+            A.api_export_csv(self._member(), range="7d", user_id="other", scope="all")
+            self.assertEqual(wh.call_args[0][0], "m1")
+            A.api_export_csv(self._admin(), range="7d", user_id="other", scope="all")
+            self.assertEqual(wh.call_args[0][0], "other")
+            A.api_export_csv(self._admin(), range="7d", user_id="other", scope="mine")
+            self.assertEqual(wh.call_args[0][0], "adm")
+
+
+class MyReqIntegratedModuleTest(unittest.TestCase):
+    """个人中心「我的求片」：入口与内容集成同一模块，统一数据/交互状态。"""
+
+    def _read(self, *parts):
+        with open(os.path.join(APP_ROOT, *parts), encoding="utf-8") as f:
+            return f.read()
+
+    def test_entry_and_panel_live_in_same_quick_module(self):
+        tpl = self._read("templates", "me.html")
+        for k in ('id="meQuick"', 'id="myReqEntry"', 'id="myReqPanel"',
+                  'aria-controls="myReqPanel"', 'onclick="showMyReqs()"',
+                  'id="myReqFold"', 'onclick="toggleMyReqs()"',
+                  "function showMyReqs(", "function toggleMyReqs(",
+                  "function _syncReqPanel(", "REQ_MOD.open",
+                  'id="myReqPanelCount"', "me-req-panel"):
+            self.assertIn(k, tpl)
+        # 旧跳转与勋章下方独立卡片已移除，避免重复内容
+        self.assertNotIn("scrollToReqs", tpl)
+        self.assertNotIn('id="myReqCard"', tpl)
+        i = tpl.index('id="meQuick"')
+        entry = tpl.index('id="myReqEntry"', i)
+        panel = tpl.index('id="myReqPanel"', i)
+        medal = tpl.index('id="me-medal-card"', i)
+        self.assertLess(entry, panel)
+        self.assertLess(panel, medal)
+        # 勋章卡不再包含求片列表
+        seg = tpl[medal:tpl.index("me-rows", medal)]
+        self.assertNotIn('id="reqList"', seg)
+        # 同一份求片数据同时驱动状态条计数与模块计数
+        j = tpl.index("async function loadReqs()")
+        body = tpl[j:j + 1200]
+        for k in ("reqCount", "myReqPanelCount", "REQ_MOD.loaded = true"):
+            self.assertIn(k, body)
+        # 点击「我的求片」= 展开并定位，不是跳到别的卡片
+        k = tpl.index("function showMyReqs()")
+        seg = tpl[k:k + 420]
+        self.assertIn("REQ_MOD.open = true", seg)
+        self.assertIn("_syncReqPanel()", seg)
+        self.assertIn("scrollIntoView", seg)

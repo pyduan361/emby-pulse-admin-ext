@@ -68,8 +68,15 @@
     .me-signin-cell:active .me-signin-only { transform: scale(.92); }
     .me-signin-cell.is-busy { pointer-events: none; opacity: .72; }
 
-    /* 快捷入口 */
-    .me-quick { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-top: 14px; padding: 12px 6px; background: var(--card); border-radius: 20px; box-shadow: var(--shadow); }
+    /* 快捷入口 + 我的求片 集成模块（同一张卡片：入口瓦片 + 可展开内容区） */
+    .me-quick { margin-top: 14px; padding: 12px 6px; background: var(--card); border-radius: 20px; box-shadow: var(--shadow); }
+    .me-quick-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+    .me-req-panel { margin-top: 10px; padding: 12px 10px 4px; border-top: 1px solid var(--line); }
+    .me-req-panel[hidden] { display: none; }
+    .me-req-panel-hd { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 2px 6px; }
+    .me-req-panel-hd .me-card-t { font-size: 16.5px; }
+    .me-req-panel-acts { display: flex; align-items: center; gap: 12px; flex: 0 0 auto; }
+    .me-req-fold { border: none; background: transparent; padding: 4px 0; color: var(--muted); font-size: 12.5px; cursor: pointer; }
     .me-tile-btn { display: flex; flex-direction: column; align-items: center; gap: 6px; border: none; background: transparent; padding: 4px 0; text-decoration: none; color: var(--ink); min-width: 0; cursor: pointer; }
     .me-tile { width: 56px; height: 56px; border-radius: 16px; display: flex; align-items: center; justify-content: center; background: var(--green-100); color: var(--green-700); }
     .me-tile svg { width: 26px; height: 26px; display: block; }
@@ -289,14 +296,16 @@
         .me-page { max-width: 1440px; padding: 18px 24px 44px; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
         .me-page > .me-profile { grid-column: 1 / 3; grid-row: 1; margin-top: 0; }
         /* 四格快捷入口通栏：改成横排（图标 + 文字），铺满一行不再只占半列 */
-        .me-page > .me-quick { grid-column: 1 / 3; grid-row: 2; margin-top: 0; display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 12px; }
+        .me-page > .me-quick { grid-column: 1 / 3; grid-row: 2; margin-top: 0; display: block; padding: 10px 12px; }
+        .me-page > .me-quick .me-quick-grid { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
         .me-page > .me-quick .me-tile-btn { flex: 1 1 0; flex-direction: row; justify-content: flex-start; gap: 10px; padding: 10px 14px; border-radius: 14px; background: var(--green-50); border: 1px solid #e3f0e6; min-width: 0; }
         .me-page > .me-quick .me-tile { width: 42px; height: 42px; border-radius: 12px; flex: 0 0 auto; background: var(--green-100); }
         .me-page > .me-quick .me-tile svg { width: 20px; height: 20px; }
         .me-page > .me-quick .me-tile-lbl { font-size: 14px; font-weight: 600; text-align: left; }
-        /* 第 4 行：左「我的求片」 / 右「我的勋章」两个卡片等高（底边也对齐） */
-        .me-page > #me-medal-card { grid-column: 2; grid-row: 3; margin-top: 0; align-self: stretch; }
-        .me-page > #myReqCard { grid-column: 1; grid-row: 3; margin-top: 0; align-self: stretch; }
+        .me-page > .me-quick .me-req-panel { padding: 12px 6px 4px; }
+        .me-page > .me-quick #reqList { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 20px; }
+        .me-page > .me-quick #reqList > .p-empty { grid-column: 1 / -1; }
+        .me-page > #me-medal-card { grid-column: 1 / 3; grid-row: 3; margin-top: 0; align-self: stretch; }
         .me-page > .me-rows { grid-column: 1 / 3; grid-row: 4; margin-top: 0; }
         .me-card { margin-top: 0; }
         .sheet-overlay { align-items: center; }
@@ -390,11 +399,23 @@
         </div>
     </div>
 
-    <div class="me-quick">
-        <a class="me-tile-btn" href="/reqs"><span class="me-tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18M7 5v14M17 5v14"/></svg></span><span class="me-tile-lbl">求片</span></a>
-        <button type="button" class="me-tile-btn" onclick="scrollToReqs()"><span class="me-tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12v18l-6-4.5L6 21z"/></svg></span><span class="me-tile-lbl">我的求片</span></button>
-        <a class="me-tile-btn" href="/playreport"><span class="me-tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l6-3.5z"/></svg></span><span class="me-tile-lbl">播放记录</span></a>
-        <a class="me-tile-btn" href="/me/favs"><span class="me-tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20.5C7 16.5 3.5 13.3 3.5 9.6A4.6 4.6 0 0 1 12 6.7a4.6 4.6 0 0 1 8.5 2.9c0 3.7-3.5 6.9-8.5 10.9z"/></svg></span><span class="me-tile-lbl">收藏</span></a>
+    <div class="me-quick" id="meQuick">
+        <div class="me-quick-grid">
+            <a class="me-tile-btn" href="/reqs"><span class="me-tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18M7 5v14M17 5v14"/></svg></span><span class="me-tile-lbl">求片</span></a>
+            <button type="button" class="me-tile-btn" id="myReqEntry" aria-controls="myReqPanel" aria-expanded="true" onclick="showMyReqs()"><span class="me-tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12v18l-6-4.5L6 21z"/></svg></span><span class="me-tile-lbl">我的求片</span></button>
+            <a class="me-tile-btn" href="/playreport"><span class="me-tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l6-3.5z"/></svg></span><span class="me-tile-lbl">播放记录</span></a>
+            <a class="me-tile-btn" href="/me/favs"><span class="me-tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20.5C7 16.5 3.5 13.3 3.5 9.6A4.6 4.6 0 0 1 12 6.7a4.6 4.6 0 0 1 8.5 2.9c0 3.7-3.5 6.9-8.5 10.9z"/></svg></span><span class="me-tile-lbl">收藏</span></a>
+        </div>
+        <div class="me-req-panel" id="myReqPanel">
+            <div class="me-req-panel-hd">
+                <div class="me-card-t">我的求片 <span class="me-count" id="myReqPanelCount"></span> <span class="me-quota-ic hidden" id="myReqQuota"></span></div>
+                <div class="me-req-panel-acts">
+                    <a class="me-all" href="/reqs">去求片 ›</a>
+                    <button type="button" class="me-req-fold" id="myReqFold" aria-controls="myReqPanel" aria-expanded="true" onclick="toggleMyReqs()">收起</button>
+                </div>
+            </div>
+            <div id="reqList"><div class="p-empty"><i class="fa-solid fa-rotate fa-spin"></i><span>加载中…</span></div></div>
+        </div>
     </div>
 
     <div class="me-card me-medal-card" id="me-medal-card">
@@ -410,14 +431,6 @@
             </div>
             <button type="button" class="me-exp-unlock" id="expUnlock" onclick="expUnlockTap()">体验解锁动画<br>模拟达成下一枚</button>
         </div>
-    </div>
-
-    <div class="me-card me-list-card" id="myReqCard">
-        <div class="me-card-hd">
-            <div class="me-card-t">我的求片 <span class="me-quota-ic hidden" id="myReqQuota"></span></div>
-            <a class="me-all" href="/reqs">全部 ›</a>
-        </div>
-        <div id="reqList"><div class="p-empty"><i class="fa-solid fa-rotate fa-spin"></i><span>加载中…</span></div></div>
     </div>
 
     <div class="me-card me-rows">
@@ -795,13 +808,18 @@ async function loadIdentity() {
     renderIdentity();
 }
 
-/* ---------- 我的求片 ---------- */
+/* ---------- 我的求片（入口与内容同一模块，统一状态） ---------- */
+const REQ_MOD = { open: true, loaded: false };
 async function loadReqs() {
     const el = document.getElementById('reqList');
     const d = await getJSON('/api/requests/app_my');
     const rows = (d && d.status == 'success' && d.data) || [];
-    rollNumber(document.getElementById('reqCount'), rows.length, 650);
-    if (d && d.total != null) rollNumber(document.getElementById('reqCount'), Number(d.total), 650);
+    REQ_MOD.loaded = true;
+    const total = (d && d.total != null) ? Number(d.total) : rows.length;
+    // 同一份数据驱动：状态条计数 + 模块标题计数 + 列表内容
+    rollNumber(document.getElementById('reqCount'), total, 650);
+    const pc = document.getElementById('myReqPanelCount');
+    if (pc) pc.textContent = total ? ('共 ' + total + ' 条') : '';
     if (!rows.length) {
         el.innerHTML = '<div class="p-empty"><i class="fa-solid fa-clapperboard"></i><span>还没有求片，点上方「求片」开始</span><a href="/reqs" class="p-btn p-btn-primary" style="margin-left:8px;padding:6px 14px">去求片</a></div>';
         return;
@@ -831,10 +849,38 @@ async function loadReqs() {
 function reqTap(st, title) {
     toast('《' + title + '》' + (st === 2 ? '已入库，去 Emby 里看吧' : '正在处理中，入库后会通知你'));
 }
-function scrollToReqs() {
-    const el = document.getElementById('myReqCard');
-    if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    else if (el) el.scrollIntoView && el.scrollIntoView();
+function _syncReqPanel() {
+    const panel = document.getElementById('myReqPanel');
+    const fold = document.getElementById('myReqFold');
+    const entry = document.getElementById('myReqEntry');
+    if (panel) panel.hidden = !REQ_MOD.open;
+    if (fold) {
+        fold.textContent = REQ_MOD.open ? '收起' : '展开';
+        fold.setAttribute('aria-expanded', REQ_MOD.open ? 'true' : 'false');
+    }
+    if (entry) entry.setAttribute('aria-expanded', REQ_MOD.open ? 'true' : 'false');
+}
+/* 点击「我的求片」：直接展示并定位到集成在同卡片里的求片内容 */
+function showMyReqs() {
+    REQ_MOD.open = true;
+    _syncReqPanel();
+    if (!REQ_MOD.loaded) loadReqs();
+    const panel = document.getElementById('myReqPanel');
+    if (panel && panel.scrollIntoView) {
+        try { panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch (e) {}
+    }
+}
+function toggleMyReqs() {
+    if (REQ_MOD.open) {
+        REQ_MOD.open = false;
+        _syncReqPanel();
+        const entry = document.getElementById('myReqEntry');
+        if (entry && entry.scrollIntoView) {
+            try { entry.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch (e) {}
+        }
+    } else {
+        showMyReqs();
+    }
 }
 
 /* ---------- 改号 ---------- */

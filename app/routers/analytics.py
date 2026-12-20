@@ -809,14 +809,24 @@ def _build_top_content(ck, range, start, end, user_id, limit, category):
 def api_user_report(request: Request, user_id: str,
                     range: str = "30d",
                     start: Optional[str] = None,
-                    end: Optional[str] = None):
-    """某个用户的个人报表：KPI、趋势、偏好、设备、时段。"""
+                    end: Optional[str] = None,
+                    scope: str = "all"):
+    """某个用户的个人报表：KPI、趋势、偏好、设备、时段。
+
+    数据范围：普通会员只能看自己的（忽略传入的 user_id / scope）；
+    管理员 scope=all 可看任意用户，scope=mine 只看本人。
+    """
     is_admin, uid, _uname = _viewer(request)
-    if not is_admin:
+    if (not is_admin) or str(scope or "").lower() == "mine":
         if not uid:
             from fastapi import HTTPException
             raise HTTPException(status_code=401, detail="请先登录")
         user_id = uid
+    elif not user_id:
+        user_id = uid
+    if not user_id:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="缺少用户参数")
     ck = "ur:%s:%s:%s:%s" % (user_id, range, start, end)
     data = _swr(ck, lambda: _build_user_report(ck, user_id, range, start, end))
     return {"status": "success", "data": data}
@@ -1040,19 +1050,21 @@ def _rank_profile(uids, where, params):
 def api_user_rank(request: Request, range: str = "7d",
                   start: Optional[str] = None,
                   end: Optional[str] = None,
-                  limit: int = 30):
+                  limit: int = 30,
+                  scope: str = "all"):
     """按用户聚合：时长 / 次数 / 内容数 / 活跃天数 / 最近一次，附 24 小时分布。
 
-    仪表盘回答「全站现在什么样」，这个接口回答「具体是谁在看」——
-    播放报表页整个主体都建在它上面，和仪表盘刻意不重叠。
+    数据范围：普通会员永远只返回本人（忽略 scope）；
+    管理员 scope=all（默认）看全站，scope=mine 只看本人。
     """
     is_admin, uid, _uname = _viewer(request)
-    if not is_admin and not uid:
+    view_all = is_admin and str(scope or "").lower() != "mine"
+    if (not view_all) and not uid:
         from fastapi import HTTPException
         raise HTTPException(status_code=401, detail="请先登录")
     limit = max(1, min(200, int(limit or 30)))
-    ck = "urank:%s:%s:%s:%s:%s" % (range, start, end, limit, "all" if is_admin else uid)
-    data = _swr(ck, lambda: _build_user_rank(ck, range, start, end, limit, None if is_admin else uid, _uname))
+    ck = "urank:%s:%s:%s:%s:%s" % (range, start, end, limit, "all" if view_all else uid)
+    data = _swr(ck, lambda: _build_user_rank(ck, range, start, end, limit, None if view_all else uid, _uname))
     return {"status": "success", "data": data}
 
 
@@ -1134,15 +1146,17 @@ def api_export_csv(request: Request,
                    start: Optional[str] = None,
                    end: Optional[str] = None,
                    user_id: Optional[str] = None,
-                   limit: int = 5000):
+                   limit: int = 5000,
+                   scope: str = "all"):
     """导出明细。UTF-8 BOM，Excel 直接打开不乱码。
 
     注意：远端插件表**没有 UserName 字段**，而且带不存在字段的查询会静默
     返回 0 行（不报错），所以用户名必须从 Emby /Users 映射补。
-    会员只能导出本人明细：忽略前端传入的 user_id，强制会话里的 uid。
+    数据范围：会员只能导出本人明细（忽略前端传入的 user_id / scope）；
+    管理员 scope=all 可按 user_id 导出或导出全站，scope=mine 只导出本人。
     """
     is_admin, uid, _uname = _viewer(request)
-    if not is_admin:
+    if (not is_admin) or str(scope or "").lower() == "mine":
         if not uid:
             from fastapi import HTTPException
             raise HTTPException(status_code=401, detail="请先登录")
