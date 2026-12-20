@@ -4790,7 +4790,7 @@ class PageDesignConsistencyTest(unittest.TestCase):
                   "border-radius: 20px", "border: none", "border-radius: 999px"):
             self.assertIn(k, css)
         layout = self._read(TEMPLATES_DIR, "layout.html")
-        self.assertIn("/static/css/pulse.css?v=17", layout)
+        self.assertIn("/static/css/pulse.css?v=18", layout)
         self.assertIn("/static/css/mobile-dock.css?v=6", layout)
 
     def test_site_pages_all_get_common_layout_vars(self):
@@ -4878,6 +4878,29 @@ class PageDesignConsistencyTest(unittest.TestCase):
         for k in (".p-head select option { color: #1c2b21; background: #fff; }",
                   '.p-head [class*="text-gray-700"]'):
             self.assertIn(k, css)
+
+    def test_headers_and_rows_vertically_centered(self):
+        # 页头左右两侧垂直居中：标题块与右侧分段/按钮不再顶对齐或底对齐
+        css = self._read(APP_ROOT, "static", "css", "pulse.css")
+        self.assertIn(".p-page-head {\n    display: flex;\n    align-items: center;", css)
+        self.assertIn(".p-hero-row { display: flex; align-items: center;", css)
+        for name, key in (("loadtriage.html", ".lt-head { display: flex; align-items: center;"),
+                          ("playreport.html", ".pr-hero-row { display: flex; align-items: center;"),
+                          ("requests_admin.html", ".rq-hero-head { display: flex; align-items: center;"),
+                          ("me_reqs.html", ".m-hero-in { display: flex; align-items: center;")):
+            self.assertIn(key, self._read(TEMPLATES_DIR, name), name)
+        # 进度/占比双列行补齐垂直居中
+        for name, key in (
+                ("me.html", ".me-medal-next-r1 { display: flex; align-items: center;"),
+                ("me.html", ".md-prog-r1 { display: flex; align-items: center;"),
+                ("me_reqs.html", ".mr-prog-top { display: flex; align-items: center;"),
+                ("playreport.html", ".pr-member .p-bar-head { display: flex; align-items: center;"),
+                ("requests_admin.html", ".rq-prog-top { display: flex; align-items: center;")):
+            self.assertIn(key, self._read(TEMPLATES_DIR, name), name)
+        # 页头及工具组自身均为垂直居中的 flex
+        for name in ("index.html", "reqfreq.html", "loadtriage.html"):
+            tpl = self._read(TEMPLATES_DIR, name)
+            self.assertIn("align-items: center", tpl, name)
 
     def test_mobile_dock_keeps_new_member_containers(self):
         css = self._read("static", "css", "mobile-dock.css")

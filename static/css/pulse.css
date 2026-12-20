@@ -644,7 +644,7 @@ html.dark .p-btn-ghost:hover:not(:disabled) { background: rgba(46, 160, 104, .28
 .p-page-head > div:first-child { flex: 1 1 auto; }
 .p-page-head {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     justify-content: space-between;
     gap: 16px;
     flex-wrap: wrap;
@@ -682,7 +682,7 @@ html.dark .p-btn-ghost:hover:not(:disabled) { background: rgba(46, 160, 104, .28
     box-shadow: 0 10px 28px rgba(14, 77, 46, .18);
     margin-bottom: 16px;
 }
-.p-hero-row { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px 16px; flex-wrap: wrap; }
+.p-hero-row { display: flex; align-items: center; justify-content: space-between; gap: 12px 16px; flex-wrap: wrap; }
 .p-hero-txt { min-width: 0; flex: 1 1 300px; }
 .p-hero h1, .p-hero h2 { margin: 0; font-size: 24px; font-weight: 700; line-height: 1.15; color: #fff; }
 .p-hero p { margin: 6px 0 0; font-size: 13px; color: rgba(255, 255, 255, .82); line-height: 1.55; }
