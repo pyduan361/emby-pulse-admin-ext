@@ -11,14 +11,16 @@
     .m-hero h1 { margin: 0; font-size: 30px; font-weight: 700; line-height: 1.1; }
 
 
-    /* 管理员账号可见：全站求片 / 我的求片 范围切换 */
-    .mr-scopebar { margin-top: 12px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-    .mr-scope { display: inline-flex; gap: 4px; padding: 3px; border-radius: 999px; background: #eef6f0; max-width: 100%; overflow-x: auto; scrollbar-width: none; -ms-overflow-style: none; }
+    /* 管理员账号可见：全站求片 / 我的求片 范围切换（融合进 hero，半透明胶囊） */
+    .m-hero-in { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px 16px; flex-wrap: wrap; }
+    .m-hero-txt { min-width: 0; }
+    .m-hero-sub { margin: 6px 0 0; font-size: 12px; color: rgba(255, 255, 255, .76); line-height: 1.5; }
+    .mr-scopebar { flex: 0 0 auto; display: flex; align-items: center; max-width: 100%; }
+    .mr-scope { display: inline-flex; gap: 4px; padding: 3px; border-radius: 999px; background: rgba(255, 255, 255, .16); max-width: 100%; overflow-x: auto; scrollbar-width: none; -ms-overflow-style: none; }
     .mr-scope::-webkit-scrollbar { display: none; }
-    .mr-scope-btn { border: none; background: transparent; color: #4c6b58; font-size: 12.5px; font-weight: 700; padding: 8px 14px; border-radius: 999px; white-space: nowrap; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; min-height: 34px; transition: background .18s ease, color .18s ease; }
-    .mr-scope-btn.on { background: #1a7a4a; color: #fff; box-shadow: 0 4px 12px rgba(26, 122, 74, .28); }
+    .mr-scope-btn { border: none; background: transparent; color: rgba(255, 255, 255, .88); font-size: 12.5px; font-weight: 700; padding: 8px 14px; border-radius: 999px; white-space: nowrap; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; min-height: 32px; transition: background .18s ease, color .18s ease; }
+    .mr-scope-btn.on { background: #fff; color: #14663d; box-shadow: 0 4px 12px rgba(0, 0, 0, .18); }
     .mr-scope-btn em { font-style: normal; font-size: 11px; opacity: .78; font-variant-numeric: tabular-nums; }
-    .mr-scope-hint { font-size: 11.5px; color: #7c8a80; }
     .mr-user { display: flex; align-items: center; gap: 4px; font-size: 11px; color: #7c8a80; min-width: 0; }
     .mr-user span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -96,10 +98,10 @@
     html.dark body { background: #0f1512; }
     html.dark .mr-page { color: #e6efe9; }
     html.dark .mr-toolbar, html.dark .mr-card, html.dark .mr-state { background: #161f1a; box-shadow: 0 6px 24px rgba(0, 0, 0, .35); }
-    html.dark .mr-tabs, html.dark .mr-scope { background: #1e3a29; }
-    html.dark .mr-tab, html.dark .mr-scope-btn { color: #9fc4ae; }
-    html.dark .mr-tab.on, html.dark .mr-scope-btn.on { background: #2f8f5c; color: #fff; }
-    html.dark .mr-scope-hint, html.dark .mr-user { color: #98a89d; }
+    html.dark .mr-tabs { background: #1e3a29; }
+    html.dark .mr-tab { color: #9fc4ae; }
+    html.dark .mr-tab.on { background: #2f8f5c; color: #fff; }
+    html.dark .mr-user { color: #98a89d; }
     html.dark .m-go { background: #1e3a29; color: #7fd3a3; }
     html.dark .m-go:hover { background: #244a34; }
     html.dark .m-note, html.dark .mr-state { color: #98a89d; }
@@ -120,18 +122,23 @@
 {% block content %}
 <div class="p-page mr-page">
     <header class="m-hero">
-        <h1 id="mrHeroTitle">我的求片</h1>
-    </header>
-
-    {% if page_is_admin %}
-    <div class="mr-scopebar" id="mrScopeBar">
-        <div class="mr-scope" role="tablist" aria-label="求片范围">
-            <button type="button" class="mr-scope-btn on" data-scope="mine" role="tab" aria-selected="true" onclick="mrSetScope('mine')"><i class="fa-solid fa-user"></i>我的求片 <em id="mrScopeMine">0</em></button>
-            <button type="button" class="mr-scope-btn" data-scope="all" role="tab" aria-selected="false" onclick="mrSetScope('all')"><i class="fa-solid fa-globe"></i>全站求片 <em id="mrScopeAll">0</em></button>
+        <div class="m-hero-in">
+            <div class="m-hero-txt">
+                <h1 id="mrHeroTitle">我的求片</h1>
+                {% if page_is_admin %}
+                <p class="m-hero-sub" id="mrScopeHint">仅显示当前账号提交的求片</p>
+                {% endif %}
+            </div>
+            {% if page_is_admin %}
+            <div class="mr-scopebar" id="mrScopeBar">
+                <div class="mr-scope" role="tablist" aria-label="求片范围">
+                    <button type="button" class="mr-scope-btn on" data-scope="mine" role="tab" aria-selected="true" onclick="mrSetScope('mine')"><i class="fa-solid fa-user"></i>我的求片 <em id="mrScopeMine">0</em></button>
+                    <button type="button" class="mr-scope-btn" data-scope="all" role="tab" aria-selected="false" onclick="mrSetScope('all')"><i class="fa-solid fa-globe"></i>全站求片 <em id="mrScopeAll">0</em></button>
+                </div>
+            </div>
+            {% endif %}
         </div>
-        <span class="mr-scope-hint" id="mrScopeHint">仅显示当前账号提交的求片</span>
-    </div>
-    {% endif %}
+    </header>
 
     <div class="mr-toolbar">
         <div class="mr-tabs" role="tablist" aria-label="求片分类">

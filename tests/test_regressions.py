@@ -4537,10 +4537,13 @@ class AdminRequestPageDesignTest(unittest.TestCase):
         self.assertIn("viewMode === 'feedback'", tpl)
         self.assertIn("filterStatus === 'pending'", tpl)
         self.assertIn("filterStatus === 'done'", tpl)
-        # 管理端求片页分「全站求片 / 我的求片」
+        # 管理端求片页分「全站求片 / 我的求片」，且范围切换已融合进 hero
         for k in ("rq-scopebar", "rq-scope-btn", "全站求片", "我的求片", "scope === 'mine'",
-                  "setScope('all')", "setScope('mine')", "scopedRequests", "scopeCounts", "emptyText"):
+                  "setScope('all')", "setScope('mine')", "scopedRequests", "scopeCounts", "emptyText",
+                  "rq-hero-head", "rq-hero-txt"):
             self.assertIn(k, tpl)
+        self.assertLess(tpl.index("rq-hero-head"), tpl.index("rq-scopebar"))
+        self.assertLess(tpl.index("rq-scopebar"), tpl.index('class="rq-toolbar"'))
 
     def test_manage_requests_api_provides_season_and_progress(self):
         src = self._read("app", "routers", "media_request.py")
@@ -4611,8 +4614,11 @@ class MemberRequestPageAlignmentTest(unittest.TestCase):
         # 仅管理员账号可见的 全站求片 / 我的求片 分类
         for k in ("{% if page_is_admin %}", "mr-scopebar", "mr-scope-btn", "全站求片",
                   "mrSetScope('mine')", "mrSetScope('all')", "MR_IS_ADMIN", "MR_SCOPE",
-                  "scope_counts", "requested_by", "mr-scope"):
+                  "scope_counts", "requested_by", "mr-scope", "m-hero-in", "m-hero-sub"):
             self.assertIn(k, page)
+        # 范围切换已融合进 hero，不再单独占一行
+        self.assertLess(page.index("m-hero-in"), page.index("mr-scopebar"))
+        self.assertLess(page.index("mr-scopebar"), page.index('class="mr-toolbar"'))
         views = self._read("app", "routers", "views.py")
         self.assertIn('"page_is_admin": bool(request.session.get("user"))', views)
         src = self._read("app", "routers", "media_request.py")
