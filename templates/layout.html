@@ -195,29 +195,6 @@ function URLSearchParams(input) {
         body.is-member .p-topbar,
         body.no-topbar .p-topbar { display: none !important; }
 
-        /* 全站悬浮深色开关：右下角药丸（月/日图标 + 文字），显眼又不压内容；
-           手机端自动抬到底栏上方，抽屉/弹窗开启时会被遮罩层盖住。 */
-        .theme-fab {
-            position: fixed; right: 22px; bottom: 22px; z-index: 57;
-            display: flex; align-items: center; gap: 6px;
-            height: 42px; padding: 0 16px 0 12px; border-radius: 999px;
-            background: linear-gradient(135deg, #1a7a4a 0%, #14663d 100%);
-            color: #fff; font-size: 13px; font-weight: 700; white-space: nowrap;
-            border: 1px solid rgba(255, 255, 255, .35);
-            box-shadow: 0 8px 22px rgba(20, 102, 61, .38);
-            cursor: pointer; transition: all .2s ease;
-        }
-        .theme-fab:hover { transform: scale(1.05); box-shadow: 0 10px 26px rgba(20, 102, 61, .45); }
-        .theme-fab:active { transform: scale(.94); }
-        html.dark .theme-fab {
-            background: linear-gradient(135deg, #f7d774 0%, #eeb84a 100%);
-            color: #3f2c07; border-color: rgba(255, 255, 255, .25);
-            box-shadow: 0 8px 22px rgba(0, 0, 0, .5);
-        }
-        @media (max-width: 767px) {
-            .theme-fab { right: 14px; bottom: 86px; height: 40px; padding: 0 14px 0 10px; font-size: 12px; }
-        }
-        @media print { .theme-fab { display: none !important; } }
     </style>
     {% block head %}{% endblock %}
 </head>
@@ -318,6 +295,12 @@ function URLSearchParams(input) {
         </nav>
 
         <div class="p-side-foot">
+            <button type="button" id="side-theme-btn" class="p-side-theme" onclick="toggleThemeSync()" aria-label="切换深色模式" title="切换深色 / 浅色模式">
+                <i class="fa-solid fa-moon dark:hidden"></i>
+                <i class="fa-solid fa-sun hidden dark:block"></i>
+                <span>深色模式</span>
+                <span class="p-side-theme-sw" aria-hidden="true"><span class="p-side-theme-knob"></span></span>
+            </button>
             <a href="/logout" class="p-btn p-btn-ghost w-full"><i class="fa-solid fa-arrow-right-from-bracket"></i> 退出登录</a>
         </div>
     </aside>
@@ -457,6 +440,10 @@ function URLSearchParams(input) {
     <div id="ep-mobile-dock">
         <div class="ep-dock-inner">
             <div id="mobile-dynamic-nav-container" class="ep-dock-items"></div>
+            <button type="button" id="ep-dock-theme-btn" class="ep-dock-item ep-dock-theme" onclick="toggleThemeSync()" aria-label="深色模式" title="切换深色 / 浅色模式">
+                <span class="ep-dock-icon"><i class="fa-solid fa-moon dark:hidden"></i><i class="fa-solid fa-sun hidden dark:block"></i></span>
+                <span class="ep-dock-text">深色</span>
+            </button>
             <button type="button" id="ep-dock-menu-btn" class="ep-dock-item ep-dock-menu" aria-label="菜单">
                 <span class="ep-dock-icon"><i class="fa-solid fa-bars"></i></span>
                 <span class="ep-dock-text">菜单</span>
@@ -527,14 +514,7 @@ function URLSearchParams(input) {
         </div>
     </div>
 
-    <button id="theme-fab" type="button" class="theme-fab" onclick="toggleThemeSync()" title="切换深色 / 浅色模式" aria-label="切换深色模式">
-        <i class="fa-solid fa-moon dark:hidden"></i>
-        <i class="fa-solid fa-sun hidden dark:block"></i>
-        <span class="dark:hidden">深色</span>
-        <span class="hidden dark:block">浅色</span>
-    </button>
-
-    <div id="global-toast-container" class="fixed top-20 right-2 md:top-auto md:bottom-[86px] md:right-6 z-[200] flex flex-col gap-3 pointer-events-none"></div>
+    <div id="global-toast-container" class="fixed top-20 right-2 md:top-auto md:bottom-6 md:right-6 z-[200] flex flex-col gap-3 pointer-events-none"></div>
 
     <div id="ep-global-search" class="fixed inset-0 z-[100] hidden opacity-0 transition-opacity duration-200">
         <div class="absolute inset-0 bg-black/40 backdrop-blur-sm" onclick="closeGlobalSearch()"></div>

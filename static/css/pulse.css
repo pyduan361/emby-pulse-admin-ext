@@ -939,6 +939,50 @@ body.has-mobile-dock { background: var(--p-bg); }
     border-top: 1px solid var(--p-border-soft);
 }
 
+/* 侧边栏底部：深色模式开关行（替代原先的右下角悬浮药丸） */
+.p-side-theme {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 10px;
+    margin-bottom: 8px;
+    border: 1px solid var(--p-border-soft);
+    border-radius: var(--p-r-sm);
+    background: var(--p-surface-2);
+    color: var(--p-side-item);
+    font-size: 13.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background .14s ease, color .14s ease, border-color .14s ease;
+}
+.p-side-theme:hover { background: var(--p-side-item-hover); color: var(--p-text); }
+.p-side-theme i { width: 18px; text-align: center; font-size: 14px; opacity: .82; flex-shrink: 0; }
+html.dark .p-side-theme i.fa-sun { color: #e7c26a; opacity: 1; }
+.p-side-theme-sw {
+    position: relative;
+    margin-left: auto;
+    flex-shrink: 0;
+    width: 36px;
+    height: 20px;
+    border-radius: 999px;
+    background: var(--p-border-strong);
+    transition: background .2s ease;
+}
+.p-side-theme-knob {
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 16px;
+    height: 16px;
+    border-radius: 999px;
+    background: #fff;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, .25);
+    transition: transform .2s ease;
+}
+html.dark .p-side-theme-sw { background: var(--p-brand); }
+html.dark .p-side-theme-knob { transform: translateX(16px); }
+
 /* ==========================================================================
    顶栏 v2：面包屑 + 用户
    ========================================================================== */

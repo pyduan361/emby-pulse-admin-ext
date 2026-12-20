@@ -5153,27 +5153,47 @@ class AdminTopbarOnlyOnDataPagesTest(unittest.TestCase):
         self.assertIn("body.is-member .p-topbar,", layout)
 
 
-class ThemeFloatingSwitchTest(unittest.TestCase):
-    """顶栏收起后，给管理端与会员端都提供了一个显眼的深色开关：右下角悬浮药丸 + 底栏抽屉。"""
+class ThemeSwitchPlacementTest(unittest.TestCase):
+    """顶栏收起后，深色开关放在自然的位置：桌面端侧边栏底部一行，手机端底栏内独立入口（外加底栏抽屉那行）。"""
 
     def _read(self, *parts):
         with open(os.path.join(*parts), encoding="utf-8") as f:
             return f.read()
 
-    def test_theme_fab_button_and_css(self):
+    def test_no_floating_pill_left(self):
         layout = self._read(TEMPLATES_DIR, "layout.html")
-        # 右上/右下悬浮药丸：固定右下角、手机端抬到底栏上方、打印隐藏
-        self.assertIn(".theme-fab {", layout)
-        self.assertIn("position: fixed; right: 22px; bottom: 22px;", layout)
-        self.assertIn(".theme-fab { right: 14px; bottom: 86px;", layout)
-        self.assertIn("@media print { .theme-fab { display: none !important; } }", layout)
-        self.assertIn('id="theme-fab"', layout)
-        self.assertIn('class="theme-fab"', layout)
-        self.assertIn('onclick="toggleThemeSync()', layout)
-        self.assertIn("fa-solid fa-moon dark:hidden", layout)
-        self.assertIn("fa-solid fa-sun hidden dark:block", layout)
-        # 提示条上移，避免压住悬浮钮
-        self.assertIn("md:bottom-[86px] md:right-6 z-[200]", layout)
+        # 原先右下角悬浮药丸的样式与元素都撤掉了
+        self.assertNotIn("theme-fab", layout)
+
+    def test_sidebar_footer_dark_row(self):
+        layout = self._read(TEMPLATES_DIR, "layout.html")
+        css = self._read(APP_ROOT, "static", "css", "pulse.css")
+        # 桌面端：侧边栏底部「深色模式」一行，滑块状态由 html.dark 驱动，无需额外 JS 同步
+        self.assertIn('id="side-theme-btn"', layout)
+        self.assertIn('class="p-side-theme"', layout)
+        i_btn = layout.index('id="side-theme-btn"')
+        i_out = layout.index('href="/logout" class="p-btn p-btn-ghost w-full"')
+        self.assertTrue(i_btn < i_out)
+        self.assertIn(".p-side-theme {", css)
+        self.assertIn(".p-side-theme-knob {", css)
+        self.assertIn("html.dark .p-side-theme-sw { background: var(--p-brand); }", css)
+        self.assertIn("html.dark .p-side-theme-knob { transform: translateX(16px); }", css)
+
+    def test_mobile_dock_dark_btn(self):
+        layout = self._read(TEMPLATES_DIR, "layout.html")
+        myfreq = self._read(TEMPLATES_DIR, "myfreq.html")
+        dock_css = self._read("static", "css", "mobile-dock.css")
+        # 手机端：底栏里的深色入口，排在菜单钮之前
+        for html in (layout, myfreq):
+            self.assertIn('id="ep-dock-theme-btn"', html)
+            self.assertIn('class="ep-dock-item ep-dock-theme"', html)
+            self.assertIn('onclick="toggleThemeSync()"', html)
+            self.assertTrue(html.index('id="ep-dock-theme-btn"') < html.index('id="ep-dock-menu-btn"'))
+        # 独立页 /myfreq 没有公共 layout 的脚本，自带切换函数与图标互换样式
+        self.assertIn("window.toggleThemeSync = function ()", myfreq)
+        self.assertIn("html.dark #ep-dock-theme-btn .fa-sun { display: inline-block; }", myfreq)
+        self.assertIn(".ep-dock-theme {", dock_css)
+        self.assertIn("html.dark .ep-dock-theme .ep-dock-icon i { color: #e7c26a; }", dock_css)
 
     def test_sheet_dark_row_and_multi_switch_sync(self):
         layout = self._read(TEMPLATES_DIR, "layout.html")
@@ -5185,6 +5205,6 @@ class ThemeFloatingSwitchTest(unittest.TestCase):
         # 全部开关同步（顶栏控制中心 + 抽屉）
         self.assertIn("['theme-toggle-cb', 'sheet-theme-cb'].forEach", layout)
         self.assertIn("window.addEventListener('theme-changed', syncThemeSwitch);", layout)
-        # 菜单页开关也跟随悬浮钮切换
+        # 菜单页开关也跟随切换
         menu = self._read(TEMPLATES_DIR, "menu.html")
         self.assertIn("window.addEventListener('theme-changed', initDark);", menu)

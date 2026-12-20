@@ -166,6 +166,16 @@ button.ep-dock-item {
     font-size: 17px;
 }
 
+/* 底栏内的深色模式开关（替代原先的右下角悬浮药丸） */
+.ep-dock-theme {
+    flex: 0 0 46px;
+    border-left: 1px solid var(--ep-dock-sep);
+    margin-left: 2px;
+    border-radius: 16px;
+    color: var(--ep-dock-text);
+}
+html.dark .ep-dock-theme .ep-dock-icon i { color: #e7c26a; }
+
 .ep-dock-badge {
     position: absolute;
     top: 0;
@@ -217,6 +227,7 @@ html.dark .ep-dock-badge { border-color: #1c1c22; }
     }
     .ep-dock-item .ep-dock-text { font-size: 9.5px; }
     .ep-dock-menu { flex-basis: 48px; }
+    .ep-dock-theme { flex-basis: 42px; }
 }
 
 /* ==========================================================================
