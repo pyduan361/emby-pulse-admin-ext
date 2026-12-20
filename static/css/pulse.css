@@ -1332,24 +1332,32 @@ html.dark .field:focus { box-shadow: 0 0 0 4px rgba(46, 160, 104, .22); }
    底部（保存/取消按钮）被浏览器工具栏挡住，看起来像「滚不到底」。
    这里统一改用 dvh/svh，并把内部滚动区 min-height 归零，保证能滚到底。
    ========================================================================== */
+/* 关键：遮罩高度必须用 visualViewport 实测高度（--ep-vvh，由 layout.html 写入）。
+   仅用 100vh/100dvh 时，手机浏览器工具栏会让遮罩比可见区域高，卡片居中后
+   底部按钮被推到屏幕外，用户既滚不到底也关不掉弹窗。 */
 .ep-modal-dvh {
     height: 100vh;
-    height: 100svh;
     height: 100dvh;
+    height: var(--ep-vvh, 100dvh);
+    overflow: hidden;
 }
 .ep-modal-dvh > div {
     max-height: calc(100vh - 48px);
-    max-height: calc(100svh - 48px);
     max-height: calc(100dvh - 48px);
+    max-height: calc(var(--ep-vvh, 100dvh) - 48px);
 }
+/* 卡片必须能被 flex 子项收缩，否则底部按钮区会被挤出卡片 */
+.ep-modal-dvh > div { min-height: 0; }
 .ep-modal-dvh > div > div.overflow-y-auto {
     min-height: 0;
+    flex: 1 1 0%;
     overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch;
 }
 @media (max-width: 767px) {
     .ep-modal-dvh { padding: 12px 10px calc(12px + env(safe-area-inset-bottom, 0px)); }
     .ep-modal-dvh > div {
-        max-height: calc(100dvh - 24px - env(safe-area-inset-bottom, 0px));
+        height: calc(var(--ep-vvh, 100dvh) - 24px - env(safe-area-inset-bottom, 0px));
+        max-height: calc(var(--ep-vvh, 100dvh) - 24px - env(safe-area-inset-bottom, 0px));
     }
 }

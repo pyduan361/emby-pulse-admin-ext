@@ -13,9 +13,28 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="{% if active_page == 'about' %}EmbyPulse{% else %}茉莉 Emby{% endif %}">
     <script src="/static/vendor/tailwind.min.js"></script>
-    <link rel="stylesheet" href="/static/css/pulse.css?v=19">
-    <link rel="stylesheet" href="/static/css/mobile-dock.css?v=7">
+    <link rel="stylesheet" href="/static/css/pulse.css?v=20">
+    <link rel="stylesheet" href="/static/css/mobile-dock.css?v=8">
     <link rel="stylesheet" href="/static/vendor/fa/all.min.css">
+    <script>
+/* 弹窗按「真实可视视口」定高：手机浏览器地址栏/底部工具栏会让 100vh/100dvh
+   比实际可见区域高，弹窗居中后底部按钮被推出屏幕。visualViewport.height
+   才是用户真正能看到的高度，这里写入 CSS 变量供 .ep-modal-dvh 使用。 */
+(function () {
+    function syncEpViewport() {
+        var vv = window.visualViewport;
+        var h = (vv && vv.height) ? vv.height : window.innerHeight;
+        document.documentElement.style.setProperty('--ep-vvh', Math.round(h) + 'px');
+    }
+    syncEpViewport();
+    window.addEventListener('resize', syncEpViewport, true);
+    window.addEventListener('pageshow', syncEpViewport);
+    if (window.visualViewport) {
+        window.visualViewport.addEventListener('resize', syncEpViewport);
+        window.visualViewport.addEventListener('scroll', syncEpViewport);
+    }
+})();
+</script>
     <script src="/static/vendor/chart.umd.min.js"></script>
     <script src="/static/vendor/html2canvas.min.js"></script>
     <script>

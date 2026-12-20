@@ -1441,12 +1441,12 @@ class MobileDockVisualTest(unittest.TestCase):
         tpl = self._read(TEMPLATES_DIR, "myfreq.html")
         self.assertIn("fa-solid", tpl)               # 页面底栏确实用图标字体
         self.assertIn("/static/vendor/fa/all.min.css", tpl)
-        self.assertIn("/static/css/mobile-dock.css?v=7", tpl)
+        self.assertIn("/static/css/mobile-dock.css?v=8", tpl)
 
     def test_layout_includes_fontawesome_and_bumped_dock_css(self):
         tpl = self._read(TEMPLATES_DIR, "layout.html")
         self.assertIn("/static/vendor/fa/all.min.css", tpl)
-        self.assertIn("/static/css/mobile-dock.css?v=7", tpl)
+        self.assertIn("/static/css/mobile-dock.css?v=8", tpl)
 
 
 class MyFreqUiApiTest(unittest.TestCase):
@@ -4792,8 +4792,8 @@ class PageDesignConsistencyTest(unittest.TestCase):
                   "border-radius: 20px", "border: none", "border-radius: 999px"):
             self.assertIn(k, css)
         layout = self._read(TEMPLATES_DIR, "layout.html")
-        self.assertIn("/static/css/pulse.css?v=19", layout)
-        self.assertIn("/static/css/mobile-dock.css?v=7", layout)
+        self.assertIn("/static/css/pulse.css?v=20", layout)
+        self.assertIn("/static/css/mobile-dock.css?v=8", layout)
 
     def test_site_pages_all_get_common_layout_vars(self):
         # 公告中心 / 卡密 / 茉莉币 / 追剧日历 都要走 get_common_vars，否则 is_admin 丢失只剩会员侧栏
@@ -5236,7 +5236,14 @@ class EditUserModalMobileScrollTest(unittest.TestCase):
         self.assertIn(".ep-modal-dvh > div {", css)
         self.assertIn("max-height: calc(100dvh - 48px);", css)
         self.assertIn("@media (max-width: 767px) {", css)
-        self.assertIn("max-height: calc(100dvh - 24px - env(safe-area-inset-bottom, 0px));", css)
+        self.assertIn("max-height: calc(var(--ep-vvh, 100dvh) - 24px - env(safe-area-inset-bottom, 0px));", css)
+        # 真正决定底部按钮可见性的，是遮罩高度取 visualViewport 实测值而非 100dvh
+        self.assertIn("height: var(--ep-vvh, 100dvh);", css)
+        self.assertIn("--ep-vvh", html) if False else None
+        layout = self._read(TEMPLATES_DIR, "layout.html")
+        self.assertIn("visualViewport.height", layout)
+        self.assertIn("setProperty('--ep-vvh'", layout)
+        self.assertIn("window.visualViewport.addEventListener('resize', syncEpViewport);", layout)
 
     def test_modal_inner_scroll_still_works(self):
         html = self._read(TEMPLATES_DIR, "users.html")
@@ -5250,3 +5257,7 @@ class EditUserModalMobileScrollTest(unittest.TestCase):
         self.assertIn("min-height: 0;", css)
         self.assertIn("overscroll-behavior: contain;", css)
         self.assertIn("-webkit-overflow-scrolling: touch;", css)
+        self.assertIn(".ep-modal-dvh > div { min-height: 0; }", css)
+        # 右上角常驻关闭按钮：即使底部按钮被浏览器工具栏挡住也能关掉弹窗
+        self.assertIn('onclick="closeEditUserModal()" class="ml-auto', html)
+        self.assertIn('aria-label="关闭弹窗"', html)

@@ -318,7 +318,7 @@
 <div id="edit-user-modal" class="ep-modal-dvh fixed inset-0 z-[100] hidden items-center justify-center h-screen w-screen bg-black/50 backdrop-blur-sm px-4 py-6">
     <div class="bg-white dark:bg-apple-cardDark rounded-2xl shadow-2xl w-full max-w-md flex flex-col max-h-[90vh] transform transition-all border border-gray-100 dark:border-white/5">
         <div class="p-6 pb-0 shrink-0 border-b border-gray-100 dark:border-white/5">
-            <h3 class="text-xl font-bold text-gray-900 dark:text-white mb-5 flex items-center gap-2"><i class="fa-solid fa-user-gear text-brand-500"></i> 编辑用户配置</h3>
+            <h3 class="text-xl font-bold text-gray-900 dark:text-white mb-5 flex items-center gap-2"><i class="fa-solid fa-user-gear text-brand-500"></i> 编辑用户配置<button type="button" onclick="closeEditUserModal()" class="ml-auto -mr-1 -mt-1 p-1.5 rounded-lg text-gray-400 hover:text-red-500 hover:bg-gray-100 dark:hover:bg-white/10 transition" aria-label="关闭弹窗" title="关闭"><i class="fa-solid fa-xmark text-lg"></i></button></h3>
             <div class="flex gap-6">
                 <button onclick="switchEditTab('basic')" id="tab-btn-basic" class="pb-3 text-[13px] font-bold text-brand-500 border-b-2 border-brand-500 transition-all">基础资料</button>
                 <button onclick="switchEditTab('library')" id="tab-btn-library" class="pb-3 text-[13px] font-medium text-gray-500 border-b-2 border-transparent hover:text-gray-700 dark:text-gray-300 transition-all">库权限</button>
