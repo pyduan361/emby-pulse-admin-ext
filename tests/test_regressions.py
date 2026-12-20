@@ -1441,12 +1441,12 @@ class MobileDockVisualTest(unittest.TestCase):
         tpl = self._read(TEMPLATES_DIR, "myfreq.html")
         self.assertIn("fa-solid", tpl)               # 页面底栏确实用图标字体
         self.assertIn("/static/vendor/fa/all.min.css", tpl)
-        self.assertIn("/static/css/mobile-dock.css?v=8", tpl)
+        self.assertIn("/static/css/mobile-dock.css?v=9", tpl)
 
     def test_layout_includes_fontawesome_and_bumped_dock_css(self):
         tpl = self._read(TEMPLATES_DIR, "layout.html")
         self.assertIn("/static/vendor/fa/all.min.css", tpl)
-        self.assertIn("/static/css/mobile-dock.css?v=8", tpl)
+        self.assertIn("/static/css/mobile-dock.css?v=9", tpl)
 
 
 class MyFreqUiApiTest(unittest.TestCase):
@@ -2758,7 +2758,7 @@ class UsersConfigFlixPilotTest(unittest.TestCase):
         self.assertTrue(tpl.find('id="batch-action-bar"') < tpl.find('id="user-list-body-desktop"'))
         self.assertNotIn("md:left-1/2 md:right-auto", tpl)
         self.assertIn("#batch-action-bar.bar-on", tpl)
-        self.assertIn("position: fixed; top: auto; bottom: 22px; left: 0; right: 0;", tpl)
+        self.assertIn("position: fixed; top: auto; bottom: 22px; left: var(--p-side-w, 248px); right: 0;", tpl)
         self.assertIn("bottom: 22px", tpl)
         self.assertIn("'bar-on'", tpl)
 
@@ -4792,8 +4792,8 @@ class PageDesignConsistencyTest(unittest.TestCase):
                   "border-radius: 20px", "border: none", "border-radius: 999px"):
             self.assertIn(k, css)
         layout = self._read(TEMPLATES_DIR, "layout.html")
-        self.assertIn("/static/css/pulse.css?v=21", layout)
-        self.assertIn("/static/css/mobile-dock.css?v=8", layout)
+        self.assertIn("/static/css/pulse.css?v=22", layout)
+        self.assertIn("/static/css/mobile-dock.css?v=9", layout)
 
     def test_site_pages_all_get_common_layout_vars(self):
         # 公告中心 / 卡密 / 茉莉币 / 追剧日历 都要走 get_common_vars，否则 is_admin 丢失只剩会员侧栏

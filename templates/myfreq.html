@@ -3,8 +3,9 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="only light">
 <title>请求频率 - 茉莉 Emby</title>
-<link rel="stylesheet" href="/static/css/mobile-dock.css?v=8">
+<link rel="stylesheet" href="/static/css/mobile-dock.css?v=9">
 <link rel="stylesheet" href="/static/vendor/fa/all.min.css">
 <meta name="theme-color" content="#14663d">
 <link rel="icon" href="/static/img/favicon-moli.png?v=4" type="image/png">
@@ -54,6 +55,8 @@ html.dark {
     --warn: #fbbf24; --bad: #f87171; --ok: #34d399;
     --shadow: 0 1px 2px rgba(0,0,0,.4), 0 12px 32px -16px rgba(0,0,0,.8);
 }
+:root { color-scheme: only light; }
+html.dark { color-scheme: only dark; }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text);
        font: 14px/1.55 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei",

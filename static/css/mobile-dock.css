@@ -9,8 +9,8 @@
     --ep-dock-bg: rgba(255, 255, 255, 0.82);
     --ep-dock-border: rgba(255, 255, 255, 0.62);
     --ep-dock-text: #6b7280;
-    --ep-dock-active: #2563eb;
-    --ep-dock-active-bg: rgba(37, 99, 235, 0.11);
+    --ep-dock-active: #14663d;
+    --ep-dock-active-bg: rgba(20, 102, 61, 0.12);
     --ep-dock-sep: rgba(17, 24, 39, 0.08);
     --ep-dock-shadow: 0 8px 30px rgba(16, 24, 40, 0.16), 0 1px 0 rgba(255, 255, 255, 0.65) inset;
     position: fixed;
@@ -29,8 +29,8 @@ html.dark #ep-mobile-dock {
     --ep-dock-bg: rgba(28, 28, 34, 0.88);
     --ep-dock-border: rgba(255, 255, 255, 0.10);
     --ep-dock-text: #aeb4be;
-    --ep-dock-active: #7fb2ff;
-    --ep-dock-active-bg: rgba(127, 178, 255, 0.14);
+    --ep-dock-active: #7fd3a3;
+    --ep-dock-active-bg: rgba(93, 196, 143, 0.16);
     --ep-dock-sep: rgba(255, 255, 255, 0.09);
     --ep-dock-shadow: 0 10px 32px rgba(0, 0, 0, 0.55), 0 1px 0 rgba(255, 255, 255, 0.08) inset;
 }

@@ -11,6 +11,8 @@
    ========================================================================== */
 
 :root {
+    /* only light：声明「本页自己会处理深色」，阻止手机浏览器夜间模式强制反色 */
+    color-scheme: only light;
     /* ---- 品牌色（与个人中心 / 求片 / 排行 / 菜单 同一套茉莉绿） ---- */
     --p-brand: #14663d;
     --p-brand-hover: #0e4d2e;
@@ -77,6 +79,7 @@
 }
 
 html.dark {
+    color-scheme: only dark;
     --p-brand: #5ec48f;
     --p-brand-hover: #86d9ab;
     --p-brand-soft: rgba(46, 160, 104, .16);

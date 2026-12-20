@@ -24,10 +24,10 @@
         .apple-card:hover { transform: translateY(-2px); box-shadow: 0 12px 32px -8px rgba(0,0,0,0.08); }
         html.dark .apple-card:hover { box-shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.6); }
     }
-    /* 批量操作条：桌面端固定在底部居中悬浮（避开表格与顶部输入区，不遮挡内容） */
+    /* 批量操作条：桌面端固定在内容区底部居中悬浮（左侧让出侧边栏宽度，避免压住侧栏与表格） */
     @media (min-width: 768px) {
-        #batch-action-bar { position: fixed; top: auto; bottom: 22px; left: 0; right: 0; z-index: 40;
-            width: max-content; max-width: calc(100vw - 40px); margin: 0 auto; padding: 8px 16px; gap: 12px;
+        #batch-action-bar { position: fixed; top: auto; bottom: 22px; left: var(--p-side-w, 248px); right: 0; z-index: 40;
+            width: max-content; max-width: calc(100vw - var(--p-side-w, 248px) - 40px); margin: 0 auto; padding: 8px 16px; gap: 12px;
             border-radius: 999px; border: 1px solid rgba(20, 102, 61, .16);
             background: rgba(255, 255, 255, .95);
             box-shadow: 0 12px 34px rgba(14, 77, 46, .18), 0 2px 8px rgba(0, 0, 0, .06);
@@ -35,6 +35,18 @@
             transform: none; display: none; }
         html.dark #batch-action-bar { border-color: rgba(255, 255, 255, .12); background: rgba(30, 38, 33, .94); }
         #batch-action-bar.bar-on { display: flex !important; opacity: 1 !important; transform: none !important; }
+    }
+    /* 手机端：批量条改为多行换行，不再横向裁掉按钮；位置抬高避开底部导航 */
+    @media (max-width: 767px) {
+        #batch-action-bar { left: 10px !important; right: 10px !important; bottom: 84px !important;
+            width: auto !important; max-width: none !important;
+            flex-wrap: wrap; justify-content: flex-start; align-items: center;
+            row-gap: 8px; column-gap: 6px;
+            padding: 10px 10px !important; overflow-x: visible !important; }
+        #batch-action-bar > div:last-child { flex: 1 1 100% !important; flex-shrink: 1 !important;
+            flex-wrap: wrap; min-width: 0; width: 100%; row-gap: 6px; }
+        #batch-action-bar > div:last-child > button { flex-shrink: 0; }
+        #batch-action-bar.bar-on { display: flex !important; }
     }
 
     input:-webkit-autofill, input:-webkit-autofill:hover, input:-webkit-autofill:focus, input:-webkit-autofill:active{ -webkit-box-shadow: 0 0 0 30px white inset !important; }
