@@ -5261,3 +5261,67 @@ class EditUserModalMobileScrollTest(unittest.TestCase):
         # 右上角常驻关闭按钮：即使底部按钮被浏览器工具栏挡住也能关掉弹窗
         self.assertIn('onclick="closeEditUserModal()" class="ml-auto', html)
         self.assertIn('aria-label="关闭弹窗"', html)
+
+
+class LoginPageRedesignTest(unittest.TestCase):
+    """登录页视觉重做：保留登录/海报墙/注册入口功能，只升级层次、表单状态与响应式。"""
+
+    def _read(self, *parts):
+        with open(os.path.join(*parts), encoding="utf-8") as f:
+            return f.read()
+
+    def _login(self):
+        return self._read(TEMPLATES_DIR, "login.html")
+
+    def test_login_core_behaviour_kept(self):
+        login = self._login()
+        # 登录提交仍走原接口，成功按后端 redirect 跳转
+        self.assertIn("fetch('/api/login'", login)
+        self.assertIn("window.location.href = (json.redirect || '/')", login)
+        # 海报墙数据源、壁纸兜底、service worker 原样保留
+        self.assertIn("/api/login/posters?limit=24", login)
+        self.assertIn("fetch('/api/wallpaper')", login)
+        self.assertIn("navigator.serviceWorker.register('/sw.js')", login)
+        # 背景海报墙仍是流动动画
+        self.assertIn("@keyframes posters-slide", login)
+        self.assertIn("animation: posters-slide 150s linear infinite;", login)
+        self.assertIn("animationDirection = (r % 2 ? 'reverse' : 'normal')", login)
+        # 注册入口：开放注册时出现，邀请码注册常驻
+        i = login.index("{% if open_reg|default(false) %}")
+        j = login.index("{% endif %}", i)
+        self.assertIn('href="/register"', login[i:j])
+        self.assertIn('href="/register?invite=1"', login)
+        self.assertIn("使用邀请码注册", login)
+
+    def test_login_visual_layers_and_theme(self):
+        login = self._login()
+        # 原创配色：茉莉绿 + 暗夜海报墙，深浅双主题
+        for k in ("--jade: #14663d;", "color-scheme: only light;", "html.dark {", "color-scheme: only dark;"):
+            self.assertIn(k, login)
+        # 层次：品牌叙事 + 玻璃登录卡
+        for k in ('class="auth-shell"', 'class="brand-col rise"', 'class="auth-card rise"', "backdrop-filter: blur(30px)", "bg-grain", "bg-glow-a", "bg-glow-b"):
+            self.assertIn(k, login)
+        # 主题切换按钮仍调用 toggleTheme
+        self.assertIn('onclick="toggleTheme()"', login)
+        self.assertIn("localStorage.setItem('theme'", login)
+
+    def test_login_form_states(self):
+        login = self._login()
+        # 内联错误提示 + 字段级校验 + 加载/成功态 + 密码可见性 + 大写锁定提示
+        for k in ('id="form-alert"', 'id="field-username"', 'id="field-password"', 'id="username-err"',
+                  'id="password-err"', 'id="pw-toggle"', 'id="caps-hint"', "function setFieldError",
+                  "function showAlert", "function setLoading", "DOM.btn.classList.add('is-ok')",
+                  "请输入 Emby 账号", "请输入登录密码"):
+            self.assertIn(k, login)
+        # 不再使用会甩动的 toast，错误留在卡片内
+        self.assertNotIn("animate-bounce", login)
+
+    def test_login_responsive(self):
+        login = self._login()
+        # 桌面双栏、移动单栏；移动端底部留 safe-area
+        self.assertIn("grid-template-columns: minmax(0, 1.06fr) minmax(0, 432px);", login)
+        self.assertIn("@media (max-width: 900px)", login)
+        self.assertIn("grid-template-columns: minmax(0, 1fr);", login)
+        self.assertIn("env(safe-area-inset-bottom, 0px)", login)
+        self.assertIn("prefers-reduced-motion: reduce", login)
+        self.assertIn("viewport-fit=cover", login)
