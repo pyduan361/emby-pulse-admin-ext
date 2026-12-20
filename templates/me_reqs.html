@@ -14,6 +14,8 @@
     .m-card-hd { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 2px 0 8px; }
     .m-card-t { font-size: 14px; font-weight: 700; color: #14663d; display: flex; align-items: center; gap: 6px; }
     .m-card-sub { font-size: 11.5px; color: #7c8a80; }
+    .mr-quota { display: inline-flex; align-items: center; gap: 3px; font-size: 11.5px; color: #d99a16; font-weight: 700; }
+    .mr-quota[hidden] { display: none; }
     .m-go { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 4px; padding: 6px 12px; border-radius: 999px; background: #eef6f0; color: #14663d; font-size: 12.5px; font-weight: 700; text-decoration: none; }
     .m-note { margin: 12px 4px 0; text-align: center; font-size: 11.5px; color: #a7b3aa; line-height: 1.6; }
 
@@ -70,6 +72,7 @@
     <div class="m-card mr-list-card">
         <div class="m-card-hd">
             <div class="m-card-t"><i class="fa-solid fa-clapperboard"></i> 求片记录</div>
+            <span class="mr-quota" id="myReqQuota" hidden></span>
             <span class="m-card-sub" id="myReqCount">—</span>
             <a class="m-go" href="/reqs">去求片 ›</a>
         </div>
@@ -160,5 +163,19 @@ async function loadMyReqs() {
     }).join('');
 }
 loadMyReqs();
+/* 求片额度：不限期在标题旁显示 ∞ */
+(async function loadReqQuotaHint() {
+    const el = document.getElementById('myReqQuota');
+    if (!el) return;
+    try {
+        const r = await fetch('/api/requests/check');
+        const d = await r.json();
+        const q = (d && d.status === 'success' && d.user && d.user.req_quota != null) ? Number(d.user.req_quota) : -1;
+        if (q < 0) {
+            el.innerHTML = '<i class="fa-solid fa-infinity" style="color:#d99a16" title="求片额度不限" aria-label="求片额度不限"></i>额度不限';
+            el.hidden = false;
+        }
+    } catch (e) {}
+})();
 </script>
 {% endblock %}

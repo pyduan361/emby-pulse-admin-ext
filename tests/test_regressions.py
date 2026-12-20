@@ -1458,8 +1458,11 @@ class MyFreqUiApiTest(unittest.TestCase):
     def test_me_page_has_no_old_go_request_wording(self):
         tpl = self._read(TEMPLATES_DIR, "me.html")
         self.assertNotIn("求片心愿", tpl)
-        self.assertIn("还没有求片，点上方「求片」开始", tpl)
+        self.assertIn('href="/me/reqs"', tpl)
         self.assertIn('href="/reqs"', tpl)
+        # 我的求片空态文案改在独立页面里
+        page = self._read(TEMPLATES_DIR, "me_reqs.html")
+        self.assertIn("还没有求片", page)
 
     def test_me_wallet_and_checkin_are_one_module(self):
         tpl = self._read(TEMPLATES_DIR, "me.html")
@@ -1482,9 +1485,11 @@ class MyFreqUiApiTest(unittest.TestCase):
         self.assertIn("fa-infinity", users)
         self.assertIn("#d99a16", users)
         self.assertGreater(tpl.count("me-tile-btn"), 3)
-        self.assertIn("myReqQuota", tpl)
-        self.assertIn("fa-infinity", tpl)
-        self.assertIn("#d99a16", tpl)
+        # 求片额度不限的 ∞ 提示随「我的求片」列表迁到独立页面
+        page = self._read(TEMPLATES_DIR, "me_reqs.html")
+        self.assertIn("myReqQuota", page)
+        self.assertIn("fa-infinity", page)
+        self.assertIn("#d99a16", page)
         self.assertIn("function playBloom(", tpl)
         self.assertIn("function renderMedals(", tpl)
         self.assertIn("function onCheckinTap(", tpl)
