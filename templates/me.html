@@ -68,15 +68,9 @@
     .me-signin-cell:active .me-signin-only { transform: scale(.92); }
     .me-signin-cell.is-busy { pointer-events: none; opacity: .72; }
 
-    /* 快捷入口 + 我的求片 集成模块（同一张卡片：入口瓦片 + 可展开内容区） */
+    /* 快捷入口 */
     .me-quick { margin-top: 14px; padding: 12px 6px; background: var(--card); border-radius: 20px; box-shadow: var(--shadow); }
     .me-quick-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
-    .me-req-panel { margin-top: 10px; padding: 12px 10px 4px; border-top: 1px solid var(--line); }
-    .me-req-panel[hidden] { display: none; }
-    .me-req-panel-hd { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 2px 6px; }
-    .me-req-panel-meta { display: flex; align-items: center; gap: 6px; min-width: 0; }
-    .me-req-panel-acts { display: flex; align-items: center; gap: 12px; flex: 0 0 auto; }
-    .me-req-fold { border: none; background: transparent; padding: 4px 0; color: var(--muted); font-size: 12.5px; cursor: pointer; }
     .me-tile-btn { display: flex; flex-direction: column; align-items: center; gap: 6px; border: none; background: transparent; padding: 4px 0; text-decoration: none; color: var(--ink); min-width: 0; cursor: pointer; }
     .me-tile { width: 56px; height: 56px; border-radius: 16px; display: flex; align-items: center; justify-content: center; background: var(--green-100); color: var(--green-700); }
     .me-tile svg { width: 26px; height: 26px; display: block; }
@@ -103,20 +97,6 @@
     .me-bar { height: 6px; margin-top: 6px; border-radius: 999px; background: #e6efe8; overflow: hidden; }
     .me-bar i { display: block; height: 100%; width: var(--w, 0%); border-radius: 999px; background: linear-gradient(90deg, #14663d, #3aa76c); transition: width .5s ease; }
     .me-exp-unlock { flex: 0 0 auto; padding: 8px 10px; border-radius: 12px; border: none; background: linear-gradient(135deg, #f7d774, #eeb84a); color: var(--gold-ink); font-size: 11px; font-weight: 700; line-height: 1.35; cursor: pointer; text-align: center; }
-
-    /* 我的求片列表 */
-    .me-req { display: flex; align-items: center; gap: 10px; padding: 9px 0; border: none; background: transparent; width: 100%; text-align: left; cursor: pointer; }
-    .me-req + .me-req { border-top: 1px solid var(--line); }
-    .me-req-poster { width: 54px; height: 72px; flex: 0 0 auto; border-radius: 10px; overflow: hidden; background: var(--green-100); display: flex; align-items: center; justify-content: center; box-shadow: 0 3px 10px rgba(14, 77, 46, .10); color: var(--green-700); font-size: 13px; font-weight: 700; }
-    .me-req-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
-    .me-req-main { flex: 1 1 auto; min-width: 0; }
-    .me-req-title { font-size: 16.5px; font-weight: 700; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .me-req-sub { margin-top: 3px; font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .me-star { color: #d99a16; font-weight: 700; }
-    .me-req-meta { margin-top: 2px; font-size: 12px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .me-tag { display: inline-flex; flex: 0 0 auto; align-items: center; padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap; }
-    .me-tag-done { background: #e2f2e6; color: #1a7a4a; }
-    .me-tag-doing { background: var(--amber-bg); color: var(--amber-ink); }
 
     /* 底部两行入口 */
     .me-rows { padding: 4px 16px; }
@@ -269,8 +249,8 @@
     .ntf-foot a { font-size: 12.5px; font-weight: 700; color: var(--green-700); text-decoration: none; }
 
     /* 微交互 */
-    .me-tile-btn, .me-medal-item, .me-req, .me-row, .me-medal-mini, .me-title-badge, .me-bell, .btn-main, .me-exp-unlock, .md-cell-main, .ti-card, .try-chip { transition: transform .24s cubic-bezier(.34, 1.56, .64, 1); }
-    .me-tile-btn:active, .me-medal-item:active, .me-req:active, .me-row:active, .me-medal-mini:active, .me-title-badge:active, .me-bell:active, .btn-main:active, .me-exp-unlock:active, .md-cell-main:active, .ti-card:active, .try-chip:active { transform: scale(.95); transition: transform .09s ease-out; }
+    .me-tile-btn, .me-medal-item, .me-row, .me-medal-mini, .me-title-badge, .me-bell, .btn-main, .me-exp-unlock, .md-cell-main, .ti-card, .try-chip { transition: transform .24s cubic-bezier(.34, 1.56, .64, 1); }
+    .me-tile-btn:active, .me-medal-item:active, .me-row:active, .me-medal-mini:active, .me-title-badge:active, .me-bell:active, .btn-main:active, .me-exp-unlock:active, .md-cell-main:active, .ti-card:active, .try-chip:active { transform: scale(.95); transition: transform .09s ease-out; }
     .me-stat.me-signin-cell:active .me-stat-v { transform: scale(.9); }
     .me-signin-cell .me-stat-v { transition: transform .22s cubic-bezier(.34, 1.56, .64, 1); }
     .me-num-tick { animation: me-num-pop .34s cubic-bezier(.34, 1.56, .64, 1); }
@@ -302,9 +282,7 @@
         .me-page > .me-quick .me-tile { width: 42px; height: 42px; border-radius: 12px; flex: 0 0 auto; background: var(--green-100); }
         .me-page > .me-quick .me-tile svg { width: 20px; height: 20px; }
         .me-page > .me-quick .me-tile-lbl { font-size: 14px; font-weight: 600; text-align: left; }
-        .me-page > .me-quick .me-req-panel { padding: 12px 6px 4px; }
-        .me-page > .me-quick #reqList { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 20px; }
-        .me-page > .me-quick #reqList > .p-empty { grid-column: 1 / -1; }
+        /* 第 3 行：我的勋章通栏（原左侧独立求片框已改为独立页面 /me/reqs） */
         .me-page > #me-medal-card { grid-column: 1 / 3; grid-row: 3; margin-top: 0; align-self: stretch; }
         .me-page > .me-rows { grid-column: 1 / 3; grid-row: 4; margin-top: 0; }
         .me-card { margin-top: 0; }
@@ -333,7 +311,6 @@
     html.dark .me-ava-edit { background: #1c2a22; border-color: #2c3e33; }
     html.dark .me-title-badge { border-color: #355a44; }
     html.dark .me-flower-bar, html.dark .me-bar, html.dark .md-bar { background: #23342a; }
-    html.dark .me-tag-done { background: #1e3a29; color: #7fd3a3; }
     html.dark .sheet-card { background: #161f1a; }
     html.dark .sheet-grip { background: #33443a; }
     html.dark .sheet-x { background: #1f2c24; }
@@ -402,19 +379,9 @@
     <div class="me-quick" id="meQuick">
         <div class="me-quick-grid">
             <a class="me-tile-btn" href="/reqs"><span class="me-tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18M7 5v14M17 5v14"/></svg></span><span class="me-tile-lbl">求片</span></a>
-            <button type="button" class="me-tile-btn" id="myReqEntry" aria-controls="myReqPanel" aria-expanded="false" onclick="showMyReqs()"><span class="me-tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12v18l-6-4.5L6 21z"/></svg></span><span class="me-tile-lbl">我的求片</span></button>
+            <a class="me-tile-btn" href="/me/reqs"><span class="me-tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12v18l-6-4.5L6 21z"/></svg></span><span class="me-tile-lbl">我的求片</span></a>
             <a class="me-tile-btn" href="/playreport"><span class="me-tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l6-3.5z"/></svg></span><span class="me-tile-lbl">播放记录</span></a>
             <a class="me-tile-btn" href="/me/favs"><span class="me-tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20.5C7 16.5 3.5 13.3 3.5 9.6A4.6 4.6 0 0 1 12 6.7a4.6 4.6 0 0 1 8.5 2.9c0 3.7-3.5 6.9-8.5 10.9z"/></svg></span><span class="me-tile-lbl">收藏</span></a>
-        </div>
-        <div class="me-req-panel" id="myReqPanel" hidden>
-            <div class="me-req-panel-hd">
-                <div class="me-req-panel-meta"><span class="me-count" id="myReqPanelCount"></span><span class="me-quota-ic hidden" id="myReqQuota"></span></div>
-                <div class="me-req-panel-acts">
-                    <a class="me-all" href="/reqs">去求片 ›</a>
-                    <button type="button" class="me-req-fold" id="myReqFold" aria-controls="myReqPanel" aria-expanded="false" onclick="toggleMyReqs()">收起</button>
-                </div>
-            </div>
-            <div id="reqList"><div class="p-empty"><i class="fa-solid fa-rotate fa-spin"></i><span>加载中…</span></div></div>
         </div>
     </div>
 
@@ -742,16 +709,6 @@ async function loadProfile() {
     const exp = String(u.expire_date || '');
     const per = exp.includes('2099') || exp.includes('3000') || exp.includes('永久') || !exp;
     document.getElementById('me-exp').textContent = per ? '永久有效' : exp;
-    const rq = (u.req_quota == null ? -1 : Number(u.req_quota));
-    const qEl = document.getElementById('myReqQuota');
-    if (qEl) {
-        if (rq < 0) {
-            qEl.innerHTML = '<i class="fa-solid fa-infinity" style="color:#d99a16" title="求片额度不限" aria-label="求片额度不限"></i>';
-            qEl.classList.remove('hidden');
-        } else {
-            qEl.classList.add('hidden');
-        }
-    }
     const initial = String(u.Name || '?').slice(0, 1);
     const avatarTag = String(u.PrimaryImageTag || '');
     let avatarHtml = '<span class="me-ava-letter">' + esc(initial) + '</span>';
@@ -808,68 +765,13 @@ async function loadIdentity() {
     renderIdentity();
 }
 
-/* ---------- 我的求片（入口与内容同一模块，统一状态） ---------- */
-const REQ_MOD = { open: false, loaded: false };
+/* ---------- 我的求片：个人中心只显示计数，列表在独立页面 /me/reqs ---------- */
 async function loadReqs() {
-    const el = document.getElementById('reqList');
     const d = await getJSON('/api/requests/app_my');
     const rows = (d && d.status == 'success' && d.data) || [];
-    REQ_MOD.loaded = true;
     const total = (d && d.total != null) ? Number(d.total) : rows.length;
-    // 同一份数据驱动：状态条计数 + 模块标题计数 + 列表内容
-    rollNumber(document.getElementById('reqCount'), total, 650);
-    const pc = document.getElementById('myReqPanelCount');
-    if (pc) pc.textContent = total ? ('共 ' + total + ' 条') : '';
-    if (!rows.length) {
-        el.innerHTML = '<div class="p-empty"><i class="fa-solid fa-clapperboard"></i><span>还没有求片，点上方「求片」开始</span><a href="/reqs" class="p-btn p-btn-primary" style="margin-left:8px;padding:6px 14px">去求片</a></div>';
-        return;
-    }
-    el.innerHTML = rows.slice(0, 6).map(r => {
-        const st = Number(r.status == null ? 0 : r.status);
-        const done = st === 2;
-        const tag = '<span class="me-tag ' + (done ? 'me-tag-done' : 'me-tag-doing') + '">' + (done ? '已入库' : '处理中') + '</span>';
-        const title = String(r.title || '—');
-        const subParts = [];
-        if (r.year) subParts.push(String(r.year));
-        subParts.push(String(r.type || '电影'));
-        if (r.rating) subParts.push('<span class="me-star">★ ' + esc(r.rating) + '</span>');
-        let poster = '';
-        if (r.poster_path) poster = '<img src="' + esc(posterSrc(r.poster_path, 200)) + '" loading="lazy" onerror="this.style.display=\'none\'">';
-        else poster = '<span>' + esc(title.length > 4 ? title.slice(0, 4) : title) + '</span>';
-        const date = String(r.created_at || '').slice(5, 10).replace('-', ' 月 ') + ' 日提交';
-        const note = r.note ? ' · ' + esc(r.note) : '';
-        return '<button type="button" class="me-req" onclick="reqTap(' + st + ', \'' + esc(title).replace(/'/g, '') + '\')">'
-            + '<span class="me-req-poster">' + poster + '</span>'
-            + '<span class="me-req-main"><span class="me-req-title">' + esc(title) + '</span>'
-            + '<span class="me-req-sub">' + subParts.join(' · ') + '</span>'
-            + '<span class="me-req-meta">' + date + note + '</span></span>'
-            + tag + '</button>';
-    }).join('');
-}
-function reqTap(st, title) {
-    toast('《' + title + '》' + (st === 2 ? '已入库，去 Emby 里看吧' : '正在处理中，入库后会通知你'));
-}
-function _syncReqPanel() {
-    const panel = document.getElementById('myReqPanel');
-    const fold = document.getElementById('myReqFold');
-    const entry = document.getElementById('myReqEntry');
-    if (panel) panel.hidden = !REQ_MOD.open;
-    if (fold) {
-        fold.textContent = REQ_MOD.open ? '收起' : '展开';
-        fold.setAttribute('aria-expanded', REQ_MOD.open ? 'true' : 'false');
-    }
-    if (entry) entry.setAttribute('aria-expanded', REQ_MOD.open ? 'true' : 'false');
-}
-/* 点击「我的求片」：在当前卡片内展开求片内容（不滚动、不跳转，不改变页面区块顺序） */
-function showMyReqs() {
-    REQ_MOD.open = true;
-    _syncReqPanel();
-    if (!REQ_MOD.loaded) loadReqs();
-}
-function toggleMyReqs() {
-    REQ_MOD.open = !REQ_MOD.open;
-    _syncReqPanel();
-    if (REQ_MOD.open && !REQ_MOD.loaded) loadReqs();
+    const el = document.getElementById('reqCount');
+    if (el) rollNumber(el, total, 650);
 }
 
 /* ---------- 改号 ---------- */
@@ -1378,7 +1280,6 @@ async function uploadAvatar() {
 
 /* ---------- 启动 ---------- */
 function loadMe() {
-    _syncReqPanel();
     Promise.all([loadProfile(), loadIdentity(), loadReqs()]).then(() => {
         try {
             const pm = localStorage.getItem('ml_pending_medal');

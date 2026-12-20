@@ -4065,52 +4065,50 @@ class PlaybackScopeTest(unittest.TestCase):
 
 
 class MyReqIntegratedModuleTest(unittest.TestCase):
-    """个人中心「我的求片」：入口与内容集成同一模块，统一数据/交互状态。"""
+    """个人中心「我的求片」：点入口打开独立页面 /me/reqs（与「求片」同方式），不再在页内展开或滚动定位。"""
 
     def _read(self, *parts):
         with open(os.path.join(APP_ROOT, *parts), encoding="utf-8") as f:
             return f.read()
 
-    def test_entry_and_panel_live_in_same_quick_module(self):
+    def test_my_reqs_tile_opens_independent_page(self):
         tpl = self._read("templates", "me.html")
-        for k in ('id="meQuick"', 'id="myReqEntry"', 'id="myReqPanel"',
-                  'aria-controls="myReqPanel"', 'onclick="showMyReqs()"',
-                  'id="myReqFold"', 'onclick="toggleMyReqs()"',
-                  "function showMyReqs(", "function toggleMyReqs(",
-                  "function _syncReqPanel(", "REQ_MOD = { open: false, loaded: false }",
-                  'id="myReqPanelCount"', "me-req-panel"):
-            self.assertIn(k, tpl)
-        # 旧跳转与勋章下方独立卡片已移除，避免重复内容
-        self.assertNotIn("scrollToReqs", tpl)
-        self.assertNotIn("scrollIntoView", tpl)
-        self.assertNotIn('id="myReqCard"', tpl)
-        # 默认收起：页面区块顺序保持原样（快捷入口 → 勋章），点入口再在卡片内展开
-        self.assertIn('class="me-req-panel" id="myReqPanel" hidden', tpl)
-        self.assertIn('id="myReqEntry" aria-controls="myReqPanel" aria-expanded="false"', tpl)
-        i = tpl.index('id="meQuick"')
-        entry = tpl.index('id="myReqEntry"', i)
-        panel = tpl.index('id="myReqPanel"', i)
-        medal = tpl.index('id="me-medal-card"', i)
-        self.assertLess(entry, panel)
-        self.assertLess(panel, medal)
-        # 面板内不再重复标题「我的求片」，入口即标题，避免看起来像第二个框
-        panel_seg = tpl[panel:tpl.index('id="reqList"', panel)]
-        self.assertNotIn("我的求片", panel_seg)
-        # 勋章卡不再包含求片列表
-        seg = tpl[medal:tpl.index("me-rows", medal)]
-        self.assertNotIn('id="reqList"', seg)
-        # 同一份求片数据同时驱动状态条计数与模块计数
+        # 入口瓦片改为像「求片」一样直接跳转独立页面
+        self.assertIn('href="/me/reqs"', tpl)
+        self.assertIn("我的求片", tpl)
+        # 页内展开面板 / 旧卡片 / 滚动跳转全部移除，只保留顶部状态条计数
+        for bad in ('id="myReqCard"', 'id="myReqPanel"', 'id="myReqEntry"',
+                    'id="myReqFold"', 'id="reqList"', "myReqPanelCount",
+                    "REQ_MOD", "showMyReqs", "toggleMyReqs", "_syncReqPanel",
+                    "scrollToReqs", "scrollIntoView", "me-req-panel"):
+            self.assertNotIn(bad, tpl)
+        # 状态条计数仍来自同一份 app_my 数据
         j = tpl.index("async function loadReqs()")
-        body = tpl[j:j + 1200]
-        for k in ("reqCount", "myReqPanelCount", "REQ_MOD.loaded = true"):
-            self.assertIn(k, body)
-        # 点击「我的求片」= 同一卡片内展开/收起，不滚动定位、不跳转到别的卡片
-        k = tpl.index("function showMyReqs()")
-        seg = tpl[k:k + 420]
-        self.assertIn("REQ_MOD.open = true", seg)
-        self.assertIn("_syncReqPanel()", seg)
-        self.assertNotIn("scrollIntoView", seg)
-        k2 = tpl.index("function toggleMyReqs()")
-        seg2 = tpl[k2:k2 + 420]
-        self.assertIn("REQ_MOD.open = !REQ_MOD.open", seg2)
-        self.assertNotIn("scrollIntoView", seg2)
+        body = tpl[j:j + 420]
+        self.assertIn("/api/requests/app_my", body)
+        self.assertIn("reqCount", body)
+        self.assertNotIn("myReqPanelCount", body)
+
+    def test_my_reqs_page_lists_all_my_requests(self):
+        page = self._read("templates", "me_reqs.html")
+        for k in ('id="myReqList"', 'id="myReqCount"', "function loadMyReqs(",
+                  "/api/requests/app_my", "function reqTap(", "已入库", "处理中",
+                  "去求片", "/reqs", "html.dark", "function esc(", "function mrPoster("):
+            self.assertIn(k, page)
+        self.assertNotIn("setTimout", page)
+        # 独立页面展示完整记录，不再截断 6 条
+        self.assertNotIn("slice(0, 6)", page)
+        for bad in ("/web/index.html", "scrollIntoView"):
+            self.assertNotIn(bad, page)
+
+    def test_my_reqs_route_whitelist_and_reqs_entry(self):
+        views = self._read("app", "routers", "views.py")
+        i = views.index('@router.get("/me/reqs"')
+        seg = views[i:i + 420]
+        self.assertIn("me_reqs.html", seg)
+        self.assertIn("req_user", seg)
+        main = self._read("app", "main.py")
+        self.assertIn('"/me/reqs"', main)
+        reqs = self._read("templates", "reqs.html")
+        k = reqs.index("function goMyReqs()")
+        self.assertIn("/me/reqs", reqs[k:k + 380])

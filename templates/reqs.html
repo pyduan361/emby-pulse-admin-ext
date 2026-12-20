@@ -533,7 +533,7 @@ function goMyReqs() {
     const ov = document.getElementById('ticketOverlay');
     if (ov) { ov.classList.remove('is-show'); ov.classList.add('hidden'); }
     if (pm) { try { localStorage.setItem('ml_pending_medal', pm); } catch (e) {} }
-    window.location.href = '/me';
+    window.location.href = '/me/reqs';
 }
 let _reqUnlockTimer = null;
 function showReqUnlock(mid) {

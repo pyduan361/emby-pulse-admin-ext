@@ -440,6 +440,14 @@ async def me_favs_page(request: Request):
     return templates.TemplateResponse("me_favs.html", get_common_vars(request, "me"))
 
 
+@router.get("/me/reqs", response_class=HTMLResponse)
+async def me_reqs_page(request: Request):
+    """个人中心二级页：我的求片（独立页面，展示本人提交的求片与入库进度）。"""
+    if not (request.session.get("user") or request.session.get("req_user")):
+        return RedirectResponse("/login")
+    return templates.TemplateResponse("me_reqs.html", get_common_vars(request, "me"))
+
+
 @router.get("/request", response_class=HTMLResponse)
 @router.get("/requests", response_class=HTMLResponse)
 async def request_alias(request: Request):

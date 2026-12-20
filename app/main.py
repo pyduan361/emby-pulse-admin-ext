@@ -155,6 +155,7 @@ def _path_in(path: str, prefixes) -> bool:
 _MEMBER_PATHS = (
     "/me",
     "/me/favs",
+    "/me/reqs",
     "/reqs",
     "/rank",
     "/menu",

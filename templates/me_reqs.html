@@ -1,0 +1,164 @@
+{% extends "layout.html" %}
+{% set active_page = 'me' %}
+
+{% block title %}我的求片 - 茉莉 Emby{% endblock %}
+
+{% block head %}
+<style>
+    body { background: #f4f7f4; }
+    .mr-page { max-width: 412px; margin: 0 auto; padding: 0 16px 116px; color: #1c2b21; }
+    .m-hero { position: relative; overflow: hidden; margin: 0 -16px; padding: 20px 18px 24px; background: linear-gradient(135deg, #0e4d2e 0%, #1a7a4a 100%); color: #fff; border-bottom-left-radius: 24px; border-bottom-right-radius: 24px; }
+    .m-hero h1 { margin: 0; font-size: 30px; font-weight: 700; line-height: 1.1; }
+    .m-hero p { margin: 8px 0 0; font-size: 13px; color: rgba(255, 255, 255, .8); }
+    .m-card { margin-top: 12px; padding: 14px 16px; background: #fff; border-radius: 20px; box-shadow: 0 6px 24px rgba(14, 77, 46, .07); }
+    .m-card-hd { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 2px 0 8px; }
+    .m-card-t { font-size: 14px; font-weight: 700; color: #14663d; display: flex; align-items: center; gap: 6px; }
+    .m-card-sub { font-size: 11.5px; color: #7c8a80; }
+    .m-go { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 4px; padding: 6px 12px; border-radius: 999px; background: #eef6f0; color: #14663d; font-size: 12.5px; font-weight: 700; text-decoration: none; }
+    .m-note { margin: 12px 4px 0; text-align: center; font-size: 11.5px; color: #a7b3aa; line-height: 1.6; }
+
+    /* 求片行 */
+    .mr-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 11px 0; border: none; border-top: 1px solid #e7ede8; background: transparent; text-align: left; cursor: pointer; transition: transform .24s cubic-bezier(.34, 1.56, .64, 1); }
+    .mr-row:first-child { border-top: none; padding-top: 4px; }
+    .mr-row:active { transform: scale(.97); transition: transform .09s ease-out; }
+    .mr-poster { position: relative; width: 54px; height: 72px; flex: 0 0 auto; border-radius: 10px; overflow: hidden; background: #e3f0e6; display: flex; align-items: center; justify-content: center; box-shadow: 0 3px 10px rgba(14, 77, 46, .10); color: #14663d; font-size: 13px; font-weight: 700; }
+    .mr-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .mr-ph { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; }
+    .mr-main { flex: 1 1 auto; min-width: 0; }
+    .mr-title { display: block; font-size: 16.5px; font-weight: 700; color: #1c2b21; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .mr-sub { display: block; margin-top: 3px; font-size: 12.5px; color: #7c8a80; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .mr-star { color: #d99a16; font-weight: 700; }
+    .mr-meta { display: block; margin-top: 2px; font-size: 12px; color: #a7b3aa; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .mr-tag { flex: 0 0 auto; display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap; }
+    .mr-tag-done { background: #e2f2e6; color: #1a7a4a; }
+    .mr-tag-doing { background: #fdf0dc; color: #b97a1a; }
+    .mr-empty { padding: 26px 6px 20px; text-align: center; font-size: 12.5px; color: #7c8a80; line-height: 1.9; }
+    .mr-empty a { display: inline-block; margin-top: 8px; padding: 8px 20px; border-radius: 999px; background: #14663d; color: #fff; font-size: 13px; font-weight: 700; text-decoration: none; }
+
+    /* 轻提示 */
+    .mr-toast { position: fixed; left: 50%; bottom: 96px; z-index: 150; transform: translate(-50%, 16px); max-width: 86vw; padding: 10px 16px; border-radius: 14px; background: rgba(20, 38, 27, .94); color: #fff; font-size: 13px; font-weight: 600; box-shadow: 0 10px 26px rgba(0, 0, 0, .3); opacity: 0; pointer-events: none; transition: transform .26s cubic-bezier(.34, 1.3, .64, 1), opacity .2s ease; text-align: center; }
+    .mr-toast.show { transform: translate(-50%, 0); opacity: 1; }
+
+    @media (min-width: 768px) { .mr-page { max-width: 760px; padding: 18px 24px 44px; } .m-hero { margin: 0; } }
+
+    /* ===== 深色模式 ===== */
+    html.dark body { background: #0f1512; }
+    html.dark .mr-page { color: #e6efe9; }
+    html.dark .m-card { background: #161f1a; box-shadow: 0 6px 24px rgba(0, 0, 0, .35); }
+    html.dark .m-card-t { color: #7fd3a3; }
+    html.dark .m-card-sub, html.dark .mr-empty { color: #98a89d; }
+    html.dark .m-note { color: #7f8e84; }
+    html.dark .m-go { background: #1e3a29; color: #7fd3a3; }
+    html.dark .mr-row { border-color: #26332b; }
+    html.dark .mr-poster { background: #1c2e23; color: #7fd3a3; box-shadow: none; }
+    html.dark .mr-title { color: #e6efe9; }
+    html.dark .mr-sub { color: #98a89d; }
+    html.dark .mr-meta { color: #7f8e84; }
+    html.dark .mr-tag-done { background: #1e3a29; color: #7fd3a3; }
+    html.dark .mr-tag-doing { background: #2c2416; color: #e0b060; }
+    html.dark .mr-empty a { background: #2f8f5c; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="p-page mr-page">
+    <header class="m-hero">
+        <h1>我的求片</h1>
+        <p>提交过的求片与入库进度</p>
+    </header>
+
+    <div class="m-card mr-list-card">
+        <div class="m-card-hd">
+            <div class="m-card-t"><i class="fa-solid fa-clapperboard"></i> 求片记录</div>
+            <span class="m-card-sub" id="myReqCount">—</span>
+            <a class="m-go" href="/reqs">去求片 ›</a>
+        </div>
+        <div id="myReqList"><div class="mr-empty">求片记录加载中…</div></div>
+    </div>
+
+    <p class="m-note">已入库的求片会出现在 Emby 媒体库里；处理中有进展时会消息通知你。</p>
+    <div class="mr-toast" id="mrToast"></div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let _mrToastTimer = null;
+
+function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[c]));
+}
+function mrToast(msg) {
+    const el = document.getElementById('mrToast');
+    if (!el) return;
+    el.textContent = String(msg || '');
+    el.classList.add('show');
+    if (_mrToastTimer) clearTimeout(_mrToastTimer);
+    _mrToastTimer = setTimeout(() => el.classList.remove('show'), 2400);
+}
+function mrPosterSrc(p, w) {
+    const s = String(p || '');
+    if (!s) return '';
+    if (s.startsWith('/api/') || s.startsWith('/static/')) return s;
+    if (s.startsWith('http')) {
+        if (s.indexOf('tmdb.org') >= 0) return '/api/proxy/tmdb_image?u=' + encodeURIComponent(s);
+        return s;
+    }
+    return '/api/proxy/tmdb_image?u=' + encodeURIComponent(s) + '&w=' + (w || 200);
+}
+function mrPoster(r, title) {
+    const initial = esc(String(title || '?').slice(0, 1));
+    if (!r.poster_path) return '<span class="mr-ph">' + esc(title.length > 4 ? title.slice(0, 4) : title) + '</span>';
+    return '<img src="' + esc(mrPosterSrc(r.poster_path, 200)) + '" alt="" loading="lazy" onerror="this.style.display=\'none\';var n=this.nextElementSibling;if(n)n.style.display=\'flex\'">'
+        + '<span class="mr-ph" style="display:none">' + initial + '</span>';
+}
+function reqTap(st, title) {
+    mrToast('《' + title + '》' + (st === 2 ? '已入库，去 Emby 里看吧' : '正在处理中，入库后会通知你'));
+}
+async function loadMyReqs() {
+    const box = document.getElementById('myReqList');
+    const cnt = document.getElementById('myReqCount');
+    if (!box) return;
+    let d = null;
+    try {
+        const r = await fetch('/api/requests/app_my');
+        d = await r.json();
+    } catch (e) { d = null; }
+    if (!d || d.status !== 'success') {
+        box.innerHTML = '<div class="mr-empty">求片记录加载失败，稍后重试</div>';
+        if (cnt) cnt.textContent = '—';
+        return;
+    }
+    const rows = Array.isArray(d.data) ? d.data : [];
+    const total = (d.total != null) ? Number(d.total) : rows.length;
+    if (cnt) cnt.textContent = '共 ' + total + ' 条';
+    if (!rows.length) {
+        box.innerHTML = '<div class="mr-empty"><i class="fa-solid fa-clapperboard"></i> 还没有求片记录<br>想看的片子库里没有？去提交一个吧'
+            + '<br><a href="/reqs">去求片</a></div>';
+        return;
+    }
+    box.innerHTML = rows.map(r => {
+        const st = Number(r.status == null ? 0 : r.status);
+        const done = st === 2;
+        const tag = '<span class="mr-tag ' + (done ? 'mr-tag-done' : 'mr-tag-doing') + '">' + (done ? '已入库' : '处理中') + '</span>';
+        const title = String(r.title || '—');
+        const subParts = [];
+        if (r.year) subParts.push(String(r.year));
+        subParts.push(String(r.type || '电影'));
+        if (r.rating) subParts.push('<span class="mr-star">★ ' + esc(r.rating) + '</span>');
+        const date = String(r.created_at || '').slice(5, 10).replace('-', ' 月 ') + ' 日提交';
+        const note = r.note ? ' · ' + esc(r.note) : '';
+        const safeTitle = esc(title).replace(/'/g, '');
+        return '<button type="button" class="mr-row" onclick="reqTap(' + st + ', \'' + safeTitle + '\')">'
+            + '<span class="mr-poster">' + mrPoster(r, title) + '</span>'
+            + '<span class="mr-main"><span class="mr-title">' + esc(title) + '</span>'
+            + '<span class="mr-sub">' + subParts.join(' · ') + '</span>'
+            + '<span class="mr-meta">' + date + note + '</span></span>'
+            + tag + '</button>';
+    }).join('');
+}
+loadMyReqs();
+</script>
+{% endblock %}
