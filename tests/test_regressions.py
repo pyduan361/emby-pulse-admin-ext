@@ -5151,3 +5151,40 @@ class AdminTopbarOnlyOnDataPagesTest(unittest.TestCase):
         self.assertIn("body.no-topbar .p-topbar { display: none !important; }", layout)
         # 会员端隐藏规则仍在
         self.assertIn("body.is-member .p-topbar,", layout)
+
+
+class ThemeFloatingSwitchTest(unittest.TestCase):
+    """顶栏收起后，给管理端与会员端都提供了一个显眼的深色开关：右下角悬浮药丸 + 底栏抽屉。"""
+
+    def _read(self, *parts):
+        with open(os.path.join(*parts), encoding="utf-8") as f:
+            return f.read()
+
+    def test_theme_fab_button_and_css(self):
+        layout = self._read(TEMPLATES_DIR, "layout.html")
+        # 右上/右下悬浮药丸：固定右下角、手机端抬到底栏上方、打印隐藏
+        self.assertIn(".theme-fab {", layout)
+        self.assertIn("position: fixed; right: 22px; bottom: 22px;", layout)
+        self.assertIn(".theme-fab { right: 14px; bottom: 86px;", layout)
+        self.assertIn("@media print { .theme-fab { display: none !important; } }", layout)
+        self.assertIn('id="theme-fab"', layout)
+        self.assertIn('class="theme-fab"', layout)
+        self.assertIn('onclick="toggleThemeSync()', layout)
+        self.assertIn("fa-solid fa-moon dark:hidden", layout)
+        self.assertIn("fa-solid fa-sun hidden dark:block", layout)
+        # 提示条上移，避免压住悬浮钮
+        self.assertIn("md:bottom-[86px] md:right-6 z-[200]", layout)
+
+    def test_sheet_dark_row_and_multi_switch_sync(self):
+        layout = self._read(TEMPLATES_DIR, "layout.html")
+        # 底栏抽屉里有一行深色模式开关（管理端与会员端共用，位于退出登录上方）
+        self.assertIn('id="sheet-theme-cb"', layout)
+        i_cb = layout.index('id="sheet-theme-cb"')
+        i_out = layout.index('id="mobile-logout-btn"')
+        self.assertTrue(i_cb < i_out)
+        # 全部开关同步（顶栏控制中心 + 抽屉）
+        self.assertIn("['theme-toggle-cb', 'sheet-theme-cb'].forEach", layout)
+        self.assertIn("window.addEventListener('theme-changed', syncThemeSwitch);", layout)
+        # 菜单页开关也跟随悬浮钮切换
+        menu = self._read(TEMPLATES_DIR, "menu.html")
+        self.assertIn("window.addEventListener('theme-changed', initDark);", menu)

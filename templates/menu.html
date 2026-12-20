@@ -271,6 +271,7 @@ initDark();
 // 回退/前进复用页面缓存时缓存里的深色类可能和存储不一致，每次显示都重新对齐
 window.addEventListener('pageshow', initDark);
 document.addEventListener('pageshow', initDark);
+window.addEventListener('theme-changed', initDark);
 document.addEventListener('visibilitychange', function () { if (!document.hidden) initDark(); });
 loadNotfyPrefs();
 loadMenuUser();
