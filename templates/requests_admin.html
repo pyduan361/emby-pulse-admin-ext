@@ -91,8 +91,8 @@
     .rq-kind { padding: 2px 7px; border-radius: 6px; background: #eef6f0; color: #1a7a4a; font-weight: 700; font-size: 10.5px; }
     .rq-user { font-size: 11.5px; color: #7c8a80; display: flex; align-items: center; gap: 5px; min-width: 0; }
     .rq-user span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .rq-actions { display: flex; align-items: center; gap: 6px; margin-top: auto; padding-top: 4px; }
-    .rq-btn { flex: 1 1 auto; min-height: 32px; padding: 6px 8px; border-radius: 10px; border: none; font-size: 11.5px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 4px; white-space: nowrap; transition: .16s; }
+    .rq-actions { display: flex; align-items: center; gap: 4px; margin-top: auto; padding-top: 4px; }
+    .rq-btn { flex: 1 1 auto; min-width: 0; min-height: 32px; padding: 6px 4px; border-radius: 10px; border: none; font-size: 11.5px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 3px; white-space: nowrap; transition: .16s; }
     .rq-btn:active { transform: scale(.96); }
     .rq-btn.ok { background: #1a7a4a; color: #fff; box-shadow: 0 4px 12px rgba(26, 122, 74, .25); }
     .rq-btn.ok:hover { background: #0e4d2e; }
@@ -100,7 +100,7 @@
     .rq-btn.finish:hover { background: #e2f2e6; }
     .rq-btn.no { background: #fdf0dc; color: #b97a1a; }
     .rq-btn.no:hover { background: #f9e3c0; }
-    .rq-btn.del { flex: 0 0 34px; padding: 0; background: #f4f7f4; color: #7c8a80; }
+    .rq-btn.del { flex: 0 0 30px; padding: 0; background: #f4f7f4; color: #7c8a80; }
     .rq-btn.del:hover { background: #fdeceb; color: #c0392b; }
     .rq-empty { padding: 40px 16px; text-align: center; color: #7c8a80; font-size: 13px; background: #fff; border-radius: 20px; box-shadow: 0 6px 24px rgba(14, 77, 46, .07); }
     @media (max-width: 560px) {
@@ -203,7 +203,7 @@
                 <template x-for="item in filteredRequests" :key="item.tmdb_id + '_' + item.season">
                     <div class="rq-card" :class="selectedKeys.includes(item.tmdb_id + '_' + item.season) ? 'sel' : ''">
                         <div class="rq-poster">
-                            <img x-show="item.poster_path" :src="item.poster_path" :alt="item.title" loading="lazy">
+                            <img x-show="item.poster_path" :src="item.poster_path" :alt="item.title" loading="lazy" @error="$el.style.display='none'; const ph=$el.parentElement.querySelector('.rq-ph'); if(ph) ph.style.display='flex'">
                             <div class="rq-ph" x-show="!item.poster_path"><i class="fa-solid fa-clapperboard"></i></div>
                             <span class="rq-pill" :class="reqPillClass(item.status)" x-text="reqStatusText(item.status)"></span>
                             <input type="checkbox" class="rq-pick" :value="item.tmdb_id + '_' + item.season" x-model="selectedKeys" :aria-label="'选择 ' + item.title">
@@ -225,7 +225,7 @@
                                     <button type="button" class="rq-btn ok" @click="doAction(item.tmdb_id, item.season, 'approve')" :disabled="isOperating"><i class="fa-solid fa-check"></i>同意</button>
                                 </template>
                                 <template x-if="item.status === 1 || item.status === 4">
-                                    <button type="button" class="rq-btn finish" @click="doAction(item.tmdb_id, item.season, 'finish')" :disabled="isOperating"><i class="fa-solid fa-box-archive"></i>完成入库</button>
+                                    <button type="button" class="rq-btn finish" @click="doAction(item.tmdb_id, item.season, 'finish')" :disabled="isOperating" title="完成上片并标记已入库"><i class="fa-solid fa-box-archive"></i>入库</button>
                                 </template>
                                 <button type="button" class="rq-btn no" x-show="item.status === 0 || item.status === 1 || item.status === 4" @click="openRejectModal([{tmdb_id: item.tmdb_id, season: item.season}])" :disabled="isOperating"><i class="fa-solid fa-xmark"></i>拒绝</button>
                                 <button type="button" class="rq-btn del" @click="if(confirm('物理删除将无法恢复，确定吗？')) doAction(item.tmdb_id, item.season, 'delete')" :disabled="isOperating" title="删除"><i class="fa-regular fa-trash-can"></i></button>
