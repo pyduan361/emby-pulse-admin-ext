@@ -102,7 +102,6 @@
 /* ===== 会员版「我的播放记录」：对齐个人中心改版设计说明（412px 绿色卡片） ===== */
 {% if not is_admin %}
 body { background: #f4f7f4; }
-{% endif %}
 .pr-member { max-width: 412px; margin: 0 auto; padding: 0 16px 116px; color: #1c2b21; }
 .pr-hero { position: relative; overflow: hidden; margin: 0 -16px; padding: 22px 18px 22px; background: linear-gradient(135deg, #0e4d2e 0%, #1a7a4a 100%); color: #fff; border-bottom-left-radius: 24px; border-bottom-right-radius: 24px; }
 .pr-hero h1 { margin: 0; font-size: 30px; font-weight: 700; line-height: 1.1; }
@@ -145,9 +144,7 @@ body { background: #f4f7f4; }
 .pr-member .p-bar-fill { height: 100%; border-radius: 999px; }
 .pr-member .p-bar-val b { color: #0e4d2e; }
 .pr-note { margin: 16px 4px 0; font-size: 11.5px; color: #a7b3aa; line-height: 1.7; }
-{% if not is_admin %}
 html.dark body { background: #0f1512; }
-{% endif %}
 html.dark .pr-member { color: #e6efe9; }
 html.dark .pr-card, html.dark .pr-kpi { background: #161f1a; box-shadow: 0 6px 24px rgba(0, 0, 0, .35); }
 html.dark .pr-member #u-title, html.dark .pr-kpi-n { color: #e6efe9; }
@@ -156,6 +153,7 @@ html.dark .pr-kpi-n { color: #8fe0b3; }
 html.dark .pr-member #u-export-btn { background: #1a2620; border-color: #2d5a40; color: #8fe0b3; }
 html.dark .pr-member #custom-range input { background: #1a2620; border-color: #26332b; color: #e6efe9; }
 html.dark .pr-member .p-bar-track { background: #26332b; }
+{% endif %}
 </style>
 
 <div class="p-page pr-page{% if not is_admin %} pr-member{% endif %}">
