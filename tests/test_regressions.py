@@ -4910,6 +4910,15 @@ class PageDesignConsistencyTest(unittest.TestCase):
                 ("tasks.html", "flex justify-between items-center mb-3 relative z-20"),
                 ("users.html", "flex justify-between items-center mb-3")):
             self.assertIn(key, self._read(TEMPLATES_DIR, name), name)
+        # 播放报表管理端：时间分段并入左列，右侧工具组对整块页头内容垂直居中
+        tpl = self._read(TEMPLATES_DIR, "playreport.html")
+        a0 = tpl.index('<header class="pr-hero pr-hero-admin">')
+        admin = tpl[a0:tpl.index('</header>', a0)]
+        self.assertGreater(admin.index('<div class="pr-hero-row">') < admin.index('<div class="pr-hero-seg" id="range-seg">') < admin.index('<div class="pr-hero-tools">'), 0)
+        self.assertEqual(admin.count('pr-hero-seg" id="range-seg"'), 1)
+        # 负载排查异常条目：徽章 / 两行文字 / 时间三块垂直居中
+        lt = self._read(TEMPLATES_DIR, "loadtriage.html")
+        self.assertIn(".lt-an { display: flex; gap: 9px; padding: 9px 0; border-bottom: 1px solid var(--p-border); align-items: center; }", lt)
 
     def test_mobile_dock_keeps_new_member_containers(self):
         css = self._read("static", "css", "mobile-dock.css")

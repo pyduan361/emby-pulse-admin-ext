@@ -152,6 +152,13 @@ html.dark .pr-search input { background: #1b2620; border-color: #26332b; }
             <div>
                 <h1>播放报表</h1>
                 <p>按用户看谁在看、看多久、什么时候看 · <span id="range-label">近 7 天</span></p>
+                <div class="pr-hero-seg" id="range-seg">
+                    <button class="p-seg-item pr-chip" data-range="24h">24 小时</button>
+                    <button class="p-seg-item pr-chip active" data-range="7d">近 7 天</button>
+                    <button class="p-seg-item pr-chip" data-range="30d">近 30 天</button>
+                    <button class="p-seg-item pr-chip" data-range="90d">近 90 天</button>
+                    <button class="p-seg-item pr-chip" data-range="custom">自定义</button>
+                </div>
             </div>
             <div class="pr-hero-tools">
                 {% if is_admin %}
@@ -167,13 +174,6 @@ html.dark .pr-search input { background: #1b2620; border-color: #26332b; }
                     <i class="fa-solid fa-rotate" id="refresh-icon"></i>
                 </button>
             </div>
-        </div>
-        <div class="pr-hero-seg" id="range-seg">
-            <button class="p-seg-item pr-chip" data-range="24h">24 小时</button>
-            <button class="p-seg-item pr-chip active" data-range="7d">近 7 天</button>
-            <button class="p-seg-item pr-chip" data-range="30d">近 30 天</button>
-            <button class="p-seg-item pr-chip" data-range="90d">近 90 天</button>
-            <button class="p-seg-item pr-chip" data-range="custom">自定义</button>
         </div>
     </header>
     {% else %}
