@@ -5286,9 +5286,9 @@ def _admin_panel(cid) -> tuple:
         [("💊 查询注册码", "p_a_codes"), ("👥 用户列表", "p_a_users:0")],
         [("🏬 兑换设置", "p_a_price"), ("📜 审计日志", "p_a_audit")],
         [("▶️ 正在观看", "p_a_now"), ("🎯 求片审核", "p_a_req")],
-        [("🔁 换绑审批", "p_a_rebind"), ("👑 白名单", "p_a_wl")],
-        [("💠 设备概览", "p_a_dev"), ("🌐 服务器状态", "u_status")],
-        [("🕹️ 主界面", "p_home")],
+        [("📋 求片列表", "p_a_reqlist"), ("🔁 换绑审批", "p_a_rebind")],
+        [("👑 白名单", "p_a_wl"), ("💠 设备概览", "p_a_dev")],
+        [("🌐 服务器状态", "u_status"), ("🕹️ 主界面", "p_home")],
     ]
     return text, {"inline_keyboard": [[_btn(t, d) for t, d in r] for r in rows]}
 
@@ -5993,7 +5993,7 @@ def _admin_req_reject_menu(tmdb_id, season) -> tuple:
     return text, {"inline_keyboard": rows}
 
 
-def _admin_req_do(bot, cid, platform, mode: str, tmdb_id, season, reason=None):
+def _admin_req_do(bot, cid, platform, mode: str, tmdb_id, season, reason=None, back: str = "list"):
     """mode: approve(推 MP) / take(接单) / done(已上片) / reject(拒绝)。
 
     没配 MoviePilot 时不存在「推送」这一步，approve 自动降级成接单。
@@ -6061,8 +6061,418 @@ def _admin_req_do(bot, cid, platform, mode: str, tmdb_id, season, reason=None):
     except Exception:
         pass
 
+    if back == "detail":
+        dtext, dkb = _admin_req_detail_panel(tid, sea, notice=f"{head}：<b>{_e(name)}</b>")
+        _say(bot, cid, dtext, platform, dkb)
+        return
     txt, kb = _admin_req_panel()
     _say(bot, cid, f"{head}：<b>{_e(name)}</b>\n\n{txt}", platform, kb)
+
+
+# -------- 求片列表（/reqlist：全量查看 + 更新进度 / 标记完成 / 编辑 / 删除） --------
+
+_REQ_LIST_PAGE_SIZE = 5
+_REQ_LIST_STATUS_ICON = {0: "⏳", 1: "📥", 2: "✅", 3: "❌", 4: "🖐"}
+_REQ_LIST_STATUS_SHORT = {0: "待处理", 1: "待下载", 2: "已入库", 3: "已拒绝", 4: "正在上片"}
+_REQ_MEDIA_LABELS = {"movie": "电影", "tv": "剧集", "anime": "动漫", "documentary": "纪录片"}
+_REQ_LABEL_TO_MEDIA = {"电影": "movie", "movie": "movie", "剧集": "tv", "tv": "tv",
+                       "动漫": "anime", "anime": "anime", "纪录片": "documentary", "documentary": "documentary"}
+
+
+def _req_type_label(mt) -> str:
+    key = str(mt or "movie").strip().lower()
+    return _REQ_MEDIA_LABELS.get(key, str(mt or "movie"))
+
+
+def _req_tmdb_display(tid) -> str:
+    try:
+        n = int(tid)
+    except Exception:
+        n = 0
+    return f"<code>tmdb.{n}</code>" if n > 0 else "<i>未匹配（人工求片）</i>"
+
+
+def _req_key_parse(payload) -> tuple:
+    bits = str(payload or "").split("_")
+    try:
+        tid = int(bits[0])
+    except Exception:
+        tid = 0
+    try:
+        sea = int(bits[1]) if len(bits) > 1 else 0
+    except Exception:
+        sea = 0
+    return tid, sea
+
+
+def _req_row_by_key(tid, sea):
+    try:
+        row = query_db("SELECT * FROM media_requests WHERE tmdb_id = ? AND season = ?", (int(tid), int(sea or 0)), one=True)
+        return dict(row) if row else None
+    except Exception:
+        return None
+
+
+def _req_title_full(row) -> str:
+    title = str((row or {}).get("title") or "—")
+    sea = int((row or {}).get("season") or 0)
+    return f"{title} 第{sea}季" if sea else title
+
+
+def _admin_req_list_panel(page=0, notice: str = "") -> tuple:
+    """求片列表分页总览：每条一个详情入口，详情页内做进度/完成/编辑/删除。"""
+    try:
+        page = max(0, int(page))
+    except Exception:
+        page = 0
+    size = _REQ_LIST_PAGE_SIZE
+    total = 0
+    try:
+        c = query_db("SELECT COUNT(*) AS n FROM media_requests", one=True)
+        total = int((c["n"] if c and "n" in c.keys() else 0) or 0)
+    except Exception:
+        total = 0
+    pages = max(1, (total + size - 1) // size)
+    if page >= pages:
+        page = pages - 1
+    rows = []
+    try:
+        rows = query_db(
+            "SELECT m.tmdb_id, m.title, m.year, m.season, m.media_type, m.status, m.reject_reason, "
+            "m.created_at, m.updated_at, "
+            "(SELECT GROUP_CONCAT(DISTINCT u.username) FROM request_users u "
+            " WHERE u.tmdb_id = m.tmdb_id AND u.season = m.season) AS users "
+            "FROM media_requests m ORDER BY m.updated_at DESC, m.created_at DESC LIMIT ? OFFSET ?",
+            (size, page * size),
+        ) or []
+    except Exception:
+        rows = []
+    smap = {}
+    try:
+        for r in (query_db("SELECT status, COUNT(*) AS n FROM media_requests GROUP BY status") or []):
+            smap[int(r["status"] or 0)] = int(r["n"] or 0)
+    except Exception:
+        smap = {}
+    lines = ["📋 <b>求片列表</b>", "━━━━━━━━━━━━━━"]
+    if notice:
+        lines += [notice, ""]
+    lines.append(f"共 <b>{total}</b> 条 · 第 {page + 1}/{pages} 页")
+    lines.append(
+        f"⏳ 待处理 {smap.get(0, 0)} · 📥 待下载 {smap.get(1, 0)} · 🖐 上片中 {smap.get(4, 0)}"
+        f" · ✅ 已入库 {smap.get(2, 0)} · ❌ 已拒绝 {smap.get(3, 0)}"
+    )
+    if not rows:
+        lines += ["", "还没有任何求片记录。"]
+    else:
+        lines.append("")
+        for i, r in enumerate(rows):
+            rd = dict(r)
+            st = int(rd.get("status") or 0)
+            sea = int(rd.get("season") or 0)
+            no = page * size + i + 1
+            icon = _REQ_LIST_STATUS_ICON.get(st, "📝")
+            label = _REQ_LIST_STATUS_SHORT.get(st, "处理中")
+            year = f" ({rd['year']})" if rd.get("year") else ""
+            users = str(rd.get("users") or "") or "—"
+            lines.append(f"<b>{no}.</b> {icon} <b>{_e(_req_title_full(rd))}</b>{_e(year)} · {label}")
+            lines.append(
+                f"　　{_e(_req_type_label(rd.get('media_type')))} · 求片人：{_e(users)}"
+                f" · {_req_tmdb_display(rd.get('tmdb_id'))}"
+            )
+    kb = []
+    for r in rows:
+        rd = dict(r)
+        st = int(rd.get("status") or 0)
+        tid = int(rd.get("tmdb_id") or 0)
+        sea = int(rd.get("season") or 0)
+        nm = _req_title_full(rd)
+        short = nm if len(nm) <= 12 else nm[:12] + "…"
+        icon = _REQ_LIST_STATUS_ICON.get(st, "📝")
+        kb.append([_btn(f"{icon} {short} · {_REQ_LIST_STATUS_SHORT.get(st, '处理中')}",
+                        f"p_a_rld:{tid}_{sea}")])
+    nav = []
+    if page > 0:
+        nav.append(_btn("⬅️ 上一页", f"p_a_rli:{page - 1}"))
+    nav.append(_btn("🔄 刷新", f"p_a_rli:{page}"))
+    if page < pages - 1:
+        nav.append(_btn("下一页 ➡️", f"p_a_rli:{page + 1}"))
+    kb.append(nav)
+    kb.append([_btn("♻️ 返回管理菜单", "p_admin")])
+    return "\n".join(lines), {"inline_keyboard": kb}
+
+
+def _admin_req_detail_panel(tmdb_id, season, notice: str = "") -> tuple:
+    tid, sea = int(tmdb_id), int(season or 0)
+    rd = _req_row_by_key(tid, sea)
+    if not rd:
+        return _admin_req_list_panel(0, notice="⚠️ 该求片不存在或已被删除")
+    users = []
+    try:
+        users = [str(x["username"] or "") for x in (query_db(
+            "SELECT DISTINCT username FROM request_users WHERE tmdb_id = ? AND season = ?",
+            (tid, sea)) or []) if str(x["username"] or "").strip()]
+    except Exception:
+        users = []
+    st = int(rd.get("status") or 0)
+    lines = ["📋 <b>求片详情</b>", "━━━━━━━━━━━━━━"]
+    if notice:
+        lines += [notice, ""]
+    lines += [
+        f"📺 片名：<b>《{_e(_req_title_full(rd))}》</b>",
+        f"📅 年份：{_e(str(rd.get('year') or '未填写'))}",
+        f"🎭 类型：{_e(_req_type_label(rd.get('media_type')))}",
+        f"🆔 TMDB：{_req_tmdb_display(tid)}",
+        f"📊 状态：{_request_status_text(st, rd.get('reject_reason') or '')}",
+        f"👤 求片人：{_e('、'.join(users) if users else '—')}",
+    ]
+    note = str(rd.get("note") or "").strip()
+    if note:
+        lines.append(f"📝 备注：{_e(note)}")
+    upd = str(rd.get("updated_at") or rd.get("created_at") or "")[:16]
+    if upd:
+        lines.append(f"🕒 最近更新：{_e(upd)}")
+    kb = {"inline_keyboard": [
+        [_btn("🔄 更新进度", f"p_a_rlu:{tid}_{sea}"), _btn("✅ 标记完成", f"p_a_rls:2:{tid}_{sea}")],
+        [_btn("✏️ 编辑", f"p_a_rle:{tid}_{sea}"), _btn("🗑 删除", f"p_a_rlx:{tid}_{sea}")],
+        [_btn("♻️ 返回列表", "p_a_rli:0"), _btn("⚙️ 管理菜单", "p_admin")],
+    ]}
+    return "\n".join(lines), kb
+
+
+def _admin_req_progress_panel(tmdb_id, season) -> tuple:
+    tid, sea = int(tmdb_id), int(season or 0)
+    rd = _req_row_by_key(tid, sea)
+    if not rd:
+        return _admin_req_list_panel(0, notice="⚠️ 该求片不存在或已被删除")
+    st = int(rd.get("status") or 0)
+    mp_on = bool(str(cfg.get("moviepilot_url") or "").strip() and str(cfg.get("moviepilot_token") or "").strip())
+    options = {
+        0: [(1, "📥 已通过 · 待下载"), (4, "🖐 正在上片"), (2, "✅ 已入库"), (3, "❌ 标记拒绝")],
+        1: [(2, "✅ 已入库"), (3, "❌ 标记拒绝")],
+        4: [(2, "✅ 已入库"), (3, "❌ 标记拒绝")],
+        2: [],
+        3: [],
+    }.get(st, [])
+    lines = [
+        "🔄 <b>更新求片进度</b>",
+        "━━━━━━━━━━━━━━",
+        f"📺 片名：<b>《{_e(_req_title_full(rd))}》</b>",
+        f"📊 当前状态：{_request_status_text(st, rd.get('reject_reason') or '')}",
+        "",
+    ]
+    if not options:
+        lines.append("当前状态不可再变更（已入库 / 已拒绝）。如需重新处理，请先编辑或在网页端操作。")
+    elif st == 0 and not mp_on:
+        lines.append("未配置 MoviePilot：「已通过 · 待下载」会自动转为「正在上片」。")
+    else:
+        lines.append("选择新的进度状态：")
+    kb_rows = []
+    for target, label in options:
+        kb_rows.append([_btn(label, f"p_a_rls:{target}:{tid}_{sea}")])
+    kb_rows.append([_btn("↩️ 返回详情", f"p_a_rld:{tid}_{sea}"), _btn("♻️ 求片列表", "p_a_rli:0")])
+    return "\n".join(lines), {"inline_keyboard": kb_rows}
+
+
+def _admin_req_edit_panel(tmdb_id, season) -> tuple:
+    tid, sea = int(tmdb_id), int(season or 0)
+    rd = _req_row_by_key(tid, sea)
+    if not rd:
+        return _admin_req_list_panel(0, notice="⚠️ 该求片不存在或已被删除")
+    text = (
+        "✏️ <b>编辑求片</b>\n\n"
+        f"📺 片名：<b>《{_e(_req_title_full(rd))}》</b>\n"
+        f"📅 年份：{_e(str(rd.get('year') or '未填写'))}\n"
+        f"🎭 类型：{_e(_req_type_label(rd.get('media_type')))}\n"
+        f"📝 备注：{_e(str(rd.get('note') or '').strip() or '无')}\n\n"
+        "选择要修改的字段："
+    )
+    kb = {"inline_keyboard": [
+        [_btn("✏️ 改片名", f"p_a_rlf:title:{tid}_{sea}"), _btn("📅 改年份", f"p_a_rlf:year:{tid}_{sea}")],
+        [_btn("🎭 改类型", f"p_a_rlf:type:{tid}_{sea}"), _btn("📝 改备注", f"p_a_rlf:note:{tid}_{sea}")],
+        [_btn("↩️ 返回详情", f"p_a_rld:{tid}_{sea}"), _btn("♻️ 求片列表", "p_a_rli:0")],
+    ]}
+    return text, kb
+
+
+_REQ_EDIT_PROMPTS = {
+    "title": ("改片名", "回一句话发送新的片名（最多 60 字）。"),
+    "year": ("改年份", "回 4 位年份，例 <code>2024</code>；回 <code>0</code> 或「清空」清除年份。"),
+    "type": ("改类型", "回一个类型：<code>电影</code> / <code>剧集</code> / <code>动漫</code> / <code>纪录片</code>。"),
+    "note": ("改备注", "回一句话更新备注（最多 200 字）；回「清空」清除备注。"),
+}
+
+
+def _admin_req_edit_ask(bot, cid, platform, field, tmdb_id, season):
+    tid, sea = int(tmdb_id), int(season or 0)
+    rd = _req_row_by_key(tid, sea)
+    if not rd:
+        return _say(bot, cid, "⚠️ 该求片不存在或已被删除。", platform, _admin_req_list_panel()[1])
+    if field not in _REQ_EDIT_PROMPTS:
+        return _panel_send(bot, cid, platform, _admin_req_edit_panel(tid, sea))
+    label, hint = _REQ_EDIT_PROMPTS[field]
+    cur_map = {"title": _req_title_full(rd), "year": str(rd.get("year") or "未填写"),
+               "type": _req_type_label(rd.get("media_type")), "note": str(rd.get("note") or "").strip() or "无"}
+    _admin_ask(
+        bot, cid, platform, "a_reqedit",
+        f"✏️ <b>{label}</b>\n\n"
+        f"当前：<b>{_e(cur_map.get(field) or '—')}</b>\n\n{hint}",
+        field=field, tmdb_id=tid, season=sea,
+    )
+
+
+def _admin_req_edit_flow(bot, cid, platform, text, extra):
+    field = str((extra or {}).get("field") or "")
+    tid = int((extra or {}).get("tmdb_id") or 0)
+    sea = int((extra or {}).get("season") or 0)
+    raw = " ".join(str(text or "").split()).strip()
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    try:
+        row = conn.execute(
+            "SELECT title, year, media_type, note FROM media_requests WHERE tmdb_id=? AND season=?",
+            (tid, sea),
+        ).fetchone()
+        if not row:
+            return _say(bot, cid, "⚠️ 该求片不存在或已被删除。", platform, _admin_req_list_panel()[1])
+        old_title, old_year, old_mt = str(row[0] or ""), str(row[1] or ""), str(row[2] or "movie")
+        desc = ""
+        if field == "title":
+            if not raw:
+                return _admin_ask(bot, cid, platform, "a_reqedit", "片名不能为空，请重新发送新的片名。",
+                                  field=field, tmdb_id=tid, season=sea)
+            if len(raw) > 60:
+                return _admin_ask(bot, cid, platform, "a_reqedit", "片名最多 60 字，请缩短后重发。",
+                                  field=field, tmdb_id=tid, season=sea)
+            vres = check_request_policy(raw)
+            if vres.get("blocked"):
+                return _say(bot, cid, "✖️ 新片名命中求片内容限制，未保存。", platform,
+                            _admin_req_edit_panel(tid, sea)[1])
+            conn.execute("UPDATE media_requests SET title=?, updated_at=CURRENT_TIMESTAMP WHERE tmdb_id=? AND season=?",
+                         (raw, tid, sea))
+            try:
+                conn.execute("UPDATE app_requests SET title=? WHERE tmdb_id=? AND season=?", (raw, tid, sea))
+            except Exception:
+                pass
+            desc = f"片名：{old_title} → {raw}"
+        elif field == "year":
+            val = raw.replace("年", "").strip()
+            if val in ("", "0", "清空", "-", "无"):
+                year_val = ""
+            elif val.isdigit() and len(val) == 4:
+                year_val = val
+            else:
+                return _admin_ask(bot, cid, platform, "a_reqedit",
+                                  "年份请回 4 位数字（例 <code>2024</code>），或回 <code>0</code> 清空。",
+                                  field=field, tmdb_id=tid, season=sea)
+            conn.execute("UPDATE media_requests SET year=?, updated_at=CURRENT_TIMESTAMP WHERE tmdb_id=? AND season=?",
+                         (year_val, tid, sea))
+            desc = f"年份：{old_year or '未填写'} → {year_val or '未填写'}"
+        elif field == "type":
+            mt = _REQ_LABEL_TO_MEDIA.get(raw) or _REQ_LABEL_TO_MEDIA.get(raw.lower())
+            if not mt:
+                return _admin_ask(bot, cid, platform, "a_reqedit",
+                                  "类型只支持：<code>电影</code> / <code>剧集</code> / <code>动漫</code> / <code>纪录片</code>。",
+                                  field=field, tmdb_id=tid, season=sea)
+            conn.execute("UPDATE media_requests SET media_type=?, updated_at=CURRENT_TIMESTAMP WHERE tmdb_id=? AND season=?",
+                         (mt, tid, sea))
+            try:
+                conn.execute("UPDATE app_requests SET type=? WHERE tmdb_id=? AND season=?",
+                             (_req_type_label(mt), tid, sea))
+            except Exception:
+                pass
+            desc = f"类型：{_req_type_label(old_mt)} → {_req_type_label(mt)}"
+        elif field == "note":
+            note_val = "" if raw in ("清空", "-") else raw[:200]
+            try:
+                conn.execute("UPDATE media_requests SET note=?, updated_at=CURRENT_TIMESTAMP WHERE tmdb_id=? AND season=?",
+                             (note_val, tid, sea))
+            except Exception:
+                pass
+            try:
+                conn.execute("UPDATE app_requests SET note=? WHERE tmdb_id=? AND season=?", (note_val, tid, sea))
+            except Exception:
+                pass
+            desc = f"备注已更新为：{note_val or '（空）'}"
+        else:
+            return _panel_send(bot, cid, platform, _admin_req_edit_panel(tid, sea))
+        conn.commit()
+    except Exception as e:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        logger.warning(f"[求片列表] 编辑失败 tmdb={tid} s={sea}: {e}")
+        return _say(bot, cid, f"❌ 编辑失败：{_e(e)}", platform, _admin_req_edit_panel(tid, sea)[1])
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+    try:
+        from app.services import admin_ops
+        admin_ops.audit("求片编辑", f"tmdb={tid} s={sea}", desc, source="bot")
+    except Exception:
+        pass
+    dtext, dkb = _admin_req_detail_panel(tid, sea, notice=f"✅ 已保存修改：{_e(desc)}")
+    _say(bot, cid, dtext, platform, dkb)
+
+
+def _admin_req_delete_confirm_panel(tmdb_id, season) -> tuple:
+    tid, sea = int(tmdb_id), int(season or 0)
+    rd = _req_row_by_key(tid, sea)
+    if not rd:
+        return _admin_req_list_panel(0, notice="⚠️ 该求片不存在或已被删除")
+    text = (
+        "🗑 <b>确认删除求片</b>\n\n"
+        f"《{_e(_req_title_full(rd))}》\n"
+        f"当前状态：{_request_status_text(int(rd.get('status') or 0), rd.get('reject_reason') or '')}\n\n"
+        "删除后工单与关联求片人记录会一并移除，<b>不可恢复</b>。"
+    )
+    kb = {"inline_keyboard": [
+        [_btn("🗑 确认删除", f"p_a_rly:{tid}_{sea}")],
+        [_btn("↩️ 取消", f"p_a_rld:{tid}_{sea}")],
+    ]}
+    return text, kb
+
+
+def _admin_req_delete_do(bot, cid, platform, tmdb_id, season):
+    tid, sea = int(tmdb_id), int(season or 0)
+    rd = _req_row_by_key(tid, sea)
+    if not rd:
+        return _say(bot, cid, "⚠️ 该求片不存在或已被删除。", platform, _admin_req_list_panel()[1])
+    name = _req_title_full(rd)
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    try:
+        for sql, args in (
+            ("DELETE FROM media_requests WHERE tmdb_id=? AND season=?", (tid, sea)),
+            ("DELETE FROM request_users WHERE tmdb_id=? AND season=?", (tid, sea)),
+            ("DELETE FROM app_requests WHERE tmdb_id=? AND season=?", (tid, sea)),
+            ("DELETE FROM request_admin_messages WHERE tmdb_id=? AND season=?", (tid, sea)),
+            ("DELETE FROM request_notification_log WHERE tmdb_id=? AND season=?", (tid, sea)),
+        ):
+            try:
+                conn.execute(sql, args)
+            except Exception:
+                pass
+        conn.commit()
+    except Exception as e:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        logger.warning(f"[求片列表] 删除失败 tmdb={tid} s={sea}: {e}")
+        return _say(bot, cid, f"❌ 删除失败：{_e(e)}", platform, _admin_req_detail_panel(tid, sea)[1])
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+    try:
+        from app.services import admin_ops
+        admin_ops.audit("求片删除", f"tmdb={tid} s={sea}", f"删除《{name}》", source="bot")
+    except Exception:
+        pass
+    text, kb = _admin_req_list_panel(0, notice=f"🗑 已删除《{_e(name)}》")
+    _say(bot, cid, text, platform, kb)
 
 
 # -------- 白名单（永久账号） --------
@@ -6506,6 +6916,8 @@ def handle_pending(text, cid, platform, bot) -> bool:
                 _admin_timing_flow(bot, cid, platform, text)
             elif action == "a_price":
                 _admin_price_flow(bot, cid, platform, text, (st.get("extra") or {}).get("kind"))
+            elif action == "a_reqedit":
+                _admin_req_edit_flow(bot, cid, platform, text, st.get("extra") or {})
             else:
                 return False
         else:
@@ -6747,6 +7159,46 @@ def _admin_cb(sub: str, cid, bot, platform="tg"):
     elif sub == "req":
         _pending_clear(cid)
         _panel_send(bot, cid, platform, _admin_req_panel())
+    elif sub == "reqlist" or sub.startswith("reqlist:") or sub.startswith("rli:"):
+        try:
+            page = int(sub.split(":", 1)[1]) if ":" in sub else 0
+        except Exception:
+            page = 0
+        _pending_clear(cid)
+        _panel_send(bot, cid, platform, _admin_req_list_panel(page))
+    elif sub.startswith("rld:"):
+        tid, sea = _req_key_parse(sub.split(":", 1)[1])
+        _pending_clear(cid)
+        _panel_send(bot, cid, platform, _admin_req_detail_panel(tid, sea))
+    elif sub.startswith("rlu:"):
+        tid, sea = _req_key_parse(sub.split(":", 1)[1])
+        _pending_clear(cid)
+        _panel_send(bot, cid, platform, _admin_req_progress_panel(tid, sea))
+    elif sub.startswith("rls:"):
+        bits = sub.split(":", 2)
+        target = bits[1] if len(bits) > 1 else ""
+        tid, sea = _req_key_parse(bits[2] if len(bits) > 2 else "")
+        _pending_clear(cid)
+        mode = {"1": "approve", "2": "done", "4": "take", "3": "reject"}.get(str(target), "take")
+        _admin_req_do(bot, cid, platform, mode, tid, sea,
+                      reason=("管理员标记拒绝" if mode == "reject" else None), back="detail")
+    elif sub.startswith("rle:"):
+        tid, sea = _req_key_parse(sub.split(":", 1)[1])
+        _pending_clear(cid)
+        _panel_send(bot, cid, platform, _admin_req_edit_panel(tid, sea))
+    elif sub.startswith("rlf:"):
+        bits = sub.split(":", 2)
+        field = bits[1] if len(bits) > 1 else ""
+        tid, sea = _req_key_parse(bits[2] if len(bits) > 2 else "")
+        _admin_req_edit_ask(bot, cid, platform, field, tid, sea)
+    elif sub.startswith("rlx:"):
+        tid, sea = _req_key_parse(sub.split(":", 1)[1])
+        _pending_clear(cid)
+        _panel_send(bot, cid, platform, _admin_req_delete_confirm_panel(tid, sea))
+    elif sub.startswith("rly:"):
+        tid, sea = _req_key_parse(sub.split(":", 1)[1])
+        _pending_clear(cid)
+        _admin_req_delete_do(bot, cid, platform, tid, sea)
     elif sub.startswith("req_ok:"):
         payload = sub.split(":", 1)[1]
         tid, sea = (payload.split("_") + ["0"])[:2]

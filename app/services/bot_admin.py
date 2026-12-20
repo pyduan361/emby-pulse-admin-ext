@@ -565,6 +565,7 @@ HELP_TEXT = chr(10).join([
     "/admin — 管理员控制台（按钮面板）",
     "/notify 内容 — 群发通知给所有已绑定用户",
     "/card — 生成会员卡（按钮选天/周/月/年/白名单 → 选张数，生成真邀请码）",
+    "/reqlist [页码] — 求片列表（点条目更新进度/标记完成/编辑/删除）",
     "",
     "<b>现场</b>",
     "/sessions — 当前播放　/kick 序号 — 踢掉某一路",
@@ -600,7 +601,8 @@ HELP_TEXT_FULL = (
     "<b>运营</b>\n"
     "/admin — 管理员控制台（按钮面板）\n"
     "/notify 内容 — 群发通知给所有已绑定用户\n"
-    "/card — 生成会员卡（按钮选天/周/月/年/白名单 → 选张数，码与网页邀请码同源）\n\n"
+    "/card — 生成会员卡（按钮选天/周/月/年/白名单 → 选张数，码与网页邀请码同源）\n"
+    "/reqlist [页码] — 求片列表（全量查看，更新进度 / 标记完成 / 编辑 / 删除）\n\n"
     "<b>设备与禁播</b>\n"
     "/devices 用户名 — 设备列表\n"
     "/bandev 用户名 序号 — 封禁单台设备\n"
@@ -926,6 +928,20 @@ def cmd_admin(bot, cid, args, platform):
         cmd_adminhelp(bot, cid, [], platform)
 
 
+def cmd_reqlist(bot, cid, args, platform):
+    """求片列表：查看全部用户求片，点条目可更新进度 / 标记完成 / 编辑 / 删除。
+    用法：/reqlist [页码]"""
+    from app.services import bot_user
+    page = 0
+    if args:
+        try:
+            page = max(0, int(str(args[0]).strip()) - 1)
+        except Exception:
+            page = 0
+    text, kb = bot_user._admin_req_list_panel(page)
+    bot.send_message(cid, text, platform=platform, reply_markup=kb)
+
+
 # ==============================================================
 # 会员卡：两段式向导（选类型 → 选张数），生成的是真邀请码
 # 与网页「系统邀请码管理」共用 invitations 表，注册页 /invite/<码> 直接可用
@@ -1221,6 +1237,9 @@ _HANDLERS: dict[str, Callable] = {
     "card": cmd_card,
     "cards": cmd_card,
     "open": cmd_new,
+    "reqlist": cmd_reqlist,
+    "req_list": cmd_reqlist,
+    "requestlist": cmd_reqlist,
 }
 
 
@@ -1290,6 +1309,7 @@ ADMIN_COMMANDS_META = [
     {"command": "del", "description": "🗑 删除账号"},
     {"command": "notify", "description": "📢 群发通知"},
     {"command": "card", "description": "🎫 生成会员卡"},
+    {"command": "reqlist", "description": "📋 求片列表（进度/完成/编辑/删除）"},
     {"command": "sessions", "description": "▶️ 当前播放"},
     {"command": "devices", "description": "📺 设备列表"},
     {"command": "reglimit", "description": "🎟 注册人数上限"},

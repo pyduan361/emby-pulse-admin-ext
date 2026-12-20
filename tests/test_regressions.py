@@ -2561,8 +2561,9 @@ class UnlimtedQuotaNoCostTest(unittest.TestCase):
         sqls = [c[0] for c in db.calls]
         self.assertTrue(any("INSERT OR IGNORE INTO media_requests" in s for s in sqls))
         ins = [c for c in db.calls if "INSERT OR IGNORE INTO media_requests" in c[0]]
-        self.assertEqual(ins[0][1][0], 98765)
-        self.assertEqual(ins[0][1][4], "https://image.tmdb.org/t/p/w500/abc.jpg")
+        params = ins[0][1][0]
+        self.assertEqual(params[0], 98765)
+        self.assertEqual(params[4], "https://image.tmdb.org/t/p/w500/abc.jpg")
 
     def test_tmdb_meta_lookup_normalizes_poster(self):
         from app.routers import media_request as M
@@ -4181,3 +4182,113 @@ class MyReqIntegratedModuleTest(unittest.TestCase):
         reqs = self._read("templates", "reqs.html")
         k = reqs.index("function goMyReqs()")
         self.assertIn("/me/reqs", reqs[k:k + 380])
+
+
+class BotReqListCommandTest(unittest.TestCase):
+    """管理指令 /reqlist：求片列表 + 单条详情操作（更新进度/标记完成/编辑/删除）。"""
+
+    def test_reqlist_command_registered_and_sends_list(self):
+        from app.services import bot_admin as BA
+        self.assertIn("reqlist", BA._HANDLERS)
+        meta = {m["command"] for m in BA.ADMIN_COMMANDS_META}
+        self.assertIn("reqlist", meta)
+        bot = mock.Mock()
+        kb = {"inline_keyboard": [[{"text": "x", "callback_data": "p_a_rld:1_0"}]]}
+        with mock.patch("app.services.bot_user._admin_req_list_panel", return_value=("📋 求片列表", kb)) as p:
+            BA.cmd_reqlist(bot, "999", ["2"], "tg")
+        p.assert_called_once_with(1)
+        self.assertEqual(bot.send_message.call_args[0][1], "📋 求片列表")
+        self.assertEqual(bot.send_message.call_args[1]["reply_markup"], kb)
+
+    def test_req_list_panel_pagination_and_item_buttons(self):
+        from app.services import bot_user as BU
+        rows = [
+            {"tmdb_id": 101, "title": "测试片A", "year": "2024", "season": 0, "media_type": "movie",
+             "status": 0, "reject_reason": "", "created_at": "2026-12-20", "updated_at": "2026-12-20",
+             "users": "alice"},
+            {"tmdb_id": -2, "title": "测试片B", "year": "", "season": 0, "media_type": "tv",
+             "status": 4, "reject_reason": "", "created_at": "2026-12-20", "updated_at": "2026-12-20",
+             "users": "bob"},
+        ]
+
+        def fake_query(sql, args=(), one=False):
+            s = " ".join(str(sql).split())
+            if "GROUP BY status" in s:
+                return [{"status": 0, "n": 2}, {"status": 4, "n": 3}, {"status": 2, "n": 2}]
+            if "COUNT(*) AS n FROM media_requests" in s:
+                return {"n": 7}
+            if "FROM media_requests m ORDER BY" in s:
+                return rows
+            return None
+
+        with mock.patch.object(BU, "query_db", side_effect=fake_query):
+            text, kb = BU._admin_req_list_panel(0)
+        self.assertIn("求片列表", text)
+        self.assertIn("共 <b>7</b> 条 · 第 1/2 页", text)
+        self.assertIn("测试片A", text)
+        self.assertIn("待处理", text)
+        self.assertIn("正在上片", text)
+        self.assertIn("未匹配（人工求片）", text)
+        datas = [b["callback_data"] for row in kb["inline_keyboard"] for b in row]
+        self.assertIn("p_a_rld:101_0", datas)
+        self.assertIn("p_a_rld:-2_0", datas)
+        self.assertIn("p_a_rli:1", datas)
+        self.assertIn("p_admin", datas)
+
+    def test_detail_panel_action_buttons_and_callback_routing(self):
+        from app.services import bot_user as BU
+        rd = {"tmdb_id": 101, "title": "测试片A", "year": "2024", "season": 0,
+              "media_type": "movie", "status": 4, "reject_reason": "", "note": "要 4K",
+              "created_at": "2026-12-20", "updated_at": "2026-12-20"}
+        with mock.patch.object(BU, "_req_row_by_key", return_value=rd), \
+                mock.patch.object(BU, "query_db", return_value=[]):
+            text, kb = BU._admin_req_detail_panel(101, 0)
+        self.assertIn("求片详情", text)
+        self.assertIn("更新进度", text)
+        self.assertIn("标记完成", text)
+        self.assertIn("编辑", text)
+        self.assertIn("删除", text)
+        datas = [b["callback_data"] for row in kb["inline_keyboard"] for b in row]
+        for k in ("p_a_rlu:101_0", "p_a_rls:2:101_0", "p_a_rle:101_0", "p_a_rlx:101_0"):
+            self.assertIn(k, datas)
+        # 更新进度菜单按当前状态给出目标进度
+        with mock.patch.object(BU, "_req_row_by_key", return_value=rd):
+            _t, pkb = BU._admin_req_progress_panel(101, 0)
+        pdatas = [b["callback_data"] for row in pkb["inline_keyboard"] for b in row]
+        self.assertIn("p_a_rls:2:101_0", pdatas)
+        self.assertIn("p_a_rld:101_0", pdatas)
+        # 标记完成回调落到 done，并回到详情页反馈
+        with mock.patch.object(BU, "_admin_req_do") as do, mock.patch.object(BU, "_pending_clear"):
+            BU._admin_cb("rls:2:101_0", "999", mock.Mock(), "tg")
+        do.assert_called_once()
+        self.assertEqual(do.call_args[0][2], "done")
+        self.assertEqual(do.call_args[1].get("back"), "detail")
+        # 删除确认面板
+        with mock.patch.object(BU, "_req_row_by_key", return_value=rd):
+            dtext, dkb = BU._admin_req_delete_confirm_panel(101, 0)
+        self.assertIn("确认删除", dtext)
+        ddatas = [b["callback_data"] for row in dkb["inline_keyboard"] for b in row]
+        self.assertIn("p_a_rly:101_0", ddatas)
+        self.assertIn("p_a_rld:101_0", ddatas)
+
+    def test_edit_menu_and_pending_input_branch(self):
+        from app.services import bot_user as BU
+        rd = {"tmdb_id": 101, "title": "测试片A", "year": "2024", "season": 0,
+              "media_type": "movie", "status": 0, "note": ""}
+        with mock.patch.object(BU, "_req_row_by_key", return_value=rd):
+            text, kb = BU._admin_req_edit_panel(101, 0)
+        self.assertIn("编辑求片", text)
+        datas = [b["callback_data"] for row in kb["inline_keyboard"] for b in row]
+        for k in ("p_a_rlf:title:101_0", "p_a_rlf:year:101_0",
+                  "p_a_rlf:type:101_0", "p_a_rlf:note:101_0"):
+            self.assertIn(k, datas)
+        # 点「改片名」进入待输入，等待回复后走 a_reqedit 流程
+        with mock.patch.object(BU, "_req_row_by_key", return_value=rd), \
+                mock.patch.object(BU, "_admin_ask") as ask:
+            BU._admin_req_edit_ask(mock.Mock(), "999", "tg", "title", 101, 0)
+        self.assertEqual(ask.call_args[0][3], "a_reqedit")
+        self.assertEqual(ask.call_args[1].get("field"), "title")
+        src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                "app", "services", "bot_user.py"), encoding="utf-8").read()
+        self.assertIn('elif action == "a_reqedit":', src)
+        self.assertIn("def _admin_req_delete_do(", src)
