@@ -4548,7 +4548,7 @@ class AdminRequestPageDesignTest(unittest.TestCase):
         self.assertIn('"base_title": base_title', src)
         self.assertIn('"ep_done": ep_done, "ep_total": ep_total', src)
         # 管理端接口区分「我的求片」：按当前管理员 Emby ID 匹配求片人
-        self.assertIn('GROUP_CONCAT(r.user_id, '|') as uids', src)
+        self.assertIn("GROUP_CONCAT(r.user_id, '|') as uids", src)
         self.assertIn('"requester_ids": ids, "mine": bool(cur_uid and cur_uid in ids)', src)
 
     def test_admin_callbacks_edit_page_in_place(self):
