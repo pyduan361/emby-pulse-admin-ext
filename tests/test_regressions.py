@@ -5286,6 +5286,12 @@ class LoginPageRedesignTest(unittest.TestCase):
         self.assertIn("@keyframes posters-slide", login)
         self.assertIn("animation: posters-slide 150s linear infinite;", login)
         self.assertIn("animationDirection = (r % 2 ? 'reverse' : 'normal')", login)
+        # 背景海报更小更密、行数按视口与卡片尺寸动态计算（横竖屏切换会重建）
+        self.assertIn("width: 108px; height: 157px;", login)
+        self.assertIn("width: 84px; height: 122px;", login)
+        self.assertIn("function wRowMetrics()", login)
+        self.assertIn("const rows = Math.max(3, Math.ceil((vh + step) / step) + 1);", login)
+        self.assertIn("window.addEventListener('resize'", login)
         # 注册入口：开放注册时出现，邀请码注册常驻
         i = login.index("{% if open_reg|default(false) %}")
         j = login.index("{% endif %}", i)
