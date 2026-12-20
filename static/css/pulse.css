@@ -700,6 +700,105 @@ html.dark .p-btn-ghost:hover:not(:disabled) { background: rgba(46, 160, 104, .28
     .p-hero h1, .p-hero h2 { font-size: 22px; }
 }
 
+
+/* ==========================================================================
+   站内管理端页头统一：.p-page-head / .lt-head / .p-head 共用同一块茉莉绿渐变头图
+   —— 与会员端、播放报表同一套视觉语言（圆角 24px / 无描边 / 绿色柔光阴影）
+   .p-head 只需加在原页头的 flex 容器上，不改结构，保留全部按钮 / 分段 / JS 钩子。
+   ========================================================================== */
+.p-page-head, .lt-head, .p-head {
+    position: relative;
+    overflow: hidden;
+    padding: 20px 22px 22px !important;
+    border-radius: 24px !important;
+    background: linear-gradient(135deg, #0e4d2e 0%, #1a7a4a 100%) !important;
+    border: none !important;
+    box-shadow: 0 10px 28px rgba(14, 77, 46, .18);
+    color: #fff;
+    margin-bottom: 16px !important;
+}
+html.dark .p-page-head, html.dark .lt-head, html.dark .p-head {
+    background: linear-gradient(135deg, #0e4d2e 0%, #1a7a4a 100%) !important;
+}
+@media (max-width: 640px) {
+    .p-page-head, .lt-head, .p-head { padding: 18px 16px 20px !important; border-radius: 20px !important; margin-bottom: 12px !important; }
+}
+
+/* 标题 / 说明：头图内统一白字 */
+.p-page-head .p-page-title, .lt-head .p-page-title, .p-head h1, .p-head h2 {
+    color: #fff !important;
+    font-weight: 700 !important;
+}
+.p-head h1, .p-head h2 { font-size: 24px !important; letter-spacing: -.01em; }
+.p-page-head .p-page-title i, .lt-head .p-page-title i { color: rgba(255,255,255,.9) !important; }
+.p-page-head .p-page-desc, .lt-head .p-page-desc, .p-head p,
+.p-head [class*="text-gray-500"], .p-head [class*="text-gray-400"], .p-head [class*="text-gray-300"] {
+    color: rgba(255, 255, 255, .82) !important;
+}
+.p-head [class*="text-gray-900"], .p-head [class*="text-gray-800"] { color: #fff !important; }
+.p-head .lt-fresh { color: rgba(255,255,255,.82) !important; }
+
+/* 图标方块：半透明白，去掉彩色渐变与彩色阴影 */
+.p-head [class*="w-12"][class*="h-12"], .p-head [class*="rounded-[14px]"] {
+    background: rgba(255, 255, 255, .16) !important;
+    box-shadow: none !important;
+    color: #fff !important;
+}
+
+/* 分段控件：半透明胶囊 + 白底绿字选中 */
+.p-page-head .p-seg, .lt-head .p-seg, .p-head .p-seg {
+    background: rgba(255, 255, 255, .16) !important;
+    border-color: transparent !important;
+}
+.p-page-head .p-seg-item, .lt-head .p-seg-item, .p-head .p-seg-item {
+    color: rgba(255, 255, 255, .88) !important;
+}
+.p-page-head .p-seg-item.active, .lt-head .p-seg-item.active, .p-head .p-seg-item.active {
+    background: #fff !important;
+    color: #14663d !important;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, .18);
+}
+
+/* 按钮：半透明白胶囊；主按钮改白底绿字 */
+.p-page-head .p-btn-ghost, .lt-head .p-btn-ghost, .p-head .p-btn-ghost,
+.p-head button[class*="bg-white"], .p-head button[class*="bg-gray-100"],
+.p-head a[class*="bg-white"], .p-head a[class*="bg-gray-100"] {
+    background: rgba(255, 255, 255, .12) !important;
+    border-color: rgba(255, 255, 255, .28) !important;
+    color: #fff !important;
+    box-shadow: none !important;
+}
+.p-page-head .p-btn-primary, .lt-head .p-btn-primary, .p-head .p-btn-primary {
+    background: #fff !important;
+    color: #14663d !important;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, .18) !important;
+}
+.p-head button, .p-head a[class*="rounded"] { border-radius: 999px !important; }
+.p-head button[class*="bg-brand-500"], .p-head button[class*="bg-brand-600"] {
+    background: #fff !important;
+    color: #14663d !important;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, .18) !important;
+}
+/* 头图内嵌的分段容器 / 工具条：半透明白，与头图融为一体 */
+.p-head [class*="bg-white"][class*="rounded-xl"],
+.p-head [class*="bg-white"][class*="rounded-2xl"],
+.p-head [class*="bg-gray-50"][class*="rounded"],
+.p-head [class*="bg-gray-100"][class*="rounded"] {
+    background: rgba(255, 255, 255, .16) !important;
+    border-color: rgba(255, 255, 255, .28) !important;
+    box-shadow: none !important;
+}
+/* 分段内选中项（旧式 cat-btn）保持白底绿字以便区分 */
+.p-head button[class*="bg-gray-100"].cat-btn,
+.p-head button[class*="bg-white"].sort-btn {
+    background: #fff !important;
+    color: #14663d !important;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, .16);
+}
+
+/* 站内页面底色：由苹果灰白改为茉莉浅绿（登录/注册为独立页不受影响） */
+body.has-mobile-dock { background: var(--p-bg); }
+
 .p-grid { display: grid; gap: var(--p-gap); }
 .p-grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .p-grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }

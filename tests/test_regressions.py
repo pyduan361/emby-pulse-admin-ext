@@ -4790,8 +4790,33 @@ class PageDesignConsistencyTest(unittest.TestCase):
                   "border-radius: 20px", "border: none", "border-radius: 999px"):
             self.assertIn(k, css)
         layout = self._read(TEMPLATES_DIR, "layout.html")
-        self.assertIn("/static/css/pulse.css?v=15", layout)
+        self.assertIn("/static/css/pulse.css?v=16", layout)
         self.assertIn("/static/css/mobile-dock.css?v=6", layout)
+
+    def test_admin_site_pages_share_green_hero(self):
+        css = self._read(APP_ROOT, "static", "css", "pulse.css")
+        for k in (".p-page-head, .lt-head, .p-head {",
+                  "body.has-mobile-dock { background: var(--p-bg); }",
+                  ".p-head .p-seg-item.active", ".p-head button[class*=\"bg-brand-500\"]"):
+            self.assertIn(k, css)
+        layout = self._read(TEMPLATES_DIR, "layout.html")
+        self.assertNotIn("bg-apple-bgLight dark:bg-apple-bgDark", layout)
+        # 站内管理端页头统一加 p-head（只加 class，不改结构 / JS 钩子）
+        import glob
+        heads = [os.path.basename(f) for f in glob.glob(os.path.join(TEMPLATES_DIR, "*.html"))
+                if 'class="p-head ' in open(f, encoding="utf-8").read()]
+        self.assertGreaterEqual(len(heads), 15, heads)
+        for name in ("users.html", "settings.html", "tasks.html", "clients.html",
+                     "history.html", "points.html", "content.html", "insight.html"):
+            self.assertIn(name, heads)
+        # 已有专属绿色头图的页面保持原样，不叠加两块头图
+        self.assertNotIn('class="p-head ', self._read(TEMPLATES_DIR, "requests_admin.html"))
+        for name, key in (("index.html", 'class="p-page-head"'),
+                          ("reqfreq.html", 'class="p-page-head"'),
+                          ("loadtriage.html", 'class="lt-head"'),
+                          ("playreport.html", "pr-hero pr-hero-admin"),
+                          ("requests_admin.html", 'class="rq-hero"')):
+            self.assertIn(key, self._read(TEMPLATES_DIR, name), name)
 
     def test_mobile_dock_keeps_new_member_containers(self):
         css = self._read("static", "css", "mobile-dock.css")

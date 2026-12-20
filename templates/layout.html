@@ -13,7 +13,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="{% if active_page == 'about' %}EmbyPulse{% else %}茉莉 Emby{% endif %}">
     <script src="/static/vendor/tailwind.min.js"></script>
-    <link rel="stylesheet" href="/static/css/pulse.css?v=15">
+    <link rel="stylesheet" href="/static/css/pulse.css?v=16">
     <link rel="stylesheet" href="/static/css/mobile-dock.css?v=6">
     <link rel="stylesheet" href="/static/vendor/fa/all.min.css">
     <script src="/static/vendor/chart.umd.min.js"></script>
@@ -180,7 +180,7 @@ function URLSearchParams(input) {
     {% block head %}{% endblock %}
 </head>
 
-<body class="has-mobile-dock bg-apple-bgLight dark:bg-apple-bgDark text-gray-900 dark:text-gray-100 min-h-screen flex overflow-hidden transition-colors duration-300">
+<body class="has-mobile-dock text-gray-900 dark:text-gray-100 min-h-screen flex overflow-hidden transition-colors duration-300">
 
     <aside class="p-side hidden md:flex">
         <div class="p-side-brand">
@@ -275,7 +275,7 @@ function URLSearchParams(input) {
         </nav>
 
         <div class="p-side-foot">
-            <a href="/logout" class="p-btn p-btn-danger w-full"><i class="fa-solid fa-arrow-right-from-bracket"></i> 退出登录</a>
+            <a href="/logout" class="p-btn p-btn-ghost w-full"><i class="fa-solid fa-arrow-right-from-bracket"></i> 退出登录</a>
         </div>
     </aside>
 
