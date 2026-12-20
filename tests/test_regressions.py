@@ -4458,3 +4458,59 @@ class SidebarDuplicatesCleanupTest(unittest.TestCase):
         # 管理端请求频率入口保留
         self.assertIn('href="/reqfreq"', layout)
         self.assertIn(">个人中心<", layout)
+
+
+class MemberPagesDesignAlignmentTest(unittest.TestCase):
+    """其余会员页面统一对齐《个人中心改版 — 设计说明》：只调整适用样式，不新增原页面没有的模块。"""
+
+    def _read(self, *parts):
+        with open(os.path.join(*parts), encoding="utf-8") as f:
+            return f.read()
+
+    def test_playreport_member_green_design_and_admin_untouched(self):
+        tpl = self._read(TEMPLATES_DIR, "playreport.html")
+        for k in ("pr-member", "pr-hero", "我的播放记录", "pr-kpis", "pr-kpi",
+                  "我的播放画像", "pr-card", "linear-gradient(135deg, #0e4d2e 0%, #1a7a4a 100%)",
+                  "0 6px 24px rgba(14, 77, 46, .07)", "border-radius: 20px",
+                  "{% if not is_admin %} pr-member{% endif %}"):
+            self.assertIn(k, tpl)
+        # 会员视图没有排行表/矩阵节点时脚本不报错；管理员分支仍保留全站/我的切换与表格
+        self.assertIn("if (!document.getElementById('rank-body')) return;", tpl)
+        self.assertIn("const wrap = document.getElementById('hm-wrap');\n    if (!wrap) return;", tpl)
+        self.assertIn("const rb = document.getElementById('rank-body');", tpl)
+        self.assertIn("const avgBase = ST.scope === 'all' ? t.users : t.plays;", tpl)
+        self.assertIn('id="scope-seg"', tpl)
+        self.assertIn("p-page-head", tpl)
+        self.assertIn("各用户时段偏好", tpl)
+
+    def test_calendar_member_green_design_and_admin_untouched(self):
+        tpl = self._read(TEMPLATES_DIR, "calendar.html")
+        for k in ("cal-member", "cal-hero", "追剧排期", "cal-tools", "cal-card",
+                  "cal-status st-${item.status}", "cal-empty", "cal-mmodal",
+                  "linear-gradient(135deg, #0e4d2e 0%, #1a7a4a 100%)",
+                  "0 6px 24px rgba(14, 77, 46, .07)", "{% else %}cal-member{% endif %}"):
+            self.assertIn(k, tpl)
+        # 会员页没有缓存时长选择，脚本取值需要容错；管理员分支继续保留该控件
+        self.assertIn("const ttlSel = document.getElementById('ttl-select');", tpl)
+        self.assertIn("if (ttlSel && data.current_ttl) ttlSel.value = data.current_ttl;", tpl)
+        self.assertIn('id="ttl-select"', tpl)
+
+    def test_about_member_green_design_and_admin_untouched(self):
+        tpl = self._read(TEMPLATES_DIR, "about.html")
+        for k in ("ab-page", "ab-hero", "关于与支持", "EmbyPulse 映迹", "GitHub 仓库",
+                  "官方 TG 频道", "TG 交流群组", "赞赏支持", 'id="donate-card"',
+                  "功能矩阵", "部署形态", "合作生态", "toggleDonate()",
+                  "https://github.com/zeyu8023/emby-pulse", "https://t.me/Emby_Pulse2",
+                  "https://t.me/Emby_Pulse", "zanshangma.png"):
+            self.assertIn(k, tpl)
+        # 管理端原有页面保留
+        self.assertIn("w-full max-w-5xl", tpl)
+        self.assertIn("{% if is_admin %}", tpl)
+
+    def test_myfreq_aligned_to_design_tokens(self):
+        tpl = self._read(TEMPLATES_DIR, "myfreq.html")
+        for k in ("2026-12-20 对齐《个人中心改版 — 设计说明》",
+                  "linear-gradient(135deg, #0e4d2e 0%, #1a7a4a 100%)",
+                  "--brand: #1a7a4a", "--shadow: 0 6px 24px rgba(14, 77, 46, .07)",
+                  "border-radius: 20px", "border: none"):
+            self.assertIn(k, tpl)

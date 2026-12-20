@@ -98,17 +98,76 @@
 }
 .pr-tag { background: rgba(46,160,104,.16); color: #93c5fd; }
 .pr-empty-mini { padding: 26px 0; text-align: center; font-size: 12px; opacity: .55; }
+
+/* ===== 会员版「我的播放记录」：对齐个人中心改版设计说明（412px 绿色卡片） ===== */
+{% if not is_admin %}
+body { background: #f4f7f4; }
+{% endif %}
+.pr-member { max-width: 412px; margin: 0 auto; padding: 0 16px 116px; color: #1c2b21; }
+.pr-hero { position: relative; overflow: hidden; margin: 0 -16px; padding: 22px 18px 22px; background: linear-gradient(135deg, #0e4d2e 0%, #1a7a4a 100%); color: #fff; border-bottom-left-radius: 24px; border-bottom-right-radius: 24px; }
+.pr-hero h1 { margin: 0; font-size: 30px; font-weight: 700; line-height: 1.1; }
+.pr-hero p { margin: 8px 0 0; font-size: 13px; color: rgba(255, 255, 255, .8); }
+.pr-hero-seg { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 14px; }
+.pr-hero .pr-chip { padding: 6px 12px; border: none; border-radius: 999px; background: rgba(255, 255, 255, .14); color: rgba(255, 255, 255, .85); font-size: 12.5px; font-weight: 600; cursor: pointer; transition: background .18s ease, color .18s ease, transform .22s cubic-bezier(.34, 1.56, .64, 1); }
+.pr-hero .pr-chip.active { background: #fff; color: #0e4d2e; font-weight: 800; }
+.pr-hero .pr-chip:active { transform: scale(.94); }
+.pr-hero-tools { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+.pr-hero-btn { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border: 1px solid rgba(255, 255, 255, .28); border-radius: 999px; background: rgba(255, 255, 255, .12); color: #fff; font-size: 12.5px; font-weight: 700; cursor: pointer; transition: transform .22s cubic-bezier(.34, 1.56, .64, 1), background .18s ease; }
+.pr-hero-btn:active { transform: scale(.94); }
+.pr-hero-btn.icon { width: 34px; height: 34px; padding: 0; justify-content: center; }
+.pr-card { margin-top: 14px; padding: 16px; background: #fff; border-radius: 20px; box-shadow: 0 6px 24px rgba(14, 77, 46, .07); }
+.pr-kpis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+.pr-kpi { padding: 14px 15px 13px; background: #fff; border-radius: 20px; box-shadow: 0 6px 24px rgba(14, 77, 46, .07); min-width: 0; }
+.pr-kpi-l { font-size: 12px; color: #7c8a80; display: flex; align-items: center; gap: 5px; }
+.pr-kpi-l i { color: #1a7a4a; opacity: .85; font-size: 11px; }
+.pr-kpi-v { display: flex; align-items: baseline; gap: 4px; margin-top: 6px; }
+.pr-kpi-n { font-size: 25px; font-weight: 800; color: #0e4d2e; line-height: 1.1; font-variant-numeric: tabular-nums; letter-spacing: -.5px; }
+.pr-kpi-u { font-size: 11.5px; color: #7c8a80; }
+.pr-kpi-f { margin-top: 4px; font-size: 11px; color: #a7b3aa; line-height: 1.45; }
+.pr-member #custom-range > div { display: grid; gap: 10px; }
+.pr-member #custom-range label { display: block; margin-bottom: 4px; font-size: 12px; font-weight: 700; color: #7c8a80; }
+.pr-member #custom-range input { width: 100%; box-sizing: border-box; padding: 10px 12px; border: 1px solid #e7ede8; border-radius: 12px; background: #fbfcfb; font-size: 13px; color: #1c2b21; outline: none; }
+.pr-member #custom-range input:focus { border-color: #3aa76c; box-shadow: 0 4px 14px rgba(14, 77, 46, .10); }
+.pr-member #custom-range button { height: 44px; border: none; border-radius: 999px; background: #14663d; color: #fff; font-size: 13.5px; font-weight: 700; cursor: pointer; }
+.pr-member #user-card .p-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-bottom: 12px; }
+.pr-member .pr-ava { width: 42px; height: 42px; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 16px; font-weight: 800; flex: 0 0 auto; }
+.pr-member #u-title { font-size: 19px; font-weight: 700; color: #1c2b21; }
+.pr-member #u-sub { margin-top: 2px; font-size: 12px; color: #7c8a80; }
+.pr-member #u-export-btn { padding: 6px 11px; border: 1px solid #bcd8c4; border-radius: 999px; background: #fff; color: #14663d; font-size: 11.5px; font-weight: 700; white-space: nowrap; cursor: pointer; }
+.pr-member #u-export-btn i { margin-right: 3px; }
+.pr-member .p-muted { color: #7c8a80 !important; }
+.pr-member .pr-empty-mini { padding: 22px 0; text-align: center; font-size: 12.5px; color: #a7b3aa; opacity: 1; }
+.pr-member .p-grid { display: grid; grid-template-columns: 1fr; gap: 14px; }
+.pr-member .p-col-8, .pr-member .p-col-4 { grid-column: auto !important; }
+.pr-member .p-bar-row { margin-bottom: 10px; }
+.pr-member .p-bar-head { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 4px; }
+.pr-member .p-bar-track { height: 6px; border-radius: 999px; background: #e6efe8; overflow: hidden; }
+.pr-member .p-bar-fill { height: 100%; border-radius: 999px; }
+.pr-member .p-bar-val b { color: #0e4d2e; }
+.pr-note { margin: 16px 4px 0; font-size: 11.5px; color: #a7b3aa; line-height: 1.7; }
+{% if not is_admin %}
+html.dark body { background: #0f1512; }
+{% endif %}
+html.dark .pr-member { color: #e6efe9; }
+html.dark .pr-card, html.dark .pr-kpi { background: #161f1a; box-shadow: 0 6px 24px rgba(0, 0, 0, .35); }
+html.dark .pr-member #u-title, html.dark .pr-kpi-n { color: #e6efe9; }
+html.dark .pr-kpi-l, html.dark .pr-kpi-u, html.dark .pr-member #u-sub, html.dark .pr-kpi-f { color: #98a89d; }
+html.dark .pr-kpi-n { color: #8fe0b3; }
+html.dark .pr-member #u-export-btn { background: #1a2620; border-color: #2d5a40; color: #8fe0b3; }
+html.dark .pr-member #custom-range input { background: #1a2620; border-color: #26332b; color: #e6efe9; }
+html.dark .pr-member .p-bar-track { background: #26332b; }
 </style>
 
-<div class="p-page pr-page">
+<div class="p-page pr-page{% if not is_admin %} pr-member{% endif %}">
 
+    {% if is_admin %}
     <!-- ============ 页头 ============ -->
     <div class="p-page-head">
         <div>
             <h1 class="p-page-title">
-                <i class="fa-solid fa-users-viewfinder text-brand-500 text-[20px]"></i> {% if is_admin %}播放报表{% else %}我的播放记录{% endif %}
+                <i class="fa-solid fa-users-viewfinder text-brand-500 text-[20px]"></i> 播放报表
             </h1>
-            <p class="p-page-desc">{% if is_admin %}按用户看谁在看、看多久、什么时候看{% else %}只展示我自己的播放统计与观看画像{% endif %} · <span id="range-label">近 7 天</span></p>
+            <p class="p-page-desc">按用户看谁在看、看多久、什么时候看 · <span id="range-label">近 7 天</span></p>
         </div>
         <div class="flex items-center gap-2.5 flex-wrap">
             {% if is_admin %}
@@ -132,9 +191,31 @@
             </button>
         </div>
     </div>
+    {% else %}
+    <!-- ============ 会员版头图 ============ -->
+    <header class="pr-hero">
+        <h1>我的播放记录</h1>
+        <p>{% if is_admin %}按用户看谁在看、看多久、什么时候看{% else %}只展示我自己的播放统计与观看画像{% endif %} · <span id="range-label">近 7 天</span></p>
+        <div class="pr-hero-seg" id="range-seg">
+            <button class="p-seg-item pr-chip" data-range="24h">24 小时</button>
+            <button class="p-seg-item pr-chip active" data-range="7d">近 7 天</button>
+            <button class="p-seg-item pr-chip" data-range="30d">近 30 天</button>
+            <button class="p-seg-item pr-chip" data-range="90d">近 90 天</button>
+            <button class="p-seg-item pr-chip" data-range="custom">自定义</button>
+        </div>
+        <div class="pr-hero-tools">
+            <button onclick="exportCsv()" class="pr-hero-btn">
+                <i class="fa-solid fa-file-arrow-down"></i> 导出 CSV
+            </button>
+            <button onclick="loadAll(true)" class="pr-hero-btn icon" title="刷新" aria-label="刷新">
+                <i class="fa-solid fa-rotate" id="refresh-icon"></i>
+            </button>
+        </div>
+    </header>
+    {% endif %}
 
     <!-- 自定义区间 -->
-    <div id="custom-range" class="p-card p-card-pad mb-4 hidden">
+    <div id="custom-range" class="{% if is_admin %}p-card p-card-pad mb-4{% else %}pr-card{% endif %} hidden">
         <div class="flex items-end gap-3 flex-wrap">
             <div>
                 <label class="block text-[12px] font-semibold p-muted mb-1.5">开始时间</label>
@@ -149,6 +230,7 @@
     </div>
 
     <!-- ============ KPI ============ -->
+    {% if is_admin %}
     <div class="pr-kpi">
         <div class="p-kpi">
             <div class="p-kpi-label"><i class="fa-solid fa-users"></i> 活跃用户</div>
@@ -176,13 +258,41 @@
             <div class="p-kpi-foot" id="foot-items">不同影视条目</div>
         </div>
     </div>
+    {% else %}
+    <!-- 会员版：只保留对「我自己」有意义的口径 -->
+    <div class="pr-kpis">
+        <div class="pr-kpi">
+            <div class="pr-kpi-l"><i class="fa-solid fa-clock"></i> 总观看时长</div>
+            <div class="pr-kpi-v"><span id="kpi-dur" class="pr-kpi-n">—</span><span class="pr-kpi-u" id="kpi-dur-unit">小时</span></div>
+            <div class="pr-kpi-f" id="foot-dur">本人累计</div>
+        </div>
+        <div class="pr-kpi">
+            <div class="pr-kpi-l"><i class="fa-solid fa-circle-play"></i> 总播放次数</div>
+            <div class="pr-kpi-v"><span id="kpi-plays" class="pr-kpi-n">—</span></div>
+            <div class="pr-kpi-f" id="foot-plays">开始播放即计一次</div>
+        </div>
+        <div class="pr-kpi">
+            <div class="pr-kpi-l"><i class="fa-solid fa-user-clock"></i> 平均单次</div>
+            <div class="pr-kpi-v"><span id="kpi-avg" class="pr-kpi-n">—</span><span class="pr-kpi-u" id="kpi-avg-unit">小时</span></div>
+            <div class="pr-kpi-f" id="foot-avg">总时长 ÷ 播放次数</div>
+        </div>
+        <div class="pr-kpi">
+            <div class="pr-kpi-l"><i class="fa-solid fa-film"></i> 看过内容</div>
+            <div class="pr-kpi-v"><span id="kpi-items" class="pr-kpi-n">—</span><span class="pr-kpi-u">部</span></div>
+            <div class="pr-kpi-f" id="foot-items">我播放过的不同影视条目</div>
+        </div>
+        <!-- 后端汇总仍会写入活跃用户字段，会员视图不展示（保留节点避免脚本取空） -->
+        <span id="kpi-users" hidden>—</span><span id="foot-users" hidden></span>
+    </div>
+    {% endif %}
 
-    <!-- ============ 用户排行 + 时段矩阵 ============ -->
+    <!-- ============ 用户排行 + 时段矩阵（仅管理员） ============ -->
+    {% if is_admin %}
     <div class="p-grid p-grid-12 mb-4">
-        <div class="p-card p-col-8" {% if not is_admin %}style="display:none"{% endif %}>
+        <div class="p-card p-col-8">
             <div class="p-card-head">
                 <div>
-                    <div class="p-card-title" id="rank-title"><i class="fa-solid fa-ranking-star"></i> {% if is_admin %}用户播放排行{% else %}我的播放统计{% endif %}</div>
+                    <div class="p-card-title" id="rank-title"><i class="fa-solid fa-ranking-star"></i> 用户播放排行</div>
                     <div class="p-card-sub" id="rank-sub">点任意一行看这个人的播放画像</div>
                 </div>
                 <div class="flex items-center gap-2.5 flex-wrap">
@@ -218,10 +328,10 @@
             </div>
         </div>
 
-        <div class="p-card p-col-4 pr-hm-card" {% if not is_admin %}style="display:none"{% endif %}>
+        <div class="p-card p-col-4 pr-hm-card">
             <div class="p-card-head">
                 <div>
-                    <div class="p-card-title" id="hm-title"><i class="fa-solid fa-grip"></i> {% if is_admin %}各用户时段偏好{% else %}我的时段偏好{% endif %}</div>
+                    <div class="p-card-title" id="hm-title"><i class="fa-solid fa-grip"></i> 各用户时段偏好</div>
                     <div class="p-card-sub">颜色越深 = 这个时段播放越多</div>
                 </div>
             </div>
@@ -232,9 +342,10 @@
             </div>
         </div>
     </div>
+    {% endif %}
 
-    <!-- ============ 单用户画像 ============ -->
-    <div class="p-card mb-4" id="user-card">
+    <!-- ============ 单用户画像（会员即「我的播放画像」） ============ -->
+    <div class="{% if is_admin %}p-card mb-4{% else %}pr-card{% endif %}" id="user-card">
         <div class="p-card-head">
             <div class="flex items-center gap-3 min-w-0">
                 <div class="pr-ava" id="u-ava" style="background:#14663d">—</div>
@@ -258,7 +369,7 @@
         这里是「人」的视角：谁看得最多、什么时段活跃、偏爱什么内容。
         右上角可切换「全站 / 我的」；全站概览在「仪表盘」，逐条播放记录在「播放历史」，三个页面各管一段，不重复。
         {% else %}
-        这里只展示我自己的播放统计、时段偏好与观看画像，不会显示其他用户的记录；可随时导出我自己的播放明细。
+        这里只展示我自己的播放统计与观看画像，不会显示其他用户的记录；可随时导出我自己的播放明细。
         {% endif %}
     </p>
 
@@ -316,7 +427,7 @@ function applyScopeUI() {
     const fd = document.getElementById('foot-dur');
     if (fd) fd.textContent = mine ? '本人累计' : '全部用户累计';
     const fa = document.getElementById('foot-avg');
-    if (fa) fa.textContent = mine ? '本人平均每次' : '总时长 ÷ 活跃用户';
+    if (fa) fa.textContent = mine ? '总时长 ÷ 播放次数' : '总时长 ÷ 活跃用户';
     const fi = document.getElementById('foot-items');
     if (fi) fi.textContent = mine ? '我播放过的不同影视条目' : '不同影视条目';
 }
@@ -340,8 +451,12 @@ async function loadAll(manual) {
     if (icon) setTimeout(() => icon.classList.remove('fa-spin'), 400);
     const d = j && j.data ? j.data : null;
     if (!d) {
-        document.getElementById('rank-body').innerHTML =
-            '<tr><td colspan="7" class="text-center p-muted py-8">数据读取失败，点右上角刷新重试</td></tr>';
+        const rb = document.getElementById('rank-body');
+        if (rb) rb.innerHTML = '<tr><td colspan="7" class="text-center p-muted py-8">数据读取失败，点右上角刷新重试</td></tr>';
+        else {
+            const ub = document.getElementById('u-body');
+            if (ub) ub.innerHTML = '<div class="pr-empty-mini">数据读取失败，点右上角刷新重试</div>';
+        }
         return;
     }
     ST.users = d.users || [];
@@ -354,7 +469,9 @@ async function loadAll(manual) {
     document.getElementById('kpi-dur').textContent = dur.v;
     document.getElementById('kpi-dur-unit').textContent = dur.u;
     document.getElementById('kpi-plays').textContent = fmtInt(t.plays);
-    const avg = t.users ? fmtDur(Math.round((t.secs || 0) / t.users)) : { v: '—', u: '' };
+    // 会员版口径：平均单次 = 总时长 ÷ 播放次数；管理员全站 = 总时长 ÷ 活跃用户
+    const avgBase = ST.scope === 'all' ? t.users : t.plays;
+    const avg = avgBase ? fmtDur(Math.round((t.secs || 0) / avgBase)) : { v: '—', u: '' };
     document.getElementById('kpi-avg').textContent = avg.v;
     document.getElementById('kpi-avg-unit').textContent = avg.u;
     document.getElementById('kpi-items').textContent = t.users ? ((t.items || 0) / t.users).toFixed(1) : '—';
@@ -371,12 +488,14 @@ async function loadAll(manual) {
 
 /* ---------- 排行表 ---------- */
 function onRankSearch() {
+    if (!document.getElementById('rank-body')) return;
     const inp = document.getElementById('rank-search');
     ST.search = inp ? (inp.value || '') : '';
     renderRank();
 }
 function renderRank() {
     const tb = document.getElementById('rank-body');
+    if (!tb) return;
     if (!ST.users.length) {
         tb.innerHTML = '<tr><td colspan="7" class="text-center p-muted py-8">这个区间还没有播放记录</td></tr>';
         return;
@@ -432,6 +551,7 @@ function renderRank() {
 /* ---------- 时段矩阵 ---------- */
 function renderMatrix() {
     const wrap = document.getElementById('hm-wrap');
+    if (!wrap) return;
     const rows = ST.users.slice(0, 10);
     if (!rows.length) {
         wrap.innerHTML = '<div class="pr-empty-mini">暂无数据</div>';

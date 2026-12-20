@@ -2,6 +2,7 @@
 {% block title %}关于与支持 - EmbyPulse{% endblock %}
 
 {% block content %}
+{% if is_admin %}
 <div class="w-full max-w-5xl mx-auto px-4 sm:px-6 md:px-8 pt-5 pb-32">
 
     <div class="relative overflow-hidden rounded-[28px] border border-gray-100 dark:border-gray-700/60 bg-gradient-to-br from-white via-white to-indigo-50/70 dark:from-gray-900 dark:via-gray-900 dark:to-indigo-950/40 shadow-[0_10px_30px_rgba(0,0,0,0.08)] p-6 sm:p-8 mb-10">
@@ -152,6 +153,124 @@
 
     </div>
 </div>
+{% else %}
+<style>
+    body { background: #f4f7f4; }
+    .ab-page { max-width: 412px; margin: 0 auto; padding: 0 16px 116px; color: #1c2b21; }
+    .ab-hero { position: relative; overflow: hidden; margin: 0 -16px; padding: 22px 18px 24px; background: linear-gradient(135deg, #0e4d2e 0%, #1a7a4a 100%); color: #fff; border-bottom-left-radius: 24px; border-bottom-right-radius: 24px; }
+    .ab-hero h1 { margin: 0; font-size: 30px; font-weight: 700; line-height: 1.1; }
+    .ab-hero p { margin: 8px 0 0; font-size: 13px; color: rgba(255, 255, 255, .8); }
+    .ab-card { margin-top: 12px; padding: 14px 16px; background: #fff; border-radius: 20px; box-shadow: 0 6px 24px rgba(14, 77, 46, .07); }
+    .ab-sec-t { margin: 16px 2px 0; font-size: 12px; font-weight: 700; color: #7c8a80; }
+    .ab-brand { display: flex; align-items: center; gap: 12px; margin-top: 14px; }
+    .ab-logo { width: 56px; height: 56px; flex: 0 0 auto; border-radius: 16px; overflow: hidden; background: #eef6f0; }
+    .ab-logo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .ab-brand-t { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 17px; font-weight: 800; color: #0e4d2e; }
+    .ab-ver { padding: 1px 7px; border-radius: 999px; background: #e3f0e6; color: #14663d; font-size: 10px; font-weight: 700; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .ab-brand p { margin: 5px 0 0; font-size: 12px; line-height: 1.55; color: #7c8a80; }
+    .ab-link { display: flex; align-items: center; gap: 10px; padding: 12px 0; color: #1c2b21; text-decoration: none; }
+    .ab-link + .ab-link { border-top: 1px solid #e7ede8; }
+    .ab-ic { width: 34px; height: 34px; flex: 0 0 auto; border-radius: 10px; background: #e3f0e6; color: #14663d; display: flex; align-items: center; justify-content: center; font-size: 15px; }
+    .ab-link-main { flex: 1 1 auto; min-width: 0; }
+    .ab-link-main b { display: block; font-size: 14.5px; font-weight: 700; color: #1c2b21; }
+    .ab-link-main small { display: block; margin-top: 1px; font-size: 11.5px; color: #7c8a80; }
+    .ab-chev { flex: 0 0 auto; color: #a7b3aa; font-size: 15px; }
+    .ab-donate-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .ab-donate-row b { display: block; font-size: 15px; font-weight: 700; color: #1c2b21; }
+    .ab-donate-row p { margin: 3px 0 0; font-size: 11.5px; color: #7c8a80; }
+    .ab-donate-btn { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 5px; padding: 8px 12px; border: none; border-radius: 999px; background: linear-gradient(135deg, #f7d774, #eeb84a); color: #7a5410; font-size: 12px; font-weight: 800; cursor: pointer; box-shadow: 0 3px 10px rgba(238, 184, 74, .26); }
+    .ab-qr { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px; border-radius: 14px; background: #eef6f0; }
+    .ab-qr p { margin: 0; font-size: 12px; font-weight: 700; color: #14663d; }
+    .ab-qr img { width: 168px; max-width: 100%; border-radius: 12px; display: block; }
+    .ab-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+    .ab-feat { padding: 10px 12px; border-radius: 14px; background: #eef6f0; }
+    .ab-feat b { display: block; font-size: 13px; font-weight: 700; color: #0e4d2e; }
+    .ab-feat small { display: block; margin-top: 2px; font-size: 11px; color: #7c8a80; }
+    .ab-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+    .ab-tags span { padding: 3px 9px; border-radius: 999px; background: #eef6f0; color: #14663d; font-size: 11px; font-weight: 600; }
+    .ab-p { margin: 10px 0 0; font-size: 11.5px; line-height: 1.6; color: #7c8a80; }
+    html.dark body { background: #0f1512; }
+    html.dark .ab-page { color: #e6efe9; }
+    html.dark .ab-card { background: #161f1a; box-shadow: 0 6px 24px rgba(0, 0, 0, .35); }
+    html.dark .ab-brand-t, html.dark .ab-link-main b, html.dark .ab-donate-row b, html.dark .ab-feat b { color: #e6efe9; }
+    html.dark .ab-link + .ab-link { border-color: #26332b; }
+    html.dark .ab-ic { background: #1c2e23; color: #7fd3a3; }
+    html.dark .ab-ver, html.dark .ab-tags span, html.dark .ab-feat, html.dark .ab-qr { background: #1c2e23; color: #7fd3a3; }
+</style>
+<div class="ab-page">
+    <header class="ab-hero">
+        <h1>关于与支持</h1>
+        <p>茉莉 Emby · EmbyPulse 映迹 v{{ version }}</p>
+    </header>
+
+    <section class="ab-card ab-brand">
+        <div class="ab-logo"><img src="/static/img/logo-moli.gif" alt="茉莉 Emby"></div>
+        <div>
+            <div class="ab-brand-t">EmbyPulse 映迹 <span class="ab-ver">v{{ version }}</span></div>
+            <p>打造极客级别的 Emby 态势感知与自动化管控中心。监控、排期、阻断，一切尽在掌握。</p>
+        </div>
+    </section>
+
+    <p class="ab-sec-t">官方入口</p>
+    <div class="ab-card">
+        <a class="ab-link" href="https://github.com/zeyu8023/emby-pulse" target="_blank" rel="noopener">
+            <span class="ab-ic"><i class="fa-brands fa-github"></i></span>
+            <span class="ab-link-main"><b>GitHub 仓库</b><small>给项目点个 Star，关注更新动态</small></span>
+            <span class="ab-chev">›</span>
+        </a>
+        <a class="ab-link" href="https://t.me/Emby_Pulse2" target="_blank" rel="noopener">
+            <span class="ab-ic"><i class="fa-solid fa-bullhorn"></i></span>
+            <span class="ab-link-main"><b>官方 TG 频道</b><small>获取最新版本资讯与公告</small></span>
+            <span class="ab-chev">›</span>
+        </a>
+        <a class="ab-link" href="https://t.me/Emby_Pulse" target="_blank" rel="noopener">
+            <span class="ab-ic"><i class="fa-brands fa-telegram"></i></span>
+            <span class="ab-link-main"><b>TG 交流群组</b><small>遇到问题？来这里交流</small></span>
+            <span class="ab-chev">›</span>
+        </a>
+    </div>
+
+    <p class="ab-sec-t">赞赏支持</p>
+    <div class="ab-card">
+        <div class="ab-donate-row">
+            <div><b>赞赏支持</b><p>如果 EmbyPulse 帮到了你，欢迎支持开发与维护</p></div>
+            <button type="button" class="ab-donate-btn" onclick="toggleDonate()"><i class="fa-solid fa-mug-hot"></i> 赞赏作者</button>
+        </div>
+        <div id="donate-card" class="mt-4 overflow-hidden transition-all duration-500 ease-in-out max-h-0 opacity-0">
+            <div class="ab-qr">
+                <p>扫码支持，感谢你的认可</p>
+                <img src="/static/img/zanshangma.png" alt="赞赏码">
+            </div>
+        </div>
+    </div>
+
+    <p class="ab-sec-t">功能矩阵</p>
+    <div class="ab-card">
+        <div class="ab-grid">
+            <div class="ab-feat"><b>统计大盘</b><small>双擎统计与趋势</small></div>
+            <div class="ab-feat"><b>缺集补齐</b><small>一键定位与补货</small></div>
+            <div class="ab-feat"><b>求片联动</b><small>请求闭环管理</small></div>
+            <div class="ab-feat"><b>机器人助手</b><small>通知与交互</small></div>
+        </div>
+    </div>
+
+    <p class="ab-sec-t">部署形态</p>
+    <div class="ab-card">
+        <div class="ab-tags">
+            <span>Docker</span><span>群晖 / NAS</span><span>云服务器</span><span>本地部署</span>
+        </div>
+        <p class="ab-p">API 穿透与数据库直读双模式，适配几乎所有部署环境。</p>
+    </div>
+
+    <p class="ab-sec-t">合作生态</p>
+    <div class="ab-card">
+        <div class="ab-tags">
+            <span>Emby</span><span>TMDB</span><span>MoviePilot</span><span>qBittorrent</span><span>Transmission</span>
+        </div>
+        <p class="ab-p">围绕媒体生态深度联动，打通从数据到补货的完整链路。</p>
+    </div>
+</div>
+{% endif %}
 
 <script>
     function toggleDonate() {

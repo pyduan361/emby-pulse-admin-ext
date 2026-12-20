@@ -186,6 +186,50 @@ th.num { text-align: center; white-space: normal; }
 .sheet-link span { flex: 1 1 auto; }
 .sheet-link .chev { flex: 0 0 auto; color: var(--text-3); font-size: 11px; }
 .sheet-caption { margin: 12px 4px 6px; font-size: 11.5px; color: var(--text-3); }
+
+/* ===== 2026-12-20 对齐《个人中心改版 — 设计说明》配色 / 圆角 / 阴影 ===== */
+:root {
+    --bg: #f4f7f4; --card: #ffffff; --text: #1c2b21; --text-2: #4c6a58; --text-3: #7c8a80;
+    --border: #e7ede8; --soft: #eef6f0; --brand: #1a7a4a; --brand-soft: #eef6f0;
+    --shadow: 0 6px 24px rgba(14, 77, 46, .07);
+}
+html.dark {
+    --bg: #0f1512; --card: #161f1a; --text: #e6efe9; --text-2: #a8b8ad; --text-3: #98a89d;
+    --border: #26332b; --soft: #1c2e23; --brand: #5ec48f; --brand-soft: rgba(46, 160, 104, .12);
+    --shadow: 0 6px 24px rgba(0, 0, 0, .35);
+}
+.top { background: linear-gradient(135deg, #0e4d2e 0%, #1a7a4a 100%); border-bottom: none;
+       border-bottom-left-radius: 24px; border-bottom-right-radius: 24px; color: #fff; }
+.top-in { padding: 18px 16px 20px; }
+.back { color: rgba(255, 255, 255, .9); padding: 5px 10px 5px 6px; }
+.back:hover { background: rgba(255, 255, 255, .14); color: #fff; }
+.hd h1 { font-size: 30px; font-weight: 700; line-height: 1.1; color: #fff; }
+.hd p { margin-top: 6px; font-size: 12.5px; color: rgba(255, 255, 255, .8); }
+.seg { background: rgba(255, 255, 255, .14); border: none; border-radius: 999px; padding: 3px; }
+.seg button { color: rgba(255, 255, 255, .85); border-radius: 999px; font-weight: 600; }
+.seg button.on { background: #fff; color: #0e4d2e; font-weight: 800; box-shadow: 0 2px 8px rgba(0, 0, 0, .12); }
+.wrap { padding-bottom: calc(116px + env(safe-area-inset-bottom, 0px)); }
+.card { border: none; border-radius: 20px; box-shadow: var(--shadow); }
+.kpis { margin-top: 14px; gap: 12px; }
+.kpi { padding: 14px 15px 13px; border-radius: 20px; }
+.kpi-l { color: var(--text-3); }
+.kpi-n { font-weight: 800; color: #0e4d2e; }
+html.dark .kpi-n { color: #8fe0b3; }
+.sec { margin-top: 14px; }
+.sec-hd { padding: 14px 16px 4px; }
+.sec-t { font-size: 15px; font-weight: 700; color: #1c2b21; }
+html.dark .sec-t { color: #e6efe9; }
+.grid2 { gap: 14px; }
+.bars { padding: 6px 16px 14px; }
+.bar-t { background: #e6efe8; }
+html.dark .bar-t { background: #26332b; }
+.bar-f { background: linear-gradient(90deg, #14663d, #3aa76c); }
+.note { color: #a7b3aa; }
+@media (max-width: 560px) {
+    .top-in { padding: 14px 14px 18px; gap: 8px; }
+    .hd h1 { font-size: 26px; }
+    .hd p { font-size: 11.5px; }
+}
 </style>
 </head>
 <body class="has-mobile-dock">
