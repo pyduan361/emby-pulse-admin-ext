@@ -237,9 +237,13 @@
         return parts.join('/') || "/";
     }
 
+    function decodePathPart(s) {
+        try { return decodeURIComponent(String(s || '')); } catch (e) { return String(s || ''); }
+    }
+
     function formatBreadcrumb(path) {
         if (!path) return "未知路径";
-        let parts = path.split(/[/\\]/).filter(Boolean);
+        let parts = String(path).split(/[/\\]/).filter(Boolean).map(decodePathPart);
         parts.pop(); 
         if (parts.length === 0) return "根目录";
         if (parts.length <= 3) return '📁 ' + parts.join(' ❯ ');

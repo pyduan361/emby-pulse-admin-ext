@@ -985,6 +985,68 @@ async def want_media_request(request: Request):
     except Exception as e:
         return {"status": "error", "message": "想看没记上：" + str(e)}
 
+_REQ_PROG_CACHE = {}
+
+
+def _req_episode_progress(tmdb_id, media_type, season=0):
+    """已入库剧集的入库进度：Emby 本地已入库集数 / TMDB 该季总集数。失败返回 (0, 0)。"""
+    if str(media_type or "") != "tv":
+        return 0, 0
+    try:
+        tid = int(tmdb_id or 0)
+    except Exception:
+        tid = 0
+    if tid <= 0:
+        return 0, 0
+    try:
+        sn = int(season or 0)
+    except Exception:
+        sn = 0
+    ck = f"prog:{tid}:{sn}"
+    now = time.time()
+    hit = _REQ_PROG_CACHE.get(ck)
+    if hit and now - hit[0] < 300:
+        return hit[1], hit[2]
+    done = 0
+    total = 0
+    try:
+        key = cfg.get("tmdb_api_key")
+        if key:
+            r = requests.get(f"https://api.themoviedb.org/3/tv/{tid}",
+                             params={"api_key": key, "language": "zh-CN"}, timeout=5)
+            if getattr(r, "status_code", 0) == 200:
+                seasons = (r.json() or {}).get("seasons") or []
+                if sn > 0:
+                    for s in seasons:
+                        if int(s.get("season_number") or 0) == sn:
+                            total = int(s.get("episode_count") or 0)
+                            break
+                else:
+                    total = sum(int(s.get("episode_count") or 0) for s in seasons
+                                if int(s.get("season_number") or 0) > 0)
+        host = cfg.get("emby_host"); ekey = cfg.get("emby_api_key")
+        if host and ekey:
+            admin_id = get_emby_admin(host, ekey)
+            if admin_id:
+                s_res = requests.get(
+                    f"{host}/emby/Users/{admin_id}/Items?AnyProviderIdEquals=tmdb.{tid}&IncludeItemTypes=Series&Recursive=true&api_key={ekey}",
+                    timeout=5).json()
+                if s_res.get("Items"):
+                    sid = s_res["Items"][0]["Id"]
+                    ep_res = requests.get(
+                        f"{host}/emby/Users/{admin_id}/Items?ParentId={sid}&IncludeItemTypes=Episode&Recursive=true&Fields=ParentIndexNumber&api_key={ekey}",
+                        timeout=5).json()
+                    eps = ep_res.get("Items") or []
+                    if sn > 0:
+                        done = sum(1 for e in eps if int(e.get("ParentIndexNumber") or 0) == sn)
+                    else:
+                        done = len(eps)
+    except Exception as e:
+        logger.warning(f"[求片] 入库进度查询失败 tmdb={tid}: {e}")
+    _REQ_PROG_CACHE[ck] = (now, done, total)
+    return done, total
+
+
 @router.get("/api/manage/requests")
 def get_all_requests(request: Request):
     if not request.session.get("user"): return {"status": "error", "message": "无权访问"}
@@ -996,7 +1058,14 @@ def get_all_requests(request: Request):
     
     results = []
     for r in rows:
-        results.append({"tmdb_id": r[0], "media_type": r[1], "title": r[2] + (f" 第 {r[6]} 季" if r[1]=='tv' else ""), "year": r[3], "poster_path": r[4], "status": r[5], "season": r[6], "created_at": r[7], "request_count": r[8], "requested_by": r[9], "reject_reason": r[10]})
+        base_title = str(r[2] or "")
+        ep_done, ep_total = (0, 0)
+        if r[1] == 'tv' and int(r[5] or 0) == 2:
+            ep_done, ep_total = _req_episode_progress(r[0], r[1], r[6])
+        results.append({"tmdb_id": r[0], "media_type": r[1], "title": base_title + (f" 第 {r[6]} 季" if r[1]=='tv' else ""),
+                        "base_title": base_title, "year": r[3], "poster_path": r[4], "status": r[5], "season": r[6],
+                        "created_at": r[7], "request_count": r[8], "requested_by": r[9], "reject_reason": r[10],
+                        "ep_done": ep_done, "ep_total": ep_total})
     return {"status": "success", "data": results}
 
 @router.post("/api/manage/requests/batch")

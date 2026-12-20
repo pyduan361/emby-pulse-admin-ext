@@ -1440,12 +1440,12 @@ class MobileDockVisualTest(unittest.TestCase):
         tpl = self._read(TEMPLATES_DIR, "myfreq.html")
         self.assertIn("fa-solid", tpl)               # 页面底栏确实用图标字体
         self.assertIn("/static/vendor/fa/all.min.css", tpl)
-        self.assertIn("/static/css/mobile-dock.css?v=4", tpl)
+        self.assertIn("/static/css/mobile-dock.css?v=5", tpl)
 
     def test_layout_includes_fontawesome_and_bumped_dock_css(self):
         tpl = self._read(TEMPLATES_DIR, "layout.html")
         self.assertIn("/static/vendor/fa/all.min.css", tpl)
-        self.assertIn("/static/css/mobile-dock.css?v=4", tpl)
+        self.assertIn("/static/css/mobile-dock.css?v=5", tpl)
 
 
 class MyFreqUiApiTest(unittest.TestCase):
@@ -4223,7 +4223,8 @@ class BotReqListCommandTest(unittest.TestCase):
                 return rows
             return None
 
-        with mock.patch.object(BU, "query_db", side_effect=fake_query):
+        with mock.patch.object(BU, "query_db", side_effect=fake_query), \
+                mock.patch.object(BU, "_req_manual_tmdb_fix", side_effect=lambda tid, sea, row: tid):
             text, kb = BU._admin_req_list_panel(0)
         self.assertIn("求片列表", text)
         self.assertIn("共 <b>7</b> 条 · 第 1/2 页", text)
@@ -4514,3 +4515,60 @@ class MemberPagesDesignAlignmentTest(unittest.TestCase):
                   "--brand: #1a7a4a", "--shadow: 0 6px 24px rgba(14, 77, 46, .07)",
                   "border-radius: 20px", "border: none"):
             self.assertIn(k, tpl)
+
+
+class AdminRequestPageDesignTest(unittest.TestCase):
+    """管理端求片页：沿用茉莉绿设计说明的海报卡片 + 待审核/已入库分类 + 入库进度。"""
+
+    def _read(self, *parts):
+        with open(os.path.join(APP_ROOT, *parts), encoding="utf-8") as f:
+            return f.read()
+
+    def test_requests_admin_green_card_layout(self):
+        tpl = self._read("templates", "requests_admin.html")
+        for k in ("求片管理", "rq-shell", "rq-hero", "rq-grid", "rq-card", "rq-poster",
+                  "rq-pill", "rq-prog", "待审核", "已入库", "已拒绝",
+                  "同意", "完成入库", "拒绝", "删除",
+                  "ep_done", "ep_total", "base_title", "reqCounts", "reqPct",
+                  "linear-gradient(135deg, #0e4d2e 0%, #1a7a4a 100%)",
+                  "0 6px 24px rgba(14, 77, 46, .07)", "border-radius: 20px"):
+            self.assertIn(k, tpl)
+        # 管理端报错工单视图保留
+        self.assertIn("viewMode === 'feedback'", tpl)
+        self.assertIn("filterStatus === 'pending'", tpl)
+        self.assertIn("filterStatus === 'done'", tpl)
+
+    def test_manage_requests_api_provides_season_and_progress(self):
+        src = self._read("app", "routers", "media_request.py")
+        self.assertIn("def _req_episode_progress", src)
+        self.assertIn('"base_title": base_title', src)
+        self.assertIn('"ep_done": ep_done, "ep_total": ep_total', src)
+
+    def test_admin_callbacks_edit_page_in_place(self):
+        src = self._read("app", "services", "bot_user.py")
+        self.assertNotIn('not data.startswith("p_a_")', src)
+        self.assertIn('data not in ("p_cancel", "p_noop", "p_admin")', src)
+
+
+class CommonAdaptationFixesTest(unittest.TestCase):
+    """公共适配修复：会员 hero 溢出、请求频率网格溢出、去重路径编码。"""
+
+    def _read(self, *parts):
+        with open(os.path.join(APP_ROOT, *parts), encoding="utf-8") as f:
+            return f.read()
+
+    def test_mobile_dock_keeps_member_page_padding(self):
+        css = self._read("static", "css", "mobile-dock.css")
+        self.assertIn(':not(.mr-page):not(.fav-page):not(.m-page)', css)
+        self.assertIn(':not(.menu-page)', css)
+
+    def test_reqfreq_grid_can_shrink(self):
+        tpl = self._read("templates", "reqfreq.html")
+        self.assertIn("grid-template-columns: minmax(0, 1fr) minmax(0, 1fr)", tpl)
+        self.assertIn("grid-template-columns: repeat(2, minmax(0, 1fr))", tpl)
+        self.assertIn(".rf-grid2 > * { min-width: 0; }", tpl)
+
+    def test_dedupe_decodes_breadcrumb(self):
+        tpl = self._read("templates", "dedupe.html")
+        self.assertIn("function decodePathPart", tpl)
+        self.assertIn("decodeURIComponent", tpl)

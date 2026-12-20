@@ -46,6 +46,79 @@
     
     .no-scrollbar::-webkit-scrollbar { display: none; }
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+    /* ===== 管理端求片页：沿用茉莉绿设计说明（渐变头 / 白卡片 20px / 绿状态色） ===== */
+    .rq-shell { display: flex; flex-direction: column; gap: 14px; }
+    .rq-hero { position: relative; overflow: hidden; padding: 20px 22px 22px; border-radius: 24px; background: linear-gradient(135deg, #0e4d2e 0%, #1a7a4a 100%); color: #fff; box-shadow: 0 10px 28px rgba(14, 77, 46, .18); }
+    .rq-hero h2 { margin: 0; font-size: 24px; font-weight: 700; line-height: 1.15; }
+    .rq-hero p { margin: 6px 0 0; font-size: 13px; color: rgba(255, 255, 255, .82); line-height: 1.55; }
+    .rq-stats { display: flex; gap: 10px; margin-top: 16px; flex-wrap: wrap; }
+    .rq-stat { flex: 1 1 88px; min-width: 84px; padding: 10px 12px; border-radius: 16px; background: rgba(255, 255, 255, .12); }
+    .rq-stat b { display: block; font-size: 22px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+    .rq-stat span { font-size: 11.5px; color: rgba(255, 255, 255, .78); }
+    .rq-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; background: #fff; border-radius: 20px; box-shadow: 0 6px 24px rgba(14, 77, 46, .07); }
+    .rq-tabs { display: flex; gap: 4px; padding: 3px; border-radius: 999px; background: #eef6f0; overflow-x: auto; max-width: 100%; }
+    .rq-tab { border: none; background: transparent; color: #4c6b58; font-size: 12.5px; font-weight: 700; padding: 8px 14px; border-radius: 999px; white-space: nowrap; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; transition: .18s; min-height: 34px; }
+    .rq-tab.on { background: #1a7a4a; color: #fff; box-shadow: 0 4px 12px rgba(26, 122, 74, .28); }
+    .rq-tab em { font-style: normal; font-size: 11px; opacity: .78; font-variant-numeric: tabular-nums; }
+    .rq-tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .rq-check { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: #4c6b58; font-weight: 600; cursor: pointer; padding: 6px 4px; }
+    .rq-mini { min-height: 32px; padding: 5px 11px; border-radius: 10px; border: none; font-size: 12px; font-weight: 700; cursor: pointer; white-space: nowrap; transition: .16s; }
+    .rq-mini.ok { background: #e2f2e6; color: #1a7a4a; }
+    .rq-mini.no { background: #fdf0dc; color: #b97a1a; }
+    .rq-mini.del { background: #f4f7f4; color: #7c8a80; }
+    .rq-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 14px; }
+    .rq-card { position: relative; display: flex; flex-direction: column; background: #fff; border-radius: 20px; overflow: hidden; box-shadow: 0 6px 24px rgba(14, 77, 46, .07); transition: transform .2s ease, box-shadow .2s ease; }
+    .rq-card:hover { transform: translateY(-2px); box-shadow: 0 12px 30px rgba(14, 77, 46, .12); }
+    .rq-card.sel { box-shadow: 0 0 0 2px #1a7a4a, 0 6px 24px rgba(14, 77, 46, .12); }
+    .rq-poster { position: relative; aspect-ratio: 2 / 3; width: 100%; background: linear-gradient(160deg, #e3f0e6, #cfe4d5); overflow: hidden; }
+    .rq-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .rq-ph { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #1a7a4a; font-size: 28px; opacity: .55; }
+    .rq-pill { position: absolute; left: 10px; top: 10px; display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; line-height: 1.2; }
+    .rq-pill.pending { background: rgba(253, 240, 220, .96); color: #b97a1a; }
+    .rq-pill.doing { background: rgba(230, 240, 251, .96); color: #2563a8; }
+    .rq-pill.done { background: rgba(226, 242, 230, .96); color: #1a7a4a; }
+    .rq-pill.reject { background: rgba(253, 236, 235, .96); color: #c0392b; }
+    .rq-pick { position: absolute; right: 10px; top: 10px; width: 24px; height: 24px; border-radius: 8px; border: 2px solid rgba(255, 255, 255, .92); background: rgba(16, 32, 22, .38); accent-color: #1a7a4a; cursor: pointer; }
+    .rq-pick:checked { background: #1a7a4a; }
+    .rq-prog { position: absolute; left: 10px; right: 10px; bottom: 10px; padding: 6px 8px 7px; border-radius: 10px; background: rgba(16, 32, 22, .72); color: #fff; font-size: 10.5px; font-weight: 700; }
+    .rq-prog-top { display: flex; justify-content: space-between; margin-bottom: 4px; font-variant-numeric: tabular-nums; }
+    .rq-prog-bar { height: 4px; border-radius: 999px; background: rgba(255, 255, 255, .25); overflow: hidden; }
+    .rq-prog-bar i { display: block; height: 100%; background: #7fd3a3; border-radius: 999px; }
+    .rq-body { display: flex; flex-direction: column; gap: 6px; padding: 11px 12px 12px; flex: 1; }
+    .rq-title { font-size: 14.5px; font-weight: 700; color: #1c2b21; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 2.7em; }
+    .rq-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 11.5px; color: #7c8a80; }
+    .rq-kind { padding: 2px 7px; border-radius: 6px; background: #eef6f0; color: #1a7a4a; font-weight: 700; font-size: 10.5px; }
+    .rq-user { font-size: 11.5px; color: #7c8a80; display: flex; align-items: center; gap: 5px; min-width: 0; }
+    .rq-user span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .rq-actions { display: flex; align-items: center; gap: 6px; margin-top: auto; padding-top: 4px; }
+    .rq-btn { flex: 1 1 auto; min-height: 32px; padding: 6px 8px; border-radius: 10px; border: none; font-size: 11.5px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 4px; white-space: nowrap; transition: .16s; }
+    .rq-btn:active { transform: scale(.96); }
+    .rq-btn.ok { background: #1a7a4a; color: #fff; box-shadow: 0 4px 12px rgba(26, 122, 74, .25); }
+    .rq-btn.ok:hover { background: #0e4d2e; }
+    .rq-btn.finish { background: #eef6f0; color: #1a7a4a; }
+    .rq-btn.finish:hover { background: #e2f2e6; }
+    .rq-btn.no { background: #fdf0dc; color: #b97a1a; }
+    .rq-btn.no:hover { background: #f9e3c0; }
+    .rq-btn.del { flex: 0 0 34px; padding: 0; background: #f4f7f4; color: #7c8a80; }
+    .rq-btn.del:hover { background: #fdeceb; color: #c0392b; }
+    .rq-empty { padding: 40px 16px; text-align: center; color: #7c8a80; font-size: 13px; background: #fff; border-radius: 20px; box-shadow: 0 6px 24px rgba(14, 77, 46, .07); }
+    @media (max-width: 560px) {
+        .rq-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+        .rq-hero { padding: 18px 16px 20px; border-radius: 20px; }
+        .rq-hero h2 { font-size: 22px; }
+    }
+    html.dark .rq-toolbar, html.dark .rq-card, html.dark .rq-empty { background: #161f1a; }
+    html.dark .rq-tabs { background: #1e3a29; }
+    html.dark .rq-tab { color: #9fc4ae; }
+    html.dark .rq-tab.on { background: #2f8f5c; color: #fff; }
+    html.dark .rq-check { color: #9fc4ae; }
+    html.dark .rq-title { color: #e6efe9; }
+    html.dark .rq-meta, html.dark .rq-user, html.dark .rq-empty { color: #98a89d; }
+    html.dark .rq-kind { background: #1e3a29; color: #7fd3a3; }
+    html.dark .rq-btn.finish { background: #1e3a29; color: #7fd3a3; }
+    html.dark .rq-btn.no { background: #2c2416; color: #e0b060; }
+    html.dark .rq-btn.del { background: #1f2a23; color: #98a89d; }
 </style>
 {% endblock %}
 
@@ -63,10 +136,10 @@
             </div>
 
             <div>
-                <h2 class="text-xl md:text-[22px] font-bold tracking-tight text-gray-900 dark:text-white" x-text="viewMode === 'request' ? '资源求片大厅' : '用户报错工单'"></h2>
+                <h2 class="text-xl md:text-[22px] font-bold tracking-tight text-gray-900 dark:text-white" x-text="viewMode === 'request' ? '求片管理' : '用户报错工单'"></h2>
                 <div class="text-[12px] text-gray-500 dark:text-gray-400 mt-1 font-medium flex items-center gap-1.5">
                     <i class="fa-solid" :class="viewMode === 'request' ? 'fa-satellite-dish opacity-70' : 'fa-bug opacity-70'"></i> 
-                    <span x-text="viewMode === 'request' ? '多渠道精准接单 · 全场景闭环审批' : '追踪资源质量 · 及时修复用户反馈'"></span>
+                    <span x-text="viewMode === 'request' ? '审核用户求片 · 同意 / 拒绝 / 删除，完成上片后更新已入库与入库进度' : '追踪资源质量 · 及时修复用户反馈'"></span>
                 </div>
             </div>
         </div>
@@ -93,114 +166,76 @@
     </div>
 
     <div x-show="viewMode === 'request'" x-transition:enter="transition ease-out duration-300" x-transition:enter-start="opacity-0 translate-y-4" x-transition:enter-end="opacity-100 translate-y-0">
-        
-        <div class="flex flex-col md:flex-row justify-between gap-3 items-center apple-card !p-3 !rounded-[20px] mb-5">
-            <div class="flex gap-2 overflow-x-auto no-scrollbar w-full md:w-auto pl-1 pr-4">
-                <button @click="filterStatus = 'all'" :class="filterStatus === 'all' ? 'bg-brand-500 text-white shadow-md' : 'bg-transparent text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-apple-hoverDark'" class="px-4 py-2 rounded-[12px] text-[12px] font-bold transition-all whitespace-nowrap">全部</button>
-                <button @click="filterStatus = 0" :class="filterStatus === 0 ? 'bg-brand-500 text-white shadow-md' : 'bg-transparent text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-apple-hoverDark'" class="px-4 py-2 rounded-[12px] text-[12px] font-bold transition-all whitespace-nowrap">待审批 <span x-text="requests.filter(r => r.status===0).length" class="ml-1 opacity-70 font-mono"></span></button>
-                <button @click="filterStatus = 1" :class="filterStatus === 1 ? 'bg-yellow-500 text-white shadow-md' : 'bg-transparent text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-apple-hoverDark'" class="px-4 py-2 rounded-[12px] text-[12px] font-bold transition-all whitespace-nowrap">自动下载中</button>
-                <button @click="filterStatus = 4" :class="filterStatus === 4 ? 'bg-purple-500 text-white shadow-md' : 'bg-transparent text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-apple-hoverDark'" class="px-4 py-2 rounded-[12px] text-[12px] font-bold transition-all whitespace-nowrap">手动接单中</button>
-                <button @click="filterStatus = 2" :class="filterStatus === 2 ? 'bg-emerald-500 text-white shadow-md' : 'bg-transparent text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-apple-hoverDark'" class="px-4 py-2 rounded-[12px] text-[12px] font-bold transition-all whitespace-nowrap">已入库</button>
-                <button @click="filterStatus = 3" :class="filterStatus === 3 ? 'bg-red-500 text-white shadow-md' : 'bg-transparent text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-apple-hoverDark'" class="px-4 py-2 rounded-[12px] text-[12px] font-bold transition-all whitespace-nowrap">已拒绝</button>
-            </div>
-            
-            <div x-show="selectedKeys.length > 0" x-transition class="flex items-center gap-2 pr-1 w-full md:w-auto overflow-x-auto no-scrollbar pb-1 md:pb-0 shrink-0">
-                <span class="text-[12px] font-black text-brand-500 whitespace-nowrap px-2">已选 <span x-text="selectedKeys.length"></span></span>
-                <button @click="batchAction('approve')" class="px-3 py-1.5 bg-brand-50 hover:bg-brand-100 dark:bg-brand-500/10 dark:hover:bg-brand-500/20 text-brand-600 dark:text-brand-400 rounded-xl text-[12px] font-bold transition shadow-sm active:scale-95 whitespace-nowrap border border-brand-200/50 dark:border-brand-500/20"><i class="fa-solid fa-robot mr-1"></i>批量推MP</button>
-                <button @click="batchAction('manual')" class="px-3 py-1.5 bg-purple-50 hover:bg-purple-100 dark:bg-purple-500/10 dark:hover:bg-purple-500/20 text-purple-600 dark:text-purple-400 rounded-xl text-[12px] font-bold transition shadow-sm active:scale-95 whitespace-nowrap border border-purple-200/50 dark:border-purple-500/20"><i class="fa-solid fa-hand mr-1"></i>批量接单</button>
-                <button @click="openBatchRejectModal()" class="px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-600 dark:bg-red-500/10 dark:hover:bg-red-500/20 dark:text-red-400 rounded-xl text-[12px] font-bold transition active:scale-95 whitespace-nowrap border border-red-200/50 dark:border-red-500/20"><i class="fa-solid fa-ban mr-1"></i>批量拒绝</button>
-                <button @click="batchAction('delete')" class="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-500 dark:bg-apple-hoverDark dark:hover:bg-apple-activeDark dark:text-gray-300 rounded-xl text-[12px] transition active:scale-95 border border-transparent dark:border-white/5"><i class="fa-regular fa-trash-can"></i></button>
-            </div>
-        </div>
-
-        <div class="grid grid-cols-1 xl:grid-cols-2 2xl:grid-cols-3 gap-4 md:gap-5">
-            <div class="col-span-full flex items-center px-3 pb-1" x-show="filteredRequests.length > 0">
-                <label class="flex items-center gap-2 cursor-pointer group">
-                    <input type="checkbox" @click="toggleSelectAll()" :checked="selectedKeys.length === filteredRequests.length && filteredRequests.length > 0" class="w-4 h-4 text-brand-500 rounded cursor-pointer">
-                    <span class="text-[13px] text-gray-500 dark:text-gray-400 group-hover:text-gray-800 dark:group-hover:text-gray-200 font-bold transition">全选当前列表</span>
-                </label>
+        <div class="rq-shell">
+            <div class="rq-hero">
+                <h2>求片管理</h2>
+                <p>审核用户求片：同意后进入上片流程，管理员完成上片后才记为已入库，并展示入库进度（如 4/8）。</p>
+                <div class="rq-stats">
+                    <div class="rq-stat"><b x-text="reqCounts.pending"></b><span>待审核</span></div>
+                    <div class="rq-stat"><b x-text="reqCounts.done"></b><span>已入库</span></div>
+                    <div class="rq-stat"><b x-text="reqCounts.rejected"></b><span>已拒绝</span></div>
+                    <div class="rq-stat"><b x-text="requests.length"></b><span>全部求片</span></div>
+                </div>
             </div>
 
-            <template x-for="item in filteredRequests" :key="item.tmdb_id + '_' + item.season">
-                <div class="pulse-list-row bg-white dark:bg-apple-cardDark p-4 md:p-5 rounded-[24px] border border-gray-100 dark:border-white/5 shadow-[0_4px_20px_rgba(0,0,0,0.03)] dark:shadow-[0_4px_20px_rgba(0,0,0,0.2)] flex gap-4 md:gap-5 relative"
-                     :class="selectedKeys.includes(item.tmdb_id + '_' + item.season) ? 'ring-2 ring-brand-500 bg-brand-50/30 dark:bg-brand-900/10' : ''">
-                    
-                    <div class="absolute top-5 left-5 z-10">
-                        <input type="checkbox" :value="item.tmdb_id + '_' + item.season" x-model="selectedKeys" class="w-4 h-4 text-brand-500 rounded cursor-pointer bg-white dark:bg-apple-hoverDark border-gray-300 dark:border-gray-600">
-                    </div>
-
-                    <div class="shrink-0 ml-7">
-                        <img :src="item.poster_path || 'https://via.placeholder.com/150'" class="w-16 h-24 md:w-20 md:h-28 rounded-xl object-cover shadow-md bg-gray-100 dark:bg-apple-hoverDark border border-gray-100 dark:border-white/5">
-                    </div>
-
-                    <div class="flex-1 min-w-0 flex flex-col justify-between">
-                        <div>
-                            <div class="flex items-start justify-between gap-2 mb-1.5">
-                                <div class="min-w-0">
-                                    <h3 class="font-bold text-gray-900 dark:text-white truncate text-[14px] md:text-[15px]" x-text="item.title"></h3>
-                                    <div class="flex items-center gap-2 text-[10px] mt-1">
-                                        <span class="px-2 py-0.5 bg-gray-100 dark:bg-apple-hoverDark border border-gray-200/50 dark:border-white/5 text-gray-600 dark:text-gray-300 rounded-md font-black uppercase tracking-wider" x-text="item.media_type === 'movie' ? 'Movie' : 'TV'"></span>
-                                        <span class="text-gray-400 font-mono font-bold" x-text="item.year"></span>
-                                    </div>
-                                </div>
-                                <div class="shrink-0 pt-0.5">
-                                    <span x-show="item.status === 0" class="text-brand-500 text-[10px] font-bold bg-brand-50 dark:bg-brand-500/10 px-2 py-1 rounded-md border border-brand-100 dark:border-brand-500/20 shadow-sm whitespace-nowrap">待审批</span>
-                                    <span x-show="item.status === 1" class="text-yellow-600 dark:text-yellow-500 text-[10px] font-bold bg-yellow-50 dark:bg-yellow-500/10 px-2 py-1 rounded-md border border-yellow-200/50 dark:border-yellow-500/20 shadow-sm flex items-center gap-1.5 whitespace-nowrap"><span class="w-1.5 h-1.5 rounded-full bg-yellow-500 animate-pulse"></span>自动下载中</span>
-                                    <span x-show="item.status === 4" class="text-purple-600 dark:text-purple-400 text-[10px] font-bold bg-purple-50 dark:bg-purple-500/10 px-2 py-1 rounded-md border border-purple-200/50 dark:border-purple-500/20 shadow-sm flex items-center gap-1.5 whitespace-nowrap"><span class="w-1.5 h-1.5 rounded-full bg-purple-500 animate-pulse"></span>手动接单中</span>
-                                    <span x-show="item.status === 2" class="text-emerald-600 dark:text-emerald-400 text-[10px] font-bold bg-emerald-50 dark:bg-emerald-500/10 px-2 py-1 rounded-md border border-emerald-200/50 dark:border-emerald-500/20 shadow-sm whitespace-nowrap">已入库</span>
-                                    <span x-show="item.status === 3" class="text-red-500 text-[10px] font-bold bg-red-50 dark:bg-red-500/10 px-2 py-1 rounded-md border border-red-100 dark:border-red-500/20 shadow-sm whitespace-nowrap">已拒绝</span>
-                                </div>
-                            </div>
-                            
-                            <div class="mt-2.5 md:mt-3 space-y-1.5">
-                                <div class="flex items-center gap-1.5 text-[11px] md:text-xs text-gray-500 dark:text-gray-400">
-                                    <i class="fa-solid fa-users text-gray-400 w-4 text-center"></i>
-                                    <span class="truncate font-medium">支持者: <span class="font-bold text-gray-700 dark:text-gray-300" x-text="item.requested_by"></span></span>
-                                </div>
-                                <div x-show="item.status === 3 && item.reject_reason" class="flex items-start gap-1.5 text-[11px] text-red-500 mt-2 bg-red-50 dark:bg-red-500/10 p-2 rounded-lg border border-red-100 dark:border-red-900/30 shadow-inner leading-relaxed">
-                                    <i class="fa-solid fa-ban mt-0.5"></i>
-                                    <span>原因: <span class="font-bold" x-text="item.reject_reason"></span></span>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="mt-3 md:mt-4 pt-3 border-t border-gray-100 dark:border-white/5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                            <div class="text-[10px] text-gray-400 font-mono hidden sm:block" x-text="item.created_at.substring(5, 16)"></div>
-                            
-                            <div class="flex flex-wrap items-center gap-1.5 md:gap-2 w-full sm:w-auto justify-end">
-                                <template x-if="item.status === 0">
-                                    <div class="flex items-center gap-1.5 md:gap-2 w-full sm:w-auto">
-                                        <button @click="doAction(item.tmdb_id, item.season, 'approve')" class="flex-1 sm:flex-none justify-center px-2.5 md:px-3 py-2 bg-brand-500 hover:bg-brand-600 text-white rounded-[10px] md:rounded-xl text-[11px] md:text-[12px] font-bold transition shadow-md shadow-brand-500/20 active:scale-95 flex items-center whitespace-nowrap">
-                                            <i class="fa-solid fa-robot mr-1.5"></i><span class="hidden sm:inline">推给 MP</span><span class="sm:hidden">发MP</span>
-                                        </button>
-                                        <button @click="doAction(item.tmdb_id, item.season, 'manual')" class="flex-1 sm:flex-none justify-center px-2.5 md:px-3 py-2 bg-purple-500 hover:bg-purple-600 text-white rounded-[10px] md:rounded-xl text-[11px] md:text-[12px] font-bold transition shadow-md shadow-purple-500/20 active:scale-95 flex items-center whitespace-nowrap">
-                                            <i class="fa-solid fa-hand mr-1.5"></i><span class="hidden sm:inline">手动接单</span><span class="sm:hidden">自己接</span>
-                                        </button>
-                                    </div>
-                                </template>
-                                <template x-if="item.status === 1 || item.status === 4">
-                                    <button @click="doAction(item.tmdb_id, item.season, 'finish')" class="flex-1 sm:flex-none justify-center px-4 py-2 bg-emerald-500 hover:bg-emerald-600 text-white rounded-[10px] md:rounded-xl text-[11px] md:text-[12px] font-bold transition shadow-md shadow-emerald-500/20 active:scale-95 flex items-center whitespace-nowrap">
-                                        <i class="fa-solid fa-check mr-1.5"></i>强制入库
-                                    </button>
-                                </template>
-                                <template x-if="item.status === 0 || item.status === 1 || item.status === 4">
-                                    <button @click="openRejectModal([{tmdb_id: item.tmdb_id, season: item.season}])" class="p-2 text-gray-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10 rounded-[10px] transition shrink-0" title="拒绝">
-                                        <i class="fa-solid fa-circle-xmark text-sm md:text-base"></i>
-                                    </button>
-                                </template>
-                                <button @click="if(confirm('物理删除将无法恢复，确定吗？')) doAction(item.tmdb_id, item.season, 'delete')" class="p-2 text-gray-300 hover:text-gray-600 dark:text-gray-600 dark:hover:text-red-400 rounded-[10px] transition shrink-0" title="删除">
-                                    <i class="fa-regular fa-trash-can text-sm md:text-base"></i>
-                                </button>
-                            </div>
-                        </div>
+            <div class="rq-toolbar">
+                <div class="rq-tabs" role="tablist" aria-label="求片分类">
+                    <button type="button" class="rq-tab" :class="filterStatus === 'pending' ? 'on' : ''" @click="filterStatus = 'pending'">待审核 <em x-text="reqCounts.pending"></em></button>
+                    <button type="button" class="rq-tab" :class="filterStatus === 'done' ? 'on' : ''" @click="filterStatus = 'done'">已入库 <em x-text="reqCounts.done"></em></button>
+                    <button type="button" class="rq-tab" :class="filterStatus === 'rejected' ? 'on' : ''" @click="filterStatus = 'rejected'">已拒绝 <em x-text="reqCounts.rejected"></em></button>
+                    <button type="button" class="rq-tab" :class="filterStatus === 'all' ? 'on' : ''" @click="filterStatus = 'all'">全部 <em x-text="requests.length"></em></button>
+                </div>
+                <div class="rq-tools">
+                    <label class="rq-check" x-show="filteredRequests.length > 0">
+                        <input type="checkbox" class="w-4 h-4 rounded cursor-pointer" @click="toggleSelectAll()" :checked="selectedKeys.length === filteredRequests.length && filteredRequests.length > 0">
+                        全选当前列表
+                    </label>
+                    <div x-show="selectedKeys.length > 0" x-cloak class="flex items-center gap-1.5 flex-wrap">
+                        <span class="text-[12px] font-bold text-[#1a7a4a]">已选 <span x-text="selectedKeys.length"></span></span>
+                        <button type="button" class="rq-mini ok" @click="batchAction('approve')">批量同意</button>
+                        <button type="button" class="rq-mini no" @click="openBatchRejectModal()">批量拒绝</button>
+                        <button type="button" class="rq-mini del" @click="batchAction('delete')">批量删除</button>
                     </div>
                 </div>
-            </template>
-        </div>
+            </div>
 
-        <div x-show="filteredRequests.length === 0" class="text-center py-32 apple-card !rounded-[24px]" x-cloak>
-            <div class="text-5xl mb-4 opacity-20"><i class="fa-solid fa-ghost"></i></div>
-            <p class="text-gray-400 dark:text-gray-500 font-bold tracking-widest text-[13px] uppercase">当前分类下空空如也</p>
+            <div class="rq-grid" x-show="filteredRequests.length > 0">
+                <template x-for="item in filteredRequests" :key="item.tmdb_id + '_' + item.season">
+                    <div class="rq-card" :class="selectedKeys.includes(item.tmdb_id + '_' + item.season) ? 'sel' : ''">
+                        <div class="rq-poster">
+                            <img x-show="item.poster_path" :src="item.poster_path" :alt="item.title" loading="lazy">
+                            <div class="rq-ph" x-show="!item.poster_path"><i class="fa-solid fa-clapperboard"></i></div>
+                            <span class="rq-pill" :class="reqPillClass(item.status)" x-text="reqStatusText(item.status)"></span>
+                            <input type="checkbox" class="rq-pick" :value="item.tmdb_id + '_' + item.season" x-model="selectedKeys" :aria-label="'选择 ' + item.title">
+                            <div class="rq-prog" x-show="item.status === 2 && item.ep_total > 0">
+                                <div class="rq-prog-top"><span>入库进度</span><span x-text="(item.ep_done || 0) + '/' + item.ep_total"></span></div>
+                                <div class="rq-prog-bar"><i :style="'width:' + reqPct(item) + '%'"></i></div>
+                            </div>
+                        </div>
+                        <div class="rq-body">
+                            <div class="rq-title" x-text="item.base_title || item.title" :title="item.title"></div>
+                            <div class="rq-meta">
+                                <span class="rq-kind" x-text="item.media_type === 'tv' ? '剧集' : '电影'"></span>
+                                <span class="yr" x-text="item.year || '年份未知'"></span>
+                                <span x-show="item.media_type === 'tv' && item.season > 0" x-text="'第 ' + item.season + ' 季'"></span>
+                            </div>
+                            <div class="rq-user"><i class="fa-solid fa-user"></i><span x-text="item.requested_by || '—'"></span></div>
+                            <div class="rq-actions">
+                                <template x-if="item.status === 0">
+                                    <button type="button" class="rq-btn ok" @click="doAction(item.tmdb_id, item.season, 'approve')" :disabled="isOperating"><i class="fa-solid fa-check"></i>同意</button>
+                                </template>
+                                <template x-if="item.status === 1 || item.status === 4">
+                                    <button type="button" class="rq-btn finish" @click="doAction(item.tmdb_id, item.season, 'finish')" :disabled="isOperating"><i class="fa-solid fa-box-archive"></i>完成入库</button>
+                                </template>
+                                <button type="button" class="rq-btn no" x-show="item.status === 0 || item.status === 1 || item.status === 4" @click="openRejectModal([{tmdb_id: item.tmdb_id, season: item.season}])" :disabled="isOperating"><i class="fa-solid fa-xmark"></i>拒绝</button>
+                                <button type="button" class="rq-btn del" @click="if(confirm('物理删除将无法恢复，确定吗？')) doAction(item.tmdb_id, item.season, 'delete')" :disabled="isOperating" title="删除"><i class="fa-regular fa-trash-can"></i></button>
+                            </div>
+                        </div>
+                    </div>
+                </template>
+            </div>
+
+            <div class="rq-empty" x-show="filteredRequests.length === 0" x-cloak>当前分类下暂无求片</div>
         </div>
     </div>
 
@@ -332,7 +367,7 @@
             viewMode: 'request', 
             requests: [],
             feedbacks: [],
-            filterStatus: 'all',
+            filterStatus: 'pending',
             feedFilter: 'all', 
             isOperating: false,
             toast: { show: false, message: '', type: 'success' },
@@ -362,9 +397,44 @@
                 else this.loadFeedback();
             },
 
+            get reqCounts() {
+                const c = { pending: 0, done: 0, rejected: 0 };
+                this.requests.forEach(r => {
+                    if (r.status === 2) c.done++;
+                    else if (r.status === 3) c.rejected++;
+                    else c.pending++;
+                });
+                return c;
+            },
+
             get filteredRequests() {
                 if (this.filterStatus === 'all') return this.requests;
-                return this.requests.filter(r => r.status === this.filterStatus);
+                if (this.filterStatus === 'pending') return this.requests.filter(r => r.status === 0 || r.status === 1 || r.status === 4);
+                if (this.filterStatus === 'done') return this.requests.filter(r => r.status === 2);
+                if (this.filterStatus === 'rejected') return this.requests.filter(r => r.status === 3);
+                return this.requests;
+            },
+
+            reqPillClass(st) {
+                if (st === 2) return 'done';
+                if (st === 3) return 'reject';
+                if (st === 1 || st === 4) return 'doing';
+                return 'pending';
+            },
+
+            reqStatusText(st) {
+                if (st === 2) return '已入库';
+                if (st === 3) return '已拒绝';
+                if (st === 1) return '自动下载中';
+                if (st === 4) return '手动接单中';
+                return '待审核';
+            },
+
+            reqPct(item) {
+                const total = Number(item.ep_total || 0);
+                if (total <= 0) return 0;
+                const done = Math.max(0, Math.min(total, Number(item.ep_done || 0)));
+                return Math.round(done * 100 / total);
             },
 
             get filteredFeedbacks() {

@@ -6092,6 +6092,89 @@ def _req_tmdb_display(tid) -> str:
     return f"<code>tmdb.{n}</code>" if n > 0 else "<i>未匹配（人工求片）</i>"
 
 
+_REQ_TMDB_FIX_CACHE = {}
+
+
+def _req_manual_tmdb_fix(tid, sea, row) -> int:
+    """人工求片（tmdb_id <= 0 的负数占位单）按片名懒补全真实 TMDB 并回写数据库。
+
+    网页/机器人提交时若没有选中 TMDB 搜索建议、且提交当下 TMDB 查询失败，就会落成
+    负数占位 id；这里在管理端查看时再试一次，匹配到就回写 tmdb_id / 海报 / 年份，
+    让「未匹配（人工求片）」只剩真正搜不到条目的工单。
+    """
+    try:
+        if int(tid or 0) > 0:
+            return int(tid)
+    except Exception:
+        pass
+    title = str((row or {}).get("title") or "").strip()
+    mtype = str((row or {}).get("media_type") or "movie")
+    if not title:
+        return tid
+    try:
+        sea = int(sea or 0)
+    except Exception:
+        sea = 0
+    ck = f"{mtype}|{sea}|{title}"
+    now = time.time()
+    hit = _REQ_TMDB_FIX_CACHE.get(ck)
+    if hit and now - hit[0] < 600:
+        return hit[1]
+    real = 0
+    meta = {}
+    try:
+        from app.routers import media_request as _mr
+        typ = "剧集" if mtype == "tv" else "电影"
+        meta = _mr._tmdb_meta_lookup(title, typ) or {}
+        real = int(meta.get("tmdb_id") or 0)
+    except Exception as e:
+        logger.warning(f"[求片] 人工单 TMDB 补全失败 {title}: {e}")
+    if real <= 0:
+        _REQ_TMDB_FIX_CACHE[ck] = (now, tid)
+        return tid
+    try:
+        old_tid = int(tid)
+        poster = meta.get("poster_path") or ""
+        year = str(meta.get("year") or "")
+        rating = str(meta.get("rating") or "")
+        conn = sqlite3.connect(DB_PATH)
+        c = conn.cursor()
+        c.execute("SELECT tmdb_id FROM media_requests WHERE tmdb_id = ? AND season = ?", (real, sea))
+        exists = c.fetchone() is not None
+        if exists:
+            # 目标工单已存在：把请求人并入已有工单后移除占位单
+            c.execute(
+                "INSERT OR IGNORE INTO request_users (tmdb_id, user_id, username, season) "
+                "SELECT ?, user_id, username, season FROM request_users WHERE tmdb_id = ? AND season = ?",
+                (real, old_tid, sea),
+            )
+            c.execute("DELETE FROM request_users WHERE tmdb_id = ? AND season = ?", (old_tid, sea))
+            c.execute("DELETE FROM media_requests WHERE tmdb_id = ? AND season = ?", (old_tid, sea))
+            c.execute(
+                "UPDATE media_requests SET poster_path = CASE WHEN COALESCE(poster_path,'')='' THEN ? ELSE poster_path END, "
+                "year = CASE WHEN COALESCE(year,'')='' THEN ? ELSE year END WHERE tmdb_id = ? AND season = ?",
+                (poster, year, real, sea),
+            )
+        else:
+            c.execute(
+                "UPDATE media_requests SET tmdb_id = ?, poster_path = CASE WHEN COALESCE(poster_path,'')='' THEN ? ELSE poster_path END, "
+                "year = CASE WHEN COALESCE(year,'')='' THEN ? ELSE year END, rating = CASE WHEN COALESCE(rating,'')='' THEN ? ELSE rating END "
+                "WHERE tmdb_id = ? AND season = ?",
+                (real, poster, year, rating, old_tid, sea),
+            )
+            c.execute("UPDATE request_users SET tmdb_id = ? WHERE tmdb_id = ? AND season = ?", (real, old_tid, sea))
+        c.execute("UPDATE app_requests SET tmdb_id = ? WHERE tmdb_id = ?", (real, old_tid))
+        conn.commit()
+        conn.close()
+    except Exception as e:
+        logger.warning(f"[求片] 人工单 TMDB 回写失败 {title} -> {real}: {e}")
+        _REQ_TMDB_FIX_CACHE[ck] = (now, tid)
+        return tid
+    _REQ_TMDB_FIX_CACHE[ck] = (now, real)
+    logger.info(f"[求片] 人工单自动补全 TMDB：{title} #{old_tid} -> {real}")
+    return real
+
+
 def _req_key_parse(payload) -> tuple:
     bits = str(payload or "").split("_")
     try:
@@ -6174,17 +6257,18 @@ def _admin_req_list_panel(page=0, notice: str = "") -> tuple:
             label = _REQ_LIST_STATUS_SHORT.get(st, "处理中")
             year = f" ({rd['year']})" if rd.get("year") else ""
             users = str(rd.get("users") or "") or "—"
+            tid_fixed = _req_manual_tmdb_fix(rd.get("tmdb_id"), sea, rd)
             lines.append(f"<b>{no}.</b> {icon} <b>{_e(_req_title_full(rd))}</b>{_e(year)} · {label}")
             lines.append(
                 f"　　{_e(_req_type_label(rd.get('media_type')))} · 求片人：{_e(users)}"
-                f" · {_req_tmdb_display(rd.get('tmdb_id'))}"
+                f" · {_req_tmdb_display(tid_fixed)}"
             )
     kb = []
     for r in rows:
         rd = dict(r)
         st = int(rd.get("status") or 0)
-        tid = int(rd.get("tmdb_id") or 0)
         sea = int(rd.get("season") or 0)
+        tid = _req_manual_tmdb_fix(rd.get("tmdb_id"), sea, rd)
         nm = _req_title_full(rd)
         short = nm if len(nm) <= 12 else nm[:12] + "…"
         icon = _REQ_LIST_STATUS_ICON.get(st, "📝")
@@ -6206,6 +6290,8 @@ def _admin_req_detail_panel(tmdb_id, season, notice: str = "") -> tuple:
     rd = _req_row_by_key(tid, sea)
     if not rd:
         return _admin_req_list_panel(0, notice="⚠️ 该求片不存在或已被删除")
+    tid = _req_manual_tmdb_fix(tid, sea, rd)
+    rd["tmdb_id"] = tid
     users = []
     try:
         users = [str(x["username"] or "") for x in (query_db(
@@ -7414,8 +7500,10 @@ def handle_callback(cq, bot) -> bool:
         # p_xxx -> "xxx"；a_xxx 保持原样（_handle_panel_cb 里自己判 a_ 转 _admin_cb）
         _msg = cq.get("message") or {}
         _mid = _msg.get("message_id")
-        # 学习参考 Bot：会员点过的这条页面原地变成新页面（编辑消息），改不动才删旧页发新页
-        _inplace = bool(_mid and data.startswith("p_") and not data.startswith("p_a_")
+        # 学习参考 Bot：点过的按钮消息原地变成新页面（编辑消息），改不动才删旧页发新页。
+        # 管理端内页回调 p_a_*（求片列表/详情/删除确认/用户/审计等）同样走原地改页，
+        # 否则管理员连续操作会在聊天里堆出一串旧面板（视频反馈的问题）。
+        _inplace = bool(_mid and data.startswith("p_")
                         and data not in ("p_cancel", "p_noop", "p_admin"))
         if _inplace:
             _edit_begin(cid, _mid, "tg", photo=bool(_msg.get("photo")))

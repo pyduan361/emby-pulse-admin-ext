@@ -5,8 +5,12 @@
 <style>
 /* 请求频率：数的是播放器真正打到服务器上的 HTTP 请求 */
 .rf-page .rf-kpi { display: grid; gap: var(--p-gap); grid-template-columns: repeat(5, minmax(0, 1fr)); margin-bottom: 16px; }
-.rf-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: var(--p-gap); margin-bottom: 16px; }
-@media (max-width: 1100px) { .rf-grid2 { grid-template-columns: 1fr; } }
+.rf-grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--p-gap); margin-bottom: 16px; }
+.rf-grid2 > * { min-width: 0; }
+.rf-page .p-card { min-width: 0; }
+@media (max-width: 1100px) { .rf-grid2 { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 900px) { .rf-page .rf-kpi { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.rf-page .p-table-wrap { max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
 
 .rf-chart-box { position: relative; width: 100%; height: 280px; }
 @media (max-width: 640px) { .rf-chart-box { height: 210px; } }
