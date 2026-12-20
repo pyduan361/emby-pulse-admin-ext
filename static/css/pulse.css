@@ -1334,20 +1334,22 @@ html.dark .field:focus { box-shadow: 0 0 0 4px rgba(46, 160, 104, .22); }
    ========================================================================== */
 /* 关键：遮罩高度必须用 visualViewport 实测高度（--ep-vvh，由 layout.html 写入）。
    仅用 100vh/100dvh 时，手机浏览器工具栏会让遮罩比可见区域高，卡片居中后
-   底部按钮被推到屏幕外，用户既滚不到底也关不掉弹窗。 */
+   底部按钮被推到屏幕外，用户既滚不到底也关不掉弹窗。
+   注意：必须带 !important —— 本地 Tailwind 是运行时注入 style 到 head 末尾，
+   .h-screen{height:100vh} / .max-h-[90vh] 会晚于本文件生效并覆盖同特异性规则。 */
 .ep-modal-dvh {
-    height: 100vh;
-    height: 100dvh;
-    height: var(--ep-vvh, 100dvh);
-    overflow: hidden;
+    height: 100vh !important;
+    height: 100dvh !important;
+    height: var(--ep-vvh, 100dvh) !important;
+    overflow: hidden !important;
 }
 .ep-modal-dvh > div {
-    max-height: calc(100vh - 48px);
-    max-height: calc(100dvh - 48px);
-    max-height: calc(var(--ep-vvh, 100dvh) - 48px);
+    max-height: calc(100vh - 48px) !important;
+    max-height: calc(100dvh - 48px) !important;
+    max-height: calc(var(--ep-vvh, 100dvh) - 48px) !important;
+    min-height: 0 !important;
 }
 /* 卡片必须能被 flex 子项收缩，否则底部按钮区会被挤出卡片 */
-.ep-modal-dvh > div { min-height: 0; }
 .ep-modal-dvh > div > div.overflow-y-auto {
     min-height: 0;
     flex: 1 1 0%;
@@ -1355,9 +1357,9 @@ html.dark .field:focus { box-shadow: 0 0 0 4px rgba(46, 160, 104, .22); }
     -webkit-overflow-scrolling: touch;
 }
 @media (max-width: 767px) {
-    .ep-modal-dvh { padding: 12px 10px calc(12px + env(safe-area-inset-bottom, 0px)); }
+    .ep-modal-dvh { padding: 12px 10px calc(12px + env(safe-area-inset-bottom, 0px)) !important; }
     .ep-modal-dvh > div {
-        height: calc(var(--ep-vvh, 100dvh) - 24px - env(safe-area-inset-bottom, 0px));
-        max-height: calc(var(--ep-vvh, 100dvh) - 24px - env(safe-area-inset-bottom, 0px));
+        height: calc(var(--ep-vvh, 100dvh) - 24px - env(safe-area-inset-bottom, 0px)) !important;
+        max-height: calc(var(--ep-vvh, 100dvh) - 24px - env(safe-area-inset-bottom, 0px)) !important;
     }
 }

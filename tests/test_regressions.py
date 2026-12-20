@@ -4792,7 +4792,7 @@ class PageDesignConsistencyTest(unittest.TestCase):
                   "border-radius: 20px", "border: none", "border-radius: 999px"):
             self.assertIn(k, css)
         layout = self._read(TEMPLATES_DIR, "layout.html")
-        self.assertIn("/static/css/pulse.css?v=20", layout)
+        self.assertIn("/static/css/pulse.css?v=21", layout)
         self.assertIn("/static/css/mobile-dock.css?v=8", layout)
 
     def test_site_pages_all_get_common_layout_vars(self):
@@ -5232,13 +5232,13 @@ class EditUserModalMobileScrollTest(unittest.TestCase):
         self.assertEqual(html.count("ep-modal-dvh fixed inset-0 z-[100]"), 6)
         # 核心修复：用 dvh/svh 而不是 vh，卡片高度扣除遮罩内边距；窄屏再扣安全区
         self.assertIn(".ep-modal-dvh {", css)
-        self.assertIn("height: 100dvh;", css)
+        self.assertIn("height: 100dvh !important;", css)
         self.assertIn(".ep-modal-dvh > div {", css)
-        self.assertIn("max-height: calc(100dvh - 48px);", css)
+        self.assertIn("max-height: calc(100dvh - 48px) !important;", css)
         self.assertIn("@media (max-width: 767px) {", css)
-        self.assertIn("max-height: calc(var(--ep-vvh, 100dvh) - 24px - env(safe-area-inset-bottom, 0px));", css)
+        self.assertIn("max-height: calc(var(--ep-vvh, 100dvh) - 24px - env(safe-area-inset-bottom, 0px)) !important;", css)
         # 真正决定底部按钮可见性的，是遮罩高度取 visualViewport 实测值而非 100dvh
-        self.assertIn("height: var(--ep-vvh, 100dvh);", css)
+        self.assertIn("height: var(--ep-vvh, 100dvh) !important;", css)
         self.assertIn("--ep-vvh", html) if False else None
         layout = self._read(TEMPLATES_DIR, "layout.html")
         self.assertIn("visualViewport.height", layout)
@@ -5257,7 +5257,7 @@ class EditUserModalMobileScrollTest(unittest.TestCase):
         self.assertIn("min-height: 0;", css)
         self.assertIn("overscroll-behavior: contain;", css)
         self.assertIn("-webkit-overflow-scrolling: touch;", css)
-        self.assertIn(".ep-modal-dvh > div { min-height: 0; }", css)
+        self.assertIn("min-height: 0 !important;", css)
         # 右上角常驻关闭按钮：即使底部按钮被浏览器工具栏挡住也能关掉弹窗
         self.assertIn('onclick="closeEditUserModal()" class="ml-auto', html)
         self.assertIn('aria-label="关闭弹窗"', html)
