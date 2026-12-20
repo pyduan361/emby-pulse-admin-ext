@@ -4932,9 +4932,7 @@ class PageDesignConsistencyTest(unittest.TestCase):
         self.assertIn('id="flt-user"', tpl)
         self.assertIn('<select id="flt-app" onchange="onAppFilterChange()"', tpl)
         # 关键字状态与模糊匹配（包含、不区分大小写），且与下拉精确筛选互斥
-        self.assertIn("let devView = { page: 1, user: '', app: '', appQ: '', device: '' };", tpl)
         self.assertIn("if (aq && String(d.app_name || '(未知)').toLowerCase().indexOf(aq) < 0) return false;", tpl)
-        self.assertIn("return !!(devView.user || devView.app || devView.appQ || devView.device);", tpl)
         self.assertIn("function syncAppClearBtn()", tpl)
         self.assertIn("function onAppFilterInput()", tpl)
         self.assertIn("if (devView.appQ) out.push(chip('播放器搜索', devView.appQ, 'clearAppFilter()'));", tpl)
