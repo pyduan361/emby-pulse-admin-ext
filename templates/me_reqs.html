@@ -7,62 +7,101 @@
 <style>
     body { background: #f4f7f4; }
     .mr-page { max-width: 412px; margin: 0 auto; padding: 0 16px 116px; color: #1c2b21; }
-    .m-hero { position: relative; overflow: hidden; margin: 0 -16px; padding: 20px 18px 24px; background: linear-gradient(135deg, #0e4d2e 0%, #1a7a4a 100%); color: #fff; border-bottom-left-radius: 24px; border-bottom-right-radius: 24px; }
+    .m-hero { position: relative; overflow: hidden; margin: 0 -16px; padding: 20px 18px 22px; background: linear-gradient(135deg, #0e4d2e 0%, #1a7a4a 100%); color: #fff; border-bottom-left-radius: 24px; border-bottom-right-radius: 24px; }
     .m-hero h1 { margin: 0; font-size: 30px; font-weight: 700; line-height: 1.1; }
     .m-hero p { margin: 8px 0 0; font-size: 13px; color: rgba(255, 255, 255, .8); }
-    .m-card { margin-top: 12px; padding: 14px 16px; background: #fff; border-radius: 20px; box-shadow: 0 6px 24px rgba(14, 77, 46, .07); }
-    .m-card-hd { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 2px 0 8px; }
-    .m-card-t { font-size: 14px; font-weight: 700; color: #14663d; display: flex; align-items: center; gap: 6px; }
-    .m-card-sub { font-size: 11.5px; color: #7c8a80; }
-    .mr-quota { display: inline-flex; align-items: center; gap: 3px; font-size: 11.5px; color: #d99a16; font-weight: 700; }
-    .mr-quota[hidden] { display: none; }
-    .m-go { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 4px; padding: 6px 12px; border-radius: 999px; background: #eef6f0; color: #14663d; font-size: 12.5px; font-weight: 700; text-decoration: none; }
-    .m-note { margin: 12px 4px 0; text-align: center; font-size: 11.5px; color: #a7b3aa; line-height: 1.6; }
+    .mr-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 14px; }
+    .mr-stat { min-width: 0; padding: 9px 8px; border-radius: 14px; background: rgba(255, 255, 255, .12); }
+    .mr-stat b { display: block; font-size: 20px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+    .mr-stat span { font-size: 11px; color: rgba(255, 255, 255, .78); white-space: nowrap; }
 
-    /* 求片行 */
-    .mr-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 11px 0; border: none; border-top: 1px solid #e7ede8; background: transparent; text-align: left; cursor: pointer; transition: transform .24s cubic-bezier(.34, 1.56, .64, 1); }
-    .mr-row:first-child { border-top: none; padding-top: 4px; }
-    .mr-row:active { transform: scale(.97); transition: transform .09s ease-out; }
-    .mr-poster { position: relative; width: 54px; height: 72px; flex: 0 0 auto; border-radius: 10px; overflow: hidden; background: #e3f0e6; display: flex; align-items: center; justify-content: center; box-shadow: 0 3px 10px rgba(14, 77, 46, .10); color: #14663d; font-size: 13px; font-weight: 700; }
+    /* 工具栏：分类切换 + 额度/条数 + 去求片（分组对齐，避免宽屏四散） */
+    .mr-toolbar { margin-top: 12px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 10px; padding: 10px 12px; background: #fff; border-radius: 20px; box-shadow: 0 6px 24px rgba(14, 77, 46, .07); }
+    .mr-tabs { display: flex; gap: 4px; padding: 3px; border-radius: 999px; background: #eef6f0; overflow-x: auto; max-width: 100%; scrollbar-width: none; -ms-overflow-style: none; }
+    .mr-tabs::-webkit-scrollbar { display: none; }
+    .mr-tab { border: none; background: transparent; color: #4c6b58; font-size: 12.5px; font-weight: 700; padding: 8px 12px; border-radius: 999px; white-space: nowrap; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; min-height: 34px; transition: background .18s ease, color .18s ease; }
+    .mr-tab.on { background: #1a7a4a; color: #fff; box-shadow: 0 4px 12px rgba(26, 122, 74, .28); }
+    .mr-tab em { font-style: normal; font-size: 11px; opacity: .78; font-variant-numeric: tabular-nums; }
+    .mr-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: auto; }
+    .mr-quota { display: inline-flex; align-items: center; gap: 3px; font-size: 11.5px; color: #d99a16; font-weight: 700; white-space: nowrap; }
+    .mr-quota[hidden] { display: none; }
+    .mr-count { font-size: 11.5px; color: #7c8a80; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .m-go { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 4px; min-height: 34px; padding: 6px 13px; border-radius: 999px; background: #eef6f0; color: #14663d; font-size: 12.5px; font-weight: 700; text-decoration: none; white-space: nowrap; transition: background .16s ease; }
+    .m-go:hover { background: #e2f2e6; }
+
+    /* 求片卡片：沿用管理端求片页的海报卡片与响应式规则（会员版去掉管理操作） */
+    .mr-grid { margin-top: 12px; display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 14px; }
+    .mr-card { position: relative; display: flex; flex-direction: column; width: 100%; background: #fff; border-radius: 20px; overflow: hidden; box-shadow: 0 6px 24px rgba(14, 77, 46, .07); text-align: left; cursor: pointer; outline: none; transition: transform .2s ease, box-shadow .2s ease; }
+    .mr-card:hover { transform: translateY(-2px); box-shadow: 0 12px 30px rgba(14, 77, 46, .12); }
+    .mr-card:active { transform: scale(.985); transition-duration: .09s; }
+    .mr-card:focus-visible { box-shadow: 0 0 0 2px #1a7a4a, 0 6px 24px rgba(14, 77, 46, .12); }
+    .mr-poster { position: relative; aspect-ratio: 2 / 3; width: 100%; background: linear-gradient(160deg, #e3f0e6, #cfe4d5); overflow: hidden; }
     .mr-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
-    .mr-ph { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; }
-    .mr-main { flex: 1 1 auto; min-width: 0; }
-    .mr-title { display: block; font-size: 16.5px; font-weight: 700; color: #1c2b21; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .mr-sub { display: block; margin-top: 3px; font-size: 12.5px; color: #7c8a80; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .mr-ph { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 10px; text-align: center; color: #1a7a4a; font-size: 20px; font-weight: 800; opacity: .65; word-break: break-all; }
+    .mr-pill { position: absolute; left: 10px; top: 10px; display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; line-height: 1.2; white-space: nowrap; }
+    .mr-pill.pending { background: rgba(253, 240, 220, .96); color: #b97a1a; }
+    .mr-pill.doing { background: rgba(230, 240, 251, .96); color: #2563a8; }
+    .mr-pill.done { background: rgba(226, 242, 230, .96); color: #1a7a4a; }
+    .mr-pill.reject { background: rgba(253, 236, 235, .96); color: #c0392b; }
+    .mr-prog { position: absolute; left: 10px; right: 10px; bottom: 10px; padding: 6px 8px 7px; border-radius: 10px; background: rgba(16, 32, 22, .72); color: #fff; font-size: 10.5px; font-weight: 700; }
+    .mr-prog-top { display: flex; justify-content: space-between; gap: 6px; margin-bottom: 4px; font-variant-numeric: tabular-nums; }
+    .mr-prog-bar { height: 4px; border-radius: 999px; background: rgba(255, 255, 255, .25); overflow: hidden; }
+    .mr-prog-bar i { display: block; height: 100%; border-radius: 999px; background: #7fd3a3; }
+    .mr-body { display: flex; flex-direction: column; gap: 6px; padding: 11px 12px 12px; flex: 1; min-width: 0; }
+    .mr-title { font-size: 14.5px; font-weight: 700; color: #1c2b21; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 2.7em; word-break: break-word; }
+    .mr-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 6px; font-size: 11.5px; color: #7c8a80; }
+    .mr-kind { padding: 2px 7px; border-radius: 6px; background: #eef6f0; color: #1a7a4a; font-weight: 700; font-size: 10.5px; }
     .mr-star { color: #d99a16; font-weight: 700; }
-    .mr-meta { display: block; margin-top: 2px; font-size: 12px; color: #a7b3aa; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .mr-tag { flex: 0 0 auto; display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap; }
-    .mr-tag-done { background: #e2f2e6; color: #1a7a4a; }
-    .mr-tag-doing { background: #fdf0dc; color: #b97a1a; }
-    .mr-tag-upload { background: #e6f0fb; color: #2563a8; }
-    .mr-tag-reject { background: #fdeceb; color: #c0392b; }
-    .mr-empty { padding: 26px 6px 20px; text-align: center; font-size: 12.5px; color: #7c8a80; line-height: 1.9; }
-    .mr-empty a { display: inline-block; margin-top: 8px; padding: 8px 20px; border-radius: 999px; background: #14663d; color: #fff; font-size: 13px; font-weight: 700; text-decoration: none; }
+    .mr-date { display: flex; align-items: center; gap: 4px; font-size: 11px; color: #a7b3aa; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .mr-note, .mr-reject { font-size: 11px; line-height: 1.45; padding: 5px 7px; border-radius: 8px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; }
+    .mr-note { color: #7c8a80; background: #f6faf7; }
+    .mr-reject { color: #c0392b; background: #fdeceb; }
+    .mr-state { grid-column: 1 / -1; padding: 34px 16px 30px; text-align: center; background: #fff; border-radius: 20px; box-shadow: 0 6px 24px rgba(14, 77, 46, .07); font-size: 12.5px; color: #7c8a80; line-height: 1.9; }
+    .mr-state > i { display: block; margin-bottom: 4px; font-size: 20px; color: #1a7a4a; opacity: .75; }
+    .mr-state .mr-state-btn { display: inline-flex; align-items: center; justify-content: center; min-height: 38px; margin-top: 8px; padding: 9px 22px; border: none; border-radius: 999px; background: #14663d; color: #fff; font-size: 13px; font-weight: 700; cursor: pointer; text-decoration: none; }
+    .mr-state .mr-state-btn.ghost { background: #eef6f0; color: #14663d; }
+    .m-note { margin: 12px 4px 0; text-align: center; font-size: 11.5px; color: #a7b3aa; line-height: 1.6; }
 
     /* 轻提示 */
     .mr-toast { position: fixed; left: 50%; bottom: 96px; z-index: 150; transform: translate(-50%, 16px); max-width: 86vw; padding: 10px 16px; border-radius: 14px; background: rgba(20, 38, 27, .94); color: #fff; font-size: 13px; font-weight: 600; box-shadow: 0 10px 26px rgba(0, 0, 0, .3); opacity: 0; pointer-events: none; transition: transform .26s cubic-bezier(.34, 1.3, .64, 1), opacity .2s ease; text-align: center; }
     .mr-toast.show { transform: translate(-50%, 0); opacity: 1; }
 
-    @media (min-width: 768px) { .mr-page { max-width: 760px; padding: 18px 24px 44px; } .m-hero { margin: 0; } }
+    @media (max-width: 560px) {
+        .mr-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+        .m-hero { padding: 18px 16px 20px; }
+        .m-hero h1 { font-size: 28px; }
+        .mr-toolbar { padding: 10px; border-radius: 18px; }
+        .mr-tools { width: 100%; justify-content: space-between; }
+    }
+    @media (min-width: 768px) {
+        .mr-page { max-width: 1080px; padding: 18px 24px 44px; }
+        .m-hero { margin: 0; padding: 22px 24px 24px; border-radius: 24px; }
+        .m-hero h1 { font-size: 26px; }
+        .mr-stats { max-width: 520px; }
+        .mr-grid { margin-top: 14px; }
+    }
 
     /* ===== 深色模式 ===== */
     html.dark body { background: #0f1512; }
     html.dark .mr-page { color: #e6efe9; }
-    html.dark .m-card { background: #161f1a; box-shadow: 0 6px 24px rgba(0, 0, 0, .35); }
-    html.dark .m-card-t { color: #7fd3a3; }
-    html.dark .m-card-sub, html.dark .mr-empty { color: #98a89d; }
-    html.dark .m-note { color: #7f8e84; }
+    html.dark .mr-toolbar, html.dark .mr-card, html.dark .mr-state { background: #161f1a; box-shadow: 0 6px 24px rgba(0, 0, 0, .35); }
+    html.dark .mr-tabs { background: #1e3a29; }
+    html.dark .mr-tab { color: #9fc4ae; }
+    html.dark .mr-tab.on { background: #2f8f5c; color: #fff; }
     html.dark .m-go { background: #1e3a29; color: #7fd3a3; }
-    html.dark .mr-row { border-color: #26332b; }
-    html.dark .mr-poster { background: #1c2e23; color: #7fd3a3; box-shadow: none; }
+    html.dark .m-go:hover { background: #244a34; }
+    html.dark .m-note, html.dark .mr-state { color: #98a89d; }
+    html.dark .mr-count { color: #98a89d; }
+    html.dark .mr-poster { background: linear-gradient(160deg, #1c2e23, #16241c); }
+    html.dark .mr-ph { color: #7fd3a3; }
     html.dark .mr-title { color: #e6efe9; }
-    html.dark .mr-sub { color: #98a89d; }
-    html.dark .mr-meta { color: #7f8e84; }
-    html.dark .mr-tag-done { background: #1e3a29; color: #7fd3a3; }
-    html.dark .mr-tag-doing { background: #2c2416; color: #e0b060; }
-    html.dark .mr-tag-upload { background: #18283a; color: #7fb4ee; }
-    html.dark .mr-tag-reject { background: #2b1d1b; color: #f08a7a; }
-    html.dark .mr-empty a { background: #2f8f5c; }
+    html.dark .mr-meta { color: #98a89d; }
+    html.dark .mr-kind { background: #1e3a29; color: #7fd3a3; }
+    html.dark .mr-date { color: #7f8e84; }
+    html.dark .mr-note { color: #98a89d; background: #1b2620; }
+    html.dark .mr-reject { color: #f08a7a; background: #2b1d1b; }
+    html.dark .mr-state .mr-state-btn { background: #2f8f5c; }
+    html.dark .mr-state .mr-state-btn.ghost { background: #1e3a29; color: #7fd3a3; }
 </style>
 {% endblock %}
 
@@ -71,17 +110,29 @@
     <header class="m-hero">
         <h1>我的求片</h1>
         <p>提交过的求片与入库进度</p>
+        <div class="mr-stats" aria-label="求片统计">
+            <div class="mr-stat"><b id="mrStatPending">—</b><span>待审核</span></div>
+            <div class="mr-stat"><b id="mrStatDone">—</b><span>已入库</span></div>
+            <div class="mr-stat"><b id="mrStatReject">—</b><span>已拒绝</span></div>
+            <div class="mr-stat"><b id="mrStatAll">—</b><span>全部求片</span></div>
+        </div>
     </header>
 
-    <div class="m-card mr-list-card">
-        <div class="m-card-hd">
-            <div class="m-card-t"><i class="fa-solid fa-clapperboard"></i> 求片记录</div>
+    <div class="mr-toolbar">
+        <div class="mr-tabs" role="tablist" aria-label="求片分类">
+            <button type="button" class="mr-tab on" data-filter="all" role="tab" aria-selected="true" onclick="mrSetFilter('all')">全部 <em id="mrTabAll">0</em></button>
+            <button type="button" class="mr-tab" data-filter="pending" role="tab" aria-selected="false" onclick="mrSetFilter('pending')">待审核 <em id="mrTabPending">0</em></button>
+            <button type="button" class="mr-tab" data-filter="done" role="tab" aria-selected="false" onclick="mrSetFilter('done')">已入库 <em id="mrTabDone">0</em></button>
+            <button type="button" class="mr-tab" data-filter="reject" role="tab" aria-selected="false" onclick="mrSetFilter('reject')">已拒绝 <em id="mrTabReject">0</em></button>
+        </div>
+        <div class="mr-tools">
             <span class="mr-quota" id="myReqQuota" hidden></span>
-            <span class="m-card-sub" id="myReqCount">—</span>
+            <span class="mr-count" id="myReqCount">—</span>
             <a class="m-go" href="/reqs">去求片 ›</a>
         </div>
-        <div id="myReqList"><div class="mr-empty">求片记录加载中…</div></div>
     </div>
+
+    <div class="mr-grid" id="myReqList"><div class="mr-state">求片记录加载中…</div></div>
 
     <p class="m-note">已入库的求片会出现在 Emby 媒体库里；处理中有进展时会消息通知你。</p>
     <div class="mr-toast" id="mrToast"></div>
@@ -91,6 +142,17 @@
 {% block scripts %}
 <script>
 let _mrToastTimer = null;
+let MR_ROWS = [];
+let MR_FILTER = 'all';
+
+const MR_STATUS_TEXT = { 0: '待审核', 1: '自动下载中', 2: '已入库', 3: '已拒绝', 4: '手动接单中' };
+const MR_TAP_MSG = {
+    0: '已提交，等待审核处理',
+    1: '已通过，正在自动下载入库',
+    2: '已入库，去 Emby 里看吧',
+    3: '已被拒绝',
+    4: '已接单，正在上片处理'
+};
 
 function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({
@@ -116,73 +178,134 @@ function mrPosterSrc(p, w) {
     return '/api/proxy/tmdb_image?u=' + encodeURIComponent(s) + '&w=' + (w || 200);
 }
 function mrPoster(r, title) {
-    const initial = esc(String(title || '?').slice(0, 1));
-    if (!r.poster_path) return '<span class="mr-ph">' + esc(title.length > 4 ? title.slice(0, 4) : title) + '</span>';
+    const label = String(title || '?').slice(0, 2);
+    if (!r.poster_path) return '<span class="mr-ph">' + esc(label) + '</span>';
     return '<img src="' + esc(mrPosterSrc(r.poster_path, 200)) + '" alt="" loading="lazy" onerror="this.style.display=\'none\';var n=this.nextElementSibling;if(n)n.style.display=\'flex\'">'
-        + '<span class="mr-ph" style="display:none">' + initial + '</span>';
+        + '<span class="mr-ph" style="display:none">' + esc(label) + '</span>';
+}
+function mrStatusKey(st) {
+    if (st === 2) return 'done';
+    if (st === 3) return 'reject';
+    return 'pending';
+}
+function mrStatusClass(st) {
+    if (st === 2) return 'done';
+    if (st === 3) return 'reject';
+    if (st === 1 || st === 4) return 'doing';
+    return 'pending';
+}
+function mrDate(s) {
+    const m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (!m) return '提交时间未知';
+    const y = Number(m[1]);
+    const nowY = new Date().getFullYear();
+    return (y && y !== nowY ? y + ' 年 ' : '') + Number(m[2]) + ' 月 ' + Number(m[3]) + ' 日提交';
+}
+function mrPct(item) {
+    const total = Number(item.ep_total || 0);
+    if (total <= 0) return 0;
+    const done = Math.max(0, Math.min(total, Number(item.ep_done || 0)));
+    return Math.round(done * 100 / total);
 }
 function reqTap(st, title) {
-    const msg = {
-        0: '已提交，等待管理员处理',
-        1: '已通过，等待下载入库',
-        2: '已入库，去 Emby 里看吧',
-        3: '已被拒绝，有问题可联系管理员',
-        4: '已接单，管理员正在上片'
-    }[st] || '正在处理中，入库后会通知你';
+    const msg = MR_TAP_MSG[st] || '正在处理中，入库后会通知你';
     mrToast('《' + title + '》' + msg);
+}
+function mrSetFilter(key) {
+    MR_FILTER = key || 'all';
+    document.querySelectorAll('.mr-tab').forEach(b => {
+        const on = (b.dataset.filter || 'all') === MR_FILTER;
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    renderMyReqs();
+}
+function mrCounts() {
+    const c = { pending: 0, done: 0, reject: 0, all: MR_ROWS.length };
+    MR_ROWS.forEach(r => { c[mrStatusKey(Number(r.status == null ? 0 : r.status))]++; });
+    return c;
+}
+function mrFiltered() {
+    if (MR_FILTER === 'all') return MR_ROWS;
+    return MR_ROWS.filter(r => mrStatusKey(Number(r.status == null ? 0 : r.status)) === MR_FILTER);
+}
+function renderMyReqs() {
+    const box = document.getElementById('myReqList');
+    const cnt = document.getElementById('myReqCount');
+    if (!box) return;
+    const c = mrCounts();
+    const setText = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = String(v); };
+    setText('mrStatPending', c.pending);
+    setText('mrStatDone', c.done);
+    setText('mrStatReject', c.reject);
+    setText('mrStatAll', c.all);
+    setText('mrTabAll', c.all);
+    setText('mrTabPending', c.pending);
+    setText('mrTabDone', c.done);
+    setText('mrTabReject', c.reject);
+    if (cnt) cnt.textContent = '共 ' + c.all + ' 条';
+
+    if (!MR_ROWS.length) {
+        box.innerHTML = '<div class="mr-state"><i class="fa-solid fa-clapperboard"></i>还没有求片记录<br>想看的片子库里没有？去提交一个吧'
+            + '<br><a class="mr-state-btn" href="/reqs">去求片</a></div>';
+        return;
+    }
+    const rows = mrFiltered();
+    if (!rows.length) {
+        box.innerHTML = '<div class="mr-state"><i class="fa-regular fa-folder-open"></i>当前分类下暂无求片'
+            + '<br><button type="button" class="mr-state-btn ghost" onclick="mrSetFilter(\'all\')">查看全部求片</button></div>';
+        return;
+    }
+    box.innerHTML = rows.map(r => {
+        const st = Number(r.status == null ? 0 : r.status);
+        const title = String(r.base_title || r.title || '—');
+        const typ = String(r.type || (r.media_type === 'tv' ? '剧集' : '电影'));
+        const season = Number(r.season || 0);
+        const isTv = (r.media_type === 'tv') || (typ === '剧集');
+        const meta = ['<span class="mr-kind">' + esc(typ) + '</span>'];
+        meta.push('<span>' + esc(r.year || '年份未知') + '</span>');
+        if (isTv && season > 0) meta.push('<span>第 ' + season + ' 季</span>');
+        if (r.rating) meta.push('<span class="mr-star">★ ' + esc(r.rating) + '</span>');
+        const tag = '<span class="mr-pill ' + mrStatusClass(st) + '">' + esc(MR_STATUS_TEXT[st] || '处理中') + '</span>';
+        let prog = '';
+        if (st === 2 && Number(r.ep_total || 0) > 0) {
+            const done = Math.max(0, Math.min(Number(r.ep_total), Number(r.ep_done || 0)));
+            prog = '<div class="mr-prog"><div class="mr-prog-top"><span>入库进度</span><span>' + done + '/' + Number(r.ep_total) + '</span></div>'
+                + '<div class="mr-prog-bar"><i style="width:' + mrPct(r) + '%"></i></div></div>';
+        }
+        const note = r.note ? '<div class="mr-note">备注：' + esc(r.note) + '</div>' : '';
+        const reject = (st === 3 && r.reject_reason) ? '<div class="mr-reject">拒绝原因：' + esc(r.reject_reason) + '</div>' : '';
+        return '<div class="mr-card" role="button" tabindex="0" data-title="' + esc(title) + '" onclick="reqTap(' + st + ', this.dataset.title)" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();reqTap(' + st + ', this.dataset.title);}">'
+            + '<div class="mr-poster">' + mrPoster(r, title) + tag + prog + '</div>'
+            + '<div class="mr-body">'
+            + '<div class="mr-title" title="' + esc(title) + '">' + esc(title) + '</div>'
+            + '<div class="mr-meta">' + meta.join('') + '</div>'
+            + '<div class="mr-date"><i class="fa-regular fa-clock"></i>' + esc(mrDate(r.created_at)) + '</div>'
+            + note + reject
+            + '</div></div>';
+    }).join('');
 }
 async function loadMyReqs() {
     const box = document.getElementById('myReqList');
     const cnt = document.getElementById('myReqCount');
     if (!box) return;
+    box.innerHTML = '<div class="mr-state">求片记录加载中…</div>';
     let d = null;
     try {
         const r = await fetch('/api/requests/app_my');
         d = await r.json();
     } catch (e) { d = null; }
     if (!d || d.status !== 'success') {
-        box.innerHTML = '<div class="mr-empty">求片记录加载失败，稍后重试</div>';
+        box.innerHTML = '<div class="mr-state"><i class="fa-solid fa-triangle-exclamation"></i>求片记录加载失败，稍后重试'
+            + '<br><button type="button" class="mr-state-btn ghost" onclick="loadMyReqs()">重新加载</button></div>';
         if (cnt) cnt.textContent = '—';
         return;
     }
-    const rows = Array.isArray(d.data) ? d.data : [];
-    const total = (d.total != null) ? Number(d.total) : rows.length;
-    if (cnt) cnt.textContent = '共 ' + total + ' 条';
-    if (!rows.length) {
-        box.innerHTML = '<div class="mr-empty"><i class="fa-solid fa-clapperboard"></i> 还没有求片记录<br>想看的片子库里没有？去提交一个吧'
-            + '<br><a href="/reqs">去求片</a></div>';
-        return;
-    }
-    box.innerHTML = rows.map(r => {
-        const st = Number(r.status == null ? 0 : r.status);
-        // 0 待处理 / 1 已通过待下载 / 2 已入库 / 3 已拒绝 / 4 已接单正在上片
-        const stMap = {
-            0: ['待处理', 'mr-tag-doing'],
-            1: ['已通过 · 待下载', 'mr-tag-upload'],
-            2: ['已入库', 'mr-tag-done'],
-            3: ['已拒绝', 'mr-tag-reject'],
-            4: ['正在上片', 'mr-tag-upload']
-        };
-        const stInfo = stMap[st] || ['处理中', 'mr-tag-doing'];
-        const tag = '<span class="mr-tag ' + stInfo[1] + '">' + stInfo[0] + '</span>';
-        const title = String(r.title || '—');
-        const subParts = [];
-        if (r.year) subParts.push(String(r.year));
-        subParts.push(String(r.type || '电影'));
-        if (r.rating) subParts.push('<span class="mr-star">★ ' + esc(r.rating) + '</span>');
-        const date = String(r.created_at || '').slice(5, 10).replace('-', ' 月 ') + ' 日提交';
-        const note = r.note ? ' · ' + esc(r.note) : '';
-        const safeTitle = esc(title).replace(/'/g, '');
-        return '<button type="button" class="mr-row" onclick="reqTap(' + st + ', \'' + safeTitle + '\')">'
-            + '<span class="mr-poster">' + mrPoster(r, title) + '</span>'
-            + '<span class="mr-main"><span class="mr-title">' + esc(title) + '</span>'
-            + '<span class="mr-sub">' + subParts.join(' · ') + '</span>'
-            + '<span class="mr-meta">' + date + note + '</span></span>'
-            + tag + '</button>';
-    }).join('');
+    MR_ROWS = Array.isArray(d.data) ? d.data : [];
+    renderMyReqs();
 }
 loadMyReqs();
-/* 求片额度：不限期在标题旁显示 ∞ */
+/* 求片额度：不限期在工具栏显示 ∞ */
 (async function loadReqQuotaHint() {
     const el = document.getElementById('myReqQuota');
     if (!el) return;

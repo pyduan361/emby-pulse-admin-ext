@@ -842,48 +842,133 @@ async def app_submit_request(request: Request):
 
 @router.get("/api/requests/app_my")
 def get_app_my_requests(request: Request):
-    """新版「我的求片」：新表单单 + 旧链路单合并，统一给新版排版。"""
+    """新版「我的求片」：新表单单 + 旧链路单合并，统一给会员端求片页。
+
+    与管理端 / bot 的求片列表同源：负数占位单走 _req_manual_tmdb_fix 懒补全真实 TMDB，
+    缺海报/年份的正 id 工单按 tmdb_id 或片名补全并回写，不再让会员端只看到空壳记录。
+    """
     user = request.session.get("req_user")
     if not user: return {"status": "error", "message": "未登录"}
     uid = str(user.get("Id", ""))
     try:
         conn = sqlite3.connect(DB_PATH); conn.row_factory = sqlite3.Row; c = conn.cursor()
-        c.execute("SELECT a.tmdb_id AS id, a.title, a.type, a.note, a.created_at, COALESCE(m.status, 0) AS status, COALESCE(m.poster_path, '') AS poster_path, COALESCE(m.rating, '') AS rating, COALESCE(m.genre, a.type) AS genre FROM app_requests a LEFT JOIN media_requests m ON a.tmdb_id = m.tmdb_id AND m.season = 0 WHERE a.user_id = ? ORDER BY a.created_at DESC LIMIT 60", (uid,))
+        c.execute(
+            "SELECT a.tmdb_id AS id, a.title, a.type, a.note, a.created_at, COALESCE(a.season, 0) AS season, "
+            "COALESCE(m.status, 0) AS status, COALESCE(m.poster_path, '') AS poster_path, "
+            "COALESCE(m.rating, '') AS rating, COALESCE(m.genre, a.type) AS genre, "
+            "COALESCE(m.year, '') AS year, COALESCE(m.media_type, '') AS media_type, "
+            "COALESCE(m.reject_reason, '') AS reject_reason "
+            "FROM app_requests a LEFT JOIN media_requests m ON a.tmdb_id = m.tmdb_id AND m.season = COALESCE(a.season, 0) "
+            "WHERE a.user_id = ? ORDER BY a.created_at DESC LIMIT 60", (uid,))
         rows = [dict(r) for r in c.fetchall()]
-        seen = {int(r["id"]) for r in rows}
-        c.execute("SELECT r.tmdb_id AS id, m.title, m.media_type AS media_type, m.season, r.requested_at AS created_at, COALESCE(m.status, 0) AS status, COALESCE(m.poster_path, '') AS poster_path, COALESCE(m.rating, '') AS rating, COALESCE(m.genre, '') AS genre FROM request_users r JOIN media_requests m ON r.tmdb_id = m.tmdb_id AND r.season = m.season WHERE r.user_id = ? ORDER BY r.requested_at DESC LIMIT 60", (uid,))
-        for r in [dict(x) for x in c.fetchall()]:
-            if int(r["id"]) in seen: continue
-            typ = "剧集" if (r.get("media_type") == "tv") else ("动漫" if r.get("media_type") == "anime" else ("纪录片" if r.get("media_type") == "documentary" else "电影"))
-            if r.get("season") is not None and int(r.get("season") or 0) > 0 and typ == "剧集":
-                r["title"] = (r.get("title") or "") + " 第 " + str(r.get("season")) + " 季"
-            r["type"] = typ; r["note"] = r.get("note") or ""
+        seen = set()
+        for r in rows:
+            sea = int(r.get("season") or 0)
+            if not r.get("media_type"):
+                r["media_type"] = _APP_TYPE_MAP.get(str(r.get("type") or "电影"), "movie")
+            seen.add((int(r.get("id") or 0), sea))
+        c.execute(
+            "SELECT r.tmdb_id AS id, m.title, m.media_type, m.season, r.requested_at AS created_at, "
+            "COALESCE(m.status, 0) AS status, COALESCE(m.poster_path, '') AS poster_path, "
+            "COALESCE(m.rating, '') AS rating, COALESCE(m.year, '') AS year, "
+            "COALESCE(m.genre, '') AS genre, COALESCE(m.reject_reason, '') AS reject_reason "
+            "FROM request_users r JOIN media_requests m ON r.tmdb_id = m.tmdb_id AND r.season = m.season "
+            "WHERE r.user_id = ? ORDER BY r.requested_at DESC LIMIT 60", (uid,))
+        for x in c.fetchall():
+            r = dict(x)
+            key = (int(r.get("id") or 0), int(r.get("season") or 0))
+            if key in seen: continue
+            seen.add(key)
+            mt = str(r.get("media_type") or "movie")
+            r["type"] = {"tv": "剧集", "anime": "动漫", "documentary": "纪录片"}.get(mt, "电影")
+            r["note"] = ""
             rows.append(r)
         rows.sort(key=lambda x: str(x.get("created_at") or ""), reverse=True)
-        # 历史/手动求片缺海报：按片名向 TMDB 补齐（每次最多 3 条，成功后写回库）
+
+        # 与管理端/bot 同口径的 TMDB 补全（每次最多 4 条，避免首屏被上游慢查询拖住）
         changed = 0
-        for r in [x for x in rows if not (x.get("poster_path") or "")][:3]:
-            gtyp = "剧集" if (str(r.get("media_type") or "") in ("tv", "剧集")) else str(r.get("type") or "电影")
-            meta = _tmdb_meta_lookup(str(r.get("title") or ""), gtyp) or {}
-            if not meta or not meta.get("poster_path"):
-                continue
-            r["poster_path"] = meta.get("poster_path") or ""
-            if not r.get("year") and meta.get("year"):
-                r["year"] = meta["year"]
-            if not r.get("rating") and meta.get("rating"):
-                r["rating"] = meta["rating"]
-            try:
-                c.execute("UPDATE media_requests SET poster_path = CASE WHEN COALESCE(poster_path,'')='' THEN ? ELSE poster_path END, year = CASE WHEN COALESCE(year,'')='' THEN ? ELSE year END, rating = CASE WHEN COALESCE(rating,'')='' THEN ? ELSE rating END WHERE tmdb_id = ? AND season = ?",
-                          (meta.get("poster_path") or "", meta.get("year") or "", meta.get("rating") or "",
-                           r.get("id"), int(r.get("season") or 0)))
-                changed += 1
-            except Exception:
-                pass
+        budget = 4
+        for r in rows:
+            try: tid = int(r.get("id") or 0)
+            except Exception: tid = 0
+            sea = int(r.get("season") or 0)
+            base_title = str(r.get("title") or "").strip()
+            mtype = str(r.get("media_type") or _APP_TYPE_MAP.get(str(r.get("type") or "电影"), "movie"))
+            if tid <= 0 and budget > 0:
+                budget -= 1
+                new_tid = 0
+                try:
+                    new_tid = int(bot_user._req_manual_tmdb_fix(tid, sea, {"title": base_title, "media_type": mtype}) or 0)
+                except Exception:
+                    new_tid = 0
+                if new_tid > 0:
+                    tid = new_tid
+                    r["id"] = new_tid
+                    c.execute("SELECT status, poster_path, rating, year, media_type, reject_reason FROM media_requests WHERE tmdb_id = ? AND season = ?", (new_tid, sea))
+                    mr = c.fetchone()
+                    if mr:
+                        r["status"] = mr["status"] if mr["status"] is not None else r.get("status", 0)
+                        for k in ("poster_path", "rating", "year", "reject_reason"):
+                            if mr[k]: r[k] = mr[k]
+                        if mr["media_type"]: r["media_type"] = mr["media_type"]
+            if tid > 0 and budget > 0 and (not (r.get("poster_path") or "") or not (r.get("year") or "")):
+                budget -= 1
+                typ_cn = "剧集" if str(r.get("media_type") or "") in ("tv", "剧集") else str(r.get("type") or "电影")
+                meta = _cached_call(("tmdbmeta", tid, typ_cn, base_title), 300,
+                                    lambda: _tmdb_meta_lookup(base_title, typ_cn, tid)) or {}
+                if meta:
+                    if meta.get("poster_path") and not r.get("poster_path"): r["poster_path"] = meta["poster_path"]
+                    if meta.get("year") and not r.get("year"): r["year"] = meta["year"]
+                    if meta.get("rating") and not r.get("rating"): r["rating"] = meta["rating"]
+                    try:
+                        c.execute(
+                            "UPDATE media_requests SET poster_path = CASE WHEN COALESCE(poster_path,'')='' THEN ? ELSE poster_path END, "
+                            "year = CASE WHEN COALESCE(year,'')='' THEN ? ELSE year END, "
+                            "rating = CASE WHEN COALESCE(rating,'')='' THEN ? ELSE rating END WHERE tmdb_id = ? AND season = ?",
+                            (meta.get("poster_path") or "", meta.get("year") or "", meta.get("rating") or "", tid, sea))
+                        changed += 1
+                    except Exception:
+                        pass
         if changed:
             try: conn.commit()
             except Exception: pass
         conn.close()
-        return {"status": "success", "data": rows, "total": len(rows)}
+
+        result = []
+        dedupe = set()
+        for r in rows:
+            tid = int(r.get("id") or 0)
+            sea = int(r.get("season") or 0)
+            mtype = str(r.get("media_type") or _APP_TYPE_MAP.get(str(r.get("type") or "电影"), "movie"))
+            typ = str(r.get("type") or "") or {"tv": "剧集", "anime": "动漫", "documentary": "纪录片"}.get(mtype, "电影")
+            st = int(r.get("status") or 0)
+            key = (tid, sea)
+            if key in dedupe:
+                continue
+            dedupe.add(key)
+            ep_done, ep_total = (0, 0)
+            if mtype == "tv" and st == 2 and tid > 0:
+                ep_done, ep_total = _req_episode_progress(tid, "tv", sea)
+            result.append({
+                "tmdb_id": tid,
+                "title": str(r.get("title") or "—"),
+                "base_title": str(r.get("title") or "—"),
+                "year": str(r.get("year") or ""),
+                "poster_path": str(r.get("poster_path") or ""),
+                "rating": str(r.get("rating") or ""),
+                "genre": str(r.get("genre") or ""),
+                "type": typ,
+                "media_type": mtype,
+                "season": sea,
+                "status": st,
+                "created_at": str(r.get("created_at") or ""),
+                "note": str(r.get("note") or ""),
+                "reject_reason": str(r.get("reject_reason") or ""),
+                "ep_done": ep_done,
+                "ep_total": ep_total,
+                "matched": tid > 0,
+            })
+        return {"status": "success", "data": result, "total": len(result)}
     except Exception as e:
         logger.warning(f"[我的求片] {type(e).__name__}: {e}")
         return {"status": "error", "message": "我的求片取不到"}

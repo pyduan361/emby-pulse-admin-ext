@@ -2594,8 +2594,8 @@ class UnlimtedQuotaNoCostTest(unittest.TestCase):
             self.assertIn(k, tpl)
         with open(os.path.join(TEMPLATES_DIR, "me_reqs.html"), encoding="utf-8") as f:
             page = f.read()
-        for k in ("待处理", "已通过 · 待下载", "已入库", "已拒绝", "正在上片",
-                  "mr-tag-upload", "mr-tag-reject"):
+        for k in ("待审核", "自动下载中", "手动接单中", "已入库", "已拒绝",
+                  "mr-pill", "mr-pill.done", "mr-pill.reject", "mr-prog"):
             self.assertIn(k, page)
         with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                                "app", "routers", "media_request.py"), encoding="utf-8") as f:
@@ -4572,3 +4572,34 @@ class CommonAdaptationFixesTest(unittest.TestCase):
         tpl = self._read("templates", "dedupe.html")
         self.assertIn("function decodePathPart", tpl)
         self.assertIn("decodeURIComponent", tpl)
+
+
+class MemberRequestPageAlignmentTest(unittest.TestCase):
+    """会员端「我的求片」对齐管理端求片页：字段/状态/分类/进度/响应式，且不出现管理操作。"""
+
+    def _read(self, *parts):
+        with open(os.path.join(APP_ROOT, *parts), encoding="utf-8") as f:
+            return f.read()
+
+    def test_member_page_mirrors_admin_fields_and_responsive_grid(self):
+        page = self._read("templates", "me_reqs.html")
+        for k in ("mr-page", "m-hero", "mr-stats", "mr-toolbar", "mr-tabs", "mr-tab",
+                  "mr-grid", "mr-card", "mr-poster", "mr-pill", "mr-prog", "mr-prog-bar",
+                  "base_title", "ep_done", "ep_total", "reject_reason", "mrDate",
+                  "MR_STATUS_TEXT", "待审核", "已入库", "已拒绝",
+                  "grid-template-columns: repeat(2, minmax(0, 1fr))",
+                  "repeat(auto-fill, minmax(168px, 1fr))",
+                  "max-width: 1080px"):
+            self.assertIn(k, page)
+        # 会员端不出现管理端操作/后台入口
+        for bad in ("doAction", "batchAction", "openRejectModal", "requests_admin", "adminApp",
+                    "同意", "批量", "管理员权限", "/web/index.html"):
+            self.assertNotIn(bad, page)
+
+    def test_app_my_api_carries_admin_aligned_fields_and_lazy_match(self):
+        src = self._read("app", "routers", "media_request.py")
+        i = src.index("def get_app_my_requests(")
+        seg = src[i:i + 9000]
+        for k in ("_req_manual_tmdb_fix", "ep_done", "ep_total", "reject_reason",
+                  "base_title", "matched", "season", "media_type", "_req_episode_progress"):
+            self.assertIn(k, seg)
