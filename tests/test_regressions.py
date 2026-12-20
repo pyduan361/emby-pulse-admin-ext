@@ -1530,8 +1530,9 @@ class MyFreqUiApiTest(unittest.TestCase):
         # 茉莉号下面不再显示「第 N 位花友」，只保留入驻天数并完整展示
         self.assertIn("'· 入驻 ' + (ID.join_days || 0) + ' 天'", me)
         self.assertNotIn("位花友 · 入驻", me)
-        # 个人中心隐藏顶部全局栏，避免与页面内的铃铛/头像重复
-        self.assertIn("header.p-topbar { display: none !important; }", me)
+        # 个人中心等会员页的隐藏顶栏由 layout.html 统一处理（body.is-member .p-topbar）
+        layout = self._read(TEMPLATES_DIR, "layout.html")
+        self.assertIn("body.is-member .p-topbar { display: none !important; }", layout)
         # 频率排行已并入求片页；个人中心入口为「请求频率」→ /myfreq
         self.assertNotIn("频率排行", me)
         self.assertNotIn('href="/rank"', me)
@@ -5074,10 +5075,36 @@ class MemberTopbarUnitsAndDarkBackTest(unittest.TestCase):
         with open(os.path.join(*parts), encoding="utf-8") as f:
             return f.read()
 
-    def test_reqs_and_menu_hide_global_topbar(self):
-        for name in ("reqs.html", "menu.html"):
+    def test_member_pages_hide_global_topbar_globally(self):
+        layout = self._read(TEMPLATES_DIR, "layout.html")
+        # 非管理员页面统一打 is-member 标记，由布局样式统一隐藏旧顶栏
+        self.assertIn("{% if not is_admin %} is-member{% endif %}", layout)
+        self.assertIn("body.is-member .p-topbar { display: none !important; }", layout)
+        # 会员页不再各自写局部覆盖，统一走布局规则
+        for name in ("me.html", "reqs.html", "menu.html"):
             tpl = self._read(TEMPLATES_DIR, name)
-            self.assertIn("header.p-topbar { display: none !important; }", tpl)
+            self.assertNotIn("header.p-topbar { display: none !important; }", tpl)
+
+    def test_users_invite_actions_grouped_and_index_refresh_topright(self):
+        users = self._read(TEMPLATES_DIR, "users.html")
+        # 邀请管理 + 生成邀请放进同一组，窄屏并排不拆散
+        self.assertIn('<div class="flex gap-2 items-center flex-wrap">', users)
+        self.assertIn("openInviteManageModal()", users)
+        self.assertIn("openInviteModal()", users)
+        i_mg = users.index("openInviteManageModal()")
+        i_gn = users.index("openInviteModal()")
+        self.assertTrue(i_mg < i_gn)
+        self.assertIn(".p-head button[class*=\"px-3\"], .p-head button[class*=\"px-4\"]", users)
+        # 仪表盘：刷新按钮挪到页头右上角，时间范围单列占行
+        idx = self._read(TEMPLATES_DIR, "index.html")
+        self.assertIn('class="p-page-head p-head-index"', idx)
+        self.assertIn("p-head-refresh", idx)
+        self.assertIn(".p-head-index .p-head-refresh { position: absolute; top: 15px; right: 15px; z-index: 2; }", idx)
+        self.assertIn(".p-head-index #range-seg { flex-basis: 100%; width: 100%; margin-top: 2px; }", idx)
+        # 请求频率页头同样把刷新挪到右上角
+        rf = self._read(TEMPLATES_DIR, "reqfreq.html")
+        self.assertIn('class="p-page-head p-head-rf"', rf)
+        self.assertIn(".p-head-rf .p-head-refresh { position: absolute; top: 15px; right: 15px; z-index: 2; }", rf)
 
     def test_playreport_plays_and_avg_have_units(self):
         tpl = self._read(TEMPLATES_DIR, "playreport.html")

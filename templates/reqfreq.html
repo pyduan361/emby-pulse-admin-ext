@@ -34,15 +34,35 @@
 .rf-bar-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #14663d, #3aa76c); }
 .rf-bar-val { width: 96px; flex: 0 0 auto; text-align: right; font-size: 12px; color: var(--p-text-3);
               font-variant-numeric: tabular-nums; }
+/* 页头：刷新按钮固定到右上角空区，两组分段单列铺开，窄屏不再挤成怪排布 */
+.p-head-rf { position: relative; }
+.p-head-rf .p-head-main { flex: 1 1 auto; min-width: 0; padding-right: 82px; }
+.p-head-rf .p-head-refresh { position: absolute; top: 15px; right: 15px; z-index: 2; }
+.p-head-rf .p-head-tools { flex-basis: 100%; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+@media (max-width: 640px) {
+    .p-head-rf { padding: 16px 14px 16px !important; }
+    .p-head-rf .p-head-refresh { top: 13px; right: 13px; padding: 7px 11px !important; font-size: 12px !important; }
+    .p-head-rf .p-head-tools { margin-top: 8px; }
+    .p-head-rf .p-head-tools .p-seg { flex: 1 1 100%; }
+}
+@media (min-width: 768px) {
+    .p-head-rf { flex-wrap: nowrap; }
+    .p-head-rf .p-head-main { padding-right: 0; }
+    .p-head-rf .p-head-tools { flex-basis: auto; order: 3; justify-content: flex-end; }
+    .p-head-rf .p-head-refresh { position: static; order: 4; }
+}
 </style>
 
 <div class="p-page rf-page">
-    <div class="p-page-head">
-        <div>
+    <div class="p-page-head p-head-rf">
+        <div class="p-head-main">
             <h1 class="p-page-title">请求频率</h1>
             <p class="p-page-desc">播放器实际打到服务器的 HTTP 请求 · <span id="scope-label">{% if scope|default('all') == 'mine' %}我的请求{% else %}全站{% endif %}</span> · <span id="range-label">近 24 小时</span></p>
         </div>
-        <div class="flex items-center gap-2.5 flex-wrap">
+        <button class="p-btn p-btn-ghost p-head-refresh" id="btn-refresh">
+            <i class="fa-solid fa-rotate"></i> 刷新
+        </button>
+        <div class="p-head-tools">
             <div class="p-seg" id="scope-seg" aria-label="查看范围">
                 <button class="p-seg-item{% if scope|default('all') != 'mine' %} active{% endif %}" data-scope="all">全站</button>
                 <button class="p-seg-item{% if scope|default('all') == 'mine' %} active{% endif %}" data-scope="mine">我的</button>
@@ -53,9 +73,6 @@
                 <button class="p-seg-item active" data-range="24h">24 小时</button>
                 <button class="p-seg-item" data-range="7d">7 天</button>
             </div>
-            <button class="p-btn p-btn-ghost" id="btn-refresh">
-                <i class="fa-solid fa-rotate"></i> 刷新
-            </button>
         </div>
     </div>
 

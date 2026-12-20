@@ -1,28 +1,47 @@
 {% extends "layout.html" %}
 {% block title %}仪表盘 - 茉莉 Emby{% endblock %}
 
+{% block head %}
+<style>
+    /* 页头：刷新按钮固定到右上角空区，时间范围单列占一行，窄屏不再把刷新挤成孤行 */
+    .p-head-index { position: relative; }
+    .p-head-index .p-head-main { flex: 1 1 auto; min-width: 0; padding-right: 46px; }
+    .p-head-index .p-head-refresh { position: absolute; top: 15px; right: 15px; z-index: 2; }
+    .p-head-index #range-seg { flex-basis: 100%; width: 100%; margin-top: 2px; }
+    @media (max-width: 640px) {
+        .p-head-index { padding: 16px 14px 16px !important; }
+        .p-head-index .p-head-refresh { top: 13px; right: 13px; }
+        .p-head-index #range-seg { margin-top: 8px; }
+    }
+    @media (min-width: 768px) {
+        .p-head-index { flex-wrap: nowrap; }
+        .p-head-index .p-head-main { padding-right: 0; }
+        .p-head-index #range-seg { flex-basis: auto; width: auto; margin-top: 0; order: 3; }
+        .p-head-index .p-head-refresh { position: static; order: 4; }
+    }
+</style>
+{% endblock %}
+
 {% block content %}
 <div class="p-page">
 
     <!-- ============ 页头：标题 + 时间范围 ============ -->
-    <div class="p-page-head">
-        <div>
+    <div class="p-page-head p-head-index">
+        <div class="p-head-main">
             <h1 class="p-page-title">
                 <i class="fa-solid fa-chart-line text-brand-500 text-[20px]"></i> 仪表盘
             </h1>
             <p class="p-page-desc">全站播放与媒体库概览 · <span id="range-label">近 7 天</span></p>
         </div>
-        <div class="flex items-center gap-2.5 flex-wrap">
-            <div class="p-seg" id="range-seg">
-                <button class="p-seg-item" data-range="24h">24 小时</button>
-                <button class="p-seg-item active" data-range="7d">近 7 天</button>
-                <button class="p-seg-item" data-range="30d">近 30 天</button>
-                <button class="p-seg-item" data-range="90d">近 90 天</button>
-                <button class="p-seg-item" data-range="custom">自定义</button>
-            </div>
-            <button onclick="loadAll(true)" class="p-btn p-btn-ghost p-btn-icon" title="刷新数据">
-                <i class="fa-solid fa-rotate" id="refresh-icon"></i>
-            </button>
+        <button onclick="loadAll(true)" class="p-btn p-btn-ghost p-btn-icon p-head-refresh" title="刷新数据">
+            <i class="fa-solid fa-rotate" id="refresh-icon"></i>
+        </button>
+        <div class="p-seg" id="range-seg">
+            <button class="p-seg-item" data-range="24h">24 小时</button>
+            <button class="p-seg-item active" data-range="7d">近 7 天</button>
+            <button class="p-seg-item" data-range="30d">近 30 天</button>
+            <button class="p-seg-item" data-range="90d">近 90 天</button>
+            <button class="p-seg-item" data-range="custom">自定义</button>
         </div>
     </div>
 

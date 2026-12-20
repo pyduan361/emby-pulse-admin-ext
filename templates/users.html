@@ -38,6 +38,10 @@
 
     input:-webkit-autofill, input:-webkit-autofill:hover, input:-webkit-autofill:focus, input:-webkit-autofill:active{ -webkit-box-shadow: 0 0 0 30px white inset !important; }
     .dark input:-webkit-autofill, .dark input:-webkit-autofill:hover, .dark input:-webkit-autofill:focus, .dark input:-webkit-autofill:active{ -webkit-box-shadow: 0 0 0 30px #1f2937 inset !important; -webkit-text-fill-color: white !important; }
+    /* 窄屏页头按钮收紧一点：让「邀请管理 + 生成邀请」并排在一行，不再被挤成两只孤行 */
+    @media (max-width: 767px) {
+        .p-head button[class*="px-3"], .p-head button[class*="px-4"] { padding-left: 10px !important; padding-right: 10px !important; gap: 5px !important; font-size: 12px !important; }
+    }
 </style>
 {% endblock %}
 
@@ -70,14 +74,16 @@
                 <i class="fa-solid fa-file-arrow-down"></i>
                 <span>导出 CSV</span>
             </button>
-            <button onclick="openInviteManageModal()" class="md:flex-none flex items-center justify-center gap-2 whitespace-nowrap bg-gray-100 hover:bg-gray-200 dark:bg-apple-hoverDark dark:hover:bg-apple-activeDark text-gray-700 dark:text-gray-200 px-3 py-2 rounded-xl transition-colors shadow-sm font-semibold text-[13px]">
-                <i class="fa-solid fa-list-check"></i>
-                <span>邀请管理</span>
-            </button>
-            <button onclick="openInviteModal()" class="md:flex-none flex items-center justify-center gap-2 whitespace-nowrap bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-500/10 dark:hover:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 px-3 py-2 rounded-xl transition-colors shadow-sm font-semibold text-[13px] border border-emerald-200/50 dark:border-emerald-500/20">
-                <i class="fa-solid fa-link"></i>
-                <span>生成邀请</span>
-            </button>
+            <div class="flex gap-2 items-center flex-wrap">
+                <button onclick="openInviteManageModal()" class="md:flex-none flex items-center justify-center gap-2 whitespace-nowrap bg-gray-100 hover:bg-gray-200 dark:bg-apple-hoverDark dark:hover:bg-apple-activeDark text-gray-700 dark:text-gray-200 px-3 py-2 rounded-xl transition-colors shadow-sm font-semibold text-[13px]">
+                    <i class="fa-solid fa-list-check"></i>
+                    <span>邀请管理</span>
+                </button>
+                <button onclick="openInviteModal()" class="md:flex-none flex items-center justify-center gap-2 whitespace-nowrap bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-500/10 dark:hover:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 px-3 py-2 rounded-xl transition-colors shadow-sm font-semibold text-[13px] border border-emerald-200/50 dark:border-emerald-500/20">
+                    <i class="fa-solid fa-link"></i>
+                    <span>生成邀请</span>
+                </button>
+            </div>
             <button onclick="openNewUserModal()" class="w-full md:w-auto flex items-center justify-center gap-2 bg-brand-500 hover:bg-brand-600 text-white px-4 py-2 rounded-xl transition-colors shadow-md shadow-brand-500/20 font-bold text-[13px] active:scale-95">
                 <i class="fa-solid fa-user-plus"></i>
                 <span>创建用户</span>

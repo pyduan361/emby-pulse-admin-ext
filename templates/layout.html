@@ -191,11 +191,14 @@ function URLSearchParams(input) {
         @media (prefers-reduced-motion: reduce) {
             *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
         }
+        /* 会员端（非管理员）统一隐藏全站旧顶栏：会员页都用自己的绿色头图贴顶，
+           与个人中心 / 求片 / 菜单保持一致；管理员后台仍保留顶栏。 */
+        body.is-member .p-topbar { display: none !important; }
     </style>
     {% block head %}{% endblock %}
 </head>
 
-<body class="has-mobile-dock text-gray-900 dark:text-gray-100 min-h-screen flex overflow-hidden transition-colors duration-300">
+<body class="has-mobile-dock{% if not is_admin %} is-member{% endif %} text-gray-900 dark:text-gray-100 min-h-screen flex overflow-hidden transition-colors duration-300">
 
     <aside class="p-side hidden md:flex">
         <div class="p-side-brand">
