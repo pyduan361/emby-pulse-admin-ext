@@ -1440,12 +1440,12 @@ class MobileDockVisualTest(unittest.TestCase):
         tpl = self._read(TEMPLATES_DIR, "myfreq.html")
         self.assertIn("fa-solid", tpl)               # 页面底栏确实用图标字体
         self.assertIn("/static/vendor/fa/all.min.css", tpl)
-        self.assertIn("/static/css/mobile-dock.css?v=5", tpl)
+        self.assertIn("/static/css/mobile-dock.css?v=6", tpl)
 
     def test_layout_includes_fontawesome_and_bumped_dock_css(self):
         tpl = self._read(TEMPLATES_DIR, "layout.html")
         self.assertIn("/static/vendor/fa/all.min.css", tpl)
-        self.assertIn("/static/css/mobile-dock.css?v=5", tpl)
+        self.assertIn("/static/css/mobile-dock.css?v=6", tpl)
 
 
 class MyFreqUiApiTest(unittest.TestCase):
@@ -4481,7 +4481,11 @@ class MemberPagesDesignAlignmentTest(unittest.TestCase):
         self.assertIn("const rb = document.getElementById('rank-body');", tpl)
         self.assertIn("const avgBase = ST.scope === 'all' ? t.users : t.plays;", tpl)
         self.assertIn('id="scope-seg"', tpl)
-        self.assertIn("p-page-head", tpl)
+        # 管理端也统一为绿色头图（与会员端同一套 pr-hero），不再用旧 p-page-head
+        self.assertNotIn("p-page-head", tpl)
+        self.assertIn("pr-hero pr-hero-admin", tpl)
+        self.assertIn("pr-hero-row", tpl)
+        self.assertIn("pr-range-row", tpl)
         self.assertIn("各用户时段偏好", tpl)
 
     def test_calendar_member_green_design_and_admin_untouched(self):
@@ -4636,3 +4640,62 @@ class MemberRequestPageAlignmentTest(unittest.TestCase):
         for k in ("_req_manual_tmdb_fix", "ep_done", "ep_total", "reject_reason",
                   "base_title", "matched", "season", "media_type", "_req_episode_progress"):
             self.assertIn(k, seg)
+
+class PageDesignConsistencyTest(unittest.TestCase):
+    """全站页面设计统一：公共 token/组件、播放报表管理端、收藏页、会员二级页。"""
+
+    def _read(self, *parts):
+        with open(os.path.join(*parts), encoding="utf-8") as f:
+            return f.read()
+
+    def test_public_design_system_tokens_and_components(self):
+        css = self._read(APP_ROOT, "static", "css", "pulse.css")
+        for k in ("--p-bg: #f4f7f4", "--p-text: #1c2b21", "--p-border: #e2ece5",
+                  "--p-brand-soft: #eef6f0", "--p-ok: #1a7a4a", "--p-warn: #b97a1a",
+                  "--p-danger: #c0392b", "0 6px 24px rgba(14, 77, 46, .07)",
+                  ".p-hero {", "linear-gradient(135deg, #0e4d2e 0%, #1a7a4a 100%)",
+                  "border-radius: 20px", "border: none", "border-radius: 999px"):
+            self.assertIn(k, css)
+        layout = self._read(TEMPLATES_DIR, "layout.html")
+        self.assertIn("/static/css/pulse.css?v=15", layout)
+        self.assertIn("/static/css/mobile-dock.css?v=6", layout)
+
+    def test_mobile_dock_keeps_new_member_containers(self):
+        css = self._read("static", "css", "mobile-dock.css")
+        self.assertIn(":not(.pr-member):not(.cal-member):not(.ab-page)", css)
+
+    def test_playreport_admin_and_member_share_green_hero(self):
+        tpl = self._read(TEMPLATES_DIR, "playreport.html")
+        self.assertEqual(tpl.count('class="pr-hero'), 2)
+        # 旧版重复/损坏的媒体查询块已清理
+        self.assertNotIn(".dark @media", tpl)
+        self.assertNotIn("@media (max-width: 640px) {\n    .pr-hide-sm { display: none !important; }\n    .pr-dur-bar { display: none !important; }\n    .pr-page .p-table { font-size: 12px; }\n    .pr-page .p-table th, .pr-page .p-table td { padding-left: 8px; padding-right: 8px; }\n    .pr-dur-bar { display: none !important; }", tpl)
+        for k in ("pr-hero-admin", "pr-hero-row", "pr-range-row", "#custom-range {", "pr-hero-btn",
+                  "id=\"scope-seg\"", "id=\"range-seg\"", "loadAll(true)", "exportCsv()"):
+            self.assertIn(k, tpl)
+        # 管理端 KPI 统一走 p-kpi 白卡（pulse.css 统一换肤），会员版保留 pr-kpi
+        self.assertIn('class="p-kpi"', tpl)
+        self.assertIn('class="pr-kpi"', tpl)
+
+    def test_favs_page_matches_new_member_design(self):
+        page = self._read(TEMPLATES_DIR, "me_favs.html")
+        for k in ("max-width: 1080px", "padding: 18px 24px 44px",
+                  "repeat(auto-fill, minmax(168px, 1fr))",
+                  ".fav-item", ".fav-pill", ".fav-remove", ".fav-meta",
+                  "border-radius: 24px", "linear-gradient(135deg, #0e4d2e 0%, #1a7a4a 100%)",
+                  "0 6px 24px rgba(14, 77, 46, .07)", "html.dark"):
+            self.assertIn(k, page)
+        for gone in ("fav-back", "setTimout", "/web/index.html", "item?id="):
+            self.assertNotIn(gone, page)
+
+    def test_member_secondary_pages_use_rounded_desktop_hero(self):
+        for name, hero in (("me_coins.html", ".m-hero"), ("me_lines.html", ".m-hero"),
+                           ("me_pwd.html", ".m-hero"), ("menu.html", ".menu-hero"),
+                           ("rank.html", ".rank-hero"), ("reqs.html", ".req-hero"),
+                           ("about.html", ".ab-hero"), ("calendar.html", ".cal-hero")):
+            tpl = self._read(TEMPLATES_DIR, name)
+            self.assertIn("border-radius: 24px", tpl, name)
+            self.assertIn(hero, tpl, name)
+        for name in ("me_coins.html", "me_lines.html", "me_pwd.html", "menu.html", "rank.html", "about.html", "calendar.html"):
+            tpl = self._read(TEMPLATES_DIR, name)
+            self.assertIn("max-width: 1080px", tpl, name)

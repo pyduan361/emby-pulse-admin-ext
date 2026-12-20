@@ -188,7 +188,7 @@ html.dark .ep-dock-badge { border-color: #1c1c22; }
     }
     /* 会员页容器（.mr-page/.fav-page/...）自带 16px 边距与 hero 负边距，
        这里不能把它们统一压成 12px，否则 hero 会横向溢出 4px。 */
-    body.has-mobile-dock .p-page:not(.me-page):not(.mr-page):not(.fav-page):not(.m-page):not(.req-page):not(.rank-page):not(.menu-page) {
+    body.has-mobile-dock .p-page:not(.me-page):not(.mr-page):not(.fav-page):not(.m-page):not(.req-page):not(.rank-page):not(.menu-page):not(.pr-member):not(.cal-member):not(.ab-page) {
         padding: 14px 12px calc(96px + env(safe-area-inset-bottom, 0px));
     }
     body.has-mobile-dock .wrap {

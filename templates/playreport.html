@@ -3,7 +3,7 @@
 
 {% block content %}
 <style>
-/* 播放报表专属：用户排行 + 时段矩阵 + 单用户画像 */
+/* 播放报表专属：用户排行 + 时段矩阵 + 单用户画像（管理端 / 会员端统一茉莉绿设计） */
 .pr-page .p-col-7 { grid-column: span 7 / span 7; }
 .pr-page .p-col-5 { grid-column: span 5 / span 5; }
 @media (max-width: 1100px) {
@@ -16,7 +16,7 @@
 @media (max-width: 640px)  { .pr-kpi { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 .pr-page .p-table thead th { position: sticky; top: 0; z-index: 2;
-    background: var(--p-surface); backdrop-filter: blur(6px); }
+    background: var(--p-surface-2); backdrop-filter: blur(6px); }
 .pr-row { cursor: pointer; transition: background .12s; }
 .pr-row:hover { background: rgba(20,102,61,.05); }
 .dark .pr-row:hover { background: rgba(46,160,104,.10); }
@@ -27,93 +27,75 @@
           justify-content: center; color: #fff; font-size: 12px; font-weight: 800; flex: 0 0 auto; }
 
 .pr-dur { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.pr-dur-bar { height: 5px; border-radius: 3px; background: #14663d; opacity: .75; flex: 0 0 auto; max-width: 76px; }
+.pr-dur-bar { height: 5px; border-radius: 3px; background: #1a7a4a; opacity: .75; flex: 0 0 auto; max-width: 76px; }
 
 .pr-hm, .pr-hm-axis { width: 100%; min-width: 0; }
 .pr-hm { display: grid; grid-template-columns: 88px repeat(24, minmax(0, 1fr)); gap: 3px; align-items: center; }
 .pr-hm-label { font-size: 11.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis;
                white-space: nowrap; padding-right: 6px; }
-.pr-hm-cell { height: 20px; border-radius: 3px; background: rgba(148,163,184,.16); }
-    .pr-hm-axis { display: grid; grid-template-columns: 88px repeat(24, minmax(0, 1fr)); gap: 3px; margin-top: 6px; }
-    .pr-hm-axis span { font-size: 9.5px; text-align: center; opacity: .55; }
-    /* 桌面端：右栏「时段偏好」卡被拉伸后不再留下大片空白 —— 热图行高铺满整张卡 */
-    @media (min-width: 1101px) {
-        .pr-hm-card { display: flex; flex-direction: column; align-self: stretch; }
-        .pr-hm-card > .p-card-body { flex: 1 1 auto; display: flex; flex-direction: column; }
-        .pr-hm-card #hm-wrap { flex: 1 1 auto; display: flex; flex-direction: column; justify-content: stretch; }
-        .pr-hm-card .pr-hm { flex: 1 1 auto; grid-auto-rows: 1fr; }
-        .pr-hm-card .pr-hm-cell { height: auto; min-height: 18px; }
-    }
+.pr-hm-cell { height: 20px; border-radius: 3px; background: rgba(20, 102, 61, .08); }
+.pr-hm-axis { display: grid; grid-template-columns: 88px repeat(24, minmax(0, 1fr)); gap: 3px; margin-top: 6px; }
+.pr-hm-axis span { font-size: 9.5px; text-align: center; opacity: .55; }
+/* 桌面端：右栏「时段偏好」卡被拉伸后不再留下大片空白 —— 热图行高铺满整张卡 */
+@media (min-width: 1101px) {
+    .pr-hm-card { display: flex; flex-direction: column; align-self: stretch; }
+    .pr-hm-card > .p-card-body { flex: 1 1 auto; display: flex; flex-direction: column; }
+    .pr-hm-card #hm-wrap { flex: 1 1 auto; display: flex; flex-direction: column; justify-content: stretch; }
+    .pr-hm-card .pr-hm { flex: 1 1 auto; grid-auto-rows: 1fr; }
+    .pr-hm-card .pr-hm-cell { height: auto; min-height: 18px; }
+}
 
 @media (max-width: 640px) {
     .pr-hide-sm { display: none !important; }
-    .pr-dur-bar { display: none !important; }
-    .pr-page .p-table { font-size: 12px; }
-    .pr-page .p-table th, .pr-page .p-table td { padding-left: 8px; padding-right: 8px; }
-    .pr-dur-bar { display: none !important; }
     .pr-page .p-table { font-size: 12px; }
     .pr-page .p-table th, .pr-page .p-table td { padding-left: 8px; padding-right: 8px; }
     .pr-page { padding-bottom: 76px; }
     .pr-kpi .p-kpi-value { font-size: 24px; }
 }
-@media (max-width: 640px) {
-    .pr-hide-sm { display: none !important; }
-    .pr-dur-bar { display: none !important; }
-    .pr-page .p-table { font-size: 12px; }
-    .pr-page .p-table th, .pr-page .p-table td { padding-left: 8px; padding-right: 8px; }
-    .pr-dur-bar { display: none !important; }
-    .pr-page .p-table { font-size: 12px; }
-    .pr-page .p-table th, .pr-page .p-table td { padding-left: 8px; padding-right: 8px; }
-    .pr-page { padding-bottom: 76px; }
-    .pr-kpi .p-kpi-value { font-size: 24px; }
-}
-.pr-tag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 999px;
-          font-size: 11px; font-weight: 600; background: rgba(20,102,61,.10); color: #14663d; }
+.pr-tag { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px;
+          font-size: 11px; font-weight: 700; background: #e2f2e6; color: #1a7a4a; }
 .pr-search { position: relative; display: flex; align-items: center; }
-.pr-search > i { position: absolute; left: 10px; top: 50%; margin-top: -6px; font-size: 11px; opacity: .45; pointer-events: none; }
-.pr-search input { width: 168px; padding: 7px 10px 7px 28px; border: 1px solid var(--p-border); border-radius: 10px;
-                   background: var(--p-surface); color: inherit; font-size: 12px; outline: none; }
-.pr-search input:focus { border-color: var(--p-brand); box-shadow: 0 0 0 3px var(--p-brand-soft); }
-.dark @media (max-width: 640px) {
-    .pr-hide-sm { display: none !important; }
-    .pr-dur-bar { display: none !important; }
-    .pr-page .p-table { font-size: 12px; }
-    .pr-page .p-table th, .pr-page .p-table td { padding-left: 8px; padding-right: 8px; }
-    .pr-dur-bar { display: none !important; }
-    .pr-page .p-table { font-size: 12px; }
-    .pr-page .p-table th, .pr-page .p-table td { padding-left: 8px; padding-right: 8px; }
-    .pr-page { padding-bottom: 76px; }
-    .pr-kpi .p-kpi-value { font-size: 24px; }
-}
-@media (max-width: 640px) {
-    .pr-hide-sm { display: none !important; }
-    .pr-dur-bar { display: none !important; }
-    .pr-page .p-table { font-size: 12px; }
-    .pr-page .p-table th, .pr-page .p-table td { padding-left: 8px; padding-right: 8px; }
-    .pr-dur-bar { display: none !important; }
-    .pr-page .p-table { font-size: 12px; }
-    .pr-page .p-table th, .pr-page .p-table td { padding-left: 8px; padding-right: 8px; }
-    .pr-page { padding-bottom: 76px; }
-    .pr-kpi .p-kpi-value { font-size: 24px; }
-}
-.pr-tag { background: rgba(46,160,104,.16); color: #93c5fd; }
-.pr-empty-mini { padding: 26px 0; text-align: center; font-size: 12px; opacity: .55; }
+.pr-search > i { position: absolute; left: 11px; top: 50%; margin-top: -6px; font-size: 11px; opacity: .45; pointer-events: none; }
+.pr-search input { width: 168px; padding: 8px 12px 8px 30px; border: 1px solid #e2ece5; border-radius: 999px;
+                   background: var(--p-surface); color: inherit; font-size: 12px; outline: none; transition: border-color .18s ease, box-shadow .18s ease; }
+.pr-search input:focus { border-color: #1a7a4a; box-shadow: 0 0 0 3px rgba(26, 122, 74, .12); }
+.pr-empty-mini { padding: 26px 0; text-align: center; font-size: 12px; color: #a7b3aa; opacity: 1; }
+html.dark .pr-empty-mini { color: #98a89d; }
 
-/* ===== 会员版「我的播放记录」：对齐个人中心改版设计说明（412px 绿色卡片） ===== */
-{% if not is_admin %}
-body { background: #f4f7f4; }
-.pr-member { max-width: 412px; margin: 0 auto; padding: 0 16px 116px; color: #1c2b21; }
-.pr-hero { position: relative; overflow: hidden; margin: 0 -16px; padding: 22px 18px 22px; background: linear-gradient(135deg, #0e4d2e 0%, #1a7a4a 100%); color: #fff; border-bottom-left-radius: 24px; border-bottom-right-radius: 24px; }
+/* ===== 绿色渐变头图：会员版移动端贴顶，管理端与桌面统一为圆角卡片 ===== */
+.pr-hero { position: relative; overflow: hidden; margin: 0 -16px; padding: 20px 18px 22px; background: linear-gradient(135deg, #0e4d2e 0%, #1a7a4a 100%); color: #fff; border-bottom-left-radius: 24px; border-bottom-right-radius: 24px; }
 .pr-hero h1 { margin: 0; font-size: 30px; font-weight: 700; line-height: 1.1; }
 .pr-hero p { margin: 8px 0 0; font-size: 13px; color: rgba(255, 255, 255, .8); }
+.pr-hero-row { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px 16px; flex-wrap: wrap; }
+.pr-hero-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.pr-hero-row .pr-hero-tools { margin-top: 0; }
 .pr-hero-seg { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 14px; }
-.pr-hero .pr-chip { padding: 6px 12px; border: none; border-radius: 999px; background: rgba(255, 255, 255, .14); color: rgba(255, 255, 255, .85); font-size: 12.5px; font-weight: 600; cursor: pointer; transition: background .18s ease, color .18s ease, transform .22s cubic-bezier(.34, 1.56, .64, 1); }
-.pr-hero .pr-chip.active { background: #fff; color: #0e4d2e; font-weight: 800; }
+.pr-hero .pr-chip { padding: 6px 12px; border: none; border-radius: 999px; background: rgba(255, 255, 255, .14); color: rgba(255, 255, 255, .85); font-size: 12.5px; font-weight: 600; cursor: pointer; min-height: 0; line-height: 1.35; transition: background .18s ease, color .18s ease, transform .22s cubic-bezier(.34, 1.56, .64, 1); }
+.pr-hero .pr-chip.active { background: #fff; color: #0e4d2e; font-weight: 800; box-shadow: 0 4px 12px rgba(0, 0, 0, .18); }
 .pr-hero .pr-chip:active { transform: scale(.94); }
-.pr-hero-tools { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
 .pr-hero-btn { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border: 1px solid rgba(255, 255, 255, .28); border-radius: 999px; background: rgba(255, 255, 255, .12); color: #fff; font-size: 12.5px; font-weight: 700; cursor: pointer; transition: transform .22s cubic-bezier(.34, 1.56, .64, 1), background .18s ease; }
+.pr-hero-btn:hover { background: rgba(255, 255, 255, .22); }
 .pr-hero-btn:active { transform: scale(.94); }
 .pr-hero-btn.icon { width: 34px; height: 34px; padding: 0; justify-content: center; }
+/* 管理端头图：始终圆角卡片（桌面 24px），与页面白卡同一套圆角语言 */
+.pr-hero.pr-hero-admin { margin: 0 0 16px; border-radius: 24px; padding: 20px 22px 22px; box-shadow: 0 10px 28px rgba(14, 77, 46, .18); }
+.pr-hero.pr-hero-admin h1 { font-size: 26px; }
+.pr-hero .p-seg { background: rgba(255, 255, 255, .16); }
+
+/* 自定义区间卡（管理端 / 会员端共用） */
+#custom-range { margin-top: 14px; padding: 16px; background: #fff; border-radius: 20px; box-shadow: 0 6px 24px rgba(14, 77, 46, .07); }
+.pr-range-row { display: grid; grid-template-columns: 1fr 1fr auto; gap: 10px; align-items: end; }
+@media (max-width: 640px) { .pr-range-row { grid-template-columns: 1fr; } }
+#custom-range label { display: block; margin-bottom: 4px; font-size: 12px; font-weight: 700; color: #7c8a80; }
+#custom-range input { width: 100%; box-sizing: border-box; padding: 10px 12px; border: 1px solid #e7ede8; border-radius: 12px; background: #fbfcfb; font-size: 13px; color: #1c2b21; outline: none; }
+#custom-range input:focus { border-color: #3aa76c; box-shadow: 0 4px 14px rgba(14, 77, 46, .10); }
+#custom-range button { height: 42px; padding: 0 22px; border: none; border-radius: 999px; background: #14663d; color: #fff; font-size: 13.5px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+#custom-range button:hover { background: #0e4d2e; }
+
+{% if not is_admin %}
+/* ===== 会员版「我的播放记录」：对齐个人中心改版设计说明（412px 绿色卡片；桌面 1080 宽） ===== */
+body { background: #f4f7f4; }
+.pr-member { max-width: 412px; margin: 0 auto; padding: 0 16px 116px; color: #1c2b21; }
 .pr-card { margin-top: 14px; padding: 16px; background: #fff; border-radius: 20px; box-shadow: 0 6px 24px rgba(14, 77, 46, .07); }
 .pr-kpis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
 .pr-kpi { padding: 14px 15px 13px; background: #fff; border-radius: 20px; box-shadow: 0 6px 24px rgba(14, 77, 46, .07); min-width: 0; }
@@ -124,10 +106,6 @@ body { background: #f4f7f4; }
 .pr-kpi-u { font-size: 11.5px; color: #7c8a80; }
 .pr-kpi-f { margin-top: 4px; font-size: 11px; color: #a7b3aa; line-height: 1.45; }
 .pr-member #custom-range > div { display: grid; gap: 10px; }
-.pr-member #custom-range label { display: block; margin-bottom: 4px; font-size: 12px; font-weight: 700; color: #7c8a80; }
-.pr-member #custom-range input { width: 100%; box-sizing: border-box; padding: 10px 12px; border: 1px solid #e7ede8; border-radius: 12px; background: #fbfcfb; font-size: 13px; color: #1c2b21; outline: none; }
-.pr-member #custom-range input:focus { border-color: #3aa76c; box-shadow: 0 4px 14px rgba(14, 77, 46, .10); }
-.pr-member #custom-range button { height: 44px; border: none; border-radius: 999px; background: #14663d; color: #fff; font-size: 13.5px; font-weight: 700; cursor: pointer; }
 .pr-member #user-card .p-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-bottom: 12px; }
 .pr-member .pr-ava { width: 42px; height: 42px; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 16px; font-weight: 800; flex: 0 0 auto; }
 .pr-member #u-title { font-size: 19px; font-weight: 700; color: #1c2b21; }
@@ -135,7 +113,6 @@ body { background: #f4f7f4; }
 .pr-member #u-export-btn { padding: 6px 11px; border: 1px solid #bcd8c4; border-radius: 999px; background: #fff; color: #14663d; font-size: 11.5px; font-weight: 700; white-space: nowrap; cursor: pointer; }
 .pr-member #u-export-btn i { margin-right: 3px; }
 .pr-member .p-muted { color: #7c8a80 !important; }
-.pr-member .pr-empty-mini { padding: 22px 0; text-align: center; font-size: 12.5px; color: #a7b3aa; opacity: 1; }
 .pr-member .p-grid { display: grid; grid-template-columns: 1fr; gap: 14px; }
 .pr-member .p-col-8, .pr-member .p-col-4 { grid-column: auto !important; }
 .pr-member .p-bar-row { margin-bottom: 10px; }
@@ -151,44 +128,54 @@ html.dark .pr-member #u-title, html.dark .pr-kpi-n { color: #e6efe9; }
 html.dark .pr-kpi-l, html.dark .pr-kpi-u, html.dark .pr-member #u-sub, html.dark .pr-kpi-f { color: #98a89d; }
 html.dark .pr-kpi-n { color: #8fe0b3; }
 html.dark .pr-member #u-export-btn { background: #1a2620; border-color: #2d5a40; color: #8fe0b3; }
-html.dark .pr-member #custom-range input { background: #1a2620; border-color: #26332b; color: #e6efe9; }
+html.dark #custom-range { background: #161f1a; box-shadow: 0 6px 24px rgba(0, 0, 0, .35); }
+html.dark #custom-range input { background: #1a2620; border-color: #26332b; color: #e6efe9; }
 html.dark .pr-member .p-bar-track { background: #26332b; }
+@media (min-width: 768px) {
+    .pr-member { max-width: 1080px; padding: 18px 24px 44px; }
+    .pr-hero { margin: 0; padding: 22px 24px 24px; border-radius: 24px; }
+    .pr-hero h1 { font-size: 26px; }
+    .pr-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .pr-member #custom-range > div { grid-template-columns: 1fr 1fr auto; align-items: end; }
+}
+html.dark #custom-range input:focus { border-color: #3aa76c; box-shadow: 0 4px 14px rgba(0, 0, 0, .3); }
+html.dark .pr-search input { background: #1b2620; border-color: #26332b; }
 {% endif %}
 </style>
 
 <div class="p-page pr-page{% if not is_admin %} pr-member{% endif %}">
 
     {% if is_admin %}
-    <!-- ============ 页头 ============ -->
-    <div class="p-page-head">
-        <div>
-            <h1 class="p-page-title">
-                <i class="fa-solid fa-users-viewfinder text-brand-500 text-[20px]"></i> 播放报表
-            </h1>
-            <p class="p-page-desc">按用户看谁在看、看多久、什么时候看 · <span id="range-label">近 7 天</span></p>
-        </div>
-        <div class="flex items-center gap-2.5 flex-wrap">
-            {% if is_admin %}
-            <div class="p-seg" id="scope-seg" title="数据范围">
-                <button class="p-seg-item active" data-scope="all">全站</button>
-                <button class="p-seg-item" data-scope="mine">我的</button>
+    <!-- ============ 管理端头图（与会员端 / 求片页统一的绿色设计） ============ -->
+    <header class="pr-hero pr-hero-admin">
+        <div class="pr-hero-row">
+            <div>
+                <h1>播放报表</h1>
+                <p>按用户看谁在看、看多久、什么时候看 · <span id="range-label">近 7 天</span></p>
             </div>
-            {% endif %}
-            <div class="p-seg" id="range-seg">
-                <button class="p-seg-item" data-range="24h">24 小时</button>
-                <button class="p-seg-item active" data-range="7d">近 7 天</button>
-                <button class="p-seg-item" data-range="30d">近 30 天</button>
-                <button class="p-seg-item" data-range="90d">近 90 天</button>
-                <button class="p-seg-item" data-range="custom">自定义</button>
+            <div class="pr-hero-tools">
+                {% if is_admin %}
+                <div class="p-seg" id="scope-seg" title="数据范围">
+                    <button class="p-seg-item pr-chip active" data-scope="all">全站</button>
+                    <button class="p-seg-item pr-chip" data-scope="mine">我的</button>
+                </div>
+                {% endif %}
+                <button onclick="exportCsv()" class="pr-hero-btn">
+                    <i class="fa-solid fa-file-arrow-down"></i> 导出 CSV
+                </button>
+                <button onclick="loadAll(true)" class="pr-hero-btn icon" title="刷新" aria-label="刷新">
+                    <i class="fa-solid fa-rotate" id="refresh-icon"></i>
+                </button>
             </div>
-            <button onclick="exportCsv()" class="p-btn p-btn-ghost">
-                <i class="fa-solid fa-file-arrow-down"></i> 导出 CSV
-            </button>
-            <button onclick="loadAll(true)" class="p-btn p-btn-ghost p-btn-icon" title="刷新">
-                <i class="fa-solid fa-rotate" id="refresh-icon"></i>
-            </button>
         </div>
-    </div>
+        <div class="pr-hero-seg" id="range-seg">
+            <button class="p-seg-item pr-chip" data-range="24h">24 小时</button>
+            <button class="p-seg-item pr-chip active" data-range="7d">近 7 天</button>
+            <button class="p-seg-item pr-chip" data-range="30d">近 30 天</button>
+            <button class="p-seg-item pr-chip" data-range="90d">近 90 天</button>
+            <button class="p-seg-item pr-chip" data-range="custom">自定义</button>
+        </div>
+    </header>
     {% else %}
     <!-- ============ 会员版头图 ============ -->
     <header class="pr-hero">
@@ -213,17 +200,17 @@ html.dark .pr-member .p-bar-track { background: #26332b; }
     {% endif %}
 
     <!-- 自定义区间 -->
-    <div id="custom-range" class="{% if is_admin %}p-card p-card-pad mb-4{% else %}pr-card{% endif %} hidden">
-        <div class="flex items-end gap-3 flex-wrap">
+    <div id="custom-range" class="pr-card hidden">
+        <div class="pr-range-row">
             <div>
-                <label class="block text-[12px] font-semibold p-muted mb-1.5">开始时间</label>
-                <input type="datetime-local" id="custom-start" class="px-3 py-2 rounded-lg border border-gray-200 dark:border-white/10 bg-transparent text-[13px]">
+                <label>开始时间</label>
+                <input type="datetime-local" id="custom-start">
             </div>
             <div>
-                <label class="block text-[12px] font-semibold p-muted mb-1.5">结束时间</label>
-                <input type="datetime-local" id="custom-end" class="px-3 py-2 rounded-lg border border-gray-200 dark:border-white/10 bg-transparent text-[13px]">
+                <label>结束时间</label>
+                <input type="datetime-local" id="custom-end">
             </div>
-            <button onclick="applyCustomRange()" class="p-btn p-btn-primary">应用</button>
+            <button onclick="applyCustomRange()">应用</button>
         </div>
     </div>
 

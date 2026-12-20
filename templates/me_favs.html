@@ -13,56 +13,75 @@
     .m-card { margin-top: 12px; padding: 14px 16px; background: #fff; border-radius: 20px; box-shadow: 0 6px 24px rgba(14, 77, 46, .07); }
     .m-card-hd { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 2px 0 10px; }
     .m-card-t { font-size: 14px; font-weight: 700; color: #14663d; display: flex; align-items: center; gap: 6px; }
+    .m-card-t i { color: #1a7a4a; }
     .m-card-sub { font-size: 11.5px; color: #7c8a80; }
     .m-note { margin: 12px 4px 0; text-align: center; font-size: 11.5px; color: #a7b3aa; line-height: 1.6; }
 
     /* 搜索框 */
-    .fav-search { display: flex; align-items: center; gap: 8px; padding: 0 6px 0 12px; border: 1px solid #dbe7de; border-radius: 14px; background: #f7faf8; transition: border-color .2s ease, box-shadow .2s ease; }
+    .fav-search { display: flex; align-items: center; gap: 8px; padding: 0 6px 0 12px; border: 1px solid #e2ece5; border-radius: 14px; background: #f7faf8; transition: border-color .2s ease, box-shadow .2s ease; }
     .fav-search:focus-within { border-color: #1a7a4a; box-shadow: 0 0 0 3px rgba(26, 122, 74, .10); }
     .fav-search-ic { color: #7c8a80; font-size: 13px; flex: 0 0 auto; }
     .fav-search input { flex: 1 1 auto; min-width: 0; height: 42px; padding: 0 2px; border: none; outline: none; background: transparent; font-size: 14px; color: #1c2b21; -webkit-appearance: none; appearance: none; }
     .fav-search input::placeholder { color: #a7b3aa; }
     .fav-search input::-webkit-search-cancel-button { -webkit-appearance: none; }
-    .fav-search-btn { flex: 0 0 auto; height: 34px; padding: 0 14px; border: none; border-radius: 999px; background: #14663d; color: #fff; font-size: 13px; font-weight: 700; cursor: pointer; }
+    .fav-search-btn { flex: 0 0 auto; height: 34px; padding: 0 15px; border: none; border-radius: 999px; background: #14663d; color: #fff; font-size: 13px; font-weight: 700; cursor: pointer; box-shadow: 0 4px 12px rgba(26, 122, 74, .22); transition: background .16s ease, transform .16s ease; }
+    .fav-search-btn:hover { background: #0e4d2e; }
     .fav-search-btn:active { transform: scale(.96); }
 
     /* 搜索结果 */
     .fav-results { margin-top: 10px; }
     .fav-hint { padding: 14px 0 4px; text-align: center; font-size: 12.5px; color: #7c8a80; }
-    .sr-row { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid #e7ede8; }
+    .sr-row { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid #eaf2ec; }
     .sr-row:first-child { border-top: none; padding-top: 4px; }
-    .sr-poster { width: 44px; height: 62px; flex: 0 0 auto; border-radius: 10px; overflow: hidden; background: #e3f0e6; display: flex; align-items: center; justify-content: center; color: #14663d; font-weight: 800; font-size: 14px; }
+    .sr-poster { width: 46px; height: 66px; flex: 0 0 auto; border-radius: 10px; overflow: hidden; background: #e3f0e6; display: flex; align-items: center; justify-content: center; color: #14663d; font-weight: 800; font-size: 14px; }
     .sr-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
     .sr-ph { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; }
     .sr-main { flex: 1 1 auto; min-width: 0; }
     .sr-name { font-size: 14px; font-weight: 700; color: #1c2b21; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .sr-meta { margin-top: 3px; font-size: 11.5px; color: #7c8a80; }
-    .sr-btn { flex: 0 0 auto; min-width: 64px; height: 30px; padding: 0 12px; border: 1px solid #14663d; border-radius: 999px; background: #14663d; color: #fff; font-size: 12px; font-weight: 700; cursor: pointer; transition: transform .16s ease; }
+    .sr-btn { flex: 0 0 auto; min-width: 64px; height: 32px; padding: 0 13px; border: 1px solid #14663d; border-radius: 999px; background: #14663d; color: #fff; font-size: 12px; font-weight: 700; cursor: pointer; transition: transform .16s ease, background .16s ease; }
+    .sr-btn:hover:not(:disabled) { background: #0e4d2e; }
     .sr-btn:active { transform: scale(.95); }
-    .sr-btn.is-fav, .sr-btn:disabled { border-color: #c9d6cd; background: #eef3ef; color: #7c8a80; cursor: default; transform: none; }
+    .sr-btn.is-fav, .sr-btn:disabled { border-color: transparent; background: #eef6f0; color: #7c8a80; cursor: default; transform: none; }
 
-    /* 已收藏：两列布局，海报 → 名称 → 取消收藏 */
-    .fav-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 12px; padding-top: 10px; }
-    .fav-card { display: flex; flex-direction: column; min-width: 0; }
-    .fav-poster { width: 100%; aspect-ratio: 2 / 3; border-radius: 14px; overflow: hidden; background: #e3f0e6; display: flex; align-items: center; justify-content: center; color: #14663d; font-weight: 800; font-size: 22px; box-shadow: 0 4px 14px rgba(14, 77, 46, .10); }
+    /* 已收藏：与其他会员页一致的海报卡片网格（移动两列 / 桌面 168px 自适应） */
+    .fav-grid { margin-top: 10px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .fav-item { display: flex; flex-direction: column; min-width: 0; background: #fff; border-radius: 20px; overflow: hidden; box-shadow: 0 6px 24px rgba(14, 77, 46, .07); transition: transform .2s ease, box-shadow .2s ease; }
+    .fav-item:hover { transform: translateY(-2px); box-shadow: 0 12px 30px rgba(14, 77, 46, .12); }
+    .fav-poster { position: relative; width: 100%; aspect-ratio: 2 / 3; overflow: hidden; background: linear-gradient(160deg, #e3f0e6, #cfe4d5); display: flex; align-items: center; justify-content: center; color: #14663d; font-weight: 800; font-size: 22px; }
     .fav-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
     .fav-ph { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; }
-    .fav-name { margin-top: 8px; font-size: 13.5px; font-weight: 700; color: #1c2b21; line-height: 1.4; min-height: 2.8em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-    .fav-remove { margin-top: 7px; width: 100%; height: 34px; border: 1px solid #f0c9c3; border-radius: 10px; background: #fff7f6; color: #c0392b; font-size: 12.5px; font-weight: 700; cursor: pointer; transition: transform .16s ease; }
+    .fav-pill { position: absolute; left: 10px; top: 10px; display: inline-flex; align-items: center; gap: 4px; padding: 4px 9px; border-radius: 999px; background: rgba(226, 242, 230, .96); color: #1a7a4a; font-size: 10.5px; font-weight: 700; line-height: 1.2; }
+    .fav-body { display: flex; flex-direction: column; gap: 5px; padding: 10px 11px 11px; flex: 1; min-width: 0; }
+    .fav-name { font-size: 14px; font-weight: 700; color: #1c2b21; line-height: 1.35; min-height: 2.7em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; }
+    .fav-meta { font-size: 11px; color: #7c8a80; }
+    .fav-remove { margin-top: auto; width: 100%; min-height: 32px; border: none; border-radius: 10px; background: #fdeceb; color: #c0392b; font-size: 12px; font-weight: 700; cursor: pointer; transition: background .16s ease, transform .16s ease; }
+    .fav-remove:hover:not(:disabled) { background: #fbdedc; }
     .fav-remove:active { transform: scale(.97); }
     .fav-remove:disabled { opacity: .6; cursor: default; transform: none; }
-    .fav-empty { grid-column: 1 / -1; padding: 26px 6px 20px; text-align: center; font-size: 12.5px; color: #7c8a80; line-height: 1.7; }
+    .fav-empty { grid-column: 1 / -1; padding: 30px 16px 26px; text-align: center; background: #fff; border-radius: 20px; box-shadow: 0 6px 24px rgba(14, 77, 46, .07); font-size: 12.5px; color: #7c8a80; line-height: 1.8; }
+    .fav-empty i { display: block; margin-bottom: 4px; font-size: 20px; color: #1a7a4a; opacity: .6; }
 
     /* 轻提示 */
     .fav-toast { position: fixed; left: 50%; bottom: 96px; z-index: 150; transform: translate(-50%, 16px); max-width: 86vw; padding: 10px 16px; border-radius: 14px; background: rgba(20, 38, 27, .94); color: #fff; font-size: 13px; font-weight: 600; box-shadow: 0 10px 26px rgba(0, 0, 0, .3); opacity: 0; pointer-events: none; transition: transform .26s cubic-bezier(.34, 1.3, .64, 1), opacity .2s ease; text-align: center; }
     .fav-toast.show { transform: translate(-50%, 0); opacity: 1; }
 
-    @media (min-width: 768px) { .fav-page { max-width: 760px; padding: 18px 24px 44px; } .m-hero { margin: 0; } }
+    @media (max-width: 560px) {
+        .fav-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+        .m-hero { padding: 18px 16px 20px; }
+        .m-hero h1 { font-size: 28px; }
+    }
+    @media (min-width: 768px) {
+        .fav-page { max-width: 1080px; padding: 18px 24px 44px; }
+        .m-hero { margin: 0; padding: 22px 24px 24px; border-radius: 24px; }
+        .m-hero h1 { font-size: 26px; }
+        .fav-grid { grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 14px; margin-top: 12px; }
+    }
 
     /* ===== 深色模式 ===== */
     html.dark body { background: #0f1512; }
     html.dark .fav-page { color: #e6efe9; }
-    html.dark .m-card { background: #161f1a; box-shadow: 0 6px 24px rgba(0, 0, 0, .35); }
+    html.dark .m-card, html.dark .fav-item, html.dark .fav-empty { background: #161f1a; box-shadow: 0 6px 24px rgba(0, 0, 0, .35); }
     html.dark .m-card-t { color: #7fd3a3; }
     html.dark .m-card-sub, html.dark .fav-hint, html.dark .fav-empty { color: #98a89d; }
     html.dark .m-note { color: #7f8e84; }
@@ -71,14 +90,18 @@
     html.dark .fav-search input { color: #e6efe9; }
     html.dark .fav-search input::placeholder { color: #6f7f75; }
     html.dark .fav-search-btn { background: #2f8f5c; }
+    html.dark .fav-search-btn:hover { background: #3aa76c; }
     html.dark .sr-row { border-color: #26332b; }
     html.dark .sr-poster { background: #1c2e23; color: #7fd3a3; }
     html.dark .sr-name, html.dark .fav-name { color: #e6efe9; }
     html.dark .sr-meta { color: #98a89d; }
     html.dark .sr-btn { background: #2f8f5c; border-color: #2f8f5c; color: #fff; }
-    html.dark .sr-btn.is-fav, html.dark .sr-btn:disabled { background: #1f2c24; border-color: #2d3b33; color: #8b9a91; }
-    html.dark .fav-poster { background: #1c2e23; color: #7fd3a3; box-shadow: none; }
-    html.dark .fav-remove { background: #2b1d1b; border-color: #4d2a26; color: #f08a7a; }
+    html.dark .sr-btn.is-fav, html.dark .sr-btn:disabled { background: #1e3a29; border-color: transparent; color: #98a89d; }
+    html.dark .fav-poster { background: linear-gradient(160deg, #1c2e23, #16241c); color: #7fd3a3; }
+    html.dark .fav-pill { background: rgba(30, 58, 41, .96); color: #7fd3a3; }
+    html.dark .fav-meta { color: #98a89d; }
+    html.dark .fav-remove { background: #2b1d1b; color: #f08a7a; }
+    html.dark .fav-remove:hover:not(:disabled) { background: #3a2421; }
 </style>
 {% endblock %}
 
@@ -162,17 +185,21 @@ function renderFavGrid(items) {
     if (!grid) return;
     if (cnt) cnt.textContent = '共 ' + items.length + ' 部';
     if (!items.length) {
-        grid.innerHTML = '<div class="fav-empty">还没有收藏，搜索想看的片子点「收藏」吧</div>';
+        grid.innerHTML = '<div class="fav-empty"><i class="fa-solid fa-heart"></i>还没有收藏，搜索想看的片子点「收藏」吧</div>';
         return;
     }
     grid.innerHTML = items.map(it => {
         const id = esc(String(it.id || ''));
         const name = esc(it.name || '未命名');
-        return '<div class="fav-card" data-fav-id="' + id + '">'
-            + '<div class="fav-poster">' + surfaceHtml(it, 'fav-ph') + '</div>'
+        const meta = esc(favMeta(it));
+        return '<div class="fav-item" data-fav-id="' + id + '">'
+            + '<div class="fav-poster">' + surfaceHtml(it, 'fav-ph')
+            + '<span class="fav-pill"><i class="fa-solid fa-heart"></i>已收藏</span></div>'
+            + '<div class="fav-body">'
             + '<div class="fav-name" title="' + name + '">' + name + '</div>'
+            + (meta ? '<div class="fav-meta">' + meta + '</div>' : '')
             + '<button type="button" class="fav-remove" data-fav-id="' + id + '" onclick="removeFavorite(this.dataset.favId, this)">取消收藏</button>'
-            + '</div>';
+            + '</div></div>';
     }).join('');
 }
 function paintSearchButtons() {
