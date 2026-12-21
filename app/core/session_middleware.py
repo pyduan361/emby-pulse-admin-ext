@@ -13,6 +13,7 @@ cookie，就会无条件在响应上重新签发 Set-Cookie（哪怕接口只是
 """
 import json
 from base64 import b64decode, b64encode
+from typing import Optional
 
 from itsdangerous import BadSignature, TimestampSigner
 from starlette.datastructures import MutableHeaders
@@ -34,11 +35,11 @@ class SessionMiddleware:
         app: ASGIApp,
         secret_key: str,
         session_cookie: str = "session",
-        max_age: int | None = 14 * 24 * 60 * 60,
+        max_age: Optional[int] = 14 * 24 * 60 * 60,
         path: str = "/",
         same_site: str = "lax",
         https_only: bool = False,
-        domain: str | None = None,
+        domain: Optional[str] = None,
     ) -> None:
         self.app = app
         self.signer = TimestampSigner(str(secret_key))
