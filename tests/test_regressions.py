@@ -4995,7 +4995,8 @@ class PageDesignConsistencyTest(unittest.TestCase):
     def test_auth_pages_kept_legacy_style_and_site_palette_green(self):
         # 登录/注册页按用户要求保持原有视觉风格，不参与站内茉莉绿统一
         login = self._read(TEMPLATES_DIR, "login.html")
-        self.assertIn("brand: { 50: '#eef2ff'", login)
+        # 登录页已改为全自绘样式，不再加载 Tailwind 脚本
+        self.assertNotIn("tailwind.min.js", login)
         self.assertIn("使用邀请码注册", login)
         self.assertIn('href="/register"', login)
         reg = self._read(TEMPLATES_DIR, "register.html")
