@@ -491,7 +491,7 @@ def set_concurrent(key: str, n: int) -> dict:
 def list_sessions() -> list:
     _require_media_server()
     try:
-        res = media_api.get("/Sessions", timeout=10)
+        res = media_api.get("/Sessions", timeout=15)
     except Exception as e:
         raise OpError(f"读取会话失败: {e}")
     if res.status_code != 200:
@@ -509,7 +509,7 @@ def _refresh_playing_sessions():
     global _PLAY_CACHE
     try:
         _require_media_server()
-        res = media_api.get("/Sessions?ActiveWithinSeconds=3600", timeout=6)
+        res = media_api.get("/Sessions?ActiveWithinSeconds=3600", timeout=15)
         if res.status_code == 200:
             data = [s for s in (res.json() or []) if s.get("NowPlayingItem")]
             with _PLAY_LOCK:
@@ -566,7 +566,9 @@ def _refresh_login_sessions():
     global _LOGIN_CACHE
     try:
         _require_media_server()
-        res = media_api.get("/Sessions?ActiveWithinSeconds=3600", timeout=6)
+        # 用 24h 窗口覆盖「登录后长时间挂着的黑名单客户端」——只看 1 小时会漏掉
+        # 一直在线但超过 1 小时没上报活动的会话（线上实测存在这种会话）。
+        res = media_api.get("/Sessions?ActiveWithinSeconds=86400", timeout=15)
         if res.status_code == 200:
             data = [s for s in (res.json() or []) if not _is_web_data_session(s)]
             with _LOGIN_LOCK:

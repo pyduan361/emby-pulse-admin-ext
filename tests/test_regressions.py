@@ -5936,3 +5936,139 @@ class LoginDetectionKickTest(unittest.TestCase):
         seg = ops[ops.index("def enforce_client_bans"):ops.index("def start_enforcer")]
         self.assertIn("playing_sessions() + login_sessions()", seg)
         self.assertIn("kick_device(s,", seg)
+
+class SharedAccountEnforceTest(unittest.TestCase):
+    """共享号（同一分钟多 IP）自动处置：检测口径、ban/kick 动作、去重、配置与页面展示。"""
+
+    def _read(self, *parts):
+        with open(os.path.join(APP_ROOT, *parts), encoding="utf-8") as f:
+            return f.read()
+
+    def setUp(self):
+        from app.services import risk_service as R
+        R._shared_handled.clear()
+
+    def _tmp_db(self):
+        import tempfile as _tf
+        fd, path = _tf.mkstemp(suffix=".db")
+        os.close(fd)
+        return path
+
+    def test_shared_candidates_same_minute_multi_ip(self):
+        """同一分钟 >= min_ips 个不同 IP 才算共享号；跨分钟累计、IP 不足都不算。"""
+        import sqlite3 as _sq
+        from app.services import risk_service as R
+        path = self._tmp_db()
+        try:
+            c = _sq.connect(path)
+            c.execute("CREATE TABLE session_snap(minute TEXT, user_id TEXT, username TEXT, "
+                      "device_id TEXT, remote_ip TEXT)")
+            now = time.strftime("%Y-%m-%d %H:%M")
+            old = time.strftime("%Y-%m-%d %H:%M", time.localtime(time.time() - 900))
+            # u1：同一分钟 3 个 IP -> 命中
+            for i in range(3):
+                c.execute("INSERT INTO session_snap VALUES(?,?,?,?,?)",
+                          (now, "u1", "Hamhub", f"d{i}", f"ip{i}"))
+            # u2：只有 2 个 IP，阈值 3 不命中
+            for i in range(2):
+                c.execute("INSERT INTO session_snap VALUES(?,?,?,?,?)",
+                          (now, "u2", "low", f"d{i}", f"ip{i}"))
+            # u3：两个分钟各只有 1 个 IP（跨分钟不累计）-> 不命中
+            for i in range(2):
+                c.execute("INSERT INTO session_snap VALUES(?,?,?,?,?)",
+                          (now, "u3", "cross", f"d{i}", f"ip{i}"))
+            # u4：15 分钟前的 3 IP -> 不在最近窗口，不命中
+            for i in range(3):
+                c.execute("INSERT INTO session_snap VALUES(?,?,?,?,?)",
+                          (old, "u4", "ancient", f"d{i}", f"ip{i}"))
+            c.commit(); c.close()
+            with mock.patch.object(R, "DB_PATH", path):
+                got = R._shared_candidates(minutes=2, min_ips=3)
+            names = [g["username"] for g in got]
+            self.assertEqual(names, ["Hamhub"])
+            self.assertEqual(got[0]["ips"], 3)
+            self.assertEqual(got[0]["devs"], 3)
+        finally:
+            os.unlink(path)
+
+    def test_scan_shared_ban_calls_enforce_and_dedupes(self):
+        from app.services import risk_service as R
+        cand = [{"user_id": "u1", "username": "Hamhub", "ips": 3, "devs": 3,
+                 "minute": "2026-12-21 17:40"}]
+        calls = []
+        fake_cfg = {"enable_risk_control": True, "shared_auto_action": "ban",
+                    "shared_min_ips": 3}
+        with mock.patch.object(R, "cfg", fake_cfg), \
+                mock.patch.object(R, "_shared_candidates", return_value=cand), \
+                mock.patch.object(R, "auto_enforce_shared",
+                                  side_effect=lambda *a: (calls.append(a) or {"action": "ban", "success": True, "kicked": 3})):
+            self.assertEqual(R.scan_shared_accounts(), 1)
+            # 同一账号在 TTL 内不重复处置/刷日志
+            self.assertEqual(R.scan_shared_accounts(), 0)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][0], "u1")
+        self.assertEqual(calls[0][2], 3)
+        self.assertEqual(calls[0][5], "ban")
+
+    def test_scan_shared_action_off_does_nothing(self):
+        from app.services import risk_service as R
+        fake_cfg = {"enable_risk_control": True, "shared_auto_action": "off",
+                    "shared_min_ips": 3}
+        with mock.patch.object(R, "cfg", fake_cfg), \
+                mock.patch.object(R, "_shared_candidates") as cand, \
+                mock.patch.object(R, "auto_enforce_shared") as enf:
+            self.assertEqual(R.scan_shared_accounts(), 0)
+        cand.assert_not_called()
+        enf.assert_not_called()
+
+    def test_auto_enforce_shared_ban_stops_all_sessions(self):
+        from app.services import risk_service as R
+        with mock.patch.object(R, "ban_user", return_value=True) as ban, \
+                mock.patch.object(R, "_kick_user_all_sessions", return_value=2) as kick, \
+                mock.patch.object(R, "log_risk_action") as log, \
+                mock.patch.object(R, "add_sys_notification") as note:
+            res = R.auto_enforce_shared("u1", "Hamhub", 3, 3, "2026-12-21 17:40", "ban")
+        self.assertTrue(res["success"])
+        self.assertEqual(res["kicked"], 2)
+        ban.assert_called_once_with("u1")
+        kick.assert_called_once()
+        self.assertEqual(log.call_args[0][2], "ban")
+        self.assertIn("共享号", log.call_args[0][3])
+        self.assertIn("3 个不同 IP", log.call_args[0][3])
+        note.assert_called_once()
+
+    def test_auto_enforce_shared_kick_and_off(self):
+        from app.services import risk_service as R
+        with mock.patch.object(R, "_kick_user_all_sessions", return_value=1) as kick, \
+                mock.patch.object(R, "log_risk_action") as log, \
+                mock.patch.object(R, "add_sys_notification"):
+            res = R.auto_enforce_shared("u1", "Hamhub", 3, 3, "m", "kick")
+        self.assertTrue(res["success"])
+        self.assertEqual(kick.call_count, 1)
+        self.assertEqual(log.call_args[0][2], "kick")
+        # off 不动作
+        with mock.patch.object(R, "ban_user") as ban, \
+                mock.patch.object(R, "_kick_user_all_sessions") as kick2:
+            res2 = R.auto_enforce_shared("u1", "Hamhub", 3, 3, "m", "off")
+        self.assertEqual(res2["action"], "off")
+        ban.assert_not_called(); kick2.assert_not_called()
+
+    def test_source_and_config_wiring(self):
+        from app.core.config import DEFAULT_CONFIG
+        self.assertEqual(DEFAULT_CONFIG["shared_auto_action"], "ban")
+        self.assertEqual(DEFAULT_CONFIG["shared_min_ips"], 3)
+        rs = self._read("app", "services", "risk_service.py")
+        self.assertIn("def scan_shared_accounts", rs)
+        self.assertIn("def auto_enforce_shared", rs)
+        self.assertIn("def _shared_candidates", rs)
+        loop = rs[rs.index("def _risk_monitor_loop"):rs.index("def _on_risk_alert_for_web")]
+        self.assertIn("scan_shared_accounts()", loop)
+        rp = self._read("app", "routers", "risk.py")
+        self.assertIn("shared_auto_action", rp)
+        self.assertIn("shared_min_ips", rp)
+        tpl = self._read("templates", "risk.html")
+        self.assertIn("共享号自动处置", tpl)
+        self.assertIn('id="cfg-shared-ips"', tpl)
+        self.assertIn('id="cfg-shared-action"', tpl)
+        self.assertIn('id="rule-shared-ips"', tpl)
+        self.assertIn("shared_auto_action: document.getElementById('cfg-shared-action').value", tpl)

@@ -19,6 +19,8 @@ class ConfigRequest(BaseModel):
     enable_risk_control: bool
     default_max_concurrent: int
     risk_auto_action: str = "ban"   # off / kick / ban
+    shared_auto_action: str = "ban" # 共享号（同一分钟多 IP）处置 off / kick / ban
+    shared_min_ips: int = 3         # 同一分钟不同 IP 达到阈值即视为共享号
 
 @router.get("/online")
 def get_online_status(request: Request):
@@ -132,7 +134,9 @@ def get_risk_config(request: Request):
     return {
         "enable_risk_control": cfg.get("enable_risk_control", True),
         "default_max_concurrent": cfg.get("default_max_concurrent", 2),
-        "risk_auto_action": cfg.get("risk_auto_action", "ban")
+        "risk_auto_action": cfg.get("risk_auto_action", "ban"),
+        "shared_auto_action": cfg.get("shared_auto_action", "ban"),
+        "shared_min_ips": cfg.get("shared_min_ips", 3)
     }
 
 @router.post("/config")
@@ -143,11 +147,23 @@ def update_risk_config(req: ConfigRequest, request: Request):
     action = str(req.risk_auto_action or "ban").lower().strip()
     if action not in ("off", "kick", "ban"):
         raise HTTPException(status_code=400, detail="自动处置策略只能是 off / kick / ban")
+    shared_action = str(req.shared_auto_action or "ban").lower().strip()
+    if shared_action not in ("off", "kick", "ban"):
+        raise HTTPException(status_code=400, detail="共享号自动处置策略只能是 off / kick / ban")
+    try:
+        shared_min_ips = int(req.shared_min_ips)
+    except Exception:
+        raise HTTPException(status_code=400, detail="共享号 IP 阈值必须是整数")
+    if shared_min_ips < 2 or shared_min_ips > 20:
+        raise HTTPException(status_code=400, detail="共享号 IP 阈值只能在 2~20 之间")
     cfg["enable_risk_control"] = req.enable_risk_control
     cfg["default_max_concurrent"] = int(req.default_max_concurrent)
     cfg["risk_auto_action"] = action
+    cfg["shared_auto_action"] = shared_action
+    cfg["shared_min_ips"] = shared_min_ips
     save_config()
-    return {"message": "配置已生效", "risk_auto_action": action}
+    return {"message": "配置已生效", "risk_auto_action": action,
+            "shared_auto_action": shared_action, "shared_min_ips": shared_min_ips}
 
 @router.get("/summary")
 def get_risk_summary(request: Request):

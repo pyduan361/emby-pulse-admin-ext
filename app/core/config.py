@@ -98,6 +98,10 @@ DEFAULT_CONFIG = {
     "risk_auto_action": "ban",
     # 风控总开关：默认开启，全链路统一（scan/get_config/schema 同此值）
     "enable_risk_control": True,
+    # 共享号自动处置：同一分钟出现 >= shared_min_ips 个不同 IP 的账号
+    # off / kick / ban（默认 ban，与并发越界处置保持一致；可单独在风控页关闭）
+    "shared_auto_action": "ban",
+    "shared_min_ips": 3,
     # 未单独设置并发上限时的兜底值
     "default_max_concurrent": 2,
     # 开放注册：>0 表示最多允许这么多用户，0 表示不限（但需邀请码）
