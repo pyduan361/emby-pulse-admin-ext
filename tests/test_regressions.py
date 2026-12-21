@@ -5502,3 +5502,136 @@ class LogoutSessionCookieTest(unittest.TestCase):
         self.assertNotIn("session=null", out[0])
         # 未登录只读请求：不下发 cookie
         self.assertEqual(asyncio.run(_run("/ping", None)), [])
+
+
+class ConcurrentPlayBanTest(unittest.TestCase):
+    """并发超限自动封禁：默认策略、计数去重/暂停排除、ban 踢会话、失败可重试、配置入口。"""
+
+    def _read(self, *parts):
+        with open(os.path.join(APP_ROOT, *parts), encoding="utf-8") as f:
+            return f.read()
+
+    def _sessions(self, n=3, uid="u1", name="张三", paused=(),
+                  devices=None, media="Video"):
+        out = []
+        for i in range(n):
+            out.append({
+                "Id": "s%d" % i, "UserId": uid, "UserName": name,
+                "DeviceId": (devices[i] if devices else "dev%d" % i),
+                "DeviceName": "设备%d" % i, "Client": "Infuse",
+                "PlayState": {"IsPaused": i in paused},
+                "NowPlayingItem": {"MediaType": media, "Name": "影片"},
+            })
+        return out
+
+    # ---- 默认策略与配置入口 ----
+    def test_default_auto_action_is_ban(self):
+        cfg_py = self._read("app", "core", "config.py")
+        self.assertIn('"risk_auto_action": "ban"', cfg_py)
+        # 总开关默认值全链路统一为 True
+        self.assertIn('"enable_risk_control": True', cfg_py)
+
+    def test_config_api_exposes_auto_action(self):
+        risk_py = self._read("app", "routers", "risk.py")
+        tpl = self._read("templates", "risk.html")
+        self.assertIn("risk_auto_action: str", risk_py)
+        self.assertIn('"risk_auto_action": cfg.get("risk_auto_action", "ban")', risk_py)
+        self.assertIn('cfg["risk_auto_action"] = action', risk_py)
+        self.assertIn('if action not in ("off", "kick", "ban")', risk_py)
+        # 前端有下拉并能读写
+        self.assertIn('id="cfg-action"', tpl)
+        self.assertIn("cfgData.risk_auto_action", tpl)
+        self.assertIn("risk_auto_action: document.getElementById('cfg-action').value", tpl)
+
+    # ---- 计数准确性 ----
+    def test_is_paused_and_dedupe(self):
+        from app.services.risk_service import _is_paused, _dedupe_sessions
+        self.assertTrue(_is_paused({"PlayState": {"IsPaused": True}}))
+        self.assertFalse(_is_paused({"PlayState": {"IsPaused": False}}))
+        self.assertFalse(_is_paused({}))
+        # 同一 DeviceId 两条会话只算一路；不同设备各算一路
+        ss = self._sessions(3, devices=["d1", "d1", "d2"])
+        self.assertEqual(len(_dedupe_sessions(ss)), 2)
+
+    def test_scan_count_excludes_paused_and_dupes(self):
+        from app.services import risk_service as R
+        # 4 路会话：设备 d1 两条(其一暂停)、d2 一条、d3 暂停 -> 有效 2 路
+        ss = self._sessions(4, devices=["d1", "d1", "d2", "d3"], paused=(1, 3))
+        fake_res = mock.Mock()
+        fake_res.status_code = 200
+        fake_res.json.return_value = ss
+        seen = {}
+        with mock.patch.object(R, "resilient_get", return_value=fake_res), \
+             mock.patch.object(R, "get_user_concurrent_limit", return_value=3), \
+             mock.patch.object(R, "auto_enforce", side_effect=lambda u, n, s, l: (seen.__setitem__("sessions", s) or {"action": "off"})), \
+             mock.patch.object(R, "bus"), \
+             mock.patch.object(R.cfg, "get", side_effect=lambda k, d=None: "u1" if k == "emby_host" else ("k" if k == "emby_api_key" else d)):
+            # limit=3，有效 2 路不超限，auto_enforce 不该被调用
+            R._alerted_sessions.clear()
+            R._scan_once()
+            self.assertNotIn("sessions", seen, "2 路有效并发不应触发处置")
+
+        # 同样数据，limit=1 -> 2 路超限，交给 auto_enforce 的会话应是去重后的 2 路
+        seen.clear()
+        with mock.patch.object(R, "resilient_get", return_value=fake_res), \
+             mock.patch.object(R, "get_user_concurrent_limit", return_value=1), \
+             mock.patch.object(R, "auto_enforce", side_effect=lambda u, n, s, l: (seen.__setitem__("sessions", s) or {"action": "off"})), \
+             mock.patch.object(R, "bus"), \
+             mock.patch.object(R.cfg, "get", side_effect=lambda k, d=None: "u1" if k == "emby_host" else ("k" if k == "emby_api_key" else d)):
+            R._alerted_sessions.clear()
+            R._scan_once()
+            self.assertEqual(len(seen["sessions"]), 2)
+
+    # ---- 处置链路 ----
+    def test_auto_enforce_ban_kicks_each_session(self):
+        from app.services import risk_service as R
+        ss = self._sessions(3)
+        with mock.patch.object(R.cfg, "get", return_value="ban"), \
+             mock.patch.object(R, "ban_user", return_value=True), \
+             mock.patch.object(R, "kick_session", return_value=True) as kick, \
+             mock.patch.object(R, "log_risk_action"), \
+             mock.patch.object(R, "add_sys_notification"):
+            res = R.auto_enforce("u1", "张三", ss, 2)
+        self.assertEqual(res["action"], "ban")
+        self.assertTrue(res["success"])
+        self.assertEqual(res["kicked"], 3)
+        self.assertEqual(kick.call_count, 3, "ban 应逐个踢掉所有正在播放的会话")
+
+    def test_auto_enforce_off_does_nothing(self):
+        from app.services import risk_service as R
+        with mock.patch.object(R.cfg, "get", return_value="off"), \
+             mock.patch.object(R, "ban_user") as ban, \
+             mock.patch.object(R, "kick_session") as kick:
+            res = R.auto_enforce("u1", "张三", self._sessions(3), 2)
+        self.assertEqual(res["action"], "off")
+        ban.assert_not_called()
+        kick.assert_not_called()
+
+    def test_ban_failure_is_retryable(self):
+        from app.services import risk_service as R
+        ss = self._sessions(3)
+        # ban 失败：success=False，且 scan 不应把指纹写入去重集（下一轮重试）
+        with mock.patch.object(R.cfg, "get", return_value="ban"), \
+             mock.patch.object(R, "ban_user", return_value=False), \
+             mock.patch.object(R, "kick_session"), \
+             mock.patch.object(R, "log_risk_action"):
+            res = R.auto_enforce("u1", "张三", ss, 2)
+        self.assertFalse(res["success"])
+        self.assertEqual(res["kicked"], 0)
+
+    def test_scan_retry_after_failed_ban(self):
+        from app.services import risk_service as R
+        ss = self._sessions(3)
+        fake_res = mock.Mock(); fake_res.status_code = 200; fake_res.json.return_value = ss
+        calls = []
+        def _cfg(k, d=None):
+            return "ban" if k == "risk_auto_action" else ("u1" if k == "emby_host" else ("k" if k == "emby_api_key" else d))
+        # 第 1 轮 ban 失败，第 2 轮 ban 成功；两轮都应真正调用 auto_enforce（失败未被去重屏蔽）
+        with mock.patch.object(R, "resilient_get", return_value=fake_res), \
+             mock.patch.object(R, "get_user_concurrent_limit", return_value=2), \
+             mock.patch.object(R, "auto_enforce", side_effect=[{"action": "ban", "success": False, "kicked": 0}, {"action": "ban", "success": True, "kicked": 3}]) as enf, \
+             mock.patch.object(R, "bus"), \
+             mock.patch.object(R.cfg, "get", side_effect=_cfg):
+            R._alerted_sessions.clear(); R._scan_once()
+            R._scan_once()
+        self.assertEqual(enf.call_count, 2, "首次封禁失败后下一轮必须重试，不能被去重集永久放行")

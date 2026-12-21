@@ -128,6 +128,15 @@
                     <span class="text-[12px] text-gray-500">个设备同时播放</span>
                 </div>
             </div>
+            <div class="p-4 bg-white dark:bg-apple-hoverDark rounded-2xl border border-gray-100 dark:border-white/5 shadow-sm">
+                <h4 class="font-bold text-[14px] mb-1">并发超限自动处置</h4>
+                <p class="text-[11px] text-gray-500 mb-3">超过并发上限时系统自动采取的动作</p>
+                <select id="cfg-action" class="w-full bg-gray-50 dark:bg-black/20 font-bold text-[13px] p-2.5 rounded-xl border border-gray-200 dark:border-white/10 outline-none focus:border-brand-500">
+                    <option value="ban">自动封禁账号（停用并中断播放）</option>
+                    <option value="kick">自动中断多出的播放</option>
+                    <option value="off">仅告警，不自动处置</option>
+                </select>
+            </div>
         </div>
         <button onclick="saveConfig()" class="w-full mt-6 py-3.5 bg-brand-500 hover:bg-brand-600 text-white rounded-[16px] font-bold text-[14px] shadow-md transition-colors active:scale-95">
             <i class="fa-solid fa-check mr-1"></i> 保存并应用配置
@@ -272,6 +281,7 @@
             const res = await fetch('/api/risk/config'); const cfgData = await res.json();
             document.getElementById('cfg-enable').checked = cfgData.enable_risk_control;
             document.getElementById('cfg-limit').value = cfgData.default_max_concurrent;
+            document.getElementById('cfg-action').value = cfgData.risk_auto_action || 'ban';
             const modal = document.getElementById('config-modal');
             modal.classList.remove('hidden'); void modal.offsetWidth; modal.classList.remove('opacity-0'); modal.querySelector('div').classList.remove('scale-95');
         } catch(e) {}
@@ -282,7 +292,7 @@
     }
     async function saveConfig() {
         try {
-            const res = await fetch('/api/risk/config', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ enable_risk_control: document.getElementById('cfg-enable').checked, default_max_concurrent: parseInt(document.getElementById('cfg-limit').value) }) });
+            const res = await fetch('/api/risk/config', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ enable_risk_control: document.getElementById('cfg-enable').checked, default_max_concurrent: parseInt(document.getElementById('cfg-limit').value), risk_auto_action: document.getElementById('cfg-action').value }) });
             if(res.ok) { closeConfigModal(); alert('✅ 配置已应用'); fetchRiskData(); }
         } catch(e) {}
     }

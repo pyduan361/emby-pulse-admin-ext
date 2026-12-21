@@ -94,7 +94,10 @@ DEFAULT_CONFIG = {
     "pulse_url": "",
     "server_type": "emby",
     # 🔥 管理增强：并发越界的自动处置策略 off / kick / ban
-    "risk_auto_action": "off",
+    # 默认 ban：并发超过限额立即停用账号并中断播放（与面板规则一致）
+    "risk_auto_action": "ban",
+    # 风控总开关：默认开启，全链路统一（scan/get_config/schema 同此值）
+    "enable_risk_control": True,
     # 未单独设置并发上限时的兜底值
     "default_max_concurrent": 2,
     # 开放注册：>0 表示最多允许这么多用户，0 表示不限（但需邀请码）

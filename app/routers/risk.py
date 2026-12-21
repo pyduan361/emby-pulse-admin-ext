@@ -18,6 +18,7 @@ class ActionRequest(BaseModel):
 class ConfigRequest(BaseModel):
     enable_risk_control: bool
     default_max_concurrent: int
+    risk_auto_action: str = "ban"   # off / kick / ban
 
 @router.get("/online")
 def get_online_status(request: Request):
@@ -117,8 +118,9 @@ def get_risk_config(request: Request):
         raise HTTPException(status_code=403, detail="管理员权限不足")
     """获取风控设置"""
     return {
-        "enable_risk_control": cfg.get("enable_risk_control", False),
-        "default_max_concurrent": cfg.get("default_max_concurrent", 2)
+        "enable_risk_control": cfg.get("enable_risk_control", True),
+        "default_max_concurrent": cfg.get("default_max_concurrent", 2),
+        "risk_auto_action": cfg.get("risk_auto_action", "ban")
     }
 
 @router.post("/config")
@@ -126,10 +128,14 @@ def update_risk_config(req: ConfigRequest, request: Request):
     if not (request.session.get("user") or {}).get("is_admin"):
         raise HTTPException(status_code=403, detail="管理员权限不足")
     """保存风控设置"""
+    action = str(req.risk_auto_action or "ban").lower().strip()
+    if action not in ("off", "kick", "ban"):
+        raise HTTPException(status_code=400, detail="自动处置策略只能是 off / kick / ban")
     cfg["enable_risk_control"] = req.enable_risk_control
-    cfg["default_max_concurrent"] = req.default_max_concurrent
+    cfg["default_max_concurrent"] = int(req.default_max_concurrent)
+    cfg["risk_auto_action"] = action
     save_config()
-    return {"message": "配置已生效"}
+    return {"message": "配置已生效", "risk_auto_action": action}
 
 @router.get("/summary")
 def get_risk_summary(request: Request):
