@@ -805,6 +805,9 @@ class BlacklistCrossPlatformTest(unittest.TestCase):
         self.assertFalse(hit("rex", {"rexplayer"}))        # 过短不做前缀匹配，防误封
         self.assertFalse(hit("vidora", {"vidhub"}))
         self.assertFalse(hit("", {"x"}))
+        # 单向前缀：只允许名单扩到上报，不允许上报反向吃掉名单（防误杀）
+        self.assertTrue(hit("embytheater", {"emby"}))
+        self.assertFalse(hit("infuse", {"infuselibrary"}))  # 封 Infuse Library 不应误伤 Infuse-Direct
 
     def test_display_name_cleanup(self):
         d = self.c.display_app

@@ -158,13 +158,18 @@ def display_app(name, strip_platform: bool = False) -> str:
 
 
 def key_hit(key: str, keys) -> bool:
-    """归一 key 命中：全等，或互为前缀（处理截断、带版本尾巴的写法）。"""
+    """归一 key 命中：全等，或「名单 key 是上报 key 的前缀」。
+
+    只允许名单向上报方向扩散：名单 emby 能拦 embytheater / embypulse，
+    但上报 infuse 不会被名单 infuselibrary 命中 —— 原来的双向前缀匹配
+    会把「封 Infuse Library」扩散成「封所有 Infuse」，属于误杀。
+    """
     if not key:
         return False
     if key in keys:
         return True
     for k in keys:
-        if len(k) >= 4 and len(key) >= 4 and (key.startswith(k) or k.startswith(key)):
+        if len(k) >= 4 and len(key) >= 4 and key.startswith(k):
             return True
     return False
 
