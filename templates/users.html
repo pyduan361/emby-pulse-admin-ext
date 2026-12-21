@@ -671,7 +671,7 @@ function renderInvites() {
         let statusBadge = '';
         if (isUsed) {
             const userText = inv.used_by ? `<span class="text-[11px] font-bold text-gray-400 ml-1.5 truncate max-w-[100px] inline-block align-bottom"><i class="fa-solid fa-user-check text-[10px] mr-0.5"></i>${inv.used_by}</span>` : '';
-            statusBadge = `<div class="flex items-center"><span class="px-2 py-1 text-[11px] font-bold rounded bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400">已用</span>${userText}</div>`;
+            statusBadge = `<div class="flex items-center justify-center"><span class="px-2 py-1 text-[11px] font-bold rounded bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400">已用</span>${userText}</div>`;
         } else {
             statusBadge = `<span class="px-2 py-1 text-[11px] font-bold rounded bg-green-50 text-green-600 dark:bg-green-900/30 dark:text-green-400">空闲</span>`;
         }
@@ -685,13 +685,13 @@ function renderInvites() {
                 <td class="px-4 py-3 text-center whitespace-nowrap">
                     <input type="checkbox" value="${inv.code}" onchange="toggleSelectInvite('${inv.code}', this.checked)" class="invite-checkbox w-4 h-4 text-brand-500 rounded cursor-pointer" ${isChecked}>
                 </td>
-                <td class="px-4 py-3 font-mono text-[12px] font-bold whitespace-nowrap">
+                <td class="px-4 py-3 font-mono text-[12px] font-bold whitespace-nowrap text-center">
                     ${inv.code}
                     <button onclick="copyToClipboard('${fullLink}')" class="ml-2 px-1.5 py-0.5 text-[10px] text-brand-500 bg-brand-50 dark:bg-brand-500/10 rounded hover:bg-brand-100 transition"><i class="fa-regular fa-copy"></i></button>
                 </td>
-                <td class="px-4 py-3 text-[12px] whitespace-nowrap">${daysText}</td>
-                <td class="px-4 py-3 whitespace-nowrap">${statusBadge}</td>
-                <td class="px-4 py-3 text-[11px] text-gray-500 font-mono whitespace-nowrap">${dateStr}</td>
+                <td class="px-4 py-3 text-[12px] whitespace-nowrap text-center">${daysText}</td>
+                <td class="px-4 py-3 whitespace-nowrap text-center">${statusBadge}</td>
+                <td class="px-4 py-3 text-[11px] text-gray-500 font-mono whitespace-nowrap text-center">${dateStr}</td>
             </tr>`;
     });
     container.innerHTML = html;
