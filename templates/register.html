@@ -1602,15 +1602,53 @@
             }
         }
 
+        /* 独立页面（不继承 layout），内置与全站一致的剪贴板回退：
+           HTTP + IP 打开时 navigator.clipboard 为 undefined，需退到 execCommand。 */
+        function epCopy(text, onOk, onFail) {
+            text = (text == null) ? '' : String(text);
+            let finished = false;
+            const ok = () => { if (finished) return; finished = true; if (typeof onOk === 'function') { try { onOk(); } catch (e) {} } };
+            const fail = () => {
+                if (finished) return; finished = true;
+                if (typeof onFail === 'function') { try { onFail(); return; } catch (e) {} }
+                alert('复制失败，请长按选文字手动复制');
+            };
+            const fallback = () => {
+                try {
+                    const ta = document.createElement('textarea');
+                    ta.value = text; ta.setAttribute('readonly', '');
+                    ta.style.position = 'fixed'; ta.style.top = '-1000px'; ta.style.opacity = '0';
+                    document.body.appendChild(ta); ta.focus(); ta.select();
+                    try { ta.setSelectionRange(0, text.length); } catch (e) {}
+                    let done = false;
+                    try { done = document.execCommand('copy'); } catch (e) { done = false; }
+                    ta.remove();
+                    if (done) ok(); else fail();
+                } catch (e) { fail(); }
+            };
+            try {
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                    navigator.clipboard.writeText(text).then(ok, fallback); return;
+                }
+            } catch (e) {}
+            fallback();
+        }
+
         function copyText(id) {
-            const text = document.getElementById(id).textContent;
-            navigator.clipboard.writeText(text).then(() => {
-                alert("用户名已复制");
-            });
+            const el = document.getElementById(id);
+            if (!el) return;
+            const text = (el.textContent || '').trim();
+            const done = () => alert("用户名已复制");
+            if (typeof epCopy === 'function') { epCopy(text, done); return; }
+            try { navigator.clipboard.writeText(text).then(done, () => alert('复制失败，请手动复制')); }
+            catch (e) { alert('复制失败，请手动复制'); }
         }
 
         function copyToBoard(text) {
-            navigator.clipboard.writeText(text).then(() => alert('节点地址已复制，去播放器粘贴吧！'));
+            const done = () => alert('节点地址已复制，去播放器粘贴吧！');
+            if (typeof epCopy === 'function') { epCopy(text, done); return; }
+            try { navigator.clipboard.writeText(text).then(done, () => alert('复制失败，请手动复制')); }
+            catch (e) { alert('复制失败，请手动复制'); }
         }
 
         function escHtml(s) {

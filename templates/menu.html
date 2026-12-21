@@ -206,6 +206,7 @@ function copyAccountId() {
     const text = M_UID;
     const done = () => mtoast('账号 ID 已复制');
     try {
+        if (typeof epCopy === 'function') { epCopy(text, done, () => mtoast('复制失败，请手动复制')); return; }
         if (navigator.clipboard && navigator.clipboard.writeText) {
             navigator.clipboard.writeText(text).then(done, fallback); return;
         }

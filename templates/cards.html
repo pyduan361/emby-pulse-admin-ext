@@ -227,17 +227,19 @@ async function doGen() {
 }
 
 function copyOne(code) {
-    navigator.clipboard.writeText(code).then(() => {
-        if (typeof showToast === 'function') showToast('已复制 ' + code);
-    });
+    const done = () => { if (typeof showToast === 'function') showToast('已复制 ' + code); };
+    if (typeof epCopy === 'function') { epCopy(code, done); return; }
+    try { navigator.clipboard.writeText(code).then(done, () => { if (typeof showToast === 'function') showToast('复制失败，请手动复制'); }); }
+    catch (e) { if (typeof showToast === 'function') showToast('复制失败，请手动复制'); }
 }
 
 function copyAll() {
     const ta = document.getElementById('gen-codes');
     if (!ta.value) return;
-    navigator.clipboard.writeText(ta.value).then(() => {
-        if (typeof showToast === 'function') showToast('已复制全部卡密');
-    });
+    const done = () => { if (typeof showToast === 'function') showToast('已复制全部卡密'); };
+    if (typeof epCopy === 'function') { epCopy(ta.value, done); return; }
+    try { navigator.clipboard.writeText(ta.value).then(done, () => { if (typeof showToast === 'function') showToast('复制失败，请手动复制'); }); }
+    catch (e) { if (typeof showToast === 'function') showToast('复制失败，请手动复制'); }
 }
 
 async function voidOne(code) {

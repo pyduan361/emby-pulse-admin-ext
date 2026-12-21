@@ -531,11 +531,15 @@ function closeDetails() {
 function playItem(id) { window.open(`${currentEmbyUrl}/web/index.html#!/item?id=${id}&serverId=${currentServerId}`, '_blank'); }
 
 function copyToClipboard(text) {
-    navigator.clipboard.writeText(text).then(() => {
-        const btn = document.querySelector('#m-actions button'); const ogHtml = btn.innerHTML;
+    const btn = document.querySelector('#m-actions button'); const ogHtml = btn ? btn.innerHTML : '';
+    const done = () => {
+        if (!btn) return;
         btn.innerHTML = '<i class="fa-solid fa-check text-emerald-500"></i> <span class="text-emerald-500">已复制</span>';
         setTimeout(() => { btn.innerHTML = ogHtml; closeDetails(); }, 1000);
-    });
+    };
+    if (typeof epCopy === 'function') { epCopy(text, done); return; }
+    try { navigator.clipboard.writeText(text).then(done, () => alert('复制失败，请手动复制')); }
+    catch (e) { alert('复制失败，请手动复制'); }
 }
 </script>
 {% endblock %}
