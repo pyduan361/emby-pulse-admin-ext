@@ -515,7 +515,10 @@
         </div>
         <div id="invite-result-step" class="hidden space-y-4">
             <div id="invite-links-container" class="space-y-3 max-h-72 overflow-y-auto mac-scrollbar p-2 bg-gray-50 dark:bg-black/20 rounded-xl border border-gray-200/80 dark:border-white/5"></div>
-            <button onclick="copyAllInvites()" class="w-full py-3 bg-emerald-50 dark:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-bold rounded-xl mt-2 transition hover:bg-emerald-100 dark:hover:bg-emerald-500/20 text-[13px]">复制全部</button>
+            <div class="grid grid-cols-2 gap-2 mt-2">
+                <button onclick="copyAllInvites('code')" class="w-full py-3 bg-emerald-50 dark:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-bold rounded-xl transition hover:bg-emerald-100 dark:hover:bg-emerald-500/20 text-[13px]">复制全部邀请码</button>
+                <button onclick="copyAllInvites('link')" class="w-full py-3 bg-emerald-50 dark:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-bold rounded-xl transition hover:bg-emerald-100 dark:hover:bg-emerald-500/20 text-[13px]">复制全部链接</button>
+            </div>
             <button onclick="closeInviteModal()" class="w-full py-3 bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300 font-bold rounded-xl transition hover:bg-gray-300 dark:hover:bg-gray-600 text-[13px]">完成</button>
         </div>
     </div>
@@ -1293,12 +1296,19 @@ async function generateInvite(e) {
         if (json.status === 'success') {
             const container = document.getElementById('invite-links-container');
             container.innerHTML = "";
+            generatedInviteCodes = json.codes.slice();
             json.codes.forEach(c => {
                 const link = window.location.origin + '/invite/' + c;
                 container.innerHTML += `
-                    <div class="flex items-center gap-2 bg-white dark:bg-apple-hoverDark p-2.5 rounded-xl border border-gray-100 dark:border-white/5 shadow-sm">
-                        <span class="flex-1 truncate font-mono text-[11px] select-all">${link}</span>
-                        <button onclick="copyToClipboard('${link}')" class="text-emerald-500 font-bold px-3 py-1 text-xs border-l border-gray-100 dark:border-white/10 hover:text-emerald-600">复制</button>
+                    <div class="bg-white dark:bg-apple-hoverDark p-3 rounded-xl border border-gray-100 dark:border-white/5 shadow-sm space-y-2">
+                        <div class="flex items-center gap-2">
+                            <span class="flex-1 min-w-0 font-mono text-[15px] font-bold text-gray-900 dark:text-gray-100 select-all">${c}</span>
+                            <button onclick="copyToClipboard('${c}', '邀请码已复制')" class="shrink-0 text-emerald-600 dark:text-emerald-400 font-bold px-3 py-1.5 text-xs rounded-lg bg-emerald-50 dark:bg-emerald-500/10 hover:bg-emerald-100 dark:hover:bg-emerald-500/20 transition">复制邀请码</button>
+                        </div>
+                        <div class="flex items-center gap-2 pt-2 border-t border-gray-100 dark:border-white/5">
+                            <span class="flex-1 min-w-0 truncate font-mono text-[10.5px] text-gray-500 dark:text-gray-400 select-all">${link}</span>
+                            <button onclick="copyToClipboard('${link}', '链接已复制')" class="shrink-0 text-brand-500 font-bold px-3 py-1 text-xs rounded-lg bg-brand-50 dark:bg-brand-500/10 hover:bg-brand-100 dark:hover:bg-brand-500/20 transition">复制链接</button>
+                        </div>
                     </div>`;
             });
             document.getElementById('invite-form-step').classList.add('hidden');
@@ -1310,19 +1320,25 @@ async function generateInvite(e) {
     }
 }
 
-function copyAllInvites() {
-    let allLinks = "";
-    document.querySelectorAll('#invite-links-container span').forEach(s => allLinks += s.textContent + "\n");
-    copyToClipboard(allLinks.trim());
+let generatedInviteCodes = [];
+
+function copyAllInvites(kind) {
+    if (!generatedInviteCodes.length) return alert('没有可复制的邀请码');
+    const text = kind === 'code'
+        ? generatedInviteCodes.join('\n')
+        : generatedInviteCodes.map(c => window.location.origin + '/invite/' + c).join('\n');
+    copyToClipboard(text, kind === 'code' ? '已复制全部邀请码' : '已复制全部链接');
 }
 
-function copyToClipboard(text) {
+function copyToClipboard(text, okMsg) {
+    const done = () => alert(okMsg || '已复制');
+    const failMsg = '复制失败，请手动复制';
     if (typeof epCopy === 'function') {
-        epCopy(text, () => alert('已复制'));
+        epCopy(text, done, () => alert(failMsg));
         return;
     }
-    try { navigator.clipboard.writeText(text).then(() => alert('已复制'), () => alert('复制失败，请手动复制')); }
-    catch (e) { alert('复制失败，请手动复制'); }
+    try { navigator.clipboard.writeText(text).then(done, () => alert(failMsg)); }
+    catch (e) { alert(failMsg); }
 }
 
 function switchEditTab(tabName) {
