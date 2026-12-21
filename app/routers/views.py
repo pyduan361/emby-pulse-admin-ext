@@ -3,7 +3,9 @@ import requests
 import json
 import time
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from fastapi import APIRouter, Request
+from starlette.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse, FileResponse, JSONResponse, Response
 from fastapi.templating import Jinja2Templates
 from app.core.config import cfg
@@ -596,6 +598,22 @@ def _login_poster_sources():
     ]
 
 
+def _fetch_login_poster_page(path, tmdb_key, proxies):
+    """抓取单页 TMDB 列表，返回 (raw, err)；raw 为 None 表示这一页失败。"""
+    try:
+        res = requests.get(
+            "https://api.themoviedb.org/3/%s&api_key=%s" % (path, tmdb_key),
+            proxies=proxies, timeout=5)
+    except Exception:
+        return None, "影片数据源请求超时或异常"
+    if res.status_code != 200:
+        return None, "影片数据源返回 %s" % res.status_code
+    try:
+        return (res.json().get("results") or []), ""
+    except Exception:
+        return None, "影片数据源响应解析失败"
+
+
 def _fetch_login_posters():
     """返回 (out, err)。out 为 None 表示本次取数失败（err 为原因）。"""
     tmdb_key = cfg.get("tmdb_api_key")
@@ -603,25 +621,17 @@ def _fetch_login_posters():
     proxies = {"https": proxy, "http": proxy} if proxy else None
     if not tmdb_key:
         return None, "未配置影片数据源"
+    paths = _login_poster_sources()
+    # 16 个来源页并发抓取：串行要等 16 次网络往返（实测约 9s），并发约 1s；
+    # 单页失败只跳过该页，不影响整池。
+    with ThreadPoolExecutor(max_workers=min(8, len(paths))) as ex:
+        results = list(ex.map(lambda p: _fetch_login_poster_page(p, tmdb_key, proxies), paths))
     out = []
     seen = set()
-    ok_any = False
     last_err = ""
-    for path in _login_poster_sources():
-        try:
-            res = requests.get(
-                "https://api.themoviedb.org/3/%s&api_key=%s" % (path, tmdb_key),
-                proxies=proxies, timeout=5)
-        except Exception:
-            last_err = "影片数据源请求超时或异常"
-            continue
-        if res.status_code != 200:
-            last_err = "影片数据源返回 %s" % res.status_code
-            continue
-        ok_any = True
-        try:
-            raw = res.json().get("results") or []
-        except Exception:
+    for path, (raw, err) in zip(paths, results):
+        if raw is None:
+            last_err = err
             continue
         for it in raw:
             pp = it.get("poster_path")
@@ -636,11 +646,37 @@ def _fetch_login_posters():
             out.append({
                 "id": pid,
                 "title": it.get("title") or it.get("name") or "",
-                "poster": pp if pp.startswith("http") else "https://image.tmdb.org/t/p/w500" + pp,
+                # 背景墙卡片只显示到 ~157px 高（2x 屏也只需 ~314px），w342 足够，
+                # 每张体积约为 w500 的一半，一屏 40~70 张合计省下数 MB。
+                "poster": pp if pp.startswith("http") else "https://image.tmdb.org/t/p/w342" + pp,
             })
     if not out:
         return None, last_err or "影片数据源暂无可用海报"
     return out, ""
+
+
+_LOGIN_POSTERS_LOCK = threading.Lock()
+
+
+def _refresh_login_posters():
+    """过期后刷新海报缓存；并发请求只让一个真正去上游，其余等它写完后直接用新数据。"""
+    with _LOGIN_POSTERS_LOCK:
+        now = time.time()
+        cache = _LOGIN_POSTERS
+        if cache["data"] and now - cache["at"] < _LOGIN_POSTERS_TTL:
+            return
+        wate = _LOGIN_POSTERS_RETRY if cache["data"] else _LOGIN_POSTERS_EMPTY_RETRY
+        if now - cache["try_at"] < wate:
+            return
+        cache["try_at"] = now
+        out, err = _fetch_login_posters()
+        if out is not None:
+            cache["data"] = out
+            cache["version"] = _posters_sig(out)
+            cache["at"] = now
+            cache["err"] = ""
+        else:
+            cache["err"] = err or "影片数据源暂时不可用"
 
 
 @router.get("/api/login/posters")
@@ -653,24 +689,13 @@ async def get_login_posters(limit: int = 240, since: str = ""):
     now = time.time()
     cache = _LOGIN_POSTERS
 
-    if cache["data"] and now - cache["at"] < _LOGIN_POSTERS_TTL:
-        pass
-    else:
-        wate = _LOGIN_POSTERS_RETRY if cache["data"] else _LOGIN_POSTERS_EMPTY_RETRY
-        if now - cache["try_at"] >= wate:
-            cache["try_at"] = now
-            out, err = _fetch_login_posters()
-            if out is not None:
-                cache["data"] = out
-                cache["version"] = _posters_sig(out)
-                cache["at"] = now
-                cache["err"] = ""
-            else:
-                cache["err"] = err or "影片数据源暂时不可用"
-                if not cache["data"]:
-                    return {"status": "error", "message": cache["err"], "data": [], "version": "",
-                            "cache_ok": False, "retry_after": _LOGIN_POSTERS_EMPTY_RETRY,
-                            "ttl": _LOGIN_POSTERS_TTL}
+    if not (cache["data"] and now - cache["at"] < _LOGIN_POSTERS_TTL):
+        # 同步 requests 放线程池执行，避免冷刷新时把整个事件循环卡住（其它页面/接口跟着卡）
+        await run_in_threadpool(_refresh_login_posters)
+        if not cache["data"]:
+            return {"status": "error", "message": cache["err"] or "影片数据源暂时不可用",
+                    "data": [], "version": "", "cache_ok": False,
+                    "retry_after": _LOGIN_POSTERS_EMPTY_RETRY, "ttl": _LOGIN_POSTERS_TTL}
 
     version = cache["version"]
     if since and since == version:

@@ -25,22 +25,9 @@
             if (dark) document.documentElement.classList.add('dark');
         })();
     </script>
-    <script src="/static/vendor/tailwind.min.js"></script>
     <link rel="stylesheet" href="/static/vendor/fa/all.min.css">
-    <script>
-        tailwind.config = {
-            darkMode: 'class',
-            theme: {
-                extend: {
-                    colors: {
-                        apple: { cardDark: '#1C1C1E', hoverDark: '#2C2C2E', activeDark: '#3A3A3C' },
-                        brand: { 50: '#eef2ff', 100: '#e0e7ff', 200: '#c7d2fe', 300: '#a5b4fc', 400: '#818cf8', 500: '#6366f1', 600: '#4f46e5', 700: '#4338ca', 800: '#3730a3', 900: '#312e81' },
-                    },
-                    fontFamily: { sans: ['Noto Sans SC', 'sans-serif'] }
-                }
-            }
-        }
-    </script>
+    <!-- 本页样式已全部内联，仅用到 .hidden / .text-lg 两个工具类（已由下方 CSS 提供），
+         不再加载 451KB 的 Tailwind 脚本，避免阻塞首屏渲染。 -->
     <style>
         /* ============================================================
            茉莉放映厅 · 登录页（原创视觉）
@@ -285,7 +272,7 @@
         .theme-toggle:hover { transform: translateY(-1px) scale(1.04); border-color: rgba(143, 224, 182, 0.42); background: var(--control-hover); }
         .theme-toggle:active { transform: scale(0.95); }
         .theme-toggle:focus-visible { outline: 2px solid var(--jade-bright); outline-offset: 3px; }
-        #theme-icon { transition: transform .35s cubic-bezier(.2,.7,.2,1); }
+        #theme-icon { font-size: 18px; line-height: 1; transition: transform .35s cubic-bezier(.2,.7,.2,1); }
         .theme-toggle:hover #theme-icon { transform: rotate(-14deg); }
         @media (max-width: 767px) {
             .theme-toggle { top: 14px; right: 14px; width: 40px; height: 40px; }
@@ -765,7 +752,7 @@
     <main class="auth-shell">
         <section class="brand-col rise" aria-label="品牌介绍">
             <div class="brand-mark">
-                <img src="/static/img/logo-moli.gif" alt="茉莉 Emby" class="brand-logo">
+                <img src="/static/img/logo-moli-sm.gif" alt="茉莉 Emby" class="brand-logo" width="52" height="52">
                 <div class="brand-id">
                     <span class="brand-kicker">Jasmine · Private Cinema</span>
                     <span class="brand-name">茉莉 Emby</span>

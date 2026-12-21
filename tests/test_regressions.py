@@ -5322,8 +5322,16 @@ class LoginPageRedesignTest(unittest.TestCase):
                   "_LOGIN_POSTER_PAGES = (1, 2, 3, 4)",
                   "async def get_login_posters(limit: int = 240, since: str = \"\")"):
             self.assertIn(k, views_py)
-        self.assertIn("for path in _login_poster_sources():", views_py)
+        self.assertIn("paths = _login_poster_sources()", views_py)
+        self.assertIn("await run_in_threadpool(_refresh_login_posters)", views_py)
+        self.assertIn("_LOGIN_POSTERS_LOCK = threading.Lock()", views_py)
+        self.assertIn("ThreadPoolExecutor", views_py)
+        self.assertIn("https://image.tmdb.org/t/p/w342", views_py)
         self.assertNotIn("https://api.themoviedb.org/3/trending/all/day?api_key={tmdb_key}&language=zh-CN\",\n            proxies=proxies, timeout=5)", views_py)
+        # 首屏性能：登录页已完全自绘，不再加载会阻塞渲染的 Tailwind 脚本；logo 换用压缩版
+        self.assertNotIn("tailwind.min.js", login)
+        self.assertIn("/static/img/logo-moli-sm.gif", login)
+        self.assertIn("#theme-icon { font-size: 18px; line-height: 1;", login)
         # 注册入口：开放注册时出现，邀请码注册常驻
         i = login.index("{% if open_reg|default(false) %}")
         j = login.index("{% endif %}", i)
