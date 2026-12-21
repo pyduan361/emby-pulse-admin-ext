@@ -37,29 +37,41 @@ def get_online_status(request: Request):
         active_users = {}
         
         for s in sessions:
-            if s.get("NowPlayingItem") and s["NowPlayingItem"].get("MediaType") == "Video":
-                uid = s.get("UserId")
-                if not uid: continue
-                
-                if uid not in active_users:
-                    limit = get_user_concurrent_limit(uid)
-                    active_users[uid] = {
-                        "user_id": uid, "username": s.get("UserName", "未知"),
-                        "limit": limit, "current_count": 0, "is_warning": False, "devices": []
-                    }
-                
-                active_users[uid]["current_count"] += 1
-                active_users[uid]["devices"].append({
-                    "session_id": s.get("Id"),
-                    "device_id": s.get("DeviceId"), # 🔥 抓取 DeviceId
-                    "device_name": s.get("DeviceName", "未知设备"),
-                    "client": s.get("Client", "未知客户端"),
-                    "ip": s.get("RemoteEndPoint", "未知IP"),
-                    "item_name": s["NowPlayingItem"].get("Name", "未知影片")
-                })
+            if not (s.get("NowPlayingItem") and s["NowPlayingItem"].get("MediaType") == "Video"):
+                continue
+            # 与后端天眼 scan 同口径：暂停不算并发、同设备多条会话只算一路
+            if (s.get("PlayState") or {}).get("IsPaused"):
+                continue
+            uid = s.get("UserId")
+            if not uid: continue
+
+            if uid not in active_users:
+                limit = get_user_concurrent_limit(uid)
+                active_users[uid] = {
+                    "user_id": uid, "username": s.get("UserName", "未知"),
+                    "limit": limit, "current_count": 0, "is_warning": False, "devices": [],
+                    "_device_ids": set(),
+                }
+
+            dev_id = s.get("DeviceId") or s.get("Id") or ""
+            if dev_id and dev_id in active_users[uid]["_device_ids"]:
+                continue
+            if dev_id:
+                active_users[uid]["_device_ids"].add(dev_id)
+
+            active_users[uid]["current_count"] += 1
+            active_users[uid]["devices"].append({
+                "session_id": s.get("Id"),
+                "device_id": s.get("DeviceId"), # 🔥 抓取 DeviceId
+                "device_name": s.get("DeviceName", "未知设备"),
+                "client": s.get("Client", "未知客户端"),
+                "ip": s.get("RemoteEndPoint", "未知IP"),
+                "item_name": s["NowPlayingItem"].get("Name", "未知影片")
+            })
         
         result_list = []
         for uid, data in active_users.items():
+            data.pop("_device_ids", None)  # set 不能 JSON 序列化
             if data["current_count"] > data["limit"]: data["is_warning"] = True
             result_list.append(data)
             

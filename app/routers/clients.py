@@ -229,6 +229,9 @@ async def add_blacklist(data: BlacklistModel):
         if (r.get("app_key") or canon_app(r.get("app_name"))) == key:
             query_db("UPDATE client_blacklist SET variants = ? WHERE app_name = ?",
                      (payload, r.get("app_name")))
+            # 名单缓存 5s：写库后必须立即失效，否则新封禁最长 5s 不生效，
+            # 叠加 15s 守护周期实际可拖到 20s（页面显示已封但人还在播）
+            CR._bust()
             return {"status": "success", "app_name": r.get("app_name"), "app_key": key,
                     "variants": variants, "merged": True,
                     "message": f"[{r.get('app_name')}] 已在名单，已刷新跨平台写法（{len(variants)} 个）"}
@@ -239,6 +242,7 @@ async def add_blacklist(data: BlacklistModel):
     except Exception:
         query_db("INSERT OR REPLACE INTO client_blacklist (app_name, app_key, variants) VALUES (?, ?, ?)",
                  (name, key, payload))
+    CR._bust()  # 同上：新增封禁后立即让守护线程看到新名单
     return {"status": "success", "app_name": name, "app_key": key, "variants": variants,
             "message": f"已封杀 {name}，覆盖 {len(variants)} 种平台写法"}
 
@@ -250,6 +254,7 @@ async def delete_blacklist(app_name: str):
     for r in _kv_rows("SELECT app_name, app_key FROM client_blacklist"):
         if r.get("app_name") == name or (r.get("app_key") or canon_app(r.get("app_name"))) == key:
             query_db("DELETE FROM client_blacklist WHERE app_name = ?", (r.get("app_name"),))
+            CR._bust()  # 解封也要立即生效，否则解除后最长 5s 仍被误拦
     return {"status": "success"}
 
 # ---------------------------------------------------------------------------

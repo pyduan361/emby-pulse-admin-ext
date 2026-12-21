@@ -5635,3 +5635,35 @@ class ConcurrentPlayBanTest(unittest.TestCase):
             R._alerted_sessions.clear(); R._scan_once()
             R._scan_once()
         self.assertEqual(enf.call_count, 2, "首次封禁失败后下一轮必须重试，不能被去重集永久放行")
+
+
+class ClientControlVisibilityTest(unittest.TestCase):
+    """风控规则面板可见性 + 客户端名单缓存即时失效。"""
+
+    def _read(self, *parts):
+        with open(os.path.join(APP_ROOT, *parts), encoding="utf-8") as f:
+            return f.read()
+
+    def test_risk_page_shows_enforced_rule(self):
+        tpl = self._read("templates", "risk.html")
+        self.assertIn("执行中的规则", tpl)
+        self.assertIn('id="rule-banner"', tpl)
+        self.assertIn('id="rule-limit"', tpl)
+        self.assertIn('id="rule-status"', tpl)
+        self.assertIn("封禁该账号", tpl)
+        self.assertIn("fetchRuleConfig", tpl)
+        self.assertIn("fetch('/api/risk/config')", tpl)
+        # 状态文案覆盖三种处置策略
+        for label in ("仅告警 · 不封禁", "仅踢出超限设备", "自动封禁已启用"):
+            self.assertIn(label, tpl)
+
+    def test_online_count_matches_backend_rule(self):
+        risk_py = self._read("app", "routers", "risk.py")
+        self.assertIn('if (s.get("PlayState") or {}).get("IsPaused"):', risk_py)
+        self.assertIn('"_device_ids": set()', risk_py)
+        self.assertIn('data.pop("_device_ids", None)', risk_py)
+
+    def test_blacklist_write_busts_cache(self):
+        clients_py = self._read("app", "routers", "clients.py")
+        # 合并已有项 / 新增 / 删除 三条写库路径都必须立即失效缓存
+        self.assertGreaterEqual(clients_py.count("CR._bust()"), 3)

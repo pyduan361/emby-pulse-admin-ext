@@ -35,6 +35,31 @@
         </div>
     </div>
 
+    <!-- 执行中的规则：把并发封禁机制显式展示给管理员，状态实时取自风控配置 -->
+    <div id="rule-banner" class="relative bg-gradient-to-br from-brand-50/95 via-white/90 to-red-50/60 dark:from-brand-900/20 dark:via-apple-cardDark dark:to-red-900/10 border border-brand-200/70 dark:border-white/10 rounded-[24px] p-5 md:p-6 mb-7 shadow-sm overflow-hidden">
+        <div class="absolute -right-6 -top-8 text-brand-500/[0.06] dark:text-white/[0.03] text-[10rem] leading-none pointer-events-none"><i class="fa-solid fa-shield-halved"></i></div>
+        <div class="relative flex flex-col md:flex-row gap-5 md:gap-7 items-start">
+            <div class="w-14 h-14 rounded-[18px] bg-gradient-to-br from-brand-500 to-brand-600 text-white flex items-center justify-center text-2xl shadow-lg shadow-brand-500/25 shrink-0"><i class="fa-solid fa-shield-halved"></i></div>
+            <div class="flex-1 min-w-0">
+                <div class="flex flex-wrap items-center gap-2.5 mb-2">
+                    <h2 class="text-[16px] font-black text-gray-900 dark:text-white">执行中的规则</h2>
+                    <span id="rule-status" class="px-2.5 py-1 rounded-full text-[11px] font-black tracking-wide bg-green-100 dark:bg-green-500/15 text-green-700 dark:text-green-400 border border-green-200/70 dark:border-green-500/20">自动封禁已启用</span>
+                    <span id="rule-scope" class="px-2.5 py-1 rounded-full text-[10px] font-bold bg-gray-100 dark:bg-white/5 text-gray-500 dark:text-gray-400">全局 · 用户专属限额优先</span>
+                </div>
+                <p class="text-[14px] md:text-[15px] font-bold text-gray-800 dark:text-gray-100 leading-relaxed mb-4">
+                    同一账号最多允许 <span id="rule-limit" class="inline-block min-w-[1.6em] text-center px-1.5 py-0.5 rounded-lg bg-brand-500/10 text-brand-600 dark:text-brand-400 font-black">2</span> 台设备同时播放；检测到超过 <span id="rule-limit-2" class="font-black text-red-500">2</span> 台立即<span class="font-black text-red-500">封禁该账号</span>并中断全部播放。
+                </p>
+                <div class="grid grid-cols-2 md:grid-cols-4 gap-2.5">
+                    <div class="bg-white/80 dark:bg-black/20 border border-gray-100 dark:border-white/5 rounded-[14px] px-3 py-2.5"><div class="text-[10px] font-black text-brand-500 mb-1">STEP 1</div><div class="text-[11px] font-bold text-gray-600 dark:text-gray-300">播放事件触发</div></div>
+                    <div class="bg-white/80 dark:bg-black/20 border border-gray-100 dark:border-white/5 rounded-[14px] px-3 py-2.5"><div class="text-[10px] font-black text-brand-500 mb-1">STEP 2</div><div class="text-[11px] font-bold text-gray-600 dark:text-gray-300">天眼扫描 · 按设备去重</div></div>
+                    <div class="bg-white/80 dark:bg-black/20 border border-gray-100 dark:border-white/5 rounded-[14px] px-3 py-2.5"><div class="text-[10px] font-black text-red-500 mb-1">STEP 3</div><div class="text-[11px] font-bold text-gray-600 dark:text-gray-300">并发数 &gt; 限额判定</div></div>
+                    <div class="bg-white/80 dark:bg-black/20 border border-gray-100 dark:border-white/5 rounded-[14px] px-3 py-2.5"><div class="text-[10px] font-black text-red-500 mb-1">STEP 4</div><div class="text-[11px] font-bold text-gray-600 dark:text-gray-300">封禁账号 + 逐路踢下线</div></div>
+                </div>
+                <p class="text-[10px] text-gray-400 dark:text-gray-500 mt-3"><i class="fa-solid fa-circle-info mr-1"></i>状态实时同步风控引擎参数；暂停播放与同设备重复会话不计入并发。可在右上角 <i class="fa-solid fa-sliders"></i> 调整限额与处置策略。</p>
+            </div>
+        </div>
+    </div>
+
     <div id="tab-live" class="tab-content active">
         <div class="grid grid-cols-1 md:grid-cols-3 gap-5 mb-8">
             <div class="bg-white dark:bg-apple-cardDark border border-gray-100 dark:border-white/5 rounded-[24px] p-6 shadow-sm flex items-center gap-5 relative overflow-hidden">
@@ -276,6 +301,30 @@
         renderLogs(allLogs.filter(log => log.username.toLowerCase().includes(keyword) || log.reason.toLowerCase().includes(keyword)));
     }
 
+    // 顶部「执行中的规则」横幅：状态与限额实时取自风控引擎配置
+    async function fetchRuleConfig() {
+        try {
+            const res = await fetch('/api/risk/config');
+            const c = await res.json();
+            const limit = Number(c.default_max_concurrent) || 2;
+            const action = c.risk_auto_action || 'ban';
+            const enabled = !!c.enable_risk_control;
+            document.getElementById('rule-limit').textContent = limit;
+            document.getElementById('rule-limit-2').textContent = limit;
+            const badge = document.getElementById('rule-status');
+            const cls = {
+                off:  'bg-gray-100 dark:bg-white/5 text-gray-500 dark:text-gray-400 border border-gray-200/70 dark:border-white/10',
+                kick: 'bg-orange-100 dark:bg-orange-500/15 text-orange-700 dark:text-orange-400 border border-orange-200/70 dark:border-orange-500/20',
+                ban:  'bg-green-100 dark:bg-green-500/15 text-green-700 dark:text-green-400 border border-green-200/70 dark:border-green-500/20',
+                stop: 'bg-red-100 dark:bg-red-500/15 text-red-700 dark:text-red-400 border border-red-200/70 dark:border-red-500/20'
+            };
+            const label = { off: '仅告警 · 不封禁', kick: '仅踢出超限设备', ban: '自动封禁已启用' };
+            const key = !enabled ? 'stop' : (label[action] ? action : 'ban');
+            badge.className = 'px-2.5 py-1 rounded-full text-[11px] font-black tracking-wide ' + cls[key];
+            badge.textContent = key === 'stop' ? '天眼已关闭' : label[key];
+        } catch (e) {}
+    }
+
     async function openConfigModal() {
         try {
             const res = await fetch('/api/risk/config'); const cfgData = await res.json();
@@ -293,13 +342,15 @@
     async function saveConfig() {
         try {
             const res = await fetch('/api/risk/config', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ enable_risk_control: document.getElementById('cfg-enable').checked, default_max_concurrent: parseInt(document.getElementById('cfg-limit').value), risk_auto_action: document.getElementById('cfg-action').value }) });
-            if(res.ok) { closeConfigModal(); alert('✅ 配置已应用'); fetchRiskData(); }
+            if(res.ok) { closeConfigModal(); alert('✅ 配置已应用'); fetchRuleConfig(); fetchRiskData(); }
         } catch(e) {}
     }
 
     document.addEventListener('DOMContentLoaded', () => {
         setActiveNavLink(); // 立即激活高亮效果
+        fetchRuleConfig();
         fetchRiskData();
+        setInterval(fetchRuleConfig, 30000);
         setInterval(fetchRiskData, 30000); 
     });
 </script>
