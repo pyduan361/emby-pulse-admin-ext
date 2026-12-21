@@ -5322,7 +5322,8 @@ class LoginPageRedesignTest(unittest.TestCase):
                   "_LOGIN_POSTER_PAGES = (1, 2, 3, 4)",
                   "async def get_login_posters(limit: int = 240, since: str = \"\")"):
             self.assertIn(k, views_py)
-        self.assertNotIn("f\"https://api.themoviedb.org/3/trending/all/day?api_key={tmdb_key}&language=zh-CN\"", views_py)
+        self.assertIn("for path in _login_poster_sources():", views_py)
+        self.assertNotIn("https://api.themoviedb.org/3/trending/all/day?api_key={tmdb_key}&language=zh-CN\",\n            proxies=proxies, timeout=5)", views_py)
         # 注册入口：开放注册时出现，邀请码注册常驻
         i = login.index("{% if open_reg|default(false) %}")
         j = login.index("{% endif %}", i)
