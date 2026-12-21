@@ -540,6 +540,67 @@ def playing_sessions() -> list:
     return _PLAY_CACHE.get("data") or []
 
 
+def _is_web_data_session(s: dict) -> bool:
+    """网页看数据会话：网页客户端且没有 NowPlayingItem。
+
+    这是「会话范围过滤」，不是第二套客户端判定 —— 黑白名单判定仍只在
+    app.core.client_rules.decide() 一处。网页看数据不封，所以这类会话不进入
+    判定；网页一旦有 NowPlayingItem（网页播放）则照常判定。
+    """
+    if s.get("NowPlayingItem"):
+        return False
+    dev = (s.get("DeviceName") or "").lower()
+    cli = (s.get("Client") or "").lower()
+    web_dev = any(t in dev for t in ("web", "browser", "chrome", "safari", "edge", "firefox"))
+    web_cli = cli in ("web", "emby web", "embyweb", "embypulse", "emby pulse")
+    return bool(web_dev or web_cli)
+
+
+_LOGIN_CACHE = {"data": None, "at": 0.0, "refreshing": False}
+_LOGIN_TTL = 15.0
+_LOGIN_STALE = 300.0
+_LOGIN_LOCK = threading.Lock()
+
+
+def _refresh_login_sessions():
+    global _LOGIN_CACHE
+    try:
+        _require_media_server()
+        res = media_api.get("/Sessions?ActiveWithinSeconds=3600", timeout=6)
+        if res.status_code == 200:
+            data = [s for s in (res.json() or []) if not _is_web_data_session(s)]
+            with _LOGIN_LOCK:
+                _LOGIN_CACHE["data"] = data
+                _LOGIN_CACHE["at"] = time.time()
+                _LOGIN_CACHE["refreshing"] = False
+            return
+    except Exception as e:
+        logger.warning(f"[管理] 读取登录会话失败: {e}")
+    with _LOGIN_LOCK:
+        _LOGIN_CACHE["refreshing"] = False
+
+
+def login_sessions() -> list:
+    """未播放的会话（登录后检测黑名单播放器用）。
+
+    与 playing_sessions 合并即覆盖全部会话；网页看数据会话在数据源头被排除，
+    所以「看数据不封」不依赖判定层打补丁。TTL/陈旧复用与播放会话一致。
+    """
+    now = time.time()
+    cached = _LOGIN_CACHE.get("data")
+    if cached is not None and now - _LOGIN_CACHE.get("at", 0.0) < _LOGIN_TTL:
+        return cached
+    if cached is not None and now - _LOGIN_CACHE.get("at", 0.0) < _LOGIN_STALE:
+        with _LOGIN_LOCK:
+            if _LOGIN_CACHE["refreshing"]:
+                return cached
+            _LOGIN_CACHE["refreshing"] = True
+        threading.Thread(target=_refresh_login_sessions, daemon=True, name="login-refresh").start()
+        return cached
+    _refresh_login_sessions()
+    return _LOGIN_CACHE.get("data") or []
+
+
 def kick_session(session_id: str, reason: str = "管理员强制中止播放") -> bool:
     try:
         res = media_api.post(f"/Sessions/{session_id}/Playing/Stop", timeout=8)
@@ -549,6 +610,46 @@ def kick_session(session_id: str, reason: str = "管理员强制中止播放") -
         ok = False
     if ok:
         audit("kick_session", session_id, reason)
+    return ok
+
+
+def kick_device(s: dict, reason: str = "客户端命中管控规则") -> bool:
+    """彻底踢掉一个设备会话：停止播放 + 注销会话 + 删除设备授权。
+
+    只 Stop 播放的话，会话仍在、客户端下次还能连，等于没拦住。这里按用户
+    选定的力度做三步：
+      1) Playing/Stop   —— 立即中断正在播的内容；
+      2) 会话注销        —— 把用户从该会话移除，客户端需重新登录；
+      3) 删除设备授权    —— 该设备下次连接需管理员在 Emby 重新授权。
+
+    任一步成功即算处置成功（返回 True），用于决定是否写拦截审计。三步都
+    尽力执行、互不阻断；Emby 版本不支持某步时降级也不影响其它步。
+    """
+    sid = s.get("Id", "")
+    uid = s.get("UserId", "")
+    did = s.get("DeviceId", "")
+    ok = False
+    # 1) 停止播放（kill_session 内部会写 kick_session 审计）
+    if sid:
+        ok = kick_session(sid, reason) or ok
+    # 2) 注销会话：把用户从会话移除（可重新登录）
+    if sid and uid:
+        try:
+            res = media_api.post(f"/Sessions/{sid}/Users/{uid}/Delete", timeout=8)
+            if res.status_code in (200, 204):
+                ok = True
+                audit("session_logout", uid, reason)
+        except Exception as e:
+            logger.warning(f"[管理] 注销会话失败 {sid}: {e}")
+    # 3) 删除设备授权：需管理员在 Emby 重新授权才能再连
+    if did:
+        try:
+            res = media_api.post("/Devices/Delete", params={"Id": did}, timeout=8)
+            if res.status_code in (200, 204):
+                ok = True
+                audit("device_deleted", did, reason)
+        except Exception as e:
+            logger.warning(f"[管理] 删除设备失败 {did}: {e}")
     return ok
 
 
@@ -705,9 +806,14 @@ def enforce_client_bans() -> int:
     「同一台设备换了款客户端」漏掉，也会误伤同名设备。
 
     黑名单命中按「账号」杀全端：安卓/iOS/鸿蒙/Windows/macOS 任一端用了被封
-    客户端，该账号所有正在播放的会话（含其它端正常客户端的会话）全部中断。
+    客户端，该账号所有会话（含其它端正常客户端）全部踢掉。
     白名单模式的 not_in_whitelist 不连带 —— 那是待确认的新客户端，逐条踢
     即可，否则一个新客户端会误伤该账号所有端。
+
+    双触发：playing_sessions()（正在播放）+ login_sessions()（已登录未播放）。
+    网页看数据（网页客户端 + 无 NowPlayingItem）在 login_sessions 源头被排除，
+    因此「看数据不封」成立；网页一旦播放（有 NowPlayingItem）仍照常拦截。
+    处置走 kick_device：停播 + 注销会话 + 删设备授权，不封账号。
     """
     from app.core import client_rules as CR
 
@@ -727,7 +833,18 @@ def enforce_client_bans() -> int:
         # 命中粒度是账号（UserId）而不是单条会话 —— 这是杀全端的关键。
         rows = []
         offenders: set = set()
-        for s in playing_sessions():
+        # 双触发：正在播放 + 已登录未播放。同一个会话可能同时出现在两边的
+        # 缓存快照里，按 Id 去重，避免同一设备被踢两次、审计重复。
+        seen_ids = set()
+        all_sessions = []
+        for s in (playing_sessions() + login_sessions()):
+            sid = s.get("Id", "")
+            if sid and sid in seen_ids:
+                continue
+            if sid:
+                seen_ids.add(sid)
+            all_sessions.append(s)
+        for s in all_sessions:
             client = s.get("Client") or ""
             verdict = CR.decide(client)
             blocked = verdict["verdict"] == "blocked"
@@ -754,7 +871,7 @@ def enforce_client_bans() -> int:
 
             sid = s.get("Id", "")
             if blocked and verdict["reason"] == "not_in_whitelist":
-                if kick_session(sid, f"客户端 {client} 已被管控拦截"):
+                if kick_device(s, f"客户端 {client} 不在白名单，拦截并踢设备"):
                     n += 1
                     try:
                         CR.record_seen(client, verdict="pending")
@@ -767,16 +884,17 @@ def enforce_client_bans() -> int:
                 continue
 
             # 真实拦截留痕：谁、哪台设备、哪个客户端、命中原因。
-            # 只按播放会话判定，所以「网页看数据」没有 NowPlayingItem，永远不会走到这里。
+            # 网页看数据在 login_sessions 源头被排除；网页播放（有 NowPlayingItem）
+            # 仍会走到这里照常拦截。
             if cascade:
                 reason = "blacklist_cascade"
-                tip = "同账号其它端命中黑名单，全端中止"
+                tip = "同账号其它端命中黑名单，全端踢设备"
             else:
                 reason = verdict.get("reason", "blocked")
                 if reason == "blacklist_mode":   # legacy 旧封禁表命中
                     reason = "legacy"
-                tip = "命中黑名单，全端中止"
-            if kick_session(sid, f"客户端 {client} 已被管控拦截（{tip}）"):
+                tip = "命中黑名单，踢设备"
+            if kick_device(s, f"客户端 {client} 已被管控拦截（{tip}）"):
                 n += 1
                 try:
                     audit_client_block(client, s, reason)

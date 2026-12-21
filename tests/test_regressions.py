@@ -5705,9 +5705,9 @@ class ClientBanAuditTest(unittest.TestCase):
         self.assertIn("def audit_client_block(", ops)
         self.assertIn('audit("client_block", client, detail, source=source)', ops)
         self.assertIn("_BLOCK_AUDIT_TTL", ops)
-        # 调用点必须位于 kick_session 成功分支内
+        # 调用点必须位于 kick_device 成功分支内（踢设备：停播+注销+删设备）
         seg = ops[ops.index("def enforce_client_bans"):ops.index("def start_enforcer")]
-        self.assertIn("if kick_session(", seg)
+        self.assertIn("if kick_device(", seg)
         self.assertIn("audit_client_block(client, s,", seg)
         self.assertIn("verdict[\"reason\"] == \"not_in_whitelist\"", seg)
 
@@ -5721,14 +5721,21 @@ class ClientBanAuditTest(unittest.TestCase):
         self.assertIn("fetchBanAudit()", tpl)
         self.assertIn("/api/clients/ban-audit", tpl)
 
-    def test_only_playing_sessions_are_judged(self):
-        """网页看数据不封：判定链路只喂带 NowPlayingItem 的会话。"""
+    def test_dual_trigger_with_web_data_exempt(self):
+        """双触发：播放 + 登录后未播放；网页看数据在源头豁免。"""
         ops = self._read("app", "services", "admin_ops.py")
-        # 刷新播放会话时过滤掉没有 NowPlayingItem 的（纯浏览/看数据）
+        # 播放会话仍过滤出带 NowPlayingItem 的
         self.assertIn('if s.get("NowPlayingItem")]', ops)
         seg = ops[ops.index("def enforce_client_bans"):ops.index("def start_enforcer")]
-        self.assertIn("for s in playing_sessions():", seg)
+        self.assertIn("playing_sessions() + login_sessions()", seg)
         self.assertNotIn("for s in list_sessions():", seg)
+        # 网页看数据豁免：网页客户端 + 无 NowPlayingItem 被排除
+        webseg = ops[ops.index("def _is_web_data_session"):ops.index("_LOGIN_CACHE")]
+        self.assertIn('if s.get("NowPlayingItem"):', webseg)
+        self.assertIn("return False", webseg)
+        self.assertIn('web_cli = cli in (', webseg)
+        refresh = ops[ops.index("def _refresh_login_sessions"):ops.index("def login_sessions")]
+        self.assertIn("if not _is_web_data_session(s)]", refresh)
         # 接口注释也明确该语义
         self.assertIn("网页看数据不会产生 NowPlayingItem",
                       self._read("app", "routers", "clients.py"))
@@ -5763,10 +5770,12 @@ class ClientFullDeviceKickTest(unittest.TestCase):
         from app.core import client_rules as CR
 
         kicked, audited = [], []
-        fake_kick = mock.Mock(side_effect=lambda sid, reason="": (kicked.append(sid), kick_ok)[1])
+        fake_kick = mock.Mock(side_effect=lambda s, reason="": (
+            kicked.append(s.get("Id", "") if isinstance(s, dict) else s), kick_ok)[1])
         fake_audit = mock.Mock(side_effect=lambda c, s, r, source="enforcer": audited.append(r))
         with mock.patch.object(AO, "playing_sessions", return_value=sessions), \
-                mock.patch.object(AO, "kick_session", fake_kick), \
+                mock.patch.object(AO, "login_sessions", return_value=[]), \
+                mock.patch.object(AO, "kick_device", fake_kick), \
                 mock.patch.object(AO, "audit_client_block", fake_audit), \
                 mock.patch.object(AO, "_blocked_set", return_value=set()), \
                 mock.patch.object(CR, "get_mode", return_value=mode), \
@@ -5814,3 +5823,116 @@ class ClientFullDeviceKickTest(unittest.TestCase):
         self.assertIn("if blocked and verdict[\"reason\"] != \"not_in_whitelist\":", ops)
         tpl = self._read("templates", "clients.html")
         self.assertIn("blacklist_cascade: '全端连带（命中黑名单）'", tpl)
+
+
+class LoginDetectionKickTest(unittest.TestCase):
+    """登录后检测黑名单播放器 + 踢设备三步 + 网页看数据豁免。"""
+
+    def _read(self, *parts):
+        with open(os.path.join(APP_ROOT, *parts), encoding="utf-8") as f:
+            return f.read()
+
+    def test_web_data_session_detected_as_exempt(self):
+        """网页客户端无播放 = 看数据，必须在源头被排除。"""
+        from app.services import admin_ops as AO
+        cases = [
+            {"Client": "EmbyPulse", "DeviceName": "Web"},
+            {"Client": "Emby Web", "DeviceName": "Chrome"},
+            {"Client": "Emby", "DeviceName": "Web"},
+            {"Client": "Emby", "DeviceName": "Browser-F"},
+        ]
+        for s in cases:
+            self.assertTrue(AO._is_web_data_session(s), s)
+        # 魔改 Emby 客户端在真实设备名上不算网页看数据，照常检测
+        self.assertFalse(AO._is_web_data_session(
+            {"Client": "TVXEmby", "DeviceName": "Hisense-TV"}))
+        # 网页一旦播放（有 NowPlayingItem）必须不豁免
+        self.assertFalse(AO._is_web_data_session(
+            {"Client": "Emby Web", "DeviceName": "Web",
+             "NowPlayingItem": {"Name": "movie"}}))
+
+    def test_login_only_blacklist_player_is_kicked(self):
+        """已登录但未播放的黑名单播放器，登录后检测也要踢。"""
+        from app.services import admin_ops as AO
+        from app.core import client_rules as CR
+        sessions = [
+            {"Id": "L1", "UserId": "u1", "Client": "Emby for Android", "DeviceId": "d1"},
+            {"Id": "L2", "UserId": "u2", "Client": "Infuse", "DeviceId": "d2"},
+        ]
+        kicked = []
+        def fake_kick(s, reason=""):
+            kicked.append(s.get("Id", ""))
+            return True
+        with mock.patch.object(AO, "playing_sessions", return_value=[]), \
+                mock.patch.object(AO, "login_sessions", return_value=sessions), \
+                mock.patch.object(AO, "kick_device", side_effect=fake_kick), \
+                mock.patch.object(AO, "audit_client_block"), \
+                mock.patch.object(AO, "_blocked_set", return_value=set()), \
+                mock.patch.object(CR, "get_mode", return_value="blacklist"), \
+                mock.patch.object(CR, "blacklist_keys", return_value={"emby"}), \
+                mock.patch.object(CR, "whitelist_keys", return_value=set()):
+            n = AO.enforce_client_bans()
+        self.assertIn("L1", kicked, "已登录未播放的黑名单播放器必须被踢")
+        self.assertNotIn("L2", kicked, "正常客户端不受影响")
+        self.assertEqual(n, 1)
+
+    def test_web_data_session_never_enters_judgement(self):
+        """网页看数据会话不进判定链，即便 Client 命中黑名单。"""
+        from app.services import admin_ops as AO
+        from app.core import client_rules as CR
+        sessions = [
+            {"Id": "W1", "UserId": "u1", "Client": "EmbyPulse", "DeviceName": "Web"},
+            {"Id": "W2", "UserId": "u1", "Client": "Emby Web", "DeviceName": "Chrome"},
+        ]
+        kicked = []
+        with mock.patch.object(AO, "playing_sessions", return_value=[]), \
+                mock.patch.object(AO, "login_sessions",
+                                  return_value=[s for s in sessions if not AO._is_web_data_session(s)]), \
+                mock.patch.object(AO, "kick_device", side_effect=lambda s, reason="": (kicked.append(s.get("Id")), True)[1]), \
+                mock.patch.object(AO, "audit_client_block"), \
+                mock.patch.object(AO, "_blocked_set", return_value=set()), \
+                mock.patch.object(CR, "get_mode", return_value="blacklist"), \
+                mock.patch.object(CR, "blacklist_keys", return_value={"emby"}), \
+                mock.patch.object(CR, "whitelist_keys", return_value=set()):
+            AO.enforce_client_bans()
+        self.assertEqual(kicked, [], "网页看数据不能被踢")
+
+    def test_kick_device_three_steps(self):
+        """kick_device 必须做停播 + 注销会话 + 删设备三步。"""
+        from app.services import admin_ops as AO
+        s = {"Id": "S1", "UserId": "u1", "DeviceId": "d1"}
+        with mock.patch.object(AO, "kick_session", return_value=True) as ks, \
+                mock.patch.object(AO.media_api, "post", return_value=mock.Mock(status_code=204)) as post, \
+                mock.patch.object(AO, "audit"):
+            ok = AO.kick_device(s, "test")
+        self.assertTrue(ok)
+        ks.assert_called_once_with("S1", "test")
+        paths = [c.args[0] for c in post.call_args_list]
+        self.assertTrue(any("/Sessions/S1/Users/u1/Delete" in p for p in paths), paths)
+        self.assertTrue(any(p == "/Devices/Delete" for p in paths), paths)
+        # 删设备走 query 传 Id
+        self.assertTrue(any(c.kwargs.get("params", {}).get("Id") == "d1"
+                            for c in post.call_args_list))
+
+    def test_kick_device_partial_failure_still_success(self):
+        """Emby 不支持注销会话时，只要删设备成功也算处置成功。"""
+        from app.services import admin_ops as AO
+        s = {"Id": "S1", "UserId": "u1", "DeviceId": "d1"}
+        def post(path, **kw):
+            if "/Users/" in path:
+                return mock.Mock(status_code=404)
+            return mock.Mock(status_code=204)
+        with mock.patch.object(AO, "kick_session", return_value=False), \
+                mock.patch.object(AO.media_api, "post", side_effect=post), \
+                mock.patch.object(AO, "audit"):
+            ok = AO.kick_device(s, "test")
+        self.assertTrue(ok, "删设备成功即算处置成功")
+
+    def test_source_declares_dual_trigger_and_kick_device(self):
+        ops = self._read("app", "services", "admin_ops.py")
+        self.assertIn("def kick_device(", ops)
+        self.assertIn("def login_sessions(", ops)
+        self.assertIn("def _is_web_data_session(", ops)
+        seg = ops[ops.index("def enforce_client_bans"):ops.index("def start_enforcer")]
+        self.assertIn("playing_sessions() + login_sessions()", seg)
+        self.assertIn("kick_device(s,", seg)
