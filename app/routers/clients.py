@@ -397,37 +397,84 @@ def _mask_ip(ip: str) -> str:
 
 
 @router.get("/api/clients/shared")
-async def shared_accounts(days: int = 1, min_ips: int = 2, limit: int = 50):
-    """账号共享画像：同一分钟出现多个不同 IP 的账号。
+async def shared_accounts(days: int = 1, min_devs: int = 3, limit: int = 50):
+    """账号共享画像：同一账号「同时播放设备数超限且持续够久」。
 
-    只认「同一分钟 ≥2 个不同 IP」，不认累计 IP 数——一个人 7 天换 20 次家
-    宽带很正常，但同时在线 4 个 IP 不正常。计数单位是分钟，不是请求数，
-    避免挂着不动被算成几百。
+    口径：只算正在播放的会话（item_id 非空且 paused=0），按 device_id 去重，
+    同一分钟设备数 >= min_devs 记一个超限分钟；连续超限分钟数最多的那段
+    就是该账号的最长同播时长。默认 min_devs=3（即同时在线播放 > 2 台）。
 
-    明细一次查回来再按账号分组。原来每个账号额外跑 3 条 SQL，
-    30 个账号 × 扫 7 天表 = 4.9s 里九成耗在这。
+    不再用 IP 判定：手机切 Wi-Fi/蜂窝、家庭宽带 NAT 都会让 IP 数虚高，
+    而且「同 IP 多设备」恰恰是同一户人，不算共享。
     """
     days = max(1, min(int(days or 1), 7))
-    min_ips = max(2, min(int(min_ips or 2), 20))
+    min_devs = max(2, min(int(min_devs or 3), 10))
     limit = max(1, min(int(limit or 50), 200))
     since = (datetime.datetime.now() - datetime.timedelta(days=days)).strftime("%Y-%m-%d %H:%M")
 
+    # 每个账号每个分钟的同时播放设备数（只看真在播、未暂停，按设备去重）
     rows = _kv_rows(
-        "SELECT username, COUNT(*) AS hot_minutes, MAX(ips) AS max_ips, "
-        "MAX(devs) AS max_devs, MIN(minute) AS first_hot, MAX(minute) AS last_hot "
-        "FROM (SELECT username, minute, COUNT(DISTINCT remote_ip) AS ips, "
-        "COUNT(DISTINCT device_id) AS devs FROM session_snap "
-        "WHERE minute >= ? AND username IS NOT NULL AND username != '' "
-        "AND remote_ip IS NOT NULL AND remote_ip != '' "
-        "GROUP BY username, minute) WHERE ips >= 2 "
-        "GROUP BY username HAVING MAX(ips) >= ? "
-        "ORDER BY max_ips DESC, hot_minutes DESC LIMIT ?",
-        (since, min_ips, limit))
+        "SELECT user_id, username, minute, COUNT(DISTINCT device_id) AS devs "
+        "FROM session_snap "
+        "WHERE minute >= ? AND user_id IS NOT NULL AND user_id != '' "
+        "AND username IS NOT NULL AND username != '' "
+        "AND device_id IS NOT NULL AND device_id != '' "
+        "AND item_id IS NOT NULL AND item_id != '' AND paused = 0 "
+        "GROUP BY user_id, username, minute HAVING devs >= ? "
+        "ORDER BY user_id, minute", (since, min_devs))
     if not rows:
         return {"status": "success", "data": [], "days": days,
-                "min_ips": min_ips, "count": 0}
+                "min_devs": min_devs, "count": 0}
 
-    names = [r["username"] for r in rows]
+    # 按账号聚合：连续超限分钟数（中间断 1 分钟重新计数）
+    per: Dict[str, dict] = {}
+    for r in rows:
+        uid = str(r["user_id"])
+        p = per.setdefault(uid, {"username": r["username"], "seq": []})
+        p["seq"].append((str(r["minute"]), int(r["devs"] or 0)))
+
+    out = []
+    for uid, p in per.items():
+        seq = sorted(p["seq"])
+        run, best = [], None
+        prev = None
+        for minute, devs in seq:
+            contiguous = False
+            if prev is not None:
+                try:
+                    t0 = time.mktime(time.strptime(prev, "%Y-%m-%d %H:%M"))
+                    t1 = time.mktime(time.strptime(minute, "%Y-%m-%d %H:%M"))
+                    contiguous = abs(t1 - t0) <= 61
+                except Exception:
+                    contiguous = False
+            if not contiguous:
+                run = []
+            run.append((minute, devs))
+            prev = minute
+            cur = (len(run), max(d for _m, d in run), run[0][0], run[-1][0])
+            if best is None or (cur[0], cur[1]) > (best[0], best[1]):
+                best = cur
+        if not best:
+            continue
+        run_min, max_devs, first_min, last_min = best
+        out.append({
+            "user_id": uid,
+            "username": p["username"],
+            "max_devs": max_devs,
+            "run_minutes": run_min,
+            "hot_minutes": len(seq),
+            "first_hot": first_min,
+            "last_hot": last_min,
+            "risk": "high" if max_devs >= 5 or run_min >= 60
+                    else ("medium" if max_devs >= 3 or run_min >= 20 else "low"),
+        })
+    out.sort(key=lambda x: (-x["run_minutes"], -x["max_devs"]))
+    out = out[:limit]
+    if not out:
+        return {"status": "success", "data": [], "days": days,
+                "min_devs": min_devs, "count": 0}
+
+    names = [o["username"] for o in out]
     ph = ",".join("?" * len(names))
     ip_rows = _kv_rows(
         "SELECT username, remote_ip AS ip, COUNT(*) AS n FROM session_snap "
@@ -456,28 +503,15 @@ async def shared_accounts(days: int = 1, min_ips: int = 2, limit: int = 50):
     agg_map = {r["username"]: (int(r["ip_total"] or 0), int(r["dev_total"] or 0))
                for r in agg_rows}
 
-    out = []
-    for r in rows:
-        u = r["username"]
-        mx = int(r.get("max_ips") or 0)
+    for o in out:
+        u = o["username"]
         ip_total, dev_total = agg_map.get(u, (0, 0))
-        head = ip_map.get(u, [])[:8]
-        cls = sorted(cl_map.get(u, []), key=lambda x: -x["devices"])[:6]
-        out.append({
-            "username": u,
-            "max_ips": mx,
-            "max_devs": int(r.get("max_devs") or 0),
-            "hot_minutes": int(r.get("hot_minutes") or 0),
-            "first_hot": r.get("first_hot"),
-            "last_hot": r.get("last_hot"),
-            "ip_total": ip_total,
-            "dev_total": dev_total,
-            "ips": head,
-            "clients": cls,
-            "risk": "high" if mx >= 5 else ("medium" if mx >= 3 else "low"),
-        })
+        o["ip_total"] = ip_total
+        o["dev_total"] = dev_total
+        o["ips"] = ip_map.get(u, [])[:8]
+        o["clients"] = sorted(cl_map.get(u, []), key=lambda x: -x["devices"])[:6]
     return {"status": "success", "data": out, "days": days,
-            "min_ips": min_ips, "count": len(out)}
+            "min_devs": min_devs, "count": len(out)}
 
 
 def parse_emby_utc(date_str):

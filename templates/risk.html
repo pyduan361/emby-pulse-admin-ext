@@ -51,7 +51,7 @@
                 </p>
                 <p class="text-[14px] md:text-[15px] font-bold text-gray-800 dark:text-gray-100 leading-relaxed mb-4">
                     <span class="inline-flex items-center gap-1.5 mr-1 px-2 py-0.5 rounded-lg bg-red-500/10 text-red-500 text-[11px] font-black align-middle"><i class="fa-solid fa-user-group"></i> 共享号</span>
-                    同一分钟出现 <span id="rule-shared-ips" class="inline-block min-w-[1.6em] text-center px-1.5 py-0.5 rounded-lg bg-brand-500/10 text-brand-600 dark:text-brand-400 font-black">3</span> 个不同 IP 的账号，立即<span id="rule-shared-action" class="font-black text-red-500">封禁该账号</span>并中断全部播放。
+                    同一账号同时播放设备超过 <span id="rule-shared-devs" class="inline-block min-w-[1.6em] text-center px-1.5 py-0.5 rounded-lg bg-brand-500/10 text-brand-600 dark:text-brand-400 font-black">2</span> 台并持续 <span id="rule-shared-minutes" class="inline-block min-w-[1.6em] text-center px-1.5 py-0.5 rounded-lg bg-brand-500/10 text-brand-600 dark:text-brand-400 font-black">10</span> 分钟以上，立即<span id="rule-shared-action" class="font-black text-red-500">踢下线</span>（不封号，可重新登录）。
                 </p>
                 <div class="grid grid-cols-2 md:grid-cols-4 gap-2.5">
                     <div class="bg-white/80 dark:bg-black/20 border border-gray-100 dark:border-white/5 rounded-[14px] px-3 py-2.5"><div class="text-[10px] font-black text-brand-500 mb-1">STEP 1</div><div class="text-[11px] font-bold text-gray-600 dark:text-gray-300">播放事件触发</div></div>
@@ -168,14 +168,18 @@
             </div>
             <div class="p-4 bg-white dark:bg-apple-hoverDark rounded-2xl border border-gray-100 dark:border-white/5 shadow-sm">
                 <h4 class="font-bold text-[14px] mb-1">共享号自动处置</h4>
-                <p class="text-[11px] text-gray-500 mb-3">同一分钟出现多个不同 IP 的账号（共享号检测同口径）</p>
+                <p class="text-[11px] text-gray-500 mb-3">同一账号同时播放设备超限并持续够久（与客户端页共享号检测同口径）</p>
+                <div class="flex items-center gap-3 mb-2">
+                    <input type="number" id="cfg-shared-devs" min="2" max="10" class="w-20 bg-gray-50 dark:bg-black/20 text-center font-bold text-lg p-2 rounded-xl border border-gray-200 dark:border-white/10 outline-none focus:border-brand-500">
+                    <span class="text-[12px] text-gray-500">台设备同时播放（含）以上即视为超限</span>
+                </div>
                 <div class="flex items-center gap-3 mb-3">
-                    <input type="number" id="cfg-shared-ips" min="2" max="20" class="w-20 bg-gray-50 dark:bg-black/20 text-center font-bold text-lg p-2 rounded-xl border border-gray-200 dark:border-white/10 outline-none focus:border-brand-500">
-                    <span class="text-[12px] text-gray-500">个不同 IP / 同一分钟即判定为共享号</span>
+                    <input type="number" id="cfg-shared-minutes" min="1" max="180" class="w-20 bg-gray-50 dark:bg-black/20 text-center font-bold text-lg p-2 rounded-xl border border-gray-200 dark:border-white/10 outline-none focus:border-brand-500">
+                    <span class="text-[12px] text-gray-500">分钟连续同播即判定为共享号</span>
                 </div>
                 <select id="cfg-shared-action" class="w-full bg-gray-50 dark:bg-black/20 font-bold text-[13px] p-2.5 rounded-xl border border-gray-200 dark:border-white/10 outline-none focus:border-brand-500">
-                    <option value="ban">自动封禁账号（停用并中断播放）</option>
-                    <option value="kick">自动中断全部播放</option>
+                    <option value="kick">踢下线（中断播放并注销会话，可重新登录）</option>
+                    <option value="ban">自动封禁账号（停用并踢下线）</option>
                     <option value="off">仅展示，不自动处置</option>
                 </select>
             </div>
@@ -328,10 +332,12 @@
             const enabled = !!c.enable_risk_control;
             document.getElementById('rule-limit').textContent = limit;
             document.getElementById('rule-limit-2').textContent = limit;
-            const sharedIps = Number(c.shared_min_ips) || 3;
-            const sharedAction = c.shared_auto_action || 'ban';
-            document.getElementById('rule-shared-ips').textContent = sharedIps;
-            const sharedText = !enabled ? '不处置' : (sharedAction === 'ban' ? '封禁该账号' : (sharedAction === 'kick' ? '中断全部播放' : '仅记录不处置'));
+            const sharedDevs = Number(c.shared_min_devs) || 3;
+            const sharedMinutes = Number(c.shared_min_minutes) || 10;
+            const sharedAction = c.shared_auto_action || 'kick';
+            document.getElementById('rule-shared-devs').textContent = Math.max(1, sharedDevs - 1);
+            document.getElementById('rule-shared-minutes').textContent = sharedMinutes;
+            const sharedText = !enabled ? '不处置' : (sharedAction === 'ban' ? '封禁该账号' : (sharedAction === 'kick' ? '踢下线' : '仅记录不处置'));
             document.getElementById('rule-shared-action').textContent = sharedText;
             const badge = document.getElementById('rule-status');
             const cls = {
@@ -353,8 +359,9 @@
             document.getElementById('cfg-enable').checked = cfgData.enable_risk_control;
             document.getElementById('cfg-limit').value = cfgData.default_max_concurrent;
             document.getElementById('cfg-action').value = cfgData.risk_auto_action || 'ban';
-            document.getElementById('cfg-shared-ips').value = cfgData.shared_min_ips || 3;
-            document.getElementById('cfg-shared-action').value = cfgData.shared_auto_action || 'ban';
+            document.getElementById('cfg-shared-devs').value = cfgData.shared_min_devs || 3;
+            document.getElementById('cfg-shared-minutes').value = cfgData.shared_min_minutes || 10;
+            document.getElementById('cfg-shared-action').value = cfgData.shared_auto_action || 'kick';
             const modal = document.getElementById('config-modal');
             modal.classList.remove('hidden'); void modal.offsetWidth; modal.classList.remove('opacity-0'); modal.querySelector('div').classList.remove('scale-95');
         } catch(e) {}
@@ -365,7 +372,7 @@
     }
     async function saveConfig() {
         try {
-            const res = await fetch('/api/risk/config', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ enable_risk_control: document.getElementById('cfg-enable').checked, default_max_concurrent: parseInt(document.getElementById('cfg-limit').value), risk_auto_action: document.getElementById('cfg-action').value, shared_min_ips: parseInt(document.getElementById('cfg-shared-ips').value), shared_auto_action: document.getElementById('cfg-shared-action').value }) });
+            const res = await fetch('/api/risk/config', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ enable_risk_control: document.getElementById('cfg-enable').checked, default_max_concurrent: parseInt(document.getElementById('cfg-limit').value), risk_auto_action: document.getElementById('cfg-action').value, shared_min_devs: parseInt(document.getElementById('cfg-shared-devs').value), shared_min_minutes: parseInt(document.getElementById('cfg-shared-minutes').value), shared_auto_action: document.getElementById('cfg-shared-action').value }) });
             if(res.ok) { closeConfigModal(); alert('✅ 配置已应用'); fetchRuleConfig(); fetchRiskData(); }
         } catch(e) {}
     }

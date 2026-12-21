@@ -126,12 +126,13 @@ def auto_enforce(uid: str, username: str, sessions: list, limit: int) -> dict:
 
 
 # ==========================================
-# 🎭 共享号自动处置：同一分钟多 IP
+# 🎭 共享号自动处置：同时播放设备 > 2 台且持续 10 分钟
 # ==========================================
-# 共享号检测（客户端页卡片）原本只做画像展示，命中后没有任何处置。
-# 并发越界规则只看「正在播放」的会话，账号多端在线但没同时播视频时也不会触发。
-# 这里按卡片同一口径（同一分钟 >= N 个不同 IP）做自动处置，复用 risk_auto_action 的
-# 处置力度（独立开关 shared_auto_action，可单独关闭）。
+# 旧口径是「同一分钟 >= N 个不同 IP」，它会误伤手机切 Wi-Fi/蜂窝、家庭宽带
+# NAT 下同户多人，也不能反映「真的同时在播」。改为按播放行为判定：
+#   同一账号，同一分钟里「正在播放（有内容且未暂停）」的不同设备数 > 2 台，
+#   并且这种状态连续保持满 shared_min_minutes 分钟，才判定为共享号并踢下线。
+# 计数单位仍然是分钟快照（session_snap），不认请求数。
 _shared_lock = threading.Lock()
 _shared_handled: dict = {}          # uid -> (last_ts, last_ok)
 _SHARED_BAN_TTL = 3600.0            # 封禁成功后同一账号 1 小时内不重复封/刷日志
@@ -139,34 +140,80 @@ _SHARED_KICK_TTL = 600.0            # 踢出后 10 分钟内不重复处置
 _SHARED_FAIL_TTL = 300.0            # 处置失败 5 分钟后重试
 
 
-def _shared_candidates(minutes: int = 2, min_ips: int = 3) -> list:
-    """最近 minutes 分钟内，同一分钟出现 >= min_ips 个不同 IP 的账号。
+def _shared_candidates(minutes: int = 30, min_devs: int = 3,
+                       min_minutes: int = 10) -> list:
+    """找出「同时播放设备 > min_devs-1 台、连续保持 >= min_minutes 分钟」的账号。
 
-    数据源与「共享号检测」卡片一致：session_snap 按分钟聚合。返回按 IP 数倒序。
+    口径：
+      · 只看正在播放：item_id 非空且 paused=0（暂停、挂着浏览都不算）；
+      · 按 device_id 去重：同一设备残留多条会话只算一路；
+      · 同一分钟设备数 >= min_devs 记为一个「超限分钟」；
+      · 只有连续的超限分钟数达到 min_minutes 才算共享号（中间断 1 分钟即重新计数，
+        避免只是短暂多设备切换被误判）。
+    返回按 (连续分钟数, 设备数) 倒序，最多 100 个。
     """
+    minutes = max(1, int(minutes))
     since = time.strftime("%Y-%m-%d %H:%M",
-                          time.localtime(time.time() - max(1, int(minutes)) * 60))
+                          time.localtime(time.time() - minutes * 60))
     conn = sqlite3.connect(DB_PATH, timeout=3)
     try:
         rows = conn.execute(
-            "SELECT user_id, username, MAX(ips) AS mips, MAX(devs) AS mdevs, "
-            "MAX(minute) AS last_minute FROM ("
-            "SELECT user_id, username, minute, COUNT(DISTINCT remote_ip) AS ips, "
+            "SELECT user_id, username, minute, "
             "COUNT(DISTINCT device_id) AS devs FROM session_snap "
             "WHERE minute >= ? AND user_id IS NOT NULL AND user_id != '' "
             "AND username IS NOT NULL AND username != '' "
-            "AND remote_ip IS NOT NULL AND remote_ip != '' "
-            "GROUP BY user_id, username, minute) WHERE ips >= ? "
-            "GROUP BY user_id, username ORDER BY mips DESC, mdevs DESC LIMIT 100",
-            (since, int(min_ips))).fetchall()
+            "AND device_id IS NOT NULL AND device_id != '' "
+            "AND item_id IS NOT NULL AND item_id != '' AND paused = 0 "
+            "GROUP BY user_id, username, minute HAVING devs >= ? "
+            "ORDER BY user_id, minute",
+            (since, int(min_devs))).fetchall()
     finally:
         conn.close()
-    return [{"user_id": r[0], "username": r[1], "ips": int(r[2] or 0),
-             "devs": int(r[3] or 0), "minute": r[4]} for r in rows]
+
+    # 按账号聚合成连续区间：分钟连续才累加，断开就从新的一段开始
+    per_user: dict = {}
+    for uid, uname, minute, devs in rows:
+        per_user.setdefault(uid, {"username": uname, "minutes": []})["minutes"].append(
+            (minute, int(devs or 0)))
+
+    out = []
+    need = max(1, int(min_minutes))
+    for uid, info in per_user.items():
+        seq = sorted(info["minutes"])
+        run = []          # 当前连续段 [(minute, devs), ...]
+        best = None       # (连续分钟数, 最大设备数, 起始分钟, 结束分钟)
+        prev = None
+        for minute, devs in seq:
+            contiguous = False
+            if prev is not None:
+                try:
+                    t0 = time.mktime(time.strptime(prev, "%Y-%m-%d %H:%M"))
+                    t1 = time.mktime(time.strptime(minute, "%Y-%m-%d %H:%M"))
+                    contiguous = abs(t1 - t0) <= 61     # 相邻分钟（容 1 分钟抖动）
+                except Exception:
+                    contiguous = False
+            if not contiguous:
+                run = []
+            run.append((minute, devs))
+            prev = minute
+            if len(run) >= need:
+                cur = (len(run), max(d for _m, d in run), run[0][0], run[-1][0])
+                if best is None or (cur[0], cur[1]) > (best[0], best[1]):
+                    best = cur
+        if best:
+            out.append({"user_id": uid, "username": info["username"],
+                        "devs": best[1], "minutes_run": best[0],
+                        "minute": best[3], "first_minute": best[2]})
+    out.sort(key=lambda x: (-x["minutes_run"], -x["devs"]))
+    return out[:100]
 
 
-def _kick_user_all_sessions(uid: str, reason: str) -> int:
-    """停掉指定账号当前所有会话（共享号处置用）。"""
+def _kick_user_all_sessions(uid: str, reason: str, offline: bool = False) -> int:
+    """停掉指定账号当前所有会话（共享号处置用）。
+
+    offline=True 时额外把用户从会话注销（真正踢下线，需重新登录），
+    不改设备授权、不封号——共享号只做断流+下线，可自行重新登录。
+    """
     host = cfg.get("emby_host", "").rstrip('/')
     api_key = cfg.get("emby_api_key", "")
     if not host or not api_key:
@@ -184,62 +231,80 @@ def _kick_user_all_sessions(uid: str, reason: str) -> int:
     for s in sessions:
         if s.get("UserId") != uid:
             continue
-        if kick_session(s.get("Id", ""), reason):
+        sid = s.get("Id", "")
+        if kick_session(sid, reason):
             kicked += 1
+        if offline and sid:
+            # 注销会话 = 踢下线：客户端连接断开，需重新登录
+            try:
+                r = requests.post(f"{host}/emby/Sessions/{sid}/Users/{uid}/Delete",
+                                  headers={"X-Emby-Token": api_key}, timeout=8)
+                if r.status_code in (200, 204):
+                    kicked += 0          # 已计入上面的 kick，这里只做下线
+            except Exception as e:
+                logger.warning(f"[风控] 共享号注销会话失败 {sid}: {e}")
     return kicked
 
 
-def auto_enforce_shared(uid: str, username: str, ips: int, devs: int,
+def auto_enforce_shared(uid: str, username: str, devs: int, minutes_run: int,
                         minute: str, action: str) -> dict:
-    """按配置处置共享号（同一分钟多 IP 账号）。返回 {"action","kicked","success"}。"""
+    """按配置处置共享号（同时播放设备超限且持续够久）。返回 {"action","kicked","success"}。"""
     action = str(action or "off").lower()
     if action not in ("kick", "ban"):
         return {"action": "off", "kicked": 0, "success": False}
-    detail = f"同一分钟 {ips} 个不同 IP（{devs} 台设备，{minute}）"
+    detail = f"同时 {devs} 台设备播放并持续 {minutes_run} 分钟（截至 {minute}）"
     if action == "ban":
         if not ban_user(uid):
             logger.warning(f"[风控] 共享号自动封禁 {username} 失败")
             return {"action": "ban", "kicked": 0, "success": False}
-        kicked = _kick_user_all_sessions(uid, f"共享号多IP自动封禁（{detail}）")
-        log_risk_action(uid, username, "ban", f"共享号多IP自动封禁：{detail}，中断 {kicked} 路")
+        kicked = _kick_user_all_sessions(uid, f"共享号多设备自动封禁（{detail}）", offline=True)
+        log_risk_action(uid, username, "ban", f"共享号多设备自动封禁：{detail}，中断 {kicked} 路")
         add_sys_notification(
             notify_type="risk",
             title=f"⚡ 已自动封禁共享号: {username}",
-            message=f"{detail} 同时在线，系统已停用账号并中断 {kicked} 路播放。",
+            message=f"{detail}，系统已停用账号并踢下线 {kicked} 路播放。",
             action_url="/risk",
         )
         return {"action": "ban", "kicked": kicked, "success": True}
 
-    kicked = _kick_user_all_sessions(uid, f"共享号多IP自动中断（{detail}）")
+    kicked = _kick_user_all_sessions(uid, f"共享号多设备自动踢下线（{detail}）", offline=True)
     if kicked:
-        log_risk_action(uid, username, "kick", f"共享号多IP自动中断 {kicked} 路：{detail}")
+        log_risk_action(uid, username, "kick", f"共享号多设备踢下线 {kicked} 路：{detail}")
         add_sys_notification(
             notify_type="risk",
-            title=f"⚡ 已自动中断共享号: {username}",
-            message=f"{detail} 同时在线，系统已中断 {kicked} 路播放。",
+            title=f"⚡ 已踢下线共享号: {username}",
+            message=f"{detail}，系统已中断 {kicked} 路播放并踢下线，可重新登录。",
             action_url="/risk",
         )
     return {"action": "kick", "kicked": kicked, "success": kicked > 0}
 
 
 def scan_shared_accounts() -> int:
-    """按共享号口径扫描并自动处置。返回本轮处置账号数。"""
+    """按共享号口径（同时播放设备 > 2 台且持续 >= 10 分钟）扫描并处置。"""
     if not cfg.get("enable_risk_control", True):
         return 0
-    action = str(cfg.get("shared_auto_action", "ban") or "ban").lower()
+    action = str(cfg.get("shared_auto_action", "kick") or "kick").lower()
     if action not in ("kick", "ban"):
         return 0
     try:
-        min_ips = int(cfg.get("shared_min_ips", 3) or 3)
+        min_devs = int(cfg.get("shared_min_devs", 3) or 3)
     except Exception:
-        min_ips = 3
-    min_ips = max(2, min(min_ips, 20))
+        min_devs = 3
+    min_devs = max(2, min(min_devs, 10))
+    try:
+        min_minutes = int(cfg.get("shared_min_minutes", 10) or 10)
+    except Exception:
+        min_minutes = 10
+    min_minutes = max(1, min(min_minutes, 180))
     if not _shared_lock.acquire(False):
         return 0
     n = 0
     try:
         now = time.time()
-        for c in _shared_candidates(minutes=3, min_ips=min_ips):
+        # 窗口留足余量：要凑够连续 min_minutes 分钟，扫描窗口取 2 倍上限
+        window = max(15, min_minutes * 2)
+        for c in _shared_candidates(minutes=window, min_devs=min_devs,
+                                    min_minutes=min_minutes):
             uid = c["user_id"]
             last = _shared_handled.get(uid)
             if last:
@@ -249,14 +314,15 @@ def scan_shared_accounts() -> int:
                 if now - last_ts < ttl:
                     continue
             try:
-                res = auto_enforce_shared(uid, c["username"], c["ips"], c["devs"],
-                                          c["minute"], action)
+                res = auto_enforce_shared(uid, c["username"], c["devs"],
+                                          c["minutes_run"], c["minute"], action)
                 ok = bool(res.get("success"))
                 _shared_handled[uid] = (now, ok)
                 if ok:
                     n += 1
                 logger.info(f"[风控] 共享号处置 {c['username']} action={action} "
-                            f"ips={c['ips']} ok={ok} kicked={res.get('kicked', 0)}")
+                            f"devs={c['devs']} run={c['minutes_run']}min "
+                            f"ok={ok} kicked={res.get('kicked', 0)}")
             except Exception as e:
                 _shared_handled[uid] = (now, False)
                 logger.error(f"[风控] 共享号处置异常 {c.get('username')}: {e}")

@@ -5938,7 +5938,7 @@ class LoginDetectionKickTest(unittest.TestCase):
         self.assertIn("kick_device(s,", seg)
 
 class SharedAccountEnforceTest(unittest.TestCase):
-    """共享号（同一分钟多 IP）自动处置：检测口径、ban/kick 动作、去重、配置与页面展示。"""
+    """共享号（同时播放设备 > 2 台且持续 >= 10 分钟）自动处置：检测口径、动作、去重、配置与页面展示。"""
 
     def _read(self, *parts):
         with open(os.path.join(APP_ROOT, *parts), encoding="utf-8") as f:
@@ -5954,66 +5954,86 @@ class SharedAccountEnforceTest(unittest.TestCase):
         os.close(fd)
         return path
 
-    def test_shared_candidates_same_minute_multi_ip(self):
-        """同一分钟 >= min_ips 个不同 IP 才算共享号；跨分钟累计、IP 不足都不算。"""
+    def _minute(self, delta_minutes=0):
+        return time.strftime("%Y-%m-%d %H:%M",
+                             time.localtime(time.time() - delta_minutes * 60))
+
+    def test_shared_candidates_devices_sustained(self):
+        """同一账号同时播放设备数超限且连续够久才算共享号。
+        - u1: 连续 11 分钟 3 台设备同时播放 -> 命中（min_minutes=10）
+        - u2: 只有 2 台设备（不超 2 台）-> 不命中
+        - u3: 3 台设备但只持续 5 分钟 -> 不命中（时长不够）
+        - u4: 中间断了 1 分钟（不连续）-> 不命中
+        - u5: 设备 3 台但其中 1 台暂停 -> 有效仅 2 台 -> 不命中
+        - u6: 3 台设备但没有播放内容（item_id 为空，只在浏览）-> 不命中
+        """
         import sqlite3 as _sq
         from app.services import risk_service as R
         path = self._tmp_db()
         try:
             c = _sq.connect(path)
-            c.execute("CREATE TABLE session_snap(minute TEXT, user_id TEXT, username TEXT, "
-                      "device_id TEXT, remote_ip TEXT)")
-            now = time.strftime("%Y-%m-%d %H:%M")
-            old = time.strftime("%Y-%m-%d %H:%M", time.localtime(time.time() - 900))
-            # u1：同一分钟 3 个 IP -> 命中
-            for i in range(3):
-                c.execute("INSERT INTO session_snap VALUES(?,?,?,?,?)",
-                          (now, "u1", "Hamhub", f"d{i}", f"ip{i}"))
-            # u2：只有 2 个 IP，阈值 3 不命中
-            for i in range(2):
-                c.execute("INSERT INTO session_snap VALUES(?,?,?,?,?)",
-                          (now, "u2", "low", f"d{i}", f"ip{i}"))
-            # u3：两个分钟各只有 1 个 IP（跨分钟不累计）-> 不命中
-            for i in range(2):
-                c.execute("INSERT INTO session_snap VALUES(?,?,?,?,?)",
-                          (now, "u3", "cross", f"d{i}", f"ip{i}"))
-            # u4：15 分钟前的 3 IP -> 不在最近窗口，不命中
-            for i in range(3):
-                c.execute("INSERT INTO session_snap VALUES(?,?,?,?,?)",
-                          (old, "u4", "ancient", f"d{i}", f"ip{i}"))
+            c.execute("CREATE TABLE session_snap(minute TEXT, session_id TEXT, user_id TEXT, "
+                      "username TEXT, device_id TEXT, item_id TEXT, paused INTEGER)")
+            def add(user, uname, minute, devs, paused=0, item="i1"):
+                for d in range(devs):
+                    c.execute("INSERT INTO session_snap VALUES(?,?,?,?,?,?,?)",
+                              (minute, f"s-{uname}-{minute}-{d}", user, uname,
+                               f"{uname}-d{d}", item, paused))
+            # u1：最近 0..10 分钟，连续 11 个分钟，各 3 台在播
+            for k in range(11):
+                add("u1", "Hamhub", self._minute(k), 3)
+            # u2：2 台设备
+            for k in range(11):
+                add("u2", "low", self._minute(k), 2)
+            # u3：3 台但只 5 分钟
+            for k in range(5):
+                add("u3", "short", self._minute(k), 3)
+            # u4：断 1 分钟（第 5 分钟缺）
+            for k in range(11):
+                if k == 5:
+                    continue
+                add("u4", "gap", self._minute(k), 3)
+            # u5：3 台但 paused=1（暂停不算）
+            for k in range(11):
+                add("u5", "paused", self._minute(k), 3, paused=1)
+            # u6：没有播放内容
+            for k in range(11):
+                add("u6", "browse", self._minute(k), 3, item="")
             c.commit(); c.close()
             with mock.patch.object(R, "DB_PATH", path):
-                got = R._shared_candidates(minutes=2, min_ips=3)
+                got = R._shared_candidates(minutes=30, min_devs=3, min_minutes=10)
             names = [g["username"] for g in got]
             self.assertEqual(names, ["Hamhub"])
-            self.assertEqual(got[0]["ips"], 3)
             self.assertEqual(got[0]["devs"], 3)
+            self.assertGreaterEqual(got[0]["minutes_run"], 10)
         finally:
             os.unlink(path)
 
-    def test_scan_shared_ban_calls_enforce_and_dedupes(self):
+    def test_scan_shared_calls_enforce_and_dedupes(self):
         from app.services import risk_service as R
-        cand = [{"user_id": "u1", "username": "Hamhub", "ips": 3, "devs": 3,
-                 "minute": "2026-12-21 17:40"}]
+        cand = [{"user_id": "u1", "username": "Hamhub", "devs": 3,
+                 "minutes_run": 11, "minute": "2026-12-21 17:40",
+                 "first_minute": "2026-12-21 17:30"}]
         calls = []
-        fake_cfg = {"enable_risk_control": True, "shared_auto_action": "ban",
-                    "shared_min_ips": 3}
+        fake_cfg = {"enable_risk_control": True, "shared_auto_action": "kick",
+                    "shared_min_devs": 3, "shared_min_minutes": 10}
         with mock.patch.object(R, "cfg", fake_cfg), \
                 mock.patch.object(R, "_shared_candidates", return_value=cand), \
                 mock.patch.object(R, "auto_enforce_shared",
-                                  side_effect=lambda *a: (calls.append(a) or {"action": "ban", "success": True, "kicked": 3})):
+                                  side_effect=lambda *a: (calls.append(a) or {"action": "kick", "success": True, "kicked": 3})):
             self.assertEqual(R.scan_shared_accounts(), 1)
             # 同一账号在 TTL 内不重复处置/刷日志
             self.assertEqual(R.scan_shared_accounts(), 0)
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0][0], "u1")
         self.assertEqual(calls[0][2], 3)
-        self.assertEqual(calls[0][5], "ban")
+        self.assertEqual(calls[0][3], 11)
+        self.assertEqual(calls[0][5], "kick")
 
     def test_scan_shared_action_off_does_nothing(self):
         from app.services import risk_service as R
         fake_cfg = {"enable_risk_control": True, "shared_auto_action": "off",
-                    "shared_min_ips": 3}
+                    "shared_min_devs": 3, "shared_min_minutes": 10}
         with mock.patch.object(R, "cfg", fake_cfg), \
                 mock.patch.object(R, "_shared_candidates") as cand, \
                 mock.patch.object(R, "auto_enforce_shared") as enf:
@@ -6021,42 +6041,71 @@ class SharedAccountEnforceTest(unittest.TestCase):
         cand.assert_not_called()
         enf.assert_not_called()
 
-    def test_auto_enforce_shared_ban_stops_all_sessions(self):
+    def test_auto_enforce_shared_kick_is_offline_and_unbans(self):
+        """默认动作 kick = 停播 + 注销会话（踢下线），不封号。"""
+        from app.services import risk_service as R
+        with mock.patch.object(R, "ban_user") as ban, \
+                mock.patch.object(R, "_kick_user_all_sessions", return_value=2) as kick, \
+                mock.patch.object(R, "log_risk_action") as log, \
+                mock.patch.object(R, "add_sys_notification") as note:
+            res = R.auto_enforce_shared("u1", "Hamhub", 3, 11, "2026-12-21 17:40", "kick")
+        self.assertTrue(res["success"])
+        self.assertEqual(res["kicked"], 2)
+        ban.assert_not_called()
+        kick.assert_called_once()
+        # offline 必须为 True（真正踢下线）
+        self.assertTrue(kick.call_args[1].get("offline"))
+        self.assertEqual(log.call_args[0][2], "kick")
+        self.assertIn("共享号", log.call_args[0][3])
+        self.assertIn("11 分钟", log.call_args[0][3])
+        note.assert_called_once()
+
+    def test_auto_enforce_shared_ban(self):
         from app.services import risk_service as R
         with mock.patch.object(R, "ban_user", return_value=True) as ban, \
                 mock.patch.object(R, "_kick_user_all_sessions", return_value=2) as kick, \
                 mock.patch.object(R, "log_risk_action") as log, \
-                mock.patch.object(R, "add_sys_notification") as note:
-            res = R.auto_enforce_shared("u1", "Hamhub", 3, 3, "2026-12-21 17:40", "ban")
+                mock.patch.object(R, "add_sys_notification"):
+            res = R.auto_enforce_shared("u1", "Hamhub", 3, 11, "2026-12-21 17:40", "ban")
         self.assertTrue(res["success"])
         self.assertEqual(res["kicked"], 2)
         ban.assert_called_once_with("u1")
         kick.assert_called_once()
         self.assertEqual(log.call_args[0][2], "ban")
-        self.assertIn("共享号", log.call_args[0][3])
-        self.assertIn("3 个不同 IP", log.call_args[0][3])
-        note.assert_called_once()
 
-    def test_auto_enforce_shared_kick_and_off(self):
+    def test_auto_enforce_shared_off(self):
         from app.services import risk_service as R
-        with mock.patch.object(R, "_kick_user_all_sessions", return_value=1) as kick, \
-                mock.patch.object(R, "log_risk_action") as log, \
-                mock.patch.object(R, "add_sys_notification"):
-            res = R.auto_enforce_shared("u1", "Hamhub", 3, 3, "m", "kick")
-        self.assertTrue(res["success"])
-        self.assertEqual(kick.call_count, 1)
-        self.assertEqual(log.call_args[0][2], "kick")
-        # off 不动作
         with mock.patch.object(R, "ban_user") as ban, \
-                mock.patch.object(R, "_kick_user_all_sessions") as kick2:
-            res2 = R.auto_enforce_shared("u1", "Hamhub", 3, 3, "m", "off")
-        self.assertEqual(res2["action"], "off")
-        ban.assert_not_called(); kick2.assert_not_called()
+                mock.patch.object(R, "_kick_user_all_sessions") as kick:
+            res = R.auto_enforce_shared("u1", "Hamhub", 3, 11, "m", "off")
+        self.assertEqual(res["action"], "off")
+        ban.assert_not_called(); kick.assert_not_called()
+
+    def test_offline_kicks_and_logouts_session(self):
+        """_kick_user_all_sessions(offline): 停播 + 注销会话两步都调。"""
+        from app.services import risk_service as R
+        fake_res = mock.Mock()
+        fake_res.status_code = 200
+        fake_res.json.return_value = [
+            {"Id": "s1", "UserId": "u1"},
+            {"Id": "s2", "UserId": "u2"},
+        ]
+        posts = []
+        with mock.patch.object(R, "resilient_get", return_value=fake_res), \
+                mock.patch.object(R, "kick_session", return_value=True) as ks, \
+                mock.patch.object(R.requests, "post",
+                                  side_effect=lambda url, **kw: (posts.append(url), mock.Mock(status_code=204))[1]), \
+                mock.patch.object(R.cfg, "get", side_effect=lambda k, d=None: "u1" if k == "emby_host" else ("k" if k == "emby_api_key" else d)):
+            n = R._kick_user_all_sessions("u1", "出门", offline=True)
+        self.assertEqual(n, 1)
+        self.assertTrue(any("/Sessions/s1/Users/u1/Delete" in p for p in posts))
+        self.assertFalse(any("/s2/" in p for p in posts))
 
     def test_source_and_config_wiring(self):
         from app.core.config import DEFAULT_CONFIG
-        self.assertEqual(DEFAULT_CONFIG["shared_auto_action"], "ban")
-        self.assertEqual(DEFAULT_CONFIG["shared_min_ips"], 3)
+        self.assertEqual(DEFAULT_CONFIG["shared_auto_action"], "kick")
+        self.assertEqual(DEFAULT_CONFIG["shared_min_devs"], 3)
+        self.assertEqual(DEFAULT_CONFIG["shared_min_minutes"], 10)
         rs = self._read("app", "services", "risk_service.py")
         self.assertIn("def scan_shared_accounts", rs)
         self.assertIn("def auto_enforce_shared", rs)
@@ -6065,10 +6114,13 @@ class SharedAccountEnforceTest(unittest.TestCase):
         self.assertIn("scan_shared_accounts()", loop)
         rp = self._read("app", "routers", "risk.py")
         self.assertIn("shared_auto_action", rp)
-        self.assertIn("shared_min_ips", rp)
+        self.assertIn("shared_min_devs", rp)
+        self.assertIn("shared_min_minutes", rp)
         tpl = self._read("templates", "risk.html")
         self.assertIn("共享号自动处置", tpl)
-        self.assertIn('id="cfg-shared-ips"', tpl)
+        self.assertIn('id="cfg-shared-devs"', tpl)
+        self.assertIn('id="cfg-shared-minutes"', tpl)
         self.assertIn('id="cfg-shared-action"', tpl)
-        self.assertIn('id="rule-shared-ips"', tpl)
+        self.assertIn('id="rule-shared-devs"', tpl)
+        self.assertIn('id="rule-shared-minutes"', tpl)
         self.assertIn("shared_auto_action: document.getElementById('cfg-shared-action').value", tpl)

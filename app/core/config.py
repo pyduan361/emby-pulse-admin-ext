@@ -98,10 +98,12 @@ DEFAULT_CONFIG = {
     "risk_auto_action": "ban",
     # 风控总开关：默认开启，全链路统一（scan/get_config/schema 同此值）
     "enable_risk_control": True,
-    # 共享号自动处置：同一分钟出现 >= shared_min_ips 个不同 IP 的账号
-    # off / kick / ban（默认 ban，与并发越界处置保持一致；可单独在风控页关闭）
-    "shared_auto_action": "ban",
-    "shared_min_ips": 3,
+    # 共享号自动处置：同一账号「同时在线播放设备 > shared_min_devs-1 台」
+    # 且连续同播 >= shared_min_minutes 分钟，判定为共享号。
+    # off / kick / ban（默认 kick：踢下线不封号，可重新登录；风控页可改）
+    "shared_auto_action": "kick",
+    "shared_min_devs": 3,       # 同时播放设备数阈值：> 2 台即命中
+    "shared_min_minutes": 10,   # 连续同播时长阈值（分钟）
     # 未单独设置并发上限时的兜底值
     "default_max_concurrent": 2,
     # 开放注册：>0 表示最多允许这么多用户，0 表示不限（但需邀请码）
