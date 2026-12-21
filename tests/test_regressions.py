@@ -5672,3 +5672,63 @@ class ClientControlVisibilityTest(unittest.TestCase):
         clients_py = self._read("app", "routers", "clients.py")
         # 合并已有项 / 新增 / 删除 三条写库路径都必须立即失效缓存
         self.assertGreaterEqual(clients_py.count("CR._bust()"), 3)
+
+
+class ClientBanAuditTest(unittest.TestCase):
+    """黑名单词中追杀 + 拦截审计 + 只在播放会话判定（看数据不封）。"""
+
+    def _read(self, *parts):
+        with open(os.path.join(APP_ROOT, *parts), encoding="utf-8") as f:
+            return f.read()
+
+    def test_contains_match_catches_midword_clients(self):
+        from app.core.client_rules import key_hit, canon_app
+        bl = {"emby", "infuselibrary", "themby", "网易爆米花"}
+        # 词中写法：魔改客户端把 emby 藏在中间
+        for raw in ("TVXEmby", "qEmby", "Scripting Emby", "Emby Theater", "Emby Web"):
+            self.assertTrue(key_hit(canon_app(raw), bl, mode="contains"), raw)
+        # 老误杀仍不回归：上报短于名单，包含模式下也不会反向命中
+        self.assertFalse(key_hit(canon_app("Infuse-Direct"), bl, mode="contains"))
+        # 白名单仍走保守 prefix
+        self.assertFalse(key_hit(canon_app("TVXEmby"), {"emby"}))
+
+    def test_decide_uses_contains_for_blacklist(self):
+        rules = self._read("app", "core", "client_rules.py")
+        self.assertIn('key_hit(key, blacklist_keys(), mode="contains")', rules)
+        self.assertIn('if key_hit(key, whitelist_keys()):', rules)
+        self.assertIn('key_hit(key, bl, mode="contains")', rules)
+        self.assertIn('"blocked": _key_hit(key, blocked, mode="contains")',
+                      self._read("app", "routers", "clients.py"))
+
+    def test_audit_written_only_on_successful_kick(self):
+        ops = self._read("app", "services", "admin_ops.py")
+        self.assertIn("def audit_client_block(", ops)
+        self.assertIn('audit("client_block", client, detail, source=source)', ops)
+        self.assertIn("_BLOCK_AUDIT_TTL", ops)
+        # 调用点必须位于 kick_session 成功分支内
+        seg = ops[ops.index("def enforce_client_bans"):ops.index("def start_enforcer")]
+        self.assertIn("if kick_session(", seg)
+        self.assertIn("audit_client_block(client, s,", seg)
+        self.assertIn("if verdict[\"reason\"] == \"not_in_whitelist\":", seg)
+
+    def test_audit_api_and_ui(self):
+        api = self._read("app", "routers", "clients.py")
+        self.assertIn('@router.get("/api/clients/ban-audit")', api)
+        self.assertIn("WHERE action = 'client_block'", api)
+        tpl = self._read("templates", "clients.html")
+        self.assertIn('id="tab-audit"', tpl)
+        self.assertIn('id="panel-audit"', tpl)
+        self.assertIn("fetchBanAudit()", tpl)
+        self.assertIn("/api/clients/ban-audit", tpl)
+
+    def test_only_playing_sessions_are_judged(self):
+        """网页看数据不封：判定链路只喂带 NowPlayingItem 的会话。"""
+        ops = self._read("app", "services", "admin_ops.py")
+        # 刷新播放会话时过滤掉没有 NowPlayingItem 的（纯浏览/看数据）
+        self.assertIn('if s.get("NowPlayingItem")]', ops)
+        seg = ops[ops.index("def enforce_client_bans"):ops.index("def start_enforcer")]
+        self.assertIn("for s in playing_sessions():", seg)
+        self.assertNotIn("for s in list_sessions():", seg)
+        # 接口注释也明确该语义
+        self.assertIn("网页看数据不会产生 NowPlayingItem",
+                      self._read("app", "routers", "clients.py"))

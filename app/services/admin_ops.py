@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import datetime
+import json
 import logging
 import random
 import re
@@ -92,6 +93,36 @@ def audit(action: str, target: str, detail: str = "", source: str = "bot"):
         )
     except Exception as e:
         logger.warning(f"[管理] 审计写入失败: {e}")
+
+
+# 客户端命中黑名单的拦截审计：守护线程每 15s 一轮，同一个会话会被反复扫到。
+# 用会话 ID 做 5 分钟去重，避免审计表被同一条播放灌满；会话结束换新 ID 会重新记。
+_BLOCK_AUDIT_TTL = 300.0
+_block_audit_at: dict = {}
+
+
+def audit_client_block(client: str, session: dict, reason: str, source: str = "enforcer"):
+    """记录一次真实拦截（调用方必须已确认踢出成功）。"""
+    sid = session.get("Id") or ""
+    now = time.time()
+    if sid and now - _block_audit_at.get(sid, 0.0) < _BLOCK_AUDIT_TTL:
+        return False
+    if sid:
+        _block_audit_at[sid] = now
+        if len(_block_audit_at) > 500:  # 防止长跑内存膨胀
+            for k in [k for k, v in _block_audit_at.items() if now - v > _BLOCK_AUDIT_TTL]:
+                _block_audit_at.pop(k, None)
+
+    detail = json.dumps({
+        "device": session.get("DeviceName", "未知设备"),
+        "device_id": session.get("DeviceId", ""),
+        "user": session.get("UserName", "未知用户"),
+        "client": client,
+        "reason": reason,
+        "session_id": sid,
+    }, ensure_ascii=False)
+    audit("client_block", client, detail, source=source)
+    return True
 
 
 # ==============================================================
@@ -707,6 +738,12 @@ def enforce_client_bans() -> int:
                         CR.record_seen(client, verdict="pending")
                     except Exception:
                         pass
+                # 真实拦截留痕：谁、哪台设备、哪个客户端、命中原因。
+                # 只按播放会话判定，所以「网页看数据」没有 NowPlayingItem，永远不会走到这里。
+                try:
+                    audit_client_block(client, s, verdict.get("reason", "blocked"))
+                except Exception:
+                    pass
     except Exception as e:
         logger.warning(f"[管理] 客户端封禁扫描异常: {e}")
     return n

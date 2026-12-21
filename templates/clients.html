@@ -254,6 +254,9 @@
             <button id="tab-pending" onclick="switchPolicyTab('pending')" class="px-3 pb-2.5 text-[12px] font-black border-b-2 transition-colors">
                 待确认 <span id="pending-count" class="font-mono text-[10px] opacity-70">0</span>
             </button>
+            <button id="tab-audit" onclick="switchPolicyTab('audit')" class="px-3 pb-2.5 text-[12px] font-black border-b-2 transition-colors">
+                拦截记录 <span id="audit-count" class="font-mono text-[10px] opacity-70">0</span>
+            </button>
         </div>
 
         <div id="panel-wl" class="px-6 pb-6">
@@ -283,6 +286,13 @@
                 白名单模式下被拒、且不在黑名单里的客户端。放行后立即恢复；封禁会写入黑名单。
             </p>
             <ul id="pending-ul" class="mt-3 space-y-2 max-h-72 overflow-y-auto mac-scrollbar pr-1"></ul>
+        </div>
+
+        <div id="panel-audit" class="px-6 pb-6 hidden">
+            <p class="text-[11px] text-gray-500 dark:text-gray-400 mt-3 leading-relaxed">
+                命中名单并<b class="text-gray-700 dark:text-gray-200">真实踢出</b>的播放会话。只看数据不播放不会记录；同一会话 5 分钟内只记一次。
+            </p>
+            <ul id="audit-ul" class="mt-3 space-y-2 max-h-72 overflow-y-auto mac-scrollbar pr-1"></ul>
         </div>
     </div>
 </div>
@@ -1079,13 +1089,50 @@ function switchPolicyTab(tab) {
     const off = 'px-3 pb-2.5 text-[12px] font-black border-b-2 transition-colors border-transparent text-gray-400 hover:text-gray-600 dark:hover:text-gray-200';
     const t1 = document.getElementById('tab-wl');
     const t2 = document.getElementById('tab-pending');
+    const t3 = document.getElementById('tab-audit');
     if (t1) t1.className = tab === 'wl' ? on : off;
     if (t2) t2.className = tab === 'pending' ? on : off;
+    if (t3) t3.className = tab === 'audit' ? on : off;
     const p1 = document.getElementById('panel-wl');
     const p2 = document.getElementById('panel-pending');
+    const p3 = document.getElementById('panel-audit');
     if (p1) p1.classList.toggle('hidden', tab !== 'wl');
     if (p2) p2.classList.toggle('hidden', tab !== 'pending');
+    if (p3) p3.classList.toggle('hidden', tab !== 'audit');
     if (tab === 'pending') fetchPending();
+    if (tab === 'audit') fetchBanAudit();
+}
+
+async function fetchBanAudit() {
+    const ul = document.getElementById('audit-ul');
+    if (!ul) return;
+    try {
+        const r = await fetch('/api/clients/ban-audit');
+        const d = await r.json();
+        const items = (d.status === 'success' ? d.data : []) || [];
+        const cnt = document.getElementById('audit-count');
+        if (cnt) cnt.textContent = items.length;
+        if (!items.length) {
+            ul.innerHTML = '<li class="py-6 text-center text-[12px] text-gray-400">暂无拦截记录（只有命中名单且正在播放的会话才会被拦截）</li>';
+            return;
+        }
+        const reasonText = { blacklist: '命中黑名单', not_in_whitelist: '不在白名单', legacy: '旧封禁表' };
+        ul.innerHTML = items.map(it => `
+            <li class="px-3 py-2.5 bg-red-50/60 dark:bg-red-900/10 border border-red-100 dark:border-red-800/30 rounded-xl gap-2">
+                <div class="flex justify-between items-center gap-2">
+                    <span class="font-bold text-red-700 dark:text-red-300 text-[12px] break-all"><i class="fa-solid fa-ban mr-1.5 opacity-70"></i>${escapeHtml(it.client || '未知客户端')}</span>
+                    <span class="shrink-0 text-[10px] font-mono text-gray-400">${escapeHtml((it.created_at || '').replace('T', ' '))}</span>
+                </div>
+                <div class="text-[10px] text-gray-500 dark:text-gray-400 mt-1 leading-relaxed">
+                    ${escapeHtml(it.username || '未知用户')} · ${escapeHtml(it.device || '未知设备')}
+                    ${it.device_id ? ' · <span class="font-mono">' + escapeHtml(it.device_id.slice(0, 12)) + '</span>' : ''}
+                </div>
+                <div class="text-[10px] mt-1"><span class="px-1.5 py-0.5 rounded bg-red-100 dark:bg-red-500/15 text-red-600 dark:text-red-400 font-bold">${escapeHtml(reasonText[it.reason] || it.reason || '拦截')}</span>
+                <span class="text-gray-400 ml-1">来源 ${escapeHtml(it.source || 'enforcer')}</span></div>
+            </li>`).join('');
+    } catch (e) {
+        ul.innerHTML = '<li class="py-6 text-center text-[12px] text-red-400">读取失败</li>';
+    }
 }
 
 async function fetchWhitelist() {

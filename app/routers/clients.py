@@ -186,7 +186,7 @@ async def list_app_names(q: str = "", limit: int = 12):
             "variants": _clean_list(variants)[:6],
             "variant_count": len(_clean_list(variants)),
             "count": g["count"],
-            "blocked": _key_hit(key, blocked),
+            "blocked": _key_hit(key, blocked, mode="contains"),  # 与 decide 一致：词中命中也算已封
             "verdict": CR.decide(g["name"])["verdict"],
         })
     rows.sort(key=lambda x: (0 if (q and x["key"].startswith(q)) else 1, -x["count"]))
@@ -297,6 +297,35 @@ async def set_policy_mode(data: ModeModel):
     return {"status": "success", "data": CR.stats(),
             "message": ("已切换为白名单模式：名单外一律拒绝" if mode == CR.MODE_WHITELIST
                         else "已切换为黑名单模式")}
+
+
+@router.get("/api/clients/ban-audit")
+async def get_ban_audit(limit: int = 50):
+    """真实拦截记录：命中名单且成功踢出的会话（守护线程/手动扫荡写入）。
+
+    只记录正在播放的会话 —— 网页看数据不会产生 NowPlayingItem，不会被拦截也不会留痕。
+    """
+    limit = max(1, min(int(limit or 50), 200))
+    rows = _kv_rows(
+        "SELECT action, target, detail, source, created_at FROM admin_audit "
+        "WHERE action = 'client_block' ORDER BY created_at DESC LIMIT ?", (limit,))
+    out = []
+    for r in rows:
+        try:
+            d = json.loads(r.get("detail") or "{}")
+        except Exception:
+            d = {}
+        out.append({
+            "client": r.get("target"),
+            "username": d.get("user", ""),
+            "device": d.get("device", ""),
+            "device_id": d.get("device_id", ""),
+            "reason": d.get("reason", ""),
+            "session_id": d.get("session_id", ""),
+            "source": r.get("source", ""),
+            "created_at": r.get("created_at", ""),
+        })
+    return {"status": "success", "data": out, "count": len(out)}
 
 
 @router.get("/api/clients/whitelist")

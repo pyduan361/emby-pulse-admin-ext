@@ -157,20 +157,27 @@ def display_app(name, strip_platform: bool = False) -> str:
     return s.strip(" \t\\/|-_\u00b7") or str(name or "").strip()
 
 
-def key_hit(key: str, keys) -> bool:
-    """归一 key 命中：全等，或「名单 key 是上报 key 的前缀」。
+def key_hit(key: str, keys, mode: str = "prefix") -> bool:
+    """归一 key 命中。
 
-    只允许名单向上报方向扩散：名单 emby 能拦 embytheater / embypulse，
-    但上报 infuse 不会被名单 infuselibrary 命中 —— 原来的双向前缀匹配
-    会把「封 Infuse Library」扩散成「封所有 Infuse」，属于误杀。
+    mode='prefix'   （默认，白名单用）名单 key 是上报 key 的前缀才命中。
+                    保守，避免把「封 Infuse Library」扩散成「封所有 Infuse」。
+    mode='contains' （黑名单用）名单 key 出现在上报 key 任意位置即命中。
+                    用来追杀词中写法：封 emby 能拦 TVXEmby / qEmby /
+                    Scripting Emby 这类把 emby 藏在中间的魔改客户端。
+
+    两个模式都要求 key 长度 ≥4 才参与前缀/包含匹配，短词只认全等，防误杀。
     """
     if not key:
         return False
     if key in keys:
         return True
     for k in keys:
-        if len(k) >= 4 and len(key) >= 4 and key.startswith(k):
-            return True
+        if len(k) >= 4 and len(key) >= 4:
+            if mode == "contains" and k in key:
+                return True
+            if mode == "prefix" and key.startswith(k):
+                return True
     return False
 
 
@@ -298,7 +305,9 @@ def decide(name) -> dict:
         # 空名字不拦，否则 /Sessions 里缺字段的会话会被误杀
         return {"verdict": "allowed", "reason": "empty_name", "key": "", "display": disp}
 
-    if key_hit(key, blacklist_keys()):
+    # 黑名单用包含匹配，追杀「TVXEmby / qEmby」这类把 emby 藏在词中的魔改客户端；
+    # 白名单仍用保守的前缀匹配，避免放行范围意外扩散。
+    if key_hit(key, blacklist_keys(), mode="contains"):
         return {"verdict": "blocked", "reason": "blacklist", "key": key, "display": disp}
 
     if get_mode() == MODE_WHITELIST:
@@ -454,7 +463,7 @@ def seed_whitelist(dry_run: bool = False) -> dict:
         # `android` 这种 key 会前缀吃掉 AndroidTV 之类的写法，纯属噪声。
         if not key or len(key) < 3 or key in _PLATFORM_TOKENS or key in _NOISE_TOKENS:
             continue
-        if key_hit(key, bl) or key_hit(key, existing) or key_hit(key, planned):
+        if key_hit(key, bl, mode="contains") or key_hit(key, existing) or key_hit(key, planned):
             continue
         planned.add(key)
         g = groups.setdefault(key, {"variants": [], "count": 0})
