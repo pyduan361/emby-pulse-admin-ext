@@ -703,6 +703,11 @@ def enforce_client_bans() -> int:
 
     只按 Client 判定，不看 DeviceName：白名单模式下按设备名匹配，会把
     「同一台设备换了款客户端」漏掉，也会误伤同名设备。
+
+    黑名单命中按「账号」杀全端：安卓/iOS/鸿蒙/Windows/macOS 任一端用了被封
+    客户端，该账号所有正在播放的会话（含其它端正常客户端的会话）全部中断。
+    白名单模式的 not_in_whitelist 不连带 —— 那是待确认的新客户端，逐条踢
+    即可，否则一个新客户端会误伤该账号所有端。
     """
     from app.core import client_rules as CR
 
@@ -718,10 +723,12 @@ def enforce_client_bans() -> int:
 
     n = 0
     try:
+        # 第一遍：判定每条会话，收集「用了黑名单客户端的账号」。
+        # 命中粒度是账号（UserId）而不是单条会话 —— 这是杀全端的关键。
+        rows = []
+        offenders: set = set()
         for s in playing_sessions():
             client = s.get("Client") or ""
-            if not client:
-                continue
             verdict = CR.decide(client)
             blocked = verdict["verdict"] == "blocked"
             if not blocked and legacy:
@@ -729,19 +736,50 @@ def enforce_client_bans() -> int:
                 c = _norm(client)
                 d = _norm(s.get("DeviceName"))
                 blocked = any(b and (b == c or b in c or b in d) for b in legacy)
-            if not blocked:
+            rows.append((s, client, verdict, blocked))
+            # 黑名单命中（含 legacy 旧表）才连带；白名单模式的
+            # not_in_whitelist 是待确认新客户端，不进集合。
+            if blocked and verdict["reason"] != "not_in_whitelist":
+                uid = s.get("UserId") or ""
+                if uid:
+                    offenders.add(uid)
+
+        # 第二遍：命中黑名单的账号 -> 所有端一起踢（含同账号未命中的会话）；
+        # 白名单模式未授权 -> 只踢命中那条。
+        for s, client, verdict, blocked in rows:
+            uid = s.get("UserId") or ""
+            cascade = bool(uid and uid in offenders and not blocked)
+            if not blocked and not cascade:
                 continue
-            if kick_session(s.get("Id", ""), f"客户端 {client} 已被管控拦截"):
-                n += 1
-                if verdict["reason"] == "not_in_whitelist":
+
+            sid = s.get("Id", "")
+            if blocked and verdict["reason"] == "not_in_whitelist":
+                if kick_session(sid, f"客户端 {client} 已被管控拦截"):
+                    n += 1
                     try:
                         CR.record_seen(client, verdict="pending")
                     except Exception:
                         pass
-                # 真实拦截留痕：谁、哪台设备、哪个客户端、命中原因。
-                # 只按播放会话判定，所以「网页看数据」没有 NowPlayingItem，永远不会走到这里。
+                    try:
+                        audit_client_block(client, s, verdict.get("reason", "blocked"))
+                    except Exception:
+                        pass
+                continue
+
+            # 真实拦截留痕：谁、哪台设备、哪个客户端、命中原因。
+            # 只按播放会话判定，所以「网页看数据」没有 NowPlayingItem，永远不会走到这里。
+            if cascade:
+                reason = "blacklist_cascade"
+                tip = "同账号其它端命中黑名单，全端中止"
+            else:
+                reason = verdict.get("reason", "blocked")
+                if reason == "blacklist_mode":   # legacy 旧封禁表命中
+                    reason = "legacy"
+                tip = "命中黑名单，全端中止"
+            if kick_session(sid, f"客户端 {client} 已被管控拦截（{tip}）"):
+                n += 1
                 try:
-                    audit_client_block(client, s, verdict.get("reason", "blocked"))
+                    audit_client_block(client, s, reason)
                 except Exception:
                     pass
     except Exception as e:

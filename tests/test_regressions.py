@@ -5709,7 +5709,7 @@ class ClientBanAuditTest(unittest.TestCase):
         seg = ops[ops.index("def enforce_client_bans"):ops.index("def start_enforcer")]
         self.assertIn("if kick_session(", seg)
         self.assertIn("audit_client_block(client, s,", seg)
-        self.assertIn("if verdict[\"reason\"] == \"not_in_whitelist\":", seg)
+        self.assertIn("verdict[\"reason\"] == \"not_in_whitelist\"", seg)
 
     def test_audit_api_and_ui(self):
         api = self._read("app", "routers", "clients.py")
@@ -5732,3 +5732,85 @@ class ClientBanAuditTest(unittest.TestCase):
         # 接口注释也明确该语义
         self.assertIn("网页看数据不会产生 NowPlayingItem",
                       self._read("app", "routers", "clients.py"))
+
+
+class ClientFullDeviceKickTest(unittest.TestCase):
+    """黑名单命中按账号杀全端：任一端命中，账号所有端的播放一起中断。"""
+
+    def _read(self, *parts):
+        with open(os.path.join(APP_ROOT, *parts), encoding="utf-8") as f:
+            return f.read()
+
+    def _sessions(self):
+        """同一账号 4 端 + 另一个账号 1 端 + 无 UserId 会话 1 条。"""
+        return [
+            {"Id": "s1", "UserId": "u1", "UserName": "甲", "Client": "Emby for Android",
+             "DeviceName": "Phone-A"},
+            {"Id": "s2", "UserId": "u1", "UserName": "甲", "Client": "Infuse",
+             "DeviceName": "iPhone-B"},
+            {"Id": "s3", "UserId": "u1", "UserName": "甲", "Client": "Emby Theater",
+             "DeviceName": "MacBook-C"},
+            {"Id": "s4", "UserId": "u1", "UserName": "甲", "Client": "TVXEmby",
+             "DeviceName": "TV-D"},
+            {"Id": "s5", "UserId": "u2", "UserName": "乙", "Client": "Infuse",
+             "DeviceName": "Phone-E"},
+            {"Id": "s6", "UserId": "", "UserName": "丙", "Client": "Emby Web",
+             "DeviceName": "Browser-F"},
+        ]
+
+    def _run_enforce(self, sessions, mode, bl_keys, wl_keys, kick_ok=True):
+        from app.services import admin_ops as AO
+        from app.core import client_rules as CR
+
+        kicked, audited = [], []
+        fake_kick = mock.Mock(side_effect=lambda sid, reason="": (kicked.append(sid), kick_ok)[1])
+        fake_audit = mock.Mock(side_effect=lambda c, s, r, source="enforcer": audited.append(r))
+        with mock.patch.object(AO, "playing_sessions", return_value=sessions), \
+                mock.patch.object(AO, "kick_session", fake_kick), \
+                mock.patch.object(AO, "audit_client_block", fake_audit), \
+                mock.patch.object(AO, "_blocked_set", return_value=set()), \
+                mock.patch.object(CR, "get_mode", return_value=mode), \
+                mock.patch.object(CR, "blacklist_keys", return_value=set(bl_keys)), \
+                mock.patch.object(CR, "whitelist_keys", return_value=set(wl_keys)), \
+                mock.patch.object(CR, "record_seen"):
+            n = AO.enforce_client_bans()
+        return n, kicked, audited
+
+    def test_blacklist_hit_kicks_all_sessions_of_same_account(self):
+        """u1 在 Android 命中 emby -> 同账号 iOS/Mac/TV 四端全踢；u2 不受影响。"""
+        n, kicked, audited = self._run_enforce(
+            self._sessions(), "blacklist", {"emby"}, set())
+        for sid in ("s1", "s2", "s3", "s4"):
+            self.assertIn(sid, kicked, f"同账号端 {sid} 必须一起踢")
+        self.assertNotIn("s5", kicked, "未命中黑名单的其它账号不受影响")
+        self.assertIn("s6", kicked, "无 UserId 的命中会话本身就该踢")
+        self.assertEqual(n, 5)
+        # 命中端记 blacklist，被连带的正常客户端端记 blacklist_cascade
+        self.assertIn("blacklist", audited)
+        self.assertIn("blacklist_cascade", audited)
+
+    def test_whitelist_mode_does_not_cascade(self):
+        """白名单模式的“不在白名单”是待确认新客户端，只踢命中那条。"""
+        sessions = [
+            {"Id": "w1", "UserId": "u1", "UserName": "甲", "Client": "Emby for Android",
+             "DeviceName": "A"},
+            {"Id": "w2", "UserId": "u1", "UserName": "甲", "Client": "Infuse",
+             "DeviceName": "B"},
+        ]
+        n, kicked, _ = self._run_enforce(sessions, "whitelist", set(), {"infuse"})
+        self.assertEqual(kicked, ["w1"])
+        self.assertEqual(n, 1)
+
+    def test_failed_kick_writes_no_audit(self):
+        n, kicked, audited = self._run_enforce(
+            self._sessions(), "blacklist", {"emby"}, set(), kick_ok=False)
+        self.assertEqual(n, 0)
+        self.assertEqual(audited, [], "踢出失败不写拦截审计，下一轮守护会重试")
+
+    def test_source_and_ui_explain_cascade(self):
+        ops = self._read("app", "services", "admin_ops.py")
+        self.assertIn("offenders: set = set()", ops)
+        self.assertIn('reason = "blacklist_cascade"', ops)
+        self.assertIn("if blocked and verdict[\"reason\"] != \"not_in_whitelist\":", ops)
+        tpl = self._read("templates", "clients.html")
+        self.assertIn("blacklist_cascade: '全端连带（命中黑名单）'", tpl)
