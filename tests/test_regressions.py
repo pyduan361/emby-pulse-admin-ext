@@ -5415,3 +5415,81 @@ class LoginPageRedesignTest(unittest.TestCase):
         self.assertIn("env(safe-area-inset-bottom, 0px)", login)
         self.assertIn("prefers-reduced-motion: reduce", login)
         self.assertIn("viewport-fit=cover", login)
+
+class LogoutSessionCookieTest(unittest.TestCase):
+    """退出后刷新登录页不应被自动重新登录：
+    SessionMiddleware 只在会话内容变化时下发 Set-Cookie，避免退出前在途的
+    轮询/静态资源响应把刚清掉的旧会话 cookie 重新写回浏览器。"""
+
+    def _read(self, *parts):
+        with open(os.path.join(APP_ROOT, *parts), encoding="utf-8") as f:
+            return f.read()
+
+    def test_custom_session_middleware_imported(self):
+        main_py = self._read("app", "main.py")
+        self.assertIn("from app.core.session_middleware import SessionMiddleware", main_py)
+        self.assertNotIn("from starlette.middleware.sessions import SessionMiddleware", main_py)
+
+    def test_middleware_only_sets_cookie_when_changed(self):
+        src = self._read("app", "core", "session_middleware.py")
+        self.assertIn("initial_snapshot = _snapshot(scope[\"session\"])", src)
+        self.assertIn("changed = _snapshot(current) != initial_snapshot", src)
+        self.assertIn("if changed:", src)
+        self.assertIn("elif not initial_session_was_empty and changed:", src)
+        self.assertIn('data="null"', src)
+
+    def test_read_only_request_does_not_rewrite_cookie(self):
+        """带合法会话 cookie 的只读请求不再回写 Set-Cookie，退出清空后不会被在途响应复活。"""
+        import asyncio
+        import json as _json
+        from base64 import b64encode as _b64encode
+        from itsdangerous import TimestampSigner
+        from app.core.session_middleware import SessionMiddleware
+
+        secret = "test-secret"
+        raw = _b64encode(_json.dumps({"user": {"id": "u1", "is_admin": True}}).encode())
+        cookie_val = TimestampSigner(secret).sign(raw).decode()
+
+        async def _run(path, cookie):
+            headers_out = []
+
+            async def _app(scope, receive, send):
+                if path == "/logout":
+                    scope["session"].clear()
+                elif path == "/login":
+                    scope["session"]["user"] = {"id": "u1"}
+                await send({"type": "http.response.start", "status": 200, "headers": []})
+                await send({"type": "http.response.body", "body": b"{}"})
+
+            mw = SessionMiddleware(_app, secret_key=secret, max_age=3600)
+            scope = {
+                "type": "http", "http_version": "1.1", "method": "GET", "scheme": "http",
+                "path": path, "root_path": "", "query_string": b"",
+                "headers": [(b"cookie", ("session=" + cookie).encode())] if cookie else [],
+                "server": ("testserver", 80), "client": ("127.0.0.1", 12345),
+            }
+
+            async def _receive():
+                return {"type": "http.request", "body": b"", "more_body": False}
+
+            async def _send(msg):
+                if msg["type"] == "http.response.start":
+                    headers_out.extend(msg.get("headers") or [])
+
+            await mw(scope, _receive, _send)
+            return [v.decode() for k, v in headers_out if k.lower() == b"set-cookie"]
+
+        # 只读请求带旧 cookie：不再下发 Set-Cookie
+        self.assertEqual(asyncio.run(_run("/ping", cookie_val)), [])
+        # 退出清空会话：下发过期 cookie 删除
+        out = asyncio.run(_run("/logout", cookie_val))
+        self.assertEqual(len(out), 1)
+        self.assertIn("session=null", out[0])
+        self.assertIn("Thu, 01 Jan 1970", out[0])
+        # 正常登录写入会话：照常签发新 cookie
+        out = asyncio.run(_run("/login", None))
+        self.assertEqual(len(out), 1)
+        self.assertIn("session=", out[0])
+        self.assertNotIn("session=null", out[0])
+        # 未登录只读请求：不下发 cookie
+        self.assertEqual(asyncio.run(_run("/ping", None)), [])

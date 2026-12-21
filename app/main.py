@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
-from starlette.middleware.sessions import SessionMiddleware
+from app.core.session_middleware import SessionMiddleware
 from app.routers import dedupe
 from app.routers import notify_rules
 from app.routers import system_tools
