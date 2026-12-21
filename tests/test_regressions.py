@@ -976,9 +976,11 @@ class ClientRulesTest(unittest.TestCase):
 
     def test_blacklist_wins_over_whitelist(self):
         self.CR.set_mode(self.CR.MODE_WHITELIST)
-        self.CR.add_whitelist("zztestapp")
+        self.CR.add_whitelist("zztest app")
+        # 用 canon_app 生成规范 key：app 是平台词，canon("zztest app") 实为 "zztest"。
+        # 旧测试数据写死 "zztestapp" 只是靠双向前缀匹配碰巧命中，掩盖了误杀问题。
         self.CR._exec("INSERT OR REPLACE INTO client_blacklist (app_name, app_key) "
-                      "VALUES (?, ?)", ("zztest app", "zztestapp"))
+                      "VALUES (?, ?)", ("zztest app", self.CR.canon_app("zztest app")))
         self.CR._bust()
         d = self.CR.decide("zztest app")
         self.assertEqual(d["verdict"], "blocked")
