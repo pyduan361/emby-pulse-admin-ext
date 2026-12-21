@@ -576,6 +576,26 @@ def _posters_sig(items):
     return h.hexdigest()[:16]
 
 
+# 海报池来源：趋势日榜/周榜 + 热门电影/剧集，每个取前 3 页。
+# 单靠 trending/all/day 只有 20 张，而背景墙一屏通常要铺 40~70 个格子，
+# 结果第二行开始就会和上一行重复；多取几路合并去重后池子约 150~200 张。
+_LOGIN_POSTER_SOURCES = (
+    "trending/all/day",
+    "trending/all/week",
+    "movie/popular",
+    "tv/popular",
+)
+_LOGIN_POSTER_PAGES = (1, 2, 3, 4)
+
+
+def _login_poster_sources():
+    return [
+        "%s?language=zh-CN&page=%d" % (path, page)
+        for path in _LOGIN_POSTER_SOURCES
+        for page in _LOGIN_POSTER_PAGES
+    ]
+
+
 def _fetch_login_posters():
     """返回 (out, err)。out 为 None 表示本次取数失败（err 为原因）。"""
     tmdb_key = cfg.get("tmdb_api_key")
@@ -583,37 +603,48 @@ def _fetch_login_posters():
     proxies = {"https": proxy, "http": proxy} if proxy else None
     if not tmdb_key:
         return None, "未配置影片数据源"
-    try:
-        res = requests.get(
-            f"https://api.themoviedb.org/3/trending/all/day?api_key={tmdb_key}&language=zh-CN",
-            proxies=proxies, timeout=5)
-        if res.status_code != 200:
-            return None, "影片数据源返回 %s" % res.status_code
-        raw = res.json().get("results") or []
-    except:
-        return None, "影片数据源请求超时或异常"
     out = []
-    seen = []
-    for it in raw:
-        pp = it.get("poster_path")
-        if not pp:
+    seen = set()
+    ok_any = False
+    last_err = ""
+    for path in _login_poster_sources():
+        try:
+            res = requests.get(
+                "https://api.themoviedb.org/3/%s&api_key=%s" % (path, tmdb_key),
+                proxies=proxies, timeout=5)
+        except Exception:
+            last_err = "影片数据源请求超时或异常"
             continue
-        pid = it.get("id")
-        if pid in seen:
+        if res.status_code != 200:
+            last_err = "影片数据源返回 %s" % res.status_code
             continue
-        seen.append(pid)
-        out.append({
-            "id": pid,
-            "title": it.get("title") or it.get("name") or "",
-            "poster": pp if pp.startswith("http") else "https://image.tmdb.org/t/p/w500" + pp,
-        })
+        ok_any = True
+        try:
+            raw = res.json().get("results") or []
+        except Exception:
+            continue
+        for it in raw:
+            pp = it.get("poster_path")
+            if not pp:
+                continue
+            pid = it.get("id")
+            mtype = it.get("media_type") or path.split("/")[0]
+            key = "%s:%s" % (mtype, pid)
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append({
+                "id": pid,
+                "title": it.get("title") or it.get("name") or "",
+                "poster": pp if pp.startswith("http") else "https://image.tmdb.org/t/p/w500" + pp,
+            })
     if not out:
-        return None, "影片数据源暂无可用海报"
+        return None, last_err or "影片数据源暂无可用海报"
     return out, ""
 
 
 @router.get("/api/login/posters")
-async def get_login_posters(limit: int = 24, since: str = ""):
+async def get_login_posters(limit: int = 240, since: str = ""):
     """登录页海报墙数据源。
     - 新鲜期内直接回进程缓存，避免每次打上游；
     - 过期后才尝试上游，失败时保留上一次数据（cache_ok=false）并按间隔重试；

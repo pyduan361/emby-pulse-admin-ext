@@ -4999,6 +4999,13 @@ class PageDesignConsistencyTest(unittest.TestCase):
         self.assertIn("使用邀请码注册", login)
         self.assertIn('href="/register"', login)
         reg = self._read(TEMPLATES_DIR, "register.html")
+        # 海报墙逐行洗牌取牌，避免相邻行重复（海报池 20 张时第二行整行重播）
+        for src in (login, reg):
+            self.assertIn("function wShuffle(arr)", src)
+            self.assertIn("let bag = wShuffle(pool.slice());", src)
+            self.assertIn("const it = seg[k] || pool[0];", src)
+            self.assertNotIn("const it = pool[(r * perRow + k) % pool.length];", src)
+            self.assertIn("/api/login/posters?limit=240", src)
         # 注册页已与登录页统一为茉莉绿海报墙风格，不再使用旧蓝紫工具类
         self.assertNotIn("from-indigo-100/60", reg)
         self.assertNotIn("bg-indigo-600", reg)
@@ -5295,7 +5302,7 @@ class LoginPageRedesignTest(unittest.TestCase):
         self.assertIn("fetch('/api/login'", login)
         self.assertIn("window.location.href = (json.redirect || '/')", login)
         # 海报墙数据源、壁纸兜底、service worker 原样保留
-        self.assertIn("/api/login/posters?limit=24", login)
+        self.assertIn("/api/login/posters?limit=240", login)
         self.assertIn("fetch('/api/wallpaper')", login)
         self.assertIn("navigator.serviceWorker.register('/sw.js')", login)
         # 背景海报墙仍是流动动画
@@ -5308,6 +5315,14 @@ class LoginPageRedesignTest(unittest.TestCase):
         self.assertIn("function wRowMetrics()", login)
         self.assertIn("const rows = Math.max(3, Math.ceil((vh + step) / step) + 1);", login)
         self.assertIn("window.addEventListener('resize'", login)
+        # 海报池来源扩为多路合并去重（trending 日/周 + 热门电影/剧集），不再只有 20 张
+        views_py = self._read("app", "routers", "views.py")
+        for k in ('"trending/all/day"', '"trending/all/week"',
+                  '"movie/popular"', '"tv/popular"',
+                  "_LOGIN_POSTER_PAGES = (1, 2, 3, 4)",
+                  "async def get_login_posters(limit: int = 240, since: str = \"\")"):
+            self.assertIn(k, views_py)
+        self.assertNotIn("f\"https://api.themoviedb.org/3/trending/all/day?api_key={tmdb_key}&language=zh-CN\"", views_py)
         # 注册入口：开放注册时出现，邀请码注册常驻
         i = login.index("{% if open_reg|default(false) %}")
         j = login.index("{% endif %}", i)

@@ -932,18 +932,43 @@
             return { rows: rows, perRow: perRow, cardH: cardH, step: step };
         }
 
+        function wShuffle(arr) {
+            for (let i = arr.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                const t = arr[i]; arr[i] = arr[j]; arr[j] = t;
+            }
+            return arr;
+        }
+
         function wCollectRows(stage, items) {
             const m = wRowMetrics();
             const rows = m.rows;
             const perRow = m.perRow;
             const pool = items.slice();
-            for (let i = pool.length - 1; i > 0; i--) {
-                const j = Math.floor(Math.random() * (i + 1));
-                const t = pool[i]; pool[i] = pool[j]; pool[j] = t;
-            }
             const wrap = document.createElement('div');
             wrap.className = 'bg-wall';
+            /* 每一行单独从去重后的海报池里洗牌取牌，再把这一行原样复制一份接在后面，
+               保证 translate3d(-50%) 无缝循环；相邻行不会再拿到同一段顺序
+               （旧逻辑按 row*perRow 连续切池，池子只有 20 张时第二行整行就是第一行的重播）。 */
+            let lastFirst = null;
             for (let r = 0; r < rows; r++) {
+                let seg = [];
+                let bag = wShuffle(pool.slice());
+                while (seg.length < perRow) {
+                    if (!bag.length) bag = wShuffle(pool.slice());
+                    seg.push(bag.shift());
+                }
+                /* 池子接近一行长度时避免重洗后首尾撞张；也避开上一行的首张，减少上下同列重合 */
+                if (seg.length > 1) {
+                    if (seg[0] === seg[seg.length - 1]) {
+                        const t = seg[0]; seg[0] = seg[1]; seg[1] = t;
+                    }
+                    if (lastFirst && seg[0] === lastFirst) {
+                        const sw = 1 + Math.floor(Math.random() * (seg.length - 1));
+                        const t = seg[0]; seg[0] = seg[sw]; seg[sw] = t;
+                    }
+                }
+                lastFirst = seg[0];
                 const row = document.createElement('div');
                 row.className = 'bg-row';
                 row.style.top = (r * m.step - m.cardH * 0.35) + 'px';
@@ -952,7 +977,7 @@
                 row.style.opacity = (0.84 + (r % 2) * 0.1);
                 for (let d = 0; d < 2; d++) {
                     for (let k = 0; k < perRow; k++) {
-                        const it = pool[(r * perRow + k) % pool.length];
+                        const it = seg[k] || pool[0];
                         const card = document.createElement('div');
                         card.className = 'poster-card';
                         const img = document.createElement('img');
@@ -1045,7 +1070,7 @@
                 wSkeleton(stage);
                 wStatus('海报加载中…');
             }
-            let url = '/api/login/posters?limit=24';
+            let url = '/api/login/posters?limit=240';
             if (wState.sig) url += '&since=' + encodeURIComponent(wState.sig);
             try {
                 const res = await fetch(url);
