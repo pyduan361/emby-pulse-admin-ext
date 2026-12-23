@@ -752,11 +752,17 @@ def _user_center_url() -> str:
 
 
 def _src_switch_row(b) -> list:
-    """通用账号（两台都有）的「常规 / 追新」切换按钮行；单台账号返回空。
+    """「常规 / 追新」按钮行。
 
-    回调带 :home 表示切完留在主菜单原地刷新（以前统一跳去个人中心，点按钮像「没反应」）。
+    - 通用账号：两台都有，点击直接切换当前来源。
+    - 单台账号（且追新已配置）：仍显示两个按钮，点另一台时进入「用注册码开通」流程，
+      开通后用户名与密码和现有账号保持一致。
+    - 追新未配置或未绑定：不显示。
+    回调带 :home 表示留在主菜单原地刷新。
     """
-    if not b or _src_of(b) != "both" or not _em2_on():
+    if not b or not _em2_on():
+        return []
+    if _src_of(b) not in ("1", "2", "both"):
         return []
     cur = _bind_which(b)
     return [[
@@ -1738,6 +1744,7 @@ def _ensure_sec_schema() -> None:
                 "ALTER TABLE users_meta ADD COLUMN sec_set_at TEXT",
                 "ALTER TABLE users_meta ADD COLUMN sec_fail INTEGER DEFAULT 0",
                 "ALTER TABLE users_meta ADD COLUMN sec_lock TEXT",
+                "ALTER TABLE users_meta ADD COLUMN sec_src TEXT",
             ):
                 try:
                     conn.execute(ddl)
@@ -1794,7 +1801,28 @@ def _sec_get(uid):
         "set_at": (row["sec_set_at"] if "sec_set_at" in keys else "") or "",
         "fail": (row["sec_fail"] if "sec_fail" in keys else 0) or 0,
         "lock": (row["sec_lock"] if "sec_lock" in keys else "") or "",
+        "src": str((row["sec_src"] if "sec_src" in keys else "") or ""),
     }
+
+
+def _sec_status_txt(st, both: bool = False) -> str:
+    """个人中心「安全码」状态文案：通用账号标注是在哪台设置的（两台共用同一枚）。"""
+    if not st:
+        return "⚠️ 未设置（只能设一次）"
+    src = str(st.get("src") or "").strip()
+    if both:
+        if src == "1":
+            return "✅ 已设置（常规 · 两台同步）"
+        if src == "2":
+            return "✅ 已设置（追新 · 两台同步）"
+        return "✅ 已设置（两台同步）"
+    return "✅ 已设置（锁定）"
+
+
+def _sec_where_lbl(src, fallback_w=None) -> str:
+    """安全码设置来源的中文名（常规 / 追新）。"""
+    w = int(src) if str(src) in ("1", "2") else (int(fallback_w) if fallback_w in (1, 2) else 1)
+    return SRC_LABEL.get(w, "常规")
 
 
 def _sec_patch(uid, **fields):
@@ -1807,10 +1835,12 @@ def _sec_patch(uid, **fields):
     conn.close()
 
 
-def _sec_save(uid, code, force: bool = False) -> bool:
+def _sec_save(uid, code, force: bool = False, which=None) -> bool:
     """写入安全码，同时清空错误计数与锁定。
 
     默认「只能设一次」：已有安全码时直接返回 False（force=True 仅给管理端用）。
+    安全码存在 users_meta 里一份，通用账号（同名两台）天然共用；which 只记下是在
+    哪台设置的，方便另一台点击时提示「已在常规设置过」。
     """
     _ensure_sec_schema()
     if not force and _sec_get(uid):
@@ -1818,17 +1848,18 @@ def _sec_save(uid, code, force: bool = False) -> bool:
     salt = secrets.token_hex(8)
     h = _hash_code(code, salt)
     now = _now()
+    _src_mark = "2" if str(which) == "2" else "1" if str(which) == "1" else None
     conn = sqlite3.connect(DB_PATH, timeout=15)
     cur = conn.execute(
-        "UPDATE users_meta SET sec_hash = ?, sec_salt = ?, sec_set_at = ?, "
+        "UPDATE users_meta SET sec_hash = ?, sec_salt = ?, sec_set_at = ?, sec_src = ?, "
         "sec_fail = 0, sec_lock = NULL WHERE user_id = ?",
-        (h, salt, now, uid),
+        (h, salt, now, _src_mark, uid),
     )
     if cur.rowcount == 0:
         conn.execute(
-            "INSERT INTO users_meta (user_id, created_at, sec_hash, sec_salt, sec_set_at, sec_fail) "
-            "VALUES (?, ?, ?, ?, ?, 0)",
-            (uid, now, h, salt, now),
+            "INSERT INTO users_meta (user_id, created_at, sec_hash, sec_salt, sec_set_at, sec_fail, sec_src) "
+            "VALUES (?, ?, ?, ?, ?, 0, ?)",
+            (uid, now, h, salt, now, _src_mark),
         )
     conn.commit()
     conn.close()
@@ -1840,7 +1871,7 @@ def _sec_clear(uid) -> bool:
     _ensure_sec_schema()
     conn = sqlite3.connect(DB_PATH, timeout=15)
     cur = conn.execute(
-        "UPDATE users_meta SET sec_hash = NULL, sec_salt = NULL, sec_set_at = NULL, "
+        "UPDATE users_meta SET sec_hash = NULL, sec_salt = NULL, sec_set_at = NULL, sec_src = NULL, "
         "sec_fail = 0, sec_lock = NULL WHERE user_id = ?", (uid,),
     )
     conn.commit()
@@ -1904,16 +1935,27 @@ def cmd_safecode(bot, cid, args, platform="tg"):
     euid = _bind_uid(b)
     ew = _bind_which(b)
     st = _sec_get(uid)
+    both = (_src_of(b) == "both" and _em2_on())
     sub = (args[0].lower() if args else "")
 
     if sub in ("", "info", "status", "view", "查", "查看"):
         lines = ["🔐 <b>安全码</b>", ""]
         if st:
             set_at = str(st.get("set_at") or "")[:10]
-            lines.append(f"状态：<b>已设置</b>{('（' + set_at + ' 设置）') if set_at else ''}")
+            _w_lbl = _sec_where_lbl(st.get("src"), ew)
+            if both:
+                lines.append(f"状态：<b>已设置</b>（在{_w_lbl}设置，常规 / 追新两台 Emby 同步一致）"
+                             f"{('（' + set_at + ' 设置）') if set_at else ''}")
+                if str(st.get("src") or "") in ("1", "2") and _w_lbl != SRC_LABEL.get(ew):
+                    lines.append(f"ℹ️ 你已经在<b>{_w_lbl}</b>设置过安全码，两台共用同一枚，"
+                                 f"无需在<b>{SRC_LABEL.get(ew, '常规')}</b>重复设置。")
+            else:
+                lines.append(f"状态：<b>已设置</b>{('（' + set_at + ' 设置）') if set_at else ''}")
             lines.append("🔒 已锁定：设定后不能自己改；填错或泄露请找管理员清掉再重设。")
         else:
             lines.append("状态：<b>未设置</b>（只能设一次，设完不能改）")
+            if both:
+                lines.append("ℹ️ 常规 / 追新两台 Emby 共用同一枚安全码，在哪台设置都会同步给另一台。")
         lines += [
             "",
             "安全码是「忘记密码」时的备用钥匙：旧密码填不出来时，凭它直接改新密码。",
@@ -1931,6 +1973,18 @@ def cmd_safecode(bot, cid, args, platform="tg"):
 
     if sub in ("set", "设置", "change", "update", "改"):
         if st:
+            if both:
+                _w_lbl = _sec_where_lbl(st.get("src"), ew)
+                return _say(
+                    bot, cid,
+                    f"🔒 <b>你已经在{_w_lbl}设置过安全码</b>\n\n"
+                    "常规 / 追新两台 Emby 共用同一枚安全码，已自动同步，"
+                    f"无需在<b>{SRC_LABEL.get(ew, '常规')}</b>重复设置。\n\n"
+                    f"{_sec_locked_hint()}\n\n"
+                    "如果是忘了安全码，直接找管理员重置密码；"
+                    "如果是安全码填错了，让管理员清掉后你会回到「未设置」，再重新设一次。",
+                    platform,
+                )
             return _say(
                 bot, cid,
                 "🔒 <b>安全码已设置，不能自己修改</b>\n\n"
@@ -1960,16 +2014,19 @@ def cmd_safecode(bot, cid, args, platform="tg"):
             return _say(bot, cid, f"❌ <b>{_e(why)}</b>\n\n"
                                   "换个码再发：<code>/safecode set 当前密码 安全码</code>", platform)
         try:
-            if not _sec_save(uid, code):
+            if not _sec_save(uid, code, which=ew):
                 return _say(bot, cid, "🔒 安全码已设置过，不能改。" + _sec_locked_hint(), platform)
             from app.services import admin_ops
             admin_ops.audit("user_set_safecode", uname, f"chat_id={cid}", source="bot")
         except Exception as e:
             logger.warning(f"[安全码] 保存失败: {e}")
             return _say(bot, cid, "❌ 安全码保存失败，请稍后重试。", platform)
+        _sync_note = ("🔁 已同步应用到<b>常规 + 追新</b>两台 Emby，两台安全码保持一致。\n\n"
+                      if both else "")
         return _say(
             bot, cid,
             "✅ <b>安全码已设置</b>\n\n"
+            f"{_sync_note}"
             "以后忘记密码，不用找管理员，直接发：\n"
             "<code>/resetpw 安全码 新密码</code>\n\n"
             "🔒 安全码已锁定，自己改不了了，请记牢。\n"
@@ -2196,7 +2253,7 @@ def cmd_passwd(bot, cid, args, platform="tg"):
         f"✅ <b>密码已修改</b>\n\n"
         f"👤 账号：<b>{_e(uname)}</b>\n"
         f"🔑 新密码：<code>{_e(new_pw)}</code>\n\n"
-        f"已同步到 Emby 服务器：网页端、手机/电视上的播放器都要用这个新密码"
+        f"已同步到{'常规 + 追新两台 Emby' if _src_of(b) == 'both' else ' Emby 服务器'}：网页端、手机/电视上的播放器都要用这个新密码"
         f"重新登录一遍（App 里存的旧密码不会自动更新）。\n\n"
         f"{_sec_tail(uid)}\n\n"
         f"⚠️ 这条消息含明文密码，看完记得删除。",
@@ -2559,39 +2616,34 @@ def _allowed_whichs(cid) -> list:
 
 
 def _emby_routes_for(b=None, active=None):
-    """按账号来源给线路：仅常规只看常规，仅追新只看追新，通用两条都看。
+    """只返回当前生效来源对应的那一条线路，bot 内统一命名为「极速主线路」。
 
-    active 指定当前生效来源，星标 📌 落在当前使用的线路上；其它情况默认常规。
+    仅常规 -> 常规线路；仅追新 -> 追新线路；通用 -> 看当前选中来源（active / active_src）。
+    不再同时展示两台线路，避免泄露另一台的信息。
     """
     src = _src_of(b) if b else "1"
     r2 = _emby2_route()
-    if src == "2" and r2 is None:
-        # 追新未配置时回落到常规，避免状态页线路区空白
-        src = "1"
-    routes = []
-    if src in ("1", "both"):
+    if src == "both":
+        try:
+            w = int(active or _bind_which(b) or 1)
+        except Exception:
+            w = 1
+    else:
+        w = 2 if src == "2" else 1
+    if w == 2 and r2 is None:
+        w = 1
+    if w == 2:
+        routes = [dict(r2)]
+    else:
+        routes = []
         for r in _emby_routes():
             rr = dict(r)
             rr["which"] = 1
-            if r2 and rr.get("name") in ("主线路", "未命名线路", "", None):
-                rr["name"] = "常规线路"
             routes.append(rr)
-    if src in ("2", "both") and r2:
-        routes.append(r2)
     routes = routes[:8]
-    try:
-        aw = int(active or (2 if src == "2" else 1))
-    except Exception:
-        aw = 1
-    star = False
-    for r in routes:
-        if r.get("which") == aw and not star:
-            r["main"] = True
-            star = True
-        else:
-            r["main"] = False
-    if not star and routes:
-        routes[0]["main"] = True
+    for i, r in enumerate(routes):
+        r["name"] = "极速主线路"
+        r["main"] = (i == 0)
     return routes
 
 
@@ -2642,8 +2694,9 @@ def _route_speed(routes):
 def cmd_status(bot, cid, args, platform="tg"):
     """服务器状态。含 Emby 线路，整页只给已绑定账号看。
 
-    线路按账号来源展示：仅常规只显示常规线路，仅追新只显示追新线路，通用两条都显示；
-    统计数字跟随当前选中的来源（通用账号切到追新后看到的是追新那台的数据）。
+    线路只显示当前生效来源的那一条，bot 内统一命名为「极速主线路」：
+    仅常规 -> 常规实例线路；仅追新 -> 追新实例线路；通用 -> 看当前选中的线路（点常规/追新切换）。
+    统计数字同样跟随当前来源；当前用户无权访问的实例不会出现在页面上。
     args 带 refresh 时强制绕过 45 秒缓存（点「刷新」按钮用）。
     """
     if not _require_bind(bot, cid, platform):
@@ -4811,7 +4864,8 @@ def cmd_help(bot, cid, args, platform="tg"):
     lines.append("　✅ 每日签到　👤 个人中心　🎬 求片　📋 我的求片")
     lines.append("　📊 媒体库统计　📁 播放记录　🔐 修改密码")
     lines.append("　🖊 服务器状态　🌐 网页版用户中心")
-    lines.append("　个人中心里：🔐 安全码　🆘 忘记密码　🔑 改密码　💠 我的设备　📋 求片进度查询")
+    lines.append("　个人中心里：🔐 安全码　🆘 忘记密码　🔑 改密码　💠 我的设备")
+    lines.append("　通用账号：🔁 常规 / 追新 切换；单台账号点另一台可用注册码开通（同名同密码）")
     if _reg_allowed():
         lines.append("　未绑定的人：🎟 使用注册码　👑 创建账户　🔍 绑定TG　⭕ 换绑TG")
     else:
@@ -5787,13 +5841,18 @@ def _member_panel(cid) -> tuple:
     else:
         exp_line = f"{exp}（还剩 {left} 天）" if left is not None else exp
     bal = _points_balance(uid)
-    has_sec = bool(_sec_get(uid))
+    _sec_st = _sec_get(uid)
+    has_sec = bool(_sec_st)
     both = (_src_of(b) == "both" and _em2_on())
     cur_w = _bind_which(b)
     src_line = ""
     if both:
         src_line = (f"🌐 当前线路：<b>{SRC_LABEL.get(cur_w, '常规')}</b>"
                     f"（常规 / 追新都有，点下面的按钮切换）\n")
+    elif _em2_on():
+        _missing = (2 if cur_w == 1 else 1)
+        src_line = (f"🌐 当前线路：<b>{SRC_LABEL.get(cur_w, '常规')}</b>"
+                    f"（{SRC_LABEL[_missing]}未开通，点下面「{SRC_LABEL[_missing]}」用注册码开通）\n")
     elif _src_of(b) == "2":
         src_line = f"🌐 当前线路：<b>{SRC_LABEL.get(cur_w, '常规')}</b>\n"
     text = (
@@ -5803,20 +5862,19 @@ def _member_panel(cid) -> tuple:
         f"{src_line}"
         f"📅 有效期：{_e(exp_line)}\n"
         f"🍒 茉莉币：<b>{bal}</b>\n"
-        f"🔐 安全码：{'✅ 已设置（锁定）' if has_sec else '⚠️ 未设置（只能设一次）'}\n"
+        f"🔐 安全码：{_sec_status_txt(_sec_st, both)}\n"
         f"━━━━━━━━━━━━━━\n"
         f"点下面的按钮操作，红色状态代表需要注意。"
     )
     rows = []
-    if both:
+    if _em2_on():
         rows.append([
-            (("✅ " if cur_w == 1 else "🌐 ") + "常规", "p_src:1:me"),
-            (("✅ " if cur_w == 2 else "🌐 ") + "追新", "p_src:2:me"),
+            (("✅ " if cur_w == 1 else "") + "常规", "p_src:1:me"),
+            (("✅ " if cur_w == 2 else "") + "追新", "p_src:2:me"),
         ])
     rows += [
         [("🔐 安全码", "p_safe"), ("🆘 忘记密码", "p_forgot")],
         [("🔑 改密码", "p_pass"), ("💠 我的设备", "u_devices")],
-        [("📋 求片进度查询", "u_requests")],
         [("♻️ 返回主菜单", "p_home")],
     ]
     return text, {"inline_keyboard": [[_btn(t, d) for t, d in r] for r in rows]}
@@ -7496,6 +7554,238 @@ def _flow_invite(bot, cid, platform, text):
     )
 
 
+def _upgrade_scope_ok(scope, want) -> bool:
+    """注册码范围能否用于开通指定那台：仅追新码只能开追新，通用码两台都能开。"""
+    sc = str(scope or "1").strip().lower()
+    return sc == "both" or sc == str(2 if int(want) == 2 else 1)
+
+
+def _upgrade_invite_check(code, want):
+    """校验升级用注册码，返回 (inv_dict, 错误文案)。"""
+    inv = query_db("SELECT * FROM invitations WHERE code = ?", (code,), one=True)
+    if not inv:
+        return None, "邀请码无效"
+    used = inv["used_count"] or 0
+    maxu = inv["max_uses"] or 1
+    if used >= maxu:
+        return None, "该邀请码已被用完"
+    scope = _invite_scope_of(inv)
+    if not _upgrade_scope_ok(scope, want):
+        lbl = SRC_LABEL.get(2 if int(want) == 2 else 1, "追新")
+        return None, f"这张注册码是「{_scope_label(scope)}」范围，不能用于开通{lbl}线路"
+    return dict(inv), ""
+
+
+def _upgrade_ask_code(bot, cid, platform, want, page="home", err=""):
+    """单台账号点未开通的另一台：先给注册入口（邀请码）。"""
+    want = 2 if str(want) == "2" else 1
+    b = get_binding(cid)
+    if not b:
+        return _require_bind(bot, cid, platform)
+    cur_lbl = SRC_LABEL.get(2 if _src_of(b) == "2" else 1, "常规")
+    want_lbl = SRC_LABEL.get(want, "追新")
+    offer_lbl = "追新 / 通用" if want == 2 else "常规 / 通用"
+    head = f"{_e(err)}\n\n" if err else ""
+    text = (
+        f"{head}🔒 <b>{want_lbl}线路尚未开通</b>\n\n"
+        f"你当前只有<b>{cur_lbl}</b>账号（<b>{_e(b['username'])}</b>）。\n"
+        f"开通<b>{want_lbl}</b>需要一枚<b>{offer_lbl}</b>注册码；开通后两台账号"
+        f"<b>用户名与密码完全一致</b>，不用记两套密码。\n\n"
+        f"请直接回复注册码（发 /cancel 可取消）："
+    )
+    return _ask(bot, cid, platform, "upgrade_code", text, want=str(want), page=page)
+
+
+def _upgrade_ask_pw(bot, cid, platform, want, code, page="home", err=""):
+    want = 2 if str(want) == "2" else 1
+    b = get_binding(cid)
+    if not b:
+        return _require_bind(bot, cid, platform)
+    cur_lbl = SRC_LABEL.get(2 if _src_of(b) == "2" else 1, "常规")
+    want_lbl = SRC_LABEL.get(want, "追新")
+    head = f"{_e(err)}\n\n" if err else ""
+    text = (
+        f"{head}🔑 <b>验证身份</b>\n\n"
+        f"请输入你当前<b>{cur_lbl}</b>账号（<b>{_e(b['username'])}</b>）的登录密码：\n"
+        f"用于确认是你本人；{want_lbl}账号的用户名和密码将与{cur_lbl}<b>完全一致</b>。\n\n"
+        f"（发 /cancel 可取消）"
+    )
+    return _ask(bot, cid, platform, "upgrade_pw", text,
+                want=str(want), code=code, page=page)
+
+
+def _upgrade_create_on(cid, b, want, code, password):
+    """在目标那台 Emby 建同名同密码账号，并把绑定/映射/注册码/有效期一次写齐。
+
+    返回 (ok, 新账号 Id 或 错误文案)；写库失败会回滚刚创建的目标账号。
+    """
+    from app.core import emby_multi as _em
+    uname = str(_bget(b, "username", "") or "").strip()
+    old_uid = str(_bget(b, "user_id", "") or "").strip()
+    src = _src_of(b)
+    want = 2 if int(want) == 2 else 1
+    if not uname:
+        return False, "绑定信息缺少用户名"
+    if src == "both" or (src == "1" and want == 1) or (src == "2" and want == 2):
+        return False, "该线路已经开通"
+    if hasattr(_em, "NAME_LOCK"):
+        lock = _em.NAME_LOCK
+    else:
+        import threading as _th
+        lock = _th.Lock()
+    with lock:
+        # 锁内再核一遍注册码，避免并发重复使用
+        inv_row = query_db("SELECT * FROM invitations WHERE code = ?", (code,), one=True)
+        if not inv_row:
+            return False, "邀请码无效"
+        if (inv_row["used_count"] or 0) >= (inv_row["max_uses"] or 1):
+            return False, "该邀请码已被用完"
+        if not _upgrade_scope_ok(_invite_scope_of(inv_row), want):
+            return False, "注册码范围不匹配"
+        users = _em._fetch_users(want)
+        if users is None:
+            return False, f"无法连接{SRC_LABEL.get(want, '')} Emby，请稍后再试"
+        for u in users:
+            nm = (u.get("Name") if isinstance(u, dict) else None) or ""
+            try:
+                same = _em._norm(nm) == _em._norm(uname)
+            except Exception:
+                same = str(nm).strip().lower() == uname.lower()
+            if same:
+                return False, ("该用户名在目标 Emby 已存在，如是你本人请用 "
+                               "<code>/bind 用户名 密码</code> 重新绑定")
+        try:
+            ok, rid, _st = _em._create_user_on(
+                want, uname, password=password,
+                policy={"EnableMediaPlayback": True}, timeout=15,
+            )
+        except Exception as e:
+            return False, str(e)[:80]
+        if not ok:
+            if str(rid) == "exists":
+                return False, "该用户名在目标 Emby 已存在"
+            return False, str(rid)[:80]
+        rid = str(rid)
+        try:
+            try:
+                days = int(inv_row["days"] or 30)
+            except (TypeError, ValueError, KeyError, IndexError):
+                days = 30
+            e1_old = str(_bind_uid(b, 1) or "").strip()
+            e2_old = str(_bind_uid(b, 2) or "").strip()
+            if want == 2:
+                e1, e2 = (e1_old or old_uid), rid
+            else:
+                e1, e2 = rid, (e2_old or old_uid)
+            _em._save_link(uname, emby1_id=e1, emby2_id=e2,
+                           primary_id=old_uid or e1 or e2, q=query_db)
+            conn = sqlite3.connect(DB_PATH, timeout=15)
+            conn.execute(
+                "UPDATE invitations SET used_count = COALESCE(used_count,0) + 1, "
+                "used_by = ?, used_at = ?, status = 1 WHERE code = ?",
+                (rid, _now(), code),
+            )
+            conn.execute(
+                f"UPDATE {BIND_TABLE} SET emby_src = 'both', emby1_id = ?, emby2_id = ?, "
+                f"active_src = ? WHERE chat_id = ?",
+                (e1 or None, e2 or None, str(want), str(cid)),
+            )
+            # 有效期：注册码给的时长比原账号更长就顺延，原账号长期有效则保持不变
+            try:
+                if days > 0:
+                    exp_new = (datetime.date.today()
+                               + datetime.timedelta(days=days)).strftime("%Y-%m-%d")
+                    row = _user_row(old_uid)
+                    cur_exp = ""
+                    if row:
+                        try:
+                            cur_exp = str(row["expire_date"] or "")[:10]
+                        except Exception:
+                            cur_exp = ""
+                    if cur_exp and exp_new > cur_exp:
+                        conn.execute("UPDATE users_meta SET expire_date = ? WHERE user_id = ?",
+                                     (exp_new, old_uid))
+            except Exception:
+                pass
+            conn.commit()
+            conn.close()
+            try:
+                from app.services import admin_ops
+                admin_ops.audit("upgrade_emby_account", uname,
+                                f"chat_id={cid} which={want} invite={code}", source="bot")
+            except Exception:
+                pass
+        except Exception as e:
+            try:
+                _em._delete_user_on(want, rid)
+            except Exception:
+                pass
+            logger.warning(f"[升级线路] 写库失败，已回滚目标账号: {e}")
+            return False, "开通失败，请稍后重试"
+    return True, rid
+
+
+def _upgrade_code_flow(bot, cid, platform, text, extra):
+    """升级第一步：收到注册码 → 校验后要求输入当前账号密码。"""
+    b = get_binding(cid)
+    if not b:
+        return _require_bind(bot, cid, platform)
+    want = 2 if str(extra.get("want")) == "2" else 1
+    page = extra.get("page") or "home"
+    src = _src_of(b)
+    if src == "both" or (src == "1" and want == 1) or (src == "2" and want == 2):
+        return _say(bot, cid, "ℹ️ 该线路已经开通，无需重复注册。", platform, _start_kb(cid))
+    parts = (text or "").strip().split()
+    code = parts[0].strip() if parts else ""
+    if not code:
+        return _upgrade_ask_code(bot, cid, platform, want, page, err="❌ 请回复注册码")
+    _inv, err = _upgrade_invite_check(code, want)
+    if err:
+        return _upgrade_ask_code(bot, cid, platform, want, page, err=f"❌ {err}")
+    return _upgrade_ask_pw(bot, cid, platform, want, code, page)
+
+
+def _upgrade_pw_flow(bot, cid, platform, text, extra):
+    """升级第二步：验证当前账号密码（须与已有账号一致），通过后在目标那台建号。"""
+    b = get_binding(cid)
+    if not b:
+        return _require_bind(bot, cid, platform)
+    want = 2 if str(extra.get("want")) == "2" else 1
+    code = str(extra.get("code") or "")
+    page = extra.get("page") or "home"
+    password = (text or "").strip()
+    src = _src_of(b)
+    if src == "both" or (src == "1" and want == 1) or (src == "2" and want == 2):
+        return _say(bot, cid, "ℹ️ 该线路已经开通，无需重复注册。", platform, _start_kb(cid))
+    if not password:
+        return _upgrade_ask_pw(bot, cid, platform, want, code, page, err="❌ 密码不能为空")
+    cur_w = 2 if src == "2" else 1
+    uname = b["username"]
+    user = _emby_auth(uname, password, which=cur_w)
+    if not user or (user.get("Id") or "") != _bind_uid(b, cur_w):
+        return _upgrade_ask_pw(bot, cid, platform, want, code, page,
+                               err="❌ 密码不正确，请重新输入")
+    _inv, err = _upgrade_invite_check(code, want)
+    if err:
+        return _upgrade_ask_code(bot, cid, platform, want, page, err=f"❌ {err}")
+    ok, res = _upgrade_create_on(cid, b, want, code, password)
+    if not ok:
+        return _say(bot, cid, f"❌ 开通失败：{_e(res)}", platform, _cancel_kb())
+    want_lbl = SRC_LABEL.get(want, "追新")
+    cur_lbl = SRC_LABEL.get(cur_w, "常规")
+    msg = (
+        f"🎉 <b>{want_lbl}线路开通成功</b>\n\n"
+        f"👤 账号：<b>{_e(uname)}</b>\n"
+        f"🔑 密码：与{cur_lbl}账号保持一致（两台 Emby 已统一）\n"
+        f"🌐 线路：<b>常规 + 追新</b>（当前已切换到 <b>{want_lbl}</b>）\n\n"
+        f"现在可以查看{want_lbl}的服务器状态、媒体库统计等内容了。"
+    )
+    if page == "me":
+        _txt, kb = _member_panel(cid)
+        return _say(bot, cid, msg, platform, kb)
+    return _say(bot, cid, msg, platform, _start_kb(cid))
+
+
 def _flow_passwd(bot, cid, platform, text):
     parts = (text or "").split()
     if len(parts) < 2:
@@ -7743,6 +8033,10 @@ def handle_pending(text, cid, platform, bot) -> bool:
             _flow_passwd(bot, cid, platform, text)
         elif action == "create":
             _flow_create(bot, cid, platform, text)
+        elif action == "upgrade_code":
+            _upgrade_code_flow(bot, cid, platform, text, st.get("extra") or {})
+        elif action == "upgrade_pw":
+            _upgrade_pw_flow(bot, cid, platform, text, st.get("extra") or {})
         elif action == "rebind":
             _flow_rebind(bot, cid, platform, text)
         elif action == "request":
@@ -8143,16 +8437,35 @@ def _handle_panel_cb(action: str, cid, bot, platform="tg", mid=None):
         _pending_clear(cid)
         _panel_send(bot, cid, platform, _member_panel(cid))
     elif action.startswith("src:"):
-        # 通用账号在 TG 内切换「常规 / 追新」，后续命令都按选中的那台路由。
-        # p_src:<which>:home 主菜单里点 → 原地刷新主菜单；p_src:<which>:me 个人中心点 → 刷新个人中心。
+        # 「常规 / 追新」按钮：
+        #   · 通用账号（两台都有）→ 切换当前来源并原地刷新页面
+        #   · 单台账号点另一台 → 先给注册入口（邀请码开通，同名同密码），开通后才可切过去
+        # p_src:<which>:home 主菜单里点 → 刷新主菜单；p_src:<which>:me 个人中心点 → 刷新个人中心。
         # 老消息只有 p_src:<which>，按个人中心处理。
         _pending_clear(cid)
         _parts = action.split(":")
         want = _parts[1] if len(_parts) > 1 else ""
         page = _parts[2] if len(_parts) > 2 else "me"
-        if not _set_binding_src(cid, want):
-            return _say(bot, cid, "❌ 当前账号没有两台 Emby，无法切换线路。", platform,
-                        _start_kb(cid))
+        want_w = 2 if want == "2" else 1
+        b = get_binding(cid)
+        if not b:
+            # 极端情况（绑定被清掉时点了旧按钮）：按老路径兜底，失败给主菜单
+            if not _set_binding_src(cid, want):
+                return _say(bot, cid, "❌ 当前账号没有绑定，请先 /bind 用户名 密码。", platform,
+                            _start_kb(cid))
+            if page == "home":
+                return cmd_start(bot, cid, [], platform)
+            return _panel_send(bot, cid, platform, _member_panel(cid))
+        src = _src_of(b)
+        has_want = (src == "both") or (src == "1" and want_w == 1) or (src == "2" and want_w == 2)
+        if not has_want:
+            if want_w == 2 and not _em2_on():
+                return _say(bot, cid, "❌ 追新线路尚未配置，无法开通。", platform, _start_kb(cid))
+            return _upgrade_ask_code(bot, cid, platform, want_w, page)
+        if src == "both":
+            if not _set_binding_src(cid, want):
+                return _say(bot, cid, "❌ 当前账号没有两台 Emby，无法切换线路。", platform,
+                            _start_kb(cid))
         if page == "home":
             cmd_start(bot, cid, [], platform)
         else:
@@ -8299,6 +8612,11 @@ def handle_callback(cq, bot) -> bool:
                 _lbl = SRC_LABEL.get(2 if _pw == "2" else 1, "常规")
                 _toast = (f"当前已是{_lbl}线路" if _bind_which(_pb) == (2 if _pw == "2" else 1)
                           else f"已切换到{_lbl}线路")
+            elif _pb:
+                _tw = 2 if _pw == "2" else 1
+                _ts = _src_of(_pb)
+                if (_ts == "1" and _tw == 2) or (_ts == "2" and _tw == 1):
+                    _toast = f"{SRC_LABEL.get(_tw, '追新')}线路尚未开通"
         except Exception:
             _toast = ""
     _answer_cb_query_async(cq.get("id"), _toast)

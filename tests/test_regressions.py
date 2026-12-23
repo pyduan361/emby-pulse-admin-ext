@@ -3183,7 +3183,7 @@ class BotStartKeyboardTest(unittest.TestCase):
         self.assertNotIn("兑换商店", block)
         self.assertNotIn("观看排行", block)
 
-    def test_member_panel_includes_request_progress_entry(self):
+    def test_member_panel_removed_request_progress_entry(self):
         from app.services import bot_user as BU
         with mock.patch.object(BU, "get_binding", return_value={"user_id": 1, "username": "u"}), \
                 mock.patch.object(BU, "_expire_info", return_value=("长期有效", None, False)), \
@@ -3191,7 +3191,9 @@ class BotStartKeyboardTest(unittest.TestCase):
                 mock.patch.object(BU, "_sec_get", return_value=None):
             _text, kb = BU._member_panel("10001")
         flat = [(b["text"], b["callback_data"]) for row in kb["inline_keyboard"] for b in row]
-        self.assertIn(("📋 求片进度查询", "u_requests"), flat)
+        self.assertNotIn(("📋 求片进度查询", "u_requests"), flat)
+        self.assertNotIn("求片进度", _text)
+        self.assertIn(("🔐 安全码", "p_safe"), flat)
         self.assertIn("p_home", [d for _, d in flat])
         # 换绑 Emby 账号（与换绑TG重复）、显示/隐藏账号、我的配额已从用户功能面移除
         for gone in ("u_rebind", "p_toggle", "u_quota"):
@@ -8569,7 +8571,7 @@ class BotDualInstanceTest(unittest.TestCase):
                 mock.patch.object(B, "_em2_on", return_value=False):
             self.assertFalse(B._set_binding_src("c1", 2))
 
-    def test_main_menu_switch_row_only_for_general_account(self):
+    def test_main_menu_switch_row_for_single_and_general(self):
         from app.services import bot_user as B
         with self._em2(True):
             row_both = B._src_switch_row({"emby_src": "both", "active_src": "2"})
@@ -8579,7 +8581,14 @@ class BotDualInstanceTest(unittest.TestCase):
         self.assertEqual(datas, ["p_src:1:home", "p_src:2:home"])
         texts = [x["text"] for x in row_both[0]]
         self.assertTrue(texts[1].startswith("✅ "))
-        self.assertEqual(row_one, [])
+        self.assertEqual(len(row_one), 1)
+        self.assertEqual([x["callback_data"] for x in row_one[0]],
+                         ["p_src:1:home", "p_src:2:home"])
+        self.assertTrue(row_one[0][0]["text"].startswith("✅ "))
+        self.assertEqual(row_one[0][1]["text"], "追新")
+        with self._em2(False):
+            self.assertEqual(B._src_switch_row({"emby_src": "1"}), [])
+            self.assertEqual(B._src_switch_row({"emby_src": "both"}), [])
 
     # ---------- 线路切换反馈 / 服务器状态按来源展示 ----------
 
@@ -8597,7 +8606,7 @@ class BotDualInstanceTest(unittest.TestCase):
         flat = [(b["text"], b["callback_data"])
                 for row in kb["inline_keyboard"] for b in row]
         self.assertIn(("✅ 追新", "p_src:2:me"), flat)
-        self.assertIn(("🌐 常规", "p_src:1:me"), flat)
+        self.assertIn(("常规", "p_src:1:me"), flat)
         self.assertIn("当前线路：<b>追新</b>", text)
 
     def test_src_home_callback_refreshes_main_menu_in_place(self):
@@ -8640,17 +8649,19 @@ class BotDualInstanceTest(unittest.TestCase):
                 mock.patch.object(B, "_emby2_route", side_effect=lambda: dict(zx)):
             r1 = B._emby_routes_for({"emby_src": "1"})
             r2 = B._emby_routes_for({"emby_src": "2"})
-            rb = B._emby_routes_for({"emby_src": "both"}, active=2)
+            rb1 = B._emby_routes_for({"emby_src": "both"}, active=1)
+            rb2 = B._emby_routes_for({"emby_src": "both"}, active=2)
         self.assertEqual([x["url"] for x in r1], ["http://em.example:5895"])
-        self.assertEqual(r1[0]["name"], "常规线路")
+        self.assertEqual(r1[0]["name"], "极速主线路")
         self.assertTrue(r1[0]["main"])
         self.assertEqual([x["url"] for x in r2], ["http://w.example:5895"])
-        self.assertEqual(r2[0]["name"], "追新线路")
-        self.assertEqual([x["url"] for x in rb],
-                         ["http://em.example:5895", "http://w.example:5895"])
-        self.assertEqual([x["name"] for x in rb], ["常规线路", "追新线路"])
-        self.assertTrue(rb[1]["main"])
-        self.assertFalse(rb[0]["main"])
+        self.assertEqual(r2[0]["name"], "极速主线路")
+        self.assertEqual([x["url"] for x in rb1], ["http://em.example:5895"])
+        self.assertEqual([x["url"] for x in rb2], ["http://w.example:5895"])
+        self.assertEqual(rb1[0]["name"], "极速主线路")
+        self.assertEqual(rb2[0]["name"], "极速主线路")
+        self.assertTrue(rb1[0]["main"])
+        self.assertTrue(rb2[0]["main"])
 
     def test_cmd_status_shows_routes_by_source(self):
         from app.services import bot_user as B
@@ -8659,14 +8670,15 @@ class BotDualInstanceTest(unittest.TestCase):
         reg = [{"name": "主线路", "url": "http://em.example:5895", "main": True}]
         zx = {"name": "追新线路", "url": "http://w.example:5895", "which": 2}
         sent = []
-        for src in ("1", "2", "both"):
+        cases = [("1", 1), ("2", 2), ("both", 1), ("both", 2)]
+        for src, act in cases:
             sent.clear()
             binding = {"user_id": "u1", "username": "a", "emby_src": src,
-                       "active_src": "1", "emby1_id": "u1", "emby2_id": "u2"}
+                       "active_src": str(act), "emby1_id": "u1", "emby2_id": "u2"}
             with mock.patch.object(B, "_require_bind", return_value=True), \
                     mock.patch.object(B, "get_binding", return_value=binding), \
                     mock.patch.object(B, "_enter_src"), \
-                    mock.patch.object(B, "_bind_which", return_value=1), \
+                    mock.patch.object(B, "_bind_which", return_value=act), \
                     mock.patch.object(B, "_can_manage", return_value=False), \
                     mock.patch.object(B, "_status_snapshot", return_value=snap), \
                     mock.patch.object(B, "_emby_routes", side_effect=lambda: [dict(x) for x in reg]), \
@@ -8676,17 +8688,15 @@ class BotDualInstanceTest(unittest.TestCase):
                     mock.patch.object(B, "_say", side_effect=lambda bot, cid, text, platform="tg", keyboard=None: sent.append(text)):
                 B.cmd_status(object(), "10001", [], "tg")
             text = sent[-1]
-            if src == "1":
+            self.assertIn("极速主线路", text)
+            self.assertNotIn("常规线路", text)
+            self.assertNotIn("追新线路", text)
+            if act == 1:
                 self.assertIn("em.example", text)
                 self.assertNotIn("w.example", text)
-            elif src == "2":
+            else:
                 self.assertIn("w.example", text)
                 self.assertNotIn("em.example", text)
-            else:
-                self.assertIn("em.example", text)
-                self.assertIn("w.example", text)
-                self.assertIn("常规线路", text)
-                self.assertIn("追新线路", text)
 
     def test_status_refresh_button_forces_refresh(self):
         from app.services import bot_user as B
@@ -8853,6 +8863,238 @@ class BotDualInstanceTest(unittest.TestCase):
         self.assertTrue(calls)
         self.assertTrue(all("em.example" in u for u in calls))
         self.assertFalse(any("w.example" in u for u in calls))
+
+    # ---------- 升级开通第二台 Emby / 安全码同步 ----------
+
+    def test_single_source_click_other_shows_upgrade_entry(self):
+        from app.services import bot_user as B
+        binding = {"user_id": "u1", "username": "alice", "emby_src": "1",
+                   "active_src": "1", "emby1_id": "u1", "emby2_id": None}
+        with self._em2(True), \
+                mock.patch.object(B, "get_binding", return_value=binding), \
+                mock.patch.object(B, "_pending_clear"), \
+                mock.patch.object(B, "_upgrade_ask_code") as up, \
+                mock.patch.object(B, "_set_binding_src") as sw:
+            B._handle_panel_cb("src:2:home", "c1", object(), "tg", mid=5)
+        up.assert_called_once()
+        self.assertEqual(up.call_args[0][3], 2)
+        self.assertEqual(up.call_args[0][4], "home")
+        sw.assert_not_called()
+
+    def test_single_source_current_button_just_refreshes(self):
+        from app.services import bot_user as B
+        binding = {"user_id": "u2", "username": "alice", "emby_src": "2",
+                   "active_src": "1", "emby1_id": None, "emby2_id": "u2"}
+        with self._em2(True), \
+                mock.patch.object(B, "get_binding", return_value=binding), \
+                mock.patch.object(B, "_pending_clear"), \
+                mock.patch.object(B, "_upgrade_ask_code") as up, \
+                mock.patch.object(B, "_set_binding_src") as sw, \
+                mock.patch.object(B, "_member_panel", return_value=("T", {})), \
+                mock.patch.object(B, "_panel_send") as psend:
+            B._handle_panel_cb("src:2:me", "c1", object(), "tg", mid=5)
+        up.assert_not_called()
+        sw.assert_not_called()
+        psend.assert_called_once()
+
+    def test_upgrade_scope_rules_and_retry_messages(self):
+        from app.services import bot_user as B
+        self.assertTrue(B._upgrade_scope_ok("both", 2))
+        self.assertTrue(B._upgrade_scope_ok("2", 2))
+        self.assertTrue(B._upgrade_scope_ok("1", 1))
+        self.assertFalse(B._upgrade_scope_ok("1", 2))
+        self.assertFalse(B._upgrade_scope_ok("2", 1))
+        binding = {"user_id": "u1", "username": "alice", "emby_src": "1",
+                   "active_src": "1", "emby1_id": "u1", "emby2_id": None}
+        inv_bad = {"code": "C1", "days": 30, "used_count": 0, "max_uses": 1, "emby_scope": "1"}
+        with self._em2(True), \
+                mock.patch.object(B, "get_binding", return_value=binding), \
+                mock.patch.object(B, "query_db", return_value=inv_bad), \
+                mock.patch.object(B, "_ask") as ask:
+            B._upgrade_code_flow(object(), "c1", "tg", "C1", {"want": "2", "page": "home"})
+        self.assertEqual(ask.call_args[0][3], "upgrade_code")
+        self.assertIn("范围", ask.call_args[0][4])
+        inv_used = dict(inv_bad, emby_scope="2", used_count=1, max_uses=1)
+        with self._em2(True), \
+                mock.patch.object(B, "get_binding", return_value=binding), \
+                mock.patch.object(B, "query_db", return_value=inv_used), \
+                mock.patch.object(B, "_ask") as ask:
+            B._upgrade_code_flow(object(), "c1", "tg", "C1", {"want": "2", "page": "home"})
+        self.assertEqual(ask.call_args[0][3], "upgrade_code")
+        self.assertIn("用完", ask.call_args[0][4])
+        inv_ok = dict(inv_bad, emby_scope="2")
+        with self._em2(True), \
+                mock.patch.object(B, "get_binding", return_value=binding), \
+                mock.patch.object(B, "query_db", return_value=inv_ok), \
+                mock.patch.object(B, "_ask") as ask:
+            B._upgrade_code_flow(object(), "c1", "tg", "C1", {"want": "2", "page": "home"})
+        self.assertEqual(ask.call_args[0][3], "upgrade_pw")
+        self.assertEqual(ask.call_args[1].get("code"), "C1")
+        self.assertEqual(ask.call_args[1].get("want"), "2")
+
+    def test_upgrade_pw_flow_checks_password_and_reports_success(self):
+        from app.services import bot_user as B
+        binding = {"user_id": "u1", "username": "alice", "emby_src": "1",
+                   "active_src": "1", "emby1_id": "u1", "emby2_id": None}
+        with self._em2(True), \
+                mock.patch.object(B, "get_binding", return_value=binding), \
+                mock.patch.object(B, "_emby_auth", return_value=None), \
+                mock.patch.object(B, "_upgrade_create_on") as cr, \
+                mock.patch.object(B, "_upgrade_ask_pw") as apw, \
+                mock.patch.object(B, "_upgrade_invite_check", return_value=({}, "")):
+            B._upgrade_pw_flow(object(), "c1", "tg", "wrongpw", {"want": "2", "code": "C1", "page": "home"})
+        cr.assert_not_called()
+        apw.assert_called_once()
+        self.assertIn("密码不正确", apw.call_args[0][6] if len(apw.call_args[0]) > 6 else apw.call_args[1].get("err", ""))
+
+        with self._em2(True), \
+                mock.patch.object(B, "get_binding", return_value=binding), \
+                mock.patch.object(B, "_emby_auth", return_value={"Id": "u1"}), \
+                mock.patch.object(B, "_upgrade_invite_check", return_value=({}, "")), \
+                mock.patch.object(B, "_upgrade_create_on", return_value=(True, "u2")) as cr, \
+                mock.patch.object(B, "_say") as say, \
+                mock.patch.object(B, "_start_kb", return_value={}):
+            B._upgrade_pw_flow(object(), "c1", "tg", "Old#Pass123", {"want": "2", "code": "C1", "page": "home"})
+        cr.assert_called_once_with("c1", binding, 2, "C1", "Old#Pass123")
+        msg = say.call_args[0][2]
+        self.assertIn("追新线路开通成功", msg)
+        self.assertIn("保持一致", msg)
+
+    def test_upgrade_create_on_creates_target_and_writes_records(self):
+        from app.services import bot_user as B
+        from app.core import emby_multi as EM
+        from app.services import admin_ops as AO
+        binding = {"user_id": "u1", "username": "alice", "emby_src": "1",
+                   "active_src": "1", "emby1_id": "u1", "emby2_id": None}
+        inv = {"code": "ZX123", "days": 30, "used_count": 0, "max_uses": 1, "emby_scope": "2"}
+
+        class Conn:
+            def __init__(self):
+                self.sql = []
+
+            def execute(self, sql, params=None):
+                self.sql.append((sql, params))
+                return mock.Mock(rowcount=1)
+
+            def commit(self):
+                pass
+
+            def close(self):
+                pass
+
+        conn = Conn()
+        fake_mod = mock.Mock()
+        fake_mod.connect.return_value = conn
+        with mock.patch.object(B, "query_db", side_effect=lambda sql, p=None, one=False, *a, **k: inv if "invitations" in sql else None), \
+                mock.patch.object(EM, "_fetch_users", return_value=[]), \
+                mock.patch.object(EM, "_create_user_on", return_value=(True, "u2", 200)) as cu, \
+                mock.patch.object(EM, "_save_link") as sl, \
+                mock.patch.object(B, "_user_row", return_value=None), \
+                mock.patch.object(B, "sqlite3", fake_mod), \
+                mock.patch.object(AO, "audit"):
+            ok, res = B._upgrade_create_on("c1", binding, 2, "ZX123", "Old#Pass123")
+        self.assertTrue(ok)
+        self.assertEqual(res, "u2")
+        cu.assert_called_once()
+        self.assertEqual(cu.call_args[0][0], 2)
+        self.assertEqual(cu.call_args[0][1], "alice")
+        self.assertEqual(cu.call_args[1].get("password"), "Old#Pass123")
+        sl.assert_called_once()
+        self.assertEqual(sl.call_args[1].get("emby1_id"), "u1")
+        self.assertEqual(sl.call_args[1].get("emby2_id"), "u2")
+        self.assertEqual(sl.call_args[1].get("primary_id"), "u1")
+        invited = [x for x in conn.sql if "invitations" in x[0]]
+        self.assertTrue(invited)
+        self.assertEqual(invited[0][1], ("u2", invited[0][1][1], "ZX123"))
+        bound = [x for x in conn.sql if "tg_bindings" in x[0]]
+        self.assertTrue(bound)
+        self.assertIn("emby_src = 'both'", bound[0][0])
+        self.assertEqual(bound[0][1], ("u1", "u2", "2", "c1"))
+
+    def test_upgrade_create_on_rejects_existing_name_and_rolls_back(self):
+        from app.services import bot_user as B
+        from app.core import emby_multi as EM
+        binding = {"user_id": "u1", "username": "alice", "emby_src": "1",
+                   "active_src": "1", "emby1_id": "u1", "emby2_id": None}
+        inv = {"code": "ZX123", "days": 30, "used_count": 0, "max_uses": 1, "emby_scope": "2"}
+        with mock.patch.object(B, "query_db", return_value=inv), \
+                mock.patch.object(EM, "_fetch_users", return_value=[{"Name": "Alice"}]), \
+                mock.patch.object(EM, "_create_user_on") as cu:
+            ok, res = B._upgrade_create_on("c1", binding, 2, "ZX123", "Old#Pass123")
+        self.assertFalse(ok)
+        self.assertIn("已存在", res)
+        cu.assert_not_called()
+
+        fake_mod = mock.Mock()
+        fake_mod.connect.side_effect = RuntimeError("db down")
+        with mock.patch.object(B, "query_db", return_value=inv), \
+                mock.patch.object(EM, "_fetch_users", return_value=[]), \
+                mock.patch.object(EM, "_create_user_on", return_value=(True, "u2", 200)), \
+                mock.patch.object(EM, "_save_link"), \
+                mock.patch.object(EM, "_delete_user_on") as du, \
+                mock.patch.object(B, "sqlite3", fake_mod):
+            ok2, res2 = B._upgrade_create_on("c1", binding, 2, "ZX123", "Old#Pass123")
+        self.assertFalse(ok2)
+        du.assert_called_once_with(2, "u2")
+
+    def test_safecode_both_hints_already_set_on_regular(self):
+        from app.services import bot_user as B
+        binding = {"user_id": "u1", "username": "alice", "emby_src": "both",
+                   "active_src": "2", "emby1_id": "u1", "emby2_id": "u2"}
+        sec = {"hash": "h", "salt": "s", "set_at": "2026-01-01 00:00:00",
+               "fail": 0, "lock": "", "src": "1"}
+        sent = []
+        says = lambda bot, cid, text, platform="tg", keyboard=None: sent.append(text)
+        with self._em2(True), \
+                mock.patch.object(B, "_require_bind", return_value=True), \
+                mock.patch.object(B, "get_binding", return_value=binding), \
+                mock.patch.object(B, "_sec_get", return_value=sec), \
+                mock.patch.object(B, "_say", side_effect=says):
+            B.cmd_safecode(object(), "c1", ["set", "Old#Pass123", "123456"], "tg")
+            B.cmd_safecode(object(), "c1", [], "tg")
+        self.assertIn("已经在常规设置过安全码", sent[-2])
+        self.assertIn("已自动同步", sent[-2])
+        self.assertIn("重复设置", sent[-2])
+        self.assertIn("在常规设置", sent[-1])
+        self.assertIn("重复设置", sent[-1])
+
+    def test_safecode_set_from_regular_syncs_and_marks_source(self):
+        from app.services import bot_user as B
+        binding = {"user_id": "u1", "username": "alice", "emby_src": "both",
+                   "active_src": "1", "emby1_id": "u1", "emby2_id": "u2"}
+        sent = []
+        with self._em2(True), \
+                mock.patch.object(B, "_require_bind", return_value=True), \
+                mock.patch.object(B, "get_binding", return_value=binding), \
+                mock.patch.object(B, "_sec_get", return_value=None), \
+                mock.patch.object(B, "_emby_auth", return_value={"Id": "u1"}), \
+                mock.patch.object(B, "_sec_save", return_value=True) as save, \
+                mock.patch.object(B, "_say", side_effect=lambda bot, cid, text, platform="tg", keyboard=None: sent.append(text)):
+            B.cmd_safecode(object(), "c1", ["set", "Old#Pass123", "Mj7k2p9q"], "tg")
+        save.assert_called_once()
+        self.assertEqual(save.call_args[0][0], "u1")
+        self.assertEqual(save.call_args[0][1], "Mj7k2p9q")
+        self.assertEqual(save.call_args[1].get("which"), 1)
+        self.assertIn("已同步应用到", sent[-1])
+        self.assertIn("常规 + 追新", sent[-1])
+
+    def test_sec_status_txt_marks_source_and_member_panel_single_hint(self):
+        from app.services import bot_user as B
+        self.assertIn("常规", B._sec_status_txt({"src": "1"}, True))
+        self.assertIn("追新", B._sec_status_txt({"src": "2"}, True))
+        self.assertIn("两台同步", B._sec_status_txt({"src": ""}, True))
+        self.assertIn("锁定", B._sec_status_txt({"src": "1"}, False))
+        binding = {"user_id": "u1", "username": "alice", "emby_src": "1",
+                   "active_src": "1", "emby1_id": "u1", "emby2_id": None}
+        with self._em2(True), \
+                mock.patch.object(B, "get_binding", return_value=binding), \
+                mock.patch.object(B, "_expire_info", return_value=("长期有效", None, False)), \
+                mock.patch.object(B, "_points_balance", return_value=1), \
+                mock.patch.object(B, "_sec_get", return_value=None):
+            text, kb = B._member_panel("c1")
+        self.assertIn("追新未开通", text)
+        flat = [(b["text"], b["callback_data"]) for row in kb["inline_keyboard"] for b in row]
+        self.assertIn(("追新", "p_src:2:me"), flat)
 
     # ---------- 邀请码范围 ----------
 
