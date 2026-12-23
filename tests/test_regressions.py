@@ -8450,3 +8450,599 @@ class MemberLinesSourceTest(unittest.TestCase):
         for k in ("linesSrcRow", "linesSrcSeg", "switchLinesSource", "/api/user/source",
                   "renderSrcSwitch", "r.url"):
             self.assertIn(k, tpl)
+
+
+class BotDualInstanceTest(unittest.TestCase):
+    """多 Emby：TG 绑定来源、通用账号切换、三类邀请码、Bot 服务双台路由。"""
+
+    def setUp(self):
+        from app.services import bot_service as BS
+        BS._WEBHOOK_WHICH_CACHE.clear()
+        self.addCleanup(BS._WEBHOOK_WHICH_CACHE.clear)
+
+    def _em2(self, on=True):
+        from app.core import emby_multi as em
+        return mock.patch.object(em, "emby2_configured", return_value=on)
+
+    # ---------- 绑定与来源识别 ----------
+
+    def test_bind_source_helpers(self):
+        from app.services import bot_user as B
+        self.assertEqual(B._src_of({"emby_src": "2"}), "2")
+        self.assertEqual(B._src_of({"emby_src": "both"}), "both")
+        self.assertEqual(B._src_of({"emby1_id": "u1", "emby2_id": "u2"}), "both")
+        self.assertEqual(B._src_of({"emby2_id": "u2"}), "2")
+        self.assertEqual(B._src_of({}), "1")
+        b = {"emby_src": "both", "active_src": "2",
+             "emby1_id": "u1", "emby2_id": "u2", "user_id": "u1"}
+        with self._em2(True):
+            self.assertEqual(B._bind_which(b), 2)
+            self.assertEqual(B._bind_whichs(b), [1, 2])
+            self.assertEqual(B._bind_uid(b, 2), "u2")
+            self.assertEqual(B._bind_uid(b, 1), "u1")
+            b2 = dict(b, active_src="")
+            self.assertEqual(B._bind_which(b2), 1)
+        with self._em2(False):
+            self.assertEqual(B._bind_which(b), 1)
+            self.assertEqual(B._bind_whichs(b), [1])
+            self.assertEqual(B._bind_whichs({"emby_src": "2"}), [1])
+
+    def test_bind_detects_general_account_on_both(self):
+        from app.services import bot_user as B
+        bot = mock.Mock()
+        saved = {}
+        users = {1: {"Id": "u1", "Name": "alice", "Policy": {}},
+                 2: {"Id": "u2", "Name": "alice", "Policy": {}}}
+
+        def fake_auth(name, pw, which=None):
+            return users.get(which)
+
+        def fake_save(cid, uid, name, **kw):
+            saved.update(kw, cid=cid, uid=uid)
+
+        with self._em2(True), \
+                mock.patch.object(B, "get_binding", return_value=None), \
+                mock.patch.object(B, "_emby_auth", side_effect=fake_auth), \
+                mock.patch.object(B, "_save_binding", side_effect=fake_save), \
+                mock.patch.object(B, "_weak_pw_bind_note", return_value=""), \
+                mock.patch.object(B, "_start_kb", return_value={}):
+            B.cmd_bind(bot, "c1", ["alice", "Pulse2026!@"], "tg")
+        self.assertEqual(saved.get("cid"), "c1")
+        self.assertEqual(saved.get("uid"), "u1")
+        self.assertEqual(saved.get("emby_src"), "both")
+        self.assertEqual(saved.get("emby1_id"), "u1")
+        self.assertEqual(saved.get("emby2_id"), "u2")
+        self.assertIn("常规 + 追新", bot.send_message.call_args[0][1])
+
+    def test_bind_second_instance_only_records_source_2(self):
+        from app.services import bot_user as B
+        bot = mock.Mock()
+        saved = {}
+
+        def fake_auth(name, pw, which=None):
+            return {"Id": "u2", "Name": "bob", "Policy": {}} if which == 2 else None
+
+        def fake_save(cid, uid, name, **kw):
+            saved.update(kw, cid=cid, uid=uid)
+
+        with self._em2(True), \
+                mock.patch.object(B, "get_binding", return_value=None), \
+                mock.patch.object(B, "_emby_auth", side_effect=fake_auth), \
+                mock.patch.object(B, "_save_binding", side_effect=fake_save), \
+                mock.patch.object(B, "_weak_pw_bind_note", return_value=""), \
+                mock.patch.object(B, "_start_kb", return_value={}):
+            B.cmd_bind(bot, "c2", ["bob", "Pulse2026!@"], "tg")
+        self.assertEqual(saved.get("emby_src"), "2")
+        self.assertIsNone(saved.get("emby1_id"))
+        self.assertEqual(saved.get("emby2_id"), "u2")
+        self.assertIn("追新", bot.send_message.call_args[0][1])
+
+    def test_set_binding_src_toggles_only_general_account(self):
+        from app.services import bot_user as B
+
+        class Conn:
+            def __init__(self):
+                self.sql = []
+
+            def execute(self, sql, params):
+                self.sql.append((sql, params))
+
+            def commit(self):
+                pass
+
+            def close(self):
+                pass
+
+        conn = Conn()
+        fake_mod = mock.Mock()
+        fake_mod.connect.return_value = conn
+        with mock.patch.object(B, "get_binding", return_value={"emby_src": "both"}), \
+                mock.patch.object(B, "_em2_on", return_value=True), \
+                mock.patch.object(B, "sqlite3", fake_mod):
+            self.assertTrue(B._set_binding_src("c1", 2))
+        self.assertIn("active_src", conn.sql[0][0])
+        self.assertEqual(conn.sql[0][1], ("2", "c1"))
+        with mock.patch.object(B, "get_binding", return_value={"emby_src": "1"}), \
+                mock.patch.object(B, "_em2_on", return_value=True):
+            self.assertFalse(B._set_binding_src("c1", 2))
+        with mock.patch.object(B, "get_binding", return_value={"emby_src": "both"}), \
+                mock.patch.object(B, "_em2_on", return_value=False):
+            self.assertFalse(B._set_binding_src("c1", 2))
+
+    def test_main_menu_switch_row_only_for_general_account(self):
+        from app.services import bot_user as B
+        with self._em2(True):
+            row_both = B._src_switch_row({"emby_src": "both", "active_src": "2"})
+            row_one = B._src_switch_row({"emby_src": "1"})
+        self.assertEqual(len(row_both), 1)
+        datas = [x["callback_data"] for x in row_both[0]]
+        self.assertEqual(datas, ["p_src:1", "p_src:2"])
+        texts = [x["text"] for x in row_both[0]]
+        self.assertTrue(texts[1].startswith("✅ "))
+        self.assertEqual(row_one, [])
+
+    # ---------- 邀请码范围 ----------
+
+    def test_scope_tokens_and_labels(self):
+        from app.services import bot_user as B
+        self.assertEqual(B._scope_from_tokens(["追新"], "1"), "2")
+        self.assertEqual(B._scope_from_tokens(["通用"], "1"), "both")
+        self.assertEqual(B._scope_from_tokens(["常规"], "2"), "1")
+        self.assertEqual(B._scope_from_tokens([], "1"), "1")
+        self.assertEqual(B._scope_label("2"), "仅追新")
+        self.assertEqual(B._scope_label("both"), "通用（常规 + 追新）")
+        self.assertEqual(B._scope_label("1"), "仅常规")
+
+    def test_admin_gen_flow_supports_scope_word(self):
+        from app.services import bot_user as B
+        with mock.patch("app.services.admin_ops.gen_invites", return_value=["C1"]) as gen, \
+                mock.patch.object(B, "_em2_on", return_value=True), \
+                mock.patch.object(B, "_admin_panel", return_value=("", {})), \
+                mock.patch.object(B, "_say") as say:
+            B._admin_gen_flow(mock.Mock(), "c1", "tg", "月 2 追新")
+        self.assertEqual(gen.call_args[0][0], 30)
+        self.assertEqual(gen.call_args[0][1], 2)
+        self.assertEqual(gen.call_args.kwargs.get("emby_scope"), "2")
+        text = say.call_args[0][2]
+        self.assertIn("仅追新", text)
+        self.assertIn("C1", text)
+
+    def test_admin_codes_panel_shows_scope(self):
+        from app.services import bot_user as B
+        row = {"code": "AAA111", "days": 30, "used_count": 0, "max_uses": 1,
+               "created_at": "2026-01-01", "created_by": "管理员", "emby_scope": "2"}
+
+        def fake_q(sql, params=None, one=False, *a, **kw):
+            if "SELECT code, days" in sql:
+                return [row]
+            if "SELECT COUNT(*) AS n FROM invitations" == sql.strip():
+                return {"n": 1} if one else [{"n": 1}]
+            if "used_count,0) >= COALESCE(max_uses,1)" in sql:
+                return {"n": 0}
+            if "SUM(COALESCE(max_uses,1)" in sql:
+                return {"n": 1}
+            return []
+
+        with mock.patch.object(B, "ensure_invite_schema"), \
+                mock.patch.object(B, "query_db", side_effect=fake_q):
+            text, _kb = B._admin_codes_panel()
+        self.assertIn("AAA111", text)
+        self.assertIn("仅追新", text)
+
+    def test_shop_invite_code_follows_binding_scope(self):
+        from app.services import bot_user as B
+        b = {"user_id": "u1", "username": "alice", "emby_src": "both", "active_src": "2"}
+        with mock.patch.object(B, "get_binding", return_value=b), \
+                mock.patch.object(B, "_em2_on", return_value=True), \
+                mock.patch.object(B, "_parse_plan", return_value=("月", 1)), \
+                mock.patch.object(B, "_price", return_value=10), \
+                mock.patch.object(B, "_points_balance", return_value=100), \
+                mock.patch("app.services.admin_ops.gen_invites", return_value=["CODE1"]) as gen, \
+                mock.patch.object(B, "_add_points", return_value=90), \
+                mock.patch.object(B, "_notify_admins"), \
+                mock.patch.object(B, "_say") as say:
+            B._flow_invite(mock.Mock(), "c1", "tg", "月 1")
+        self.assertEqual(gen.call_args.kwargs.get("emby_scope"), "both")
+        self.assertIn("通用", say.call_args[0][2])
+
+    # ---------- 管理面板用户操作 ----------
+
+    def test_admin_users_panel_merges_instances_with_source_tag(self):
+        from app.services import bot_user as B
+        users = {1: [{"Id": "u1", "Name": "alice", "Policy": {}}],
+                 2: [{"Id": "u2", "Name": "bob", "Policy": {}}]}
+        with mock.patch("app.services.admin_ops._instances", return_value=[1, 2]), \
+                mock.patch("app.services.admin_ops.list_emby_users",
+                           side_effect=lambda which=1, force=False: users.get(which, [])):
+            text, kb = B._admin_users_panel(0)
+        self.assertIn("常规 1 / 追新 1", text)
+        datas = [b["callback_data"] for row in kb["inline_keyboard"] for b in row]
+        self.assertIn("a_u:u1", datas)
+        self.assertIn("a_u:2:u2", datas)
+        labels = [b["text"] for row in kb["inline_keyboard"] for b in row]
+        self.assertTrue(any("[常规]" in x for x in labels))
+        self.assertTrue(any("[追新]" in x for x in labels))
+
+    def test_admin_find_user_ex_parses_second_instance_token(self):
+        from app.services import bot_user as B
+        with mock.patch("app.services.admin_ops._instances", return_value=[1, 2]):
+            self.assertEqual(B._auid_enc(2, "u2"), "2:u2")
+            self.assertEqual(B._auid_parse("2:u2"), (2, "u2"))
+            self.assertEqual(B._auid_parse("u1"), (1, "u1"))
+
+    def test_admin_user_panel_shows_dual_source_and_buttons(self):
+        from app.services import bot_user as B
+        u = {"Id": "u2", "Name": "alice", "Policy": {}}
+        with mock.patch.object(B, "_admin_find_user_ex", return_value=(2, u)), \
+                mock.patch.object(B, "_em2_on", return_value=True), \
+                mock.patch("app.services.admin_ops._canon_uid", return_value="u2"), \
+                mock.patch("app.services.admin_ops._siblings", return_value=[(1, {"Id": "u1"})]), \
+                mock.patch("app.services.admin_ops.get_meta", return_value={}), \
+                mock.patch.object(B, "_expire_info", return_value=(None, 0, False)), \
+                mock.patch.object(B, "query_db", return_value=None):
+            text, kb = B._admin_user_panel("2:u2")
+        self.assertIn("通用（常规 + 追新）", text)
+        datas = [b["callback_data"] for row in kb["inline_keyboard"] for b in row]
+        self.assertIn("a_ud:kick:2:u2", datas)
+        self.assertIn("a_udel:2:u2", datas)
+
+    def test_admin_user_kick_hits_both_instances(self):
+        from app.services import bot_user as B
+        u = {"Id": "u2", "Name": "bob", "Policy": {}}
+        kicked = []
+
+        def fake_kick(uid, which=1):
+            kicked.append((uid, which))
+            return 1
+
+        with mock.patch.object(B, "_admin_find_user_ex", return_value=(2, u)), \
+                mock.patch.object(B, "_em2_on", return_value=True), \
+                mock.patch("app.services.admin_ops._canon_uid", return_value="u2"), \
+                mock.patch("app.services.admin_ops._siblings",
+                           return_value=[(1, {"Id": "u1"})]), \
+                mock.patch("app.services.admin_ops.kick_user_sessions", side_effect=fake_kick), \
+                mock.patch.object(B, "_admin_user_panel", return_value=("", {})), \
+                mock.patch.object(B, "_say"):
+            B._admin_user_do(mock.Mock(), "c1", "tg", "kick", "2:u2")
+        self.assertEqual(kicked, [("u2", 2), ("u1", 1)])
+
+    # ---------- admin_ops 双台建号 ----------
+
+    def test_create_user_both_creates_both_and_links(self):
+        from app.services import admin_ops as A
+        from app.core import emby_multi as em
+        pw = "Pulse2026!@"
+        posted, setpw, links = [], [], []
+
+        class Res:
+            def __init__(self, w):
+                self.status_code = 200
+                self.text = ""
+                self.w = w
+
+            def json(self):
+                return {"Id": f"u{self.w}"}
+
+        class Api:
+            def __init__(self, w):
+                self.w = w
+
+            def post(self, path, **kw):
+                posted.append((self.w, path, kw.get("json")))
+                return Res(self.w)
+
+        with mock.patch.object(A, "_api", side_effect=lambda w=1: Api(w)), \
+                mock.patch.object(A, "list_emby_users", return_value=[]), \
+                self._em2(True), \
+                mock.patch.object(em, "lookup_name_exists",
+                                  return_value={"exists": False, "unverified": []}), \
+                mock.patch.object(A, "_set_password",
+                                  side_effect=lambda uid, p, which=1: setpw.append((uid, p, which)) or True), \
+                mock.patch.object(A, "_find_admin_user", return_value={"Id": "adm", "Policy": {}}), \
+                mock.patch.object(A, "_clone_policy", return_value={}), \
+                mock.patch.object(A, "_spol"), \
+                mock.patch.object(em, "_save_link",
+                                  side_effect=lambda *a, **k: links.append(k)), \
+                mock.patch.object(A, "query_db", return_value=None), \
+                mock.patch.object(A, "_upsert_meta") as um, \
+                mock.patch.object(A, "audit"):
+            out = A.create_user_both("newbie", days=30, password=pw)
+        self.assertEqual(out["id"], "u1")
+        self.assertEqual(out["id2"], "u2")
+        self.assertEqual([x[0] for x in posted], [1, 2])
+        self.assertEqual(setpw, [("u1", pw, 1), ("u2", pw, 2)])
+        self.assertEqual(len(links), 1)
+        self.assertEqual(links[0].get("emby1_id"), "u1")
+        self.assertEqual(links[0].get("emby2_id"), "u2")
+        um.assert_called_once()
+
+    def test_create_user_both_rolls_back_on_second_failure(self):
+        from app.services import admin_ops as A
+        from app.core import emby_multi as em
+        deleted = []
+
+        class Res:
+            def __init__(self, code, uid=None):
+                self.status_code = code
+                self.text = ""
+                self._uid = uid
+
+            def json(self):
+                return {"Id": self._uid} if self._uid else {}
+
+        class Api:
+            def __init__(self, w):
+                self.w = w
+
+            def post(self, path, **kw):
+                return Res(200, "u1") if self.w == 1 else Res(500)
+
+            def delete(self, path, **kw):
+                deleted.append((self.w, path))
+                return Res(200)
+
+        with mock.patch.object(A, "_api", side_effect=lambda w=1: Api(w)), \
+                mock.patch.object(A, "list_emby_users", return_value=[]), \
+                self._em2(True), \
+                mock.patch.object(em, "lookup_name_exists",
+                                  return_value={"exists": False, "unverified": []}), \
+                mock.patch.object(A, "_set_password", return_value=True), \
+                mock.patch.object(A, "_find_admin_user", return_value={"Id": "adm", "Policy": {}}), \
+                mock.patch.object(A, "_clone_policy", return_value={}), \
+                mock.patch.object(A, "_spol"):
+            with self.assertRaises(A.OpError):
+                A.create_user_both("newbie", days=7, password="Pulse2026!@")
+        self.assertEqual(deleted, [(1, "/Users/u1")])
+
+    # ---------- 会员卡 / 管理员建号范围 ----------
+
+    def test_card_count_kb_has_scope_buttons(self):
+        from app.services import bot_admin as BA
+        kb = BA._card_count_kb("month")
+        datas = [b["callback_data"] for row in kb["inline_keyboard"] for b in row]
+        for x in ("a_card:s:month:1", "a_card:s:month:2", "a_card:s:month:both",
+                  "a_card:n:month:5", "a_card:c:month"):
+            self.assertIn(x, datas)
+        kb2 = BA._card_count_kb("month", "both")
+        datas2 = [b["callback_data"] for row in kb2["inline_keyboard"] for b in row]
+        self.assertIn("a_card:n:month:5:both", datas2)
+        texts2 = [b["text"] for row in kb2["inline_keyboard"] for b in row]
+        self.assertTrue(any("✅ 通用" in t for t in texts2))
+
+    def test_card_scope_button_replies_with_scoped_keyboard(self):
+        from app.services import bot_admin as BA
+        cq = {"id": "cb", "data": "a_card:s:month:2",
+              "message": {"chat": {"id": 999}, "message_id": 5}}
+        with mock.patch.object(BA, "_can_manage_cmd", return_value=True), \
+                mock.patch.object(BA, "_card_em2_on", return_value=True), \
+                mock.patch("app.services.bot_user._answer_cb_query_async"), \
+                mock.patch("app.services.bot_user._pending_clear"), \
+                mock.patch.object(BA, "_card_edit_or_send") as edits:
+            self.assertTrue(BA.handle_card_callback(cq, mock.Mock()))
+        kb = edits.call_args[0][4]
+        datas = [b["callback_data"] for row in kb["inline_keyboard"] for b in row]
+        self.assertIn("a_card:n:month:5:2", datas)
+        self.assertIn("a_card:s:month:2", [b["callback_data"] for row in kb["inline_keyboard"] for b in row])
+
+    def test_card_count_button_passes_scope_to_generator(self):
+        from app.services import bot_admin as BA
+        cq = {"id": "cb", "data": "a_card:n:month:5:both",
+              "message": {"chat": {"id": 999}, "message_id": 5}}
+        with mock.patch.object(BA, "_can_manage_cmd", return_value=True), \
+                mock.patch.object(BA, "_card_em2_on", return_value=True), \
+                mock.patch("app.services.bot_user._answer_cb_query_async"), \
+                mock.patch.object(BA, "_card_generate_and_reply") as gen:
+            BA.handle_card_callback(cq, mock.Mock())
+        self.assertEqual(gen.call_args.kwargs.get("emby_scope"), "both")
+        self.assertEqual(gen.call_args[0][3:5], ("month", 5))
+
+    def test_gen_invite_codes_persists_and_validates_scope(self):
+        from app.services import bot_admin as BA
+        captured = []
+
+        def fake_q(sql, params=None, *a, **kw):
+            if "INSERT INTO invitations" in sql:
+                captured.append(params)
+            return None
+
+        with mock.patch("app.core.database.query_db", side_effect=fake_q), \
+                mock.patch.object(BA.admin_ops, "ensure_invite_cols"), \
+                mock.patch.object(BA, "_card_em2_on", return_value=True):
+            codes = BA._gen_invite_codes(30, 2, "t", emby_scope="both")
+        self.assertEqual(len(codes), 2)
+        self.assertTrue(all(p[-1] == "both" for p in captured))
+        with mock.patch("app.core.database.query_db", return_value=None), \
+                mock.patch.object(BA.admin_ops, "ensure_invite_cols"), \
+                mock.patch.object(BA, "_card_em2_on", return_value=False):
+            with self.assertRaises(BA.OpError):
+                BA._gen_invite_codes(30, 1, "t", emby_scope="2")
+
+    def test_new_command_scope_routes(self):
+        from app.services import bot_admin as BA
+        ok_both = {"id": "u1", "id2": "u2", "name": "newbie",
+                   "password": "Pulse2026!@", "expire": None, "max_concurrent": None}
+        with mock.patch.object(BA.admin_ops, "create_user_both", return_value=ok_both) as cb, \
+                mock.patch.object(BA, "_say") as say:
+            BA.cmd_new(mock.Mock(), "999", ["newbie", "30", "通用"], "tg")
+        cb.assert_called_once_with("newbie", days=30, password=None)
+        self.assertIn("通用", say.call_args[0][2])
+        ok_one = dict(ok_both)
+        with mock.patch.object(BA.admin_ops, "create_user", return_value=ok_one) as cu, \
+                mock.patch.object(BA, "_say") as say:
+            BA.cmd_new(mock.Mock(), "999", ["newbie", "30", "追新"], "tg")
+        self.assertEqual(cu.call_args.kwargs.get("which"), 2)
+        self.assertIn("仅追新", say.call_args[0][2])
+
+    # ---------- bot_service 双台 ----------
+
+    def test_service_conn_and_whichs_follow_config(self):
+        from app.services import bot_service as BS
+        cfgmap = {"emby_host": "http://emby1.test", "emby_api_key": "k1",
+                  "emby2_host": "http://emby2.test", "emby2_api_key": "k2"}
+        with mock.patch.object(BS.cfg, "get", side_effect=lambda k, d=None: cfgmap.get(k, d)):
+            self.assertEqual(BS._emby_conn(1), ("http://emby1.test", "k1"))
+            self.assertEqual(BS._emby_conn(2), ("http://emby2.test", "k2"))
+            self.assertEqual(BS._whichs(), [1, 2])
+            self.assertEqual(BS._item_which({"Id": "x", "_Which": 2}), 2)
+            self.assertEqual(BS._item_which({"Id": "x"}), 1)
+        cfg_one = {"emby_host": "http://emby1.test", "emby_api_key": "k1"}
+        with mock.patch.object(BS.cfg, "get", side_effect=lambda k, d=None: cfg_one.get(k, d)):
+            self.assertEqual(BS._whichs(), [1])
+
+    def test_probe_sig_covers_both_instances(self):
+        from app.services import bot_service as BS
+        b = BS.NotificationBot()
+        cfgmap = {"emby_host": "http://emby1.test", "emby_api_key": "k1",
+                  "emby2_host": "http://emby2.test", "emby2_api_key": "k2",
+                  "library_probe_window": 5}
+        urls = []
+
+        def fake_get(url, **kw):
+            urls.append(url)
+            r = mock.Mock(status_code=200)
+            r.json.return_value = {"Items": [{
+                "Id": "x2" if "emby2" in url else "x1",
+                "DateCreated": "2026-01-01T00:00:00", "Size": 1, "Path": "/p"}]}
+            return r
+
+        with mock.patch.object(BS.cfg, "get", side_effect=lambda k, d=None: cfgmap.get(k, d)), \
+                mock.patch.object(BS, "get_admin_id", side_effect=lambda w=1: f"admin{w}"), \
+                mock.patch.object(BS.requests, "get", side_effect=fake_get):
+            sig = b.library_probe_sig()
+        self.assertEqual(len(urls), 2)
+        self.assertIn("x1", sig)
+        self.assertIn("x2", sig)
+        self.assertIn("常规", sig)
+        self.assertIn("追新", sig)
+
+    def test_library_seen_key_isolated_between_instances(self):
+        from app.services import bot_service as BS
+        b = BS.NotificationBot()
+        captured = []
+        with mock.patch.object(BS, "_ensure_lib_table"), \
+                mock.patch.object(BS, "query_db",
+                                  side_effect=lambda sql, params=(), *a, **k: captured.append(params)):
+            b._lib_mark("e1", "Movie", "名", "", "scan", which=2)
+            b._lib_mark("e1", "Movie", "名", "", "scan", which=1)
+        self.assertEqual(captured[0][0], "2:e1")
+        self.assertEqual(captured[1][0], "e1")
+
+    def test_scan_library_new_runs_both_instances_isolated(self):
+        from app.services import bot_service as BS
+        b = BS.NotificationBot()
+        fetched, booked, pushed, states = [], [], [], {}
+
+        def fake_fetch(limit=0, which=1):
+            fetched.append(which)
+            return [{"Id": f"i{which}", "Type": "Movie", "Name": "n",
+                     "DateCreated": "2030-01-01", "_Which": which}]
+
+        def fake_q(sql, params=(), *a, **kw):
+            if "FROM library_seen" in sql and "COUNT" not in sql:
+                return []
+            if "COUNT(*) AS c FROM library_seen" in sql:
+                return [{"c": 0}]
+            return []
+
+        cfgmap = {"enable_library_notify": True, "library_scan_limit": 0,
+                  "library_push_delay": 0}
+
+        with mock.patch.object(BS, "_em2_on", return_value=True), \
+                mock.patch.object(BS.cfg, "get", side_effect=lambda k, d=None: cfgmap.get(k, d)), \
+                mock.patch.object(BS, "_ensure_lib_table"), \
+                mock.patch.object(BS, "query_db", side_effect=fake_q), \
+                mock.patch.object(b, "_fetch_recent_items", side_effect=fake_fetch), \
+                mock.patch.object(b, "_lib_state", side_effect=lambda k, d="": states.get(k, d)), \
+                mock.patch.object(b, "_lib_set_state",
+                                  side_effect=lambda k, v: states.__setitem__(k, v)), \
+                mock.patch.object(b, "_lib_book_many"), \
+                mock.patch.object(b, "_lib_book",
+                                  side_effect=lambda it, src="scan", which=None: booked.append((which, it.get("Id")))), \
+                mock.patch.object(b, "_push_library_entry",
+                                  side_effect=lambda *a, **k: (pushed.append(a[1]), (True, 1, []))[1]), \
+                mock.patch.object(b, "_lib_bootstrap_cutoff", return_value="2000-01-01"):
+            out = b.scan_library_new()
+        self.assertEqual(fetched, [1, 2])
+        self.assertEqual(booked, [(1, "i1"), (2, "i2")])
+        self.assertEqual(len(pushed), 2)
+        self.assertEqual(states.get("ep_bootstrap"), "done")
+        self.assertEqual(states.get("ep_bootstrap:2"), "done")
+        self.assertEqual(out.get("new"), 2)
+        self.assertEqual(out.get("notified"), 2)
+
+    def test_download_image_follows_source_context(self):
+        from app.services import bot_service as BS
+        b = BS.NotificationBot()
+        cfgmap = {"emby_host": "http://emby1.test", "emby_api_key": "k1",
+                  "emby2_host": "http://emby2.test", "emby2_api_key": "k2"}
+        calls = []
+
+        def fake_get(url, **kw):
+            calls.append((url, kw))
+            return mock.Mock(status_code=200, content=b"IMG")
+
+        with mock.patch.object(BS.cfg, "get", side_effect=lambda k, d=None: cfgmap.get(k, d)), \
+                mock.patch.object(BS.requests, "get", side_effect=fake_get):
+            with BS._use_which(2):
+                out = b._download_emby_image("e9", "Primary", "tag1")
+            self.assertIsNotNone(out)
+            b._download_emby_image("e9", "Primary")
+        self.assertTrue(calls[0][0].startswith("http://emby2.test/"))
+        self.assertEqual(calls[0][1]["params"]["api_key"], "k2")
+        self.assertEqual(calls[0][1]["params"].get("tag"), "tag1")
+        self.assertTrue(calls[1][0].startswith("http://emby1.test/"))
+
+    def test_get_username_looks_up_both_instances(self):
+        from app.services import bot_service as BS
+        b = BS.NotificationBot()
+        cfgmap = {"emby_host": "http://emby1.test", "emby_api_key": "k1",
+                  "emby2_host": "http://emby2.test", "emby2_api_key": "k2"}
+
+        def fake_get(url, **kw):
+            r = mock.Mock(status_code=200)
+            if "emby2.test" in url:
+                r.json.return_value = [{"Id": "u2", "Name": "追新用户"}]
+            else:
+                r.json.return_value = [{"Id": "u1", "Name": "常规用户"}]
+            return r
+
+        with mock.patch.object(BS.cfg, "get", side_effect=lambda k, d=None: cfgmap.get(k, d)), \
+                mock.patch.object(BS.requests, "get", side_effect=fake_get):
+            self.assertEqual(b._get_username("u2"), "追新用户")
+            self.assertEqual(b._get_username("u1"), "常规用户")
+
+    def test_webhook_resolves_and_tags_second_instance(self):
+        from app.services import bot_service as BS
+        cfgmap = {"emby_host": "http://emby1.test", "emby_api_key": "k1",
+                  "emby2_host": "http://emby2.test", "emby2_api_key": "k2"}
+
+        class R:
+            status_code = 200
+
+            def __init__(self, sid):
+                self._sid = sid
+
+            def json(self):
+                return {"Id": self._sid}
+
+        def fake_get(url, **kw):
+            return R("s2" if "emby2.test" in url else "s1")
+
+        with self._em2(True), \
+                mock.patch.object(BS.cfg, "get", side_effect=lambda k, d=None: cfgmap.get(k, d)), \
+                mock.patch.object(BS.requests, "get", side_effect=fake_get):
+            self.assertEqual(BS._resolve_webhook_which({"Server": {"Id": "s2"}}), 2)
+            self.assertEqual(BS._resolve_webhook_which({"Server": {"Id": "s1"}}), 1)
+            self.assertEqual(BS._resolve_webhook_which({}), 1)
+        with self._em2(False):
+            self.assertEqual(BS._resolve_webhook_which({"Server": {"Id": "s2"}}), 1)
+
+        d = BS.SystemDaemon()
+        src = {"Item": {"Id": "m2", "Type": "Movie"}}
+        with mock.patch.object(BS, "_resolve_webhook_which", return_value=2), \
+                mock.patch.object(BS.bus, "publish"):
+            d.on_webhook_event("item.added", src)
+        self.assertEqual(d.library_queue[-1].get("_Which"), 2)
+        self.assertEqual(d.library_queue[-1].get("Id"), "m2")
+        self.assertNotIn("_Which", src["Item"])  # 不改调用方传入的原始事件
+

@@ -81,39 +81,96 @@ def _device_rows(devices: list) -> list:
     return devices
 
 
+def _accounts_all(include_disabled: bool = True) -> list:
+    """跨两台列出账号：[(which, user)]，两台同名（通用账号）只保留常规那条。"""
+    out = []
+    seen = set()
+    try:
+        insts = admin_ops._instances()
+    except Exception:
+        insts = [1]
+    for w in insts:
+        try:
+            users = admin_ops.list_emby_users(which=w) or []
+        except OpError:
+            if w == 1:
+                raise
+            continue
+        for u in users:
+            if not include_disabled and (u.get("Policy") or {}).get("IsDisabled"):
+                continue
+            key = str(u.get("Name") or "").strip().lower()
+            if key and key in seen:
+                continue
+            if key:
+                seen.add(key)
+            out.append((w, u))
+    return out
+
+
+_SCOPE_ALIASES = {
+    "1": "1", "常规": "1", "仅常规": "1",
+    "2": "2", "追新": "2", "仅追新": "2",
+    "both": "both", "通用": "both",
+}
+
+
+def _pull_scope_tokens(args):
+    """从参数里摘出线路词（常规 / 追新 / 通用），返回 (剩余参数, scope)。"""
+    rest, scope = [], "1"
+    for tok in (args or []):
+        k = str(tok or "").strip().lower()
+        if k in _SCOPE_ALIASES:
+            scope = _SCOPE_ALIASES[k]
+        else:
+            rest.append(tok)
+    return rest, scope
+
+
 # ==============================================================
 # 命令实现
 # ==============================================================
 
 def cmd_new(bot, cid, args, platform):
     if not args:
-        return _say(bot, cid, "用法：<code>/new 用户名 [天数] [密码]</code>\n例：<code>/new zhangsan 30</code>", platform)
+        return _say(bot, cid, "用法：<code>/new 用户名 [天数] [密码] [常规|追新|通用]</code>\n例：<code>/new zhangsan 30</code>\n追新号：<code>/new zhangsan 30 追新</code>", platform)
 
-    name = args[0]
+    rest, scope = _pull_scope_tokens(args)
+    if not rest:
+        return _say(bot, cid, "❌ 缺少用户名", platform)
+    name = rest[0]
     days = None
     password = None
 
-    if len(args) >= 2:
+    if len(rest) >= 2:
         try:
-            days = int(args[1])
+            days = int(rest[1])
         except ValueError:
             # 第二个参数不是数字，当作密码
-            password = args[1]
-    if len(args) >= 3:
-        password = args[2]
+            password = rest[1]
+    if len(rest) >= 3:
+        password = rest[2]
 
     try:
-        r = admin_ops.create_user(name, days=days, password=password)
+        if scope == "both":
+            create_fn = getattr(admin_ops, "create_user_both", None)
+            if create_fn is None:
+                raise OpError("当前版本不支持一次创建通用账号")
+            r = create_fn(name, days=days, password=password)
+        else:
+            r = admin_ops.create_user(name, days=days, password=password, which=int(scope))
     except OpError as e:
         return _say(bot, cid, f"❌ {_e(e)}", platform)
 
+    scope_txt = {"1": "仅常规", "2": "仅追新", "both": "通用（常规 + 追新）"}.get(scope, "仅常规")
     msg = (
         f"✅ <b>开户成功</b>\n\n"
         f"👤 用户名：<code>{_e(r['name'])}</code>\n"
+        f"🌐 线路：{scope_txt}\n"
         f"🔑 密码：<code>{_e(r['password'])}</code>\n"
         f"📅 到期：{_e(r['expire']) if r['expire'] else '长期有效'}\n"
     )
-    if r["max_concurrent"] is not None:
+    if r.get("max_concurrent") is not None:
         msg += f"🎚 并发上限：{r['max_concurrent']}\n"
     msg += "\n密码请立即转发给用户，聊天记录里撤回也不影响账号。"
     _say(bot, cid, msg, platform)
@@ -127,10 +184,10 @@ def cmd_clearcode(bot, cid, args, platform):
                     "清空后用户回到「未设置」，自己发 <code>/safecode set 当前密码 安全码</code> 重设。\n"
                     "安全码设定后用户不能自行修改，只能这样清。", platform)
     try:
-        u = admin_ops.resolve_user(args[0])
+        _w, u = admin_ops.resolve_user_any(args[0])
+        uid = admin_ops._canon_uid(u)
     except OpError as e:
         return _say(bot, cid, f"❌ {_e(e)}", platform)
-    uid = u.get("Id")
     name = u.get("Name") or args[0]
     from app.services.bot_user import _sec_clear, _sec_get
     had = bool(_sec_get(uid))
@@ -240,21 +297,30 @@ def cmd_expire(bot, cid, args, platform):
 def cmd_users(bot, cid, args, platform):
     kw = args[0] if args else ""
     try:
-        users = admin_ops.list_emby_users()
+        entries = _accounts_all()
     except OpError as e:
         return _say(bot, cid, f"❌ {_e(e)}", platform)
 
     if kw:
-        users = [u for u in users if kw.lower() in str(u.get("Name", "")).lower()]
-    users = sorted(users, key=lambda u: str(u.get("Name", "")).lower())
+        entries = [(w, u) for w, u in entries
+                   if kw.lower() in str(u.get("Name", "")).lower()]
+    entries = sorted(entries, key=lambda x: (str(x[1].get("Name", "")).lower(), x[0]))
 
-    if not users:
+    if not entries:
         return _say(bot, cid, "没有匹配的账号", platform)
 
-    shown = users[:MAX_LIST]
-    lines = [_fmt_account(u, admin_ops.get_meta(u.get("Id"))) for u in shown]
-    head = f"👥 <b>账号总览</b>（{len(users)} 个）\n"
-    tail = f"\n\n仅显示前 {MAX_LIST} 个，用 <code>/users 关键词</code> 过滤" if len(users) > MAX_LIST else ""
+    multi = len({w for w, _u in entries}) > 1
+    shown = entries[:MAX_LIST]
+    lines = []
+    for w, u in shown:
+        try:
+            meta = admin_ops.get_meta(admin_ops._canon_uid(u))
+        except Exception:
+            meta = admin_ops.get_meta(u.get("Id"))
+        tag = f"[{'追新' if w == 2 else '常规'}] " if multi else ""
+        lines.append(tag + _fmt_account(u, meta or {}))
+    head = f"👥 <b>账号总览</b>（{len(entries)} 个）\n"
+    tail = f"\n\n仅显示前 {MAX_LIST} 个，用 <code>/users 关键词</code> 过滤" if len(entries) > MAX_LIST else ""
     _say(bot, cid, head + "\n".join(lines) + tail, platform)
 
 
@@ -262,18 +328,25 @@ def cmd_user(bot, cid, args, platform):
     if not args:
         return _say(bot, cid, "用法：<code>/user 用户名</code>", platform)
     try:
-        u = admin_ops.resolve_user(args[0])
-        st = admin_ops.get_device_state(u["Id"])
-        meta = admin_ops.get_meta(u["Id"])
-        devices = admin_ops.list_devices(u["Id"])
+        w, u = admin_ops.resolve_user_any(args[0])
+        canon = admin_ops._canon_uid(u)
+        st = admin_ops.get_device_state(u["Id"], which=w)
+        meta = admin_ops.get_meta(canon)
+        devices = admin_ops.list_devices(u["Id"], which=w)
+        try:
+            sibs = admin_ops._siblings(u, exclude=w)
+        except Exception:
+            sibs = []
     except OpError as e:
         return _say(bot, cid, f"❌ {_e(e)}", platform)
 
     policy = u.get("Policy") or {}
     device_rule = "不限设备" if st["allow_all"] else "白名单 %d 台" % len(st["enabled"])
     cap = meta.get("max_concurrent")
+    line_txt = "通用（常规 + 追新）" if sibs else ("追新" if w == 2 else "常规")
     msg = [
         f"👤 <b>{_e(u.get('Name'))}</b>",
+        f"🌐 线路：{line_txt}",
         f"ID：<code>{_e(u.get('Id'))}</code>",
         f"状态：{'🚫 停用' if st['disabled'] else '✅ 启用'}",
         f"播放权限：{'✅ 允许' if st['playback'] else '🚫 已关闭'}",
@@ -349,9 +422,9 @@ def cmd_devices(bot, cid, args, platform):
     if not args:
         return _say(bot, cid, "用法：<code>/devices 用户名</code>", platform)
     try:
-        u = admin_ops.resolve_user(args[0])
-        devices = _device_rows(admin_ops.list_devices(u["Id"]))
-        st = admin_ops.get_device_state(u["Id"])
+        w, u = admin_ops.resolve_user_any(args[0])
+        devices = _device_rows(admin_ops.list_devices(u["Id"], which=w))
+        st = admin_ops.get_device_state(u["Id"], which=w)
     except OpError as e:
         return _say(bot, cid, f"❌ {_e(e)}", platform)
 
@@ -360,7 +433,8 @@ def cmd_devices(bot, cid, args, platform):
 
     allowed = set(st["enabled"])
     lines = [
-        f"📱 <b>{_e(u.get('Name'))}</b> 的设备（{len(devices)} 台）",
+        f"📱 <b>{_e(u.get('Name'))}</b> 的设备（{len(devices)} 台）"
+        f"{'　[' + ('追新' if w == 2 else '常规') + ']' if admin_ops._instances() and len(admin_ops._instances()) > 1 else ''}",
         f"模式：{'不限设备' if st['allow_all'] else '白名单（只允许下列标记 ✅ 的）'}",
         "",
     ]
@@ -375,8 +449,8 @@ def cmd_devices(bot, cid, args, platform):
 
 
 def _pick_device(key: str, idx: str):
-    u = admin_ops.resolve_user(key)
-    devices = _device_rows(admin_ops.list_devices(u["Id"]))
+    w, u = admin_ops.resolve_user_any(key)
+    devices = _device_rows(admin_ops.list_devices(u["Id"], which=w))
     if not devices:
         raise OpError("该用户没有设备记录")
     try:
@@ -385,15 +459,15 @@ def _pick_device(key: str, idx: str):
         raise OpError("序号必须是数字")
     if n < 1 or n > len(devices):
         raise OpError(f"序号超出范围（1-{len(devices)}）")
-    return u, devices[n - 1]
+    return u, devices[n - 1], w
 
 
 def cmd_bandev(bot, cid, args, platform):
     if len(args) < 2:
         return _say(bot, cid, "用法：<code>/bandev 用户名 序号</code>", platform)
     try:
-        u, d = _pick_device(args[0], args[1])
-        r = admin_ops.ban_device(u["Id"], str(d.get("Id")))
+        u, d, w = _pick_device(args[0], args[1])
+        r = admin_ops.ban_device(u["Id"], str(d.get("Id")), which=w)
     except OpError as e:
         return _say(bot, cid, f"❌ {_e(e)}", platform)
     _say(
@@ -409,8 +483,8 @@ def cmd_allowdev(bot, cid, args, platform):
     if len(args) < 2:
         return _say(bot, cid, "用法：<code>/allowdev 用户名 序号</code>", platform)
     try:
-        u, d = _pick_device(args[0], args[1])
-        r = admin_ops.allow_device(u["Id"], str(d.get("Id")))
+        u, d, w = _pick_device(args[0], args[1])
+        r = admin_ops.allow_device(u["Id"], str(d.get("Id")), which=w)
     except OpError as e:
         return _say(bot, cid, f"❌ {_e(e)}", platform)
     _say(bot, cid, f"✅ 已放行设备 <b>{_e(d.get('Name'))}</b>（白名单共 {r['allowed']} 台）", platform)
@@ -482,7 +556,8 @@ def cmd_kick(bot, cid, args, platform):
         return _say(bot, cid, f"❌ 序号超出范围（1-{len(sessions)}）", platform)
 
     s = sessions[n - 1]
-    ok = admin_ops.kick_session(s.get("Id", ""), "管理员手动踢出")
+    ok = admin_ops.kick_session(s.get("Id", ""), "管理员手动踢出",
+                               which=s.get("_Which") or 1)
     if ok:
         _say(bot, cid, f"✅ 已踢出 {_e(s.get('UserName'))} 的 {_e(s.get('DeviceName'))}", platform)
     else:
@@ -552,8 +627,8 @@ HELP_TEXT = chr(10).join([
     "👉 不想记命令就发 <code>/start</code> → <b>👮 管理菜单</b>，全部功能都有按钮。",
     "",
     "<b>账号</b>",
-    "/new 用户名 [天数] [密码] — 开户",
-    "/users [关键词] — 账号总览　/user 用户名 — 单个详情",
+    "/new 用户名 [天数] [密码] [常规|追新|通用] — 开户（默认常规）",
+    "/users [关键词] — 账号总览（常规 + 追新）　/user 用户名 — 单个详情",
     "/renew 用户名 天数 — 续期（自动解停）",
     "/ban 用户名 · /unban 用户名 — 停用 / 恢复",
     "/del 用户名 confirm — 删除账号",
@@ -581,11 +656,11 @@ HELP_TEXT_FULL = (
     "👉 不想记命令就发 <code>/start</code>，点底部的 <b>👮 管理菜单</b>，\n"
     "注册开关、发码、用户管理、定价、审计、求片审核全是按钮。\n\n"
     "<b>账号</b>\n"
-    "/new 用户名 [天数] [密码] — 一键开户\n"
+    "/new 用户名 [天数] [密码] [常规|追新|通用] — 一键开户（通用 = 两台同名建号）\n"
     "/reset 用户名 [新密码] — 重置密码\n"
     "/renew 用户名 天数 — 续期并自动解停\n"
     "/expire 用户名 日期|clear — 指定到期日\n"
-    "/users [关键词] — 账号总览\n"
+    "/users [关键词] — 账号总览（常规 + 追新）\n"
     "/user 用户名 — 单账号详情\n"
     "/del 用户名 confirm — 删除账号\n"
     "/ban 用户名 / /unban 用户名 — 停用 / 恢复\n"
@@ -723,11 +798,13 @@ def cmd_coins(bot, cid, args, platform):
 
     reason = " ".join(args[2:]).strip() or "管理员调整"
     try:
-        u = admin_ops.resolve_user(key)
+        _w, u = admin_ops.resolve_user_any(key)
+        canon = admin_ops._canon_uid(u)
     except OpError as e:
         return _say(bot, cid, f"❌ {_e(e)}", platform)
 
-    uid, uname = u["Id"], u.get("Name") or key
+    uname = u.get("Name") or key
+    uid = canon
     from app.services import bot_user as _bu
     bal = _bu._add_points(uid, uname, amount, f"管理员调整: {reason}")
     admin_ops.audit("points", uname, f"{amount:+d} -> {bal} ({reason})")
@@ -759,23 +836,27 @@ def cmd_coinsall(bot, cid, args, platform):
 
     from app.services import bot_user as _bu
     try:
-        users = admin_ops.list_emby_users()
+        accounts = _accounts_all()
     except OpError as e:
         return _say(bot, cid, f"❌ {_e(e)}", platform)
-    if not users:
+    if not accounts:
         return _say(bot, cid, "❌ 没有读到一个 Emby 用户", platform)
 
     ok = 0
-    for u in users:
+    for _w, u in accounts:
         try:
-            _bu._add_points(u["Id"], u.get("Name") or "", amount, f"全员发放: {reason}")
+            try:
+                canon = admin_ops._canon_uid(u)
+            except Exception:
+                canon = u["Id"]
+            _bu._add_points(canon, u.get("Name") or "", amount, f"全员发放: {reason}")
             ok += 1
         except Exception:
             pass
-    admin_ops.audit("points_all", f"{len(users)} 人", f"{amount:+d} ({reason})")
+    admin_ops.audit("points_all", f"{len(accounts)} 人", f"{amount:+d} ({reason})")
     _say(
         bot, cid,
-        f"✅ 已给 <b>{ok}</b> / {len(users)} 个账号发放 <b>{amount}</b> 茉莉币\n📝 原因：{_e(reason)}",
+        f"✅ 已给 <b>{ok}</b> / {len(accounts)} 个账号发放 <b>{amount}</b> 茉莉币\n📝 原因：{_e(reason)}",
         platform,
     )
 
@@ -792,32 +873,31 @@ def cmd_renewall(bot, cid, args, platform):
         return _say(bot, cid, "❌ 天数不能是 0", platform)
 
     try:
-        users = [u for u in admin_ops.list_emby_users()
-                 if not (u.get("Policy") or {}).get("IsDisabled")]
+        accounts = _accounts_all(include_disabled=False)
     except OpError as e:
         return _say(bot, cid, f"❌ {_e(e)}", platform)
-    if not users:
+    if not accounts:
         return _say(bot, cid, "❌ 没有可续期的账号", platform)
 
-    _say(bot, cid, f"⏳ 开始给 <b>{len(users)}</b> 个账号续期 {days} 天，完成后回报…", platform)
+    _say(bot, cid, f"⏳ 开始给 <b>{len(accounts)}</b> 个账号续期 {days} 天，完成后回报…", platform)
 
     import threading
 
     def _worker():
         ok, fail = 0, 0
         last_exp = ""
-        for u in users:
+        for _w, u in accounts:
             try:
                 r = admin_ops.renew_user(u["Id"], days)
                 ok += 1
                 last_exp = r.get("expire") or last_exp
             except Exception:
                 fail += 1
-        admin_ops.audit("renew_all", f"{len(users)} 人", f"+{days} 天 ok={ok} fail={fail}")
+        admin_ops.audit("renew_all", f"{len(accounts)} 人", f"+{days} 天 ok={ok} fail={fail}")
         tail = f"\n📅 最近一批到期：{last_exp}" if last_exp else ""
         _say(
             bot, cid,
-            f"✅ <b>批量续期完成</b>\n\n成功 <b>{ok}</b> 个，失败 <b>{fail}</b> 个（共 {len(users)}）\n"
+            f"✅ <b>批量续期完成</b>\n\n成功 <b>{ok}</b> 个，失败 <b>{fail}</b> 个（共 {len(accounts)}）\n"
             f"每人 +{days} 天{tail}",
             platform,
         )
@@ -978,7 +1058,8 @@ def _card_type_text() -> str:
         "· 天卡 / 周卡 / 月卡 / 年卡 — 注册后对应有效天数\n"
         "· 白名单 — 永久有效，并标记为 VIP / 白名单账号\n\n"
         "生成的码直接写入网页「系统邀请码管理」，"
-        "用户打开 <code>/invite/码</code> 或注册页填码即可使用。"
+        "用户打开 <code>/invite/码</code> 或注册页填码即可使用。\n"
+        "下一步选张数时可切换线路：仅常规 / 仅追新 / 通用。"
     )
 
 
@@ -991,20 +1072,31 @@ def _card_type_kb() -> dict:
     return {"inline_keyboard": rows}
 
 
-def _card_count_text(kind: str) -> str:
+def _card_count_text(kind: str, scope: str = "1") -> str:
     label, _days, desc = _card_label_days(kind)
     return (
-        f"🎫 <b>生成会员卡 · {label}</b>（{desc}）\n\n"
-        "请选择张数，或点「✍️ 自定义数量」后直接回复数字（1–50）："
+        f"🎫 <b>生成会员卡 · {label}</b>（{desc}）\n"
+        f"🌐 线路：<b>{_card_scope_label(scope)}</b>\n\n"
+        "请选择张数（下方可切换「常规 / 追新 / 通用」线路），"
+        "或点「✍️ 自定义数量」后直接回复数字（1–50）："
     )
 
 
-def _card_count_kb(kind: str) -> dict:
-    btns = [_card_btn(f"× {n} 张", f"a_card:n:{kind}:{n}") for n in _CARD_PRESET_COUNTS]
+def _card_count_kb(kind: str, scope: str = "1") -> dict:
+    sc = _card_scope_norm(scope)
+    suf = "" if sc == "1" else f":{sc}"
+    btns = [_card_btn(f"× {n} 张", f"a_card:n:{kind}:{n}{suf}") for n in _CARD_PRESET_COUNTS]
+    cur = _card_scope_norm(sc)
+    scope_row = [
+        _card_btn(("✅ " if cur == "1" else "") + "常规", f"a_card:s:{kind}:1"),
+        _card_btn(("✅ " if cur == "2" else "") + "追新", f"a_card:s:{kind}:2"),
+        _card_btn(("✅ " if cur == "both" else "") + "通用", f"a_card:s:{kind}:both"),
+    ]
     return {"inline_keyboard": [
         btns[:2],
         btns[2:],
-        [_card_btn("✍️ 自定义数量", f"a_card:c:{kind}")],
+        [_card_btn("✍️ 自定义数量", f"a_card:c:{kind}{suf}")],
+        scope_row,
         [_card_btn("↩️ 重选类型", "a_card:back"), _card_btn("✖️ 关闭", "a_card:close")],
     ]}
 
@@ -1044,9 +1136,53 @@ def _card_edit_or_send(bot, cid, mid, text, kb, platform="tg"):
     return False
 
 
-def _gen_invite_codes(days: int, count: int, created_by: str = "bot:/card") -> list:
-    """直接往 invitations 写邀请码（与网页「系统邀请码管理」同一张表）。"""
+_CARD_SCOPES = ("1", "2", "both")
+
+
+def _card_scope_norm(scope) -> str:
+    s = str(scope or "1").strip().lower()
+    if s in ("2", "追新", "仅追新"):
+        return "2"
+    if s in ("both", "通用", "常规+追新", "常规/追新"):
+        return "both"
+    return "1"
+
+
+def _card_scope_label(scope) -> str:
+    s = _card_scope_norm(scope)
+    if s == "2":
+        return "仅追新"
+    if s == "both":
+        return "通用（常规 + 追新）"
+    return "仅常规"
+
+
+def _card_em2_on() -> bool:
+    try:
+        from app.core import emby_multi as _em
+        return bool(_em.emby2_configured())
+    except Exception:
+        return False
+
+
+def _card_scope_effective(scope) -> str:
+    """实际落库范围：追新未配置时仅追新拒绝、通用降级仅常规。"""
+    s = _card_scope_norm(scope)
+    if s in ("2", "both") and not _card_em2_on():
+        if s == "2":
+            raise OpError("追新 Emby 未配置，不能生成仅追新邀请码")
+        return "1"
+    return s
+
+
+def _gen_invite_codes(days: int, count: int, created_by: str = "bot:/card",
+                      emby_scope: str = "1") -> list:
+    """直接往 invitations 写邀请码（与网页「系统邀请码管理」同一张表）。
+
+    emby_scope：1=仅常规 / 2=仅追新 / both=通用（两台同名建号）。
+    """
     from app.core.database import query_db
+    scope = _card_scope_effective(emby_scope)
     try:
         admin_ops.ensure_invite_cols()
     except Exception:
@@ -1060,21 +1196,22 @@ def _gen_invite_codes(days: int, count: int, created_by: str = "bot:/card") -> l
             if query_db("SELECT 1 FROM invitations WHERE code = ?", (code,), one=True):
                 continue
             query_db(
-                "INSERT INTO invitations (code, days, created_at, template_user_id, created_by) "
-                "VALUES (?,?,?,?,?)",
-                (code, int(days), now, None, created_by),
+                "INSERT INTO invitations (code, days, created_at, template_user_id, created_by, emby_scope) "
+                "VALUES (?,?,?,?,?,?)",
+                (code, int(days), now, None, created_by, scope),
             )
             codes.append(code)
             break
     return codes
 
 
-def _card_result_text(kind: str, codes: list) -> str:
+def _card_result_text(kind: str, codes: list, emby_scope: str = "1") -> str:
     label, days, desc = _card_label_days(kind)
     spec = f"{days} 天" if days > 0 else "永久（白名单 / VIP）"
     base = (cfg.get("panel_url") or "").rstrip("/")
     lines = [
         f"🎫 <b>会员卡已生成</b>（{label} · {spec} × {len(codes)}）",
+        f"🌐 线路：<b>{_card_scope_label(emby_scope)}</b>",
         "━━━━━━━━━━━━━━",
     ]
     for c in codes:
@@ -1090,10 +1227,12 @@ def _card_result_text(kind: str, codes: list) -> str:
     return "\n".join(lines)
 
 
-def _card_generate_and_reply(bot, cid, platform, kind: str, count: int, edit_mid=None):
+def _card_generate_and_reply(bot, cid, platform, kind: str, count: int, edit_mid=None,
+                             emby_scope: str = "1"):
     label, days, _desc = _card_label_days(kind)
     try:
-        codes = _gen_invite_codes(days, count, created_by=f"bot:/card {label}")
+        scope = _card_scope_effective(emby_scope)
+        codes = _gen_invite_codes(days, count, created_by=f"bot:/card {label}", emby_scope=scope)
     except Exception as e:
         text, kb = f"❌ 生成失败：{_e(e)}", _card_type_kb()
         if edit_mid and platform == "tg":
@@ -1102,10 +1241,11 @@ def _card_generate_and_reply(bot, cid, platform, kind: str, count: int, edit_mid
             _say(bot, cid, text, platform, kb)
         return []
     try:
-        admin_ops.audit("card_gen", kind, f"count={len(codes)} days={days} source=invite", source="bot")
+        admin_ops.audit("card_gen", kind,
+                        f"count={len(codes)} days={days} source=invite scope={scope}", source="bot")
     except Exception:
         pass
-    text = _card_result_text(kind, codes)
+    text = _card_result_text(kind, codes, scope)
     if edit_mid and platform == "tg":
         _card_edit_or_send(bot, cid, edit_mid, text, _card_result_kb(), platform)
     else:
@@ -1116,6 +1256,7 @@ def _card_generate_and_reply(bot, cid, platform, kind: str, count: int, edit_mid
 def card_count_input(bot, cid, platform, text: str, extra: dict):
     """自定义张数：管理员回复的数字。"""
     kind = str((extra or {}).get("kind") or "month")
+    scope = _card_scope_norm((extra or {}).get("emby_scope"))
     label, _days, _desc = _card_label_days(kind)
     raw = (text or "").strip().replace("张", "").strip()
     try:
@@ -1125,15 +1266,18 @@ def card_count_input(bot, cid, platform, text: str, extra: dict):
     if n < 1 or n > 50:
         from app.services import bot_user
         prompt = (
-            f"✍️ <b>自定义张数 · {label}</b>\n\n"
+            f"✍️ <b>自定义张数 · {label}</b>（{_card_scope_label(scope)}）\n\n"
             "数量要写 <b>1–50</b> 的整数，请再回一次：\n"
             "例：<code>5</code>"
         )
         kb = {"inline_keyboard": [[_card_btn("✖️ 取消", "a_card:close")]]}
         bot_user._say(bot, cid, prompt, platform, kb)
-        bot_user._pending_set(cid, "a_card_count", kind=kind)
+        bot_user._pending_set(cid, "a_card_count", kind=kind, emby_scope=scope)
         return
-    _card_generate_and_reply(bot, cid, platform, kind, n)
+    if scope != "1":
+        _card_generate_and_reply(bot, cid, platform, kind, n, emby_scope=scope)
+    else:
+        _card_generate_and_reply(bot, cid, platform, kind, n)
 
 
 def handle_card_callback(cq, bot) -> bool:
@@ -1163,24 +1307,37 @@ def handle_card_callback(cq, bot) -> bool:
         kind = parts[2] if len(parts) > 2 else "month"
         bot_user._pending_clear(cid)
         _card_edit_or_send(bot, cid, mid, _card_count_text(kind), _card_count_kb(kind))
+    elif action == "s":
+        kind = parts[2] if len(parts) > 2 else "month"
+        scope = _card_scope_norm(parts[3] if len(parts) > 3 else "1")
+        if scope in ("2", "both") and not _card_em2_on():
+            _card_edit_or_send(bot, cid, mid, _card_count_text(kind, "1"), _card_count_kb(kind, "1"))
+            return True
+        _card_edit_or_send(bot, cid, mid, _card_count_text(kind, scope),
+                           _card_count_kb(kind, scope))
     elif action == "c":
         kind = parts[2] if len(parts) > 2 else "month"
+        scope = _card_scope_norm(parts[3] if len(parts) > 3 else "1")
         label, _days, _desc = _card_label_days(kind)
         prompt = (
-            f"✍️ <b>自定义张数 · {label}</b>\n\n"
+            f"✍️ <b>自定义张数 · {label}</b>（{_card_scope_label(scope)}）\n\n"
             "请直接回复要生成的张数（1–50 的整数）：\n"
             "例：<code>5</code>"
         )
         kb = {"inline_keyboard": [[_card_btn("✖️ 取消", "a_card:close")]]}
         _card_edit_or_send(bot, cid, mid, prompt, kb)
-        bot_user._pending_set(cid, "a_card_count", kind=kind, page_mid=mid)
+        bot_user._pending_set(cid, "a_card_count", kind=kind, emby_scope=scope, page_mid=mid)
     elif action == "n":
         kind = parts[2] if len(parts) > 2 else "month"
         try:
             n = int(parts[3]) if len(parts) > 3 else 1
         except ValueError:
             n = 1
-        _card_generate_and_reply(bot, cid, "tg", kind, n, edit_mid=mid)
+        scope = _card_scope_norm(parts[4] if len(parts) > 4 else "1")
+        if scope != "1":
+            _card_generate_and_reply(bot, cid, "tg", kind, n, edit_mid=mid, emby_scope=scope)
+        else:
+            _card_generate_and_reply(bot, cid, "tg", kind, n, edit_mid=mid)
     elif action == "close":
         bot_user._pending_clear(cid)
         if mid:

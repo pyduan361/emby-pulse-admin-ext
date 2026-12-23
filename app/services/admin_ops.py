@@ -41,8 +41,8 @@ class OpError(Exception):
 # 基础工具
 # ==============================================================
 
-_user_cache: list = []
-_user_cache_at: float = 0.0
+_user_cache: dict = {}
+_user_cache_at: dict = {}
 _USER_CACHE_TTL = 15
 
 
@@ -79,7 +79,11 @@ def _norm(s: Any) -> str:
     return str(s or "").strip().lower()
 
 
-def _require_media_server():
+def _require_media_server(which: int = 1):
+    if int(which or 1) == 2:
+        if not (cfg.get("emby2_host") and cfg.get("emby2_api_key")):
+            raise OpError("追新 Emby 未配置（emby2_host / emby2_api_key）")
+        return
     if not cfg.get("emby_host") or not cfg.get("emby_api_key"):
         raise OpError("媒体服务器未配置完整（emby_host / emby_api_key）")
 
@@ -144,43 +148,48 @@ def audit_client_block(client: str, session: dict, reason: str, source: str = "e
 # 用户读取
 # ==============================================================
 
-def list_emby_users(force: bool = False) -> list:
-    """用户列表：复用全局 users_cache，避免每个命令都拉 1.7MB 的 /Users。"""
-    global _user_cache, _user_cache_at
+def list_emby_users(force: bool = False, which: int = 1) -> list:
+    """用户列表：复用全局 users_cache（常规），追新走自己的缓存，避免每次拉大接口。"""
+    which = 2 if str(which) == "2" else 1
     now = time.time()
-    if not force and _user_cache and (now - _user_cache_at) < 300:
-        return _user_cache
-    if not force:
+    cached = _user_cache.get(which)
+    if not force and cached and (now - _user_cache_at.get(which, 0.0)) < 300:
+        return cached
+    if not force and which == 1:
         try:
             from app.core.users_cache import get_users as _get_cached_users
             data, _err = _get_cached_users()
             if data is not None:
-                _user_cache = data
-                _user_cache_at = now
-                return _user_cache
+                _user_cache[which] = data
+                _user_cache_at[which] = now
+                return data
         except Exception:
             pass
 
-    _require_media_server()
+    _require_media_server(which)
     try:
-        res = media_api.get("/Users", timeout=10)
+        res = _api(which).get("/Users", timeout=10)
     except Exception as e:
-        raise OpError(f"连接媒体服务器失败: {e}")
+        raise OpError(f"连接媒体服务器失败({_which_label(which)}): {e}")
     if res.status_code != 200:
-        raise OpError(f"读取用户列表失败 (HTTP {res.status_code})")
+        raise OpError(f"读取用户列表失败({_which_label(which)}) (HTTP {res.status_code})")
 
-    _user_cache = res.json() or []
-    _user_cache_at = now
-    return _user_cache
+    _user_cache[which] = res.json() or []
+    _user_cache_at[which] = now
+    return _user_cache[which]
 
 
-def resolve_user(key: str) -> dict:
-    """按 UserId / 精确用户名 / 唯一模糊匹配 找到用户。"""
+def _which_label(which) -> str:
+    return "追新" if str(which) == "2" else "常规"
+
+
+def resolve_user(key: str, which: int = 1) -> dict:
+    """按 UserId / 精确用户名 / 唯一模糊匹配 找到用户（which 指定哪台 Emby）。"""
     key = (key or "").strip()
     if not key:
         raise OpError("请提供用户名")
 
-    users = list_emby_users()
+    users = list_emby_users(which=which)
 
     for u in users:
         if u.get("Id") == key:
@@ -195,7 +204,60 @@ def resolve_user(key: str) -> dict:
     if len(cands) > 1:
         names = "、".join(u.get("Name", "?") for u in cands[:8])
         raise OpError(f"「{key}」匹配到多个用户：{names}\n请写完整用户名")
-    raise OpError(f"找不到用户「{key}」")
+    raise OpError(f"找不到用户「{key}」" + ("" if int(which or 1) == 1 else f"（{_which_label(which)}）"))
+
+
+def resolve_user_any(key: str) -> tuple:
+    """跨两台 Emby 查用户：返回 (which, user)；只在常规找到就是 (1, u)，只在追新找到就是 (2, u)。
+
+    两台同名都有时优先常规（面板主键 = 常规 Id），调用方需要两台都处理时自己再按名查。
+    """
+    first_err = None
+    for w in _instances():
+        try:
+            u = resolve_user(key, which=w)
+            return w, u
+        except OpError as e:
+            if first_err is None:
+                first_err = e
+    raise first_err or OpError(f"找不到用户「{key}」")
+
+
+def _whom(key: str, which=None) -> tuple:
+    """按（可选）实例定位用户：which=None 时跨两台自动找（常规优先）。返回 (which, user)。"""
+    if which is None:
+        return resolve_user_any(key)
+    w = 2 if str(which) == "2" else 1
+    return w, resolve_user(key, which=w)
+
+
+def _canon_uid(u: dict) -> str:
+    """用户在某台上的 Id → 面板规范主键（通用账号统一挂常规 Id 的权益）。"""
+    uid = str((u or {}).get("Id") or "")
+    try:
+        from app.core import emby_multi as _em
+        c = _em.canonical_uid(uid, str((u or {}).get("Name") or ""), q=query_db)
+        return c or uid
+    except Exception:
+        return uid
+
+
+def _siblings(user: dict, exclude=None) -> list:
+    """同名账号在另一台 Emby 上的 (which, user) 列表（通用账号做双台同步用）。"""
+    name = str((user or {}).get("Name") or "").strip()
+    if not name:
+        return []
+    out = []
+    for w in _instances():
+        if exclude is not None and int(w) == int(exclude):
+            continue
+        try:
+            u = resolve_user(name, which=w)
+            if str(u.get("Name") or "").strip().lower() == name.lower():
+                out.append((w, u))
+        except Exception:
+            continue
+    return out
 
 
 def get_meta(user_id: str) -> dict:
@@ -203,28 +265,37 @@ def get_meta(user_id: str) -> dict:
     return dict(row) if row else {}
 
 
-def _policy(user_id: str) -> dict:
-    res = media_api.get(f"/Users/{user_id}", timeout=10)
+def _policy(user_id: str, which: int = 1) -> dict:
+    res = _api(which).get(f"/Users/{user_id}", timeout=10)
     if res.status_code != 200:
         raise OpError(f"读取用户策略失败 (HTTP {res.status_code})")
     return res.json().get("Policy", {}) or {}
 
 
-def _save_policy(user_id: str, policy: dict) -> bool:
-    res = media_api.post(f"/Users/{user_id}/Policy", json=policy, timeout=10)
+def _save_policy(user_id: str, policy: dict, which: int = 1) -> bool:
+    res = _api(which).post(f"/Users/{user_id}/Policy", json=policy, timeout=10)
     if res.status_code not in (200, 204):
         raise OpError(f"写入用户策略失败 (HTTP {res.status_code})")
     return True
 
 
-def _find_admin_user() -> Optional[dict]:
+def _find_admin_user(which: int = 1) -> Optional[dict]:
     try:
-        for u in list_emby_users():
+        for u in list_emby_users(which=which):
             if (u.get("Policy") or {}).get("IsAdministrator"):
                 return u
     except Exception:
         pass
     return None
+
+
+def _pol(uid: str, which: int = 1) -> dict:
+    """读策略：常规保持两参调用（兼容既有打桩），追新显式带 which。"""
+    return _policy(uid) if int(which or 1) == 1 else _policy(uid, which=which)
+
+
+def _spol(uid: str, policy: dict, which: int = 1) -> bool:
+    return _save_policy(uid, policy) if int(which or 1) == 1 else _save_policy(uid, policy, which=which)
 
 
 # ==============================================================
@@ -250,8 +321,10 @@ def create_user(
     max_concurrent: Optional[int] = None,
     template: Optional[str] = None,
     is_vip: bool = False,
+    which: int = 1,
 ) -> dict:
-    """开户。返回 AccountResult 字典，含明文密码（仅此一次）。"""
+    """开户。返回 AccountResult 字典，含明文密码（仅此一次）。which：1 常规 / 2 追新。"""
+    which = 2 if str(which) == "2" else 1
     name = (name or "").strip()
     if not name:
         raise OpError("用户名不能为空")
@@ -265,19 +338,22 @@ def create_user(
         # 管理员自填密码也必须过硬密码规则（与面板/bot 改密同一套）
         _guard_new_password(password, name)
 
-    for u in list_emby_users():
+    for u in list_emby_users(which=which):
         if _norm(u.get("Name")) == _norm(name):
             raise OpError(f"账号「{name}」已存在")
 
     # 跨台 + 面板查重：即使只建常规，也不能与追新 Emby 或面板已有账号重名
     from app.core import emby_multi as _em
-    _taken = _em.lookup_name_exists(name, check_emby2=_em.emby2_configured(), q=query_db, skip_emby1=True)
+    _taken = _em.lookup_name_exists(
+        name, check_emby2=_em.emby2_configured(), q=query_db,
+        skip_emby1=(which == 1),
+    )
     _taken_msg = _em.name_conflict_message(_taken)
     if _taken_msg:
         raise OpError(_taken_msg.replace("用户名已被使用", f"账号「{name}」已存在"))
 
     # 模板先校验，避免建完号才发现模板名写错、留下没有元数据的孤儿账号
-    tpl_user = resolve_user(template) if template else None
+    tpl_user = resolve_user(template, which=which) if template else None
 
     if not given_pw:
         # 自动生成的初始密码也要过强密码规则（含「不能包含用户名」）
@@ -287,7 +363,7 @@ def create_user(
                 break
 
     try:
-        res = media_api.post("/Users/New", json={"Name": name}, timeout=15)
+        res = _api(which).post("/Users/New", json={"Name": name}, timeout=15)
     except Exception as e:
         raise OpError(f"创建失败: {e}")
     if res.status_code != 200:
@@ -298,17 +374,17 @@ def create_user(
         raise OpError("创建失败：接口未返回用户 Id")
 
     # 1) 密码
-    _set_password(uid, password)
+    _set_password(uid, password, which=which)
 
     # 2) 策略：优先克隆指定模板，否则克隆管理员（去危险字段）
     try:
         if template:
-            src_user = resolve_user(template)
+            src_user = resolve_user(template, which=which)
         else:
-            src_user = _find_admin_user()
+            src_user = _find_admin_user(which=which)
         if src_user:
-            src_policy = src_user.get("Policy") or _policy(src_user["Id"])
-            _save_policy(uid, _clone_policy(src_policy))
+            src_policy = src_user.get("Policy") or _pol(src_user["Id"], which)
+            _spol(uid, _clone_policy(src_policy), which)
     except OpError:
         raise
     except Exception as e:
@@ -318,11 +394,103 @@ def create_user(
     expire = (_today() + datetime.timedelta(days=days)).strftime("%Y-%m-%d") if days else None
     _upsert_meta(uid, expire_date=expire, max_concurrent=max_concurrent, is_vip=1 if is_vip else 0)
 
-    list_emby_users(force=True)
-    audit("create_user", name, f"days={days} max={max_concurrent} vip={is_vip}")
+    list_emby_users(force=True, which=which)
+    audit("create_user", name, f"days={days} max={max_concurrent} vip={is_vip} which={which}")
 
     return {
         "id": uid,
+        "name": name,
+        "password": password,
+        "expire": expire,
+        "max_concurrent": max_concurrent,
+        "is_vip": is_vip,
+    }
+
+
+def create_user_both(
+    name: str,
+    days: Optional[int] = None,
+    password: Optional[str] = None,
+    max_concurrent: Optional[int] = None,
+    template: Optional[str] = None,
+    is_vip: bool = False,
+) -> dict:
+    """在常规 + 追新同时创建同名账号（通用账号）：任一台失败回滚已建账号。"""
+    from app.core import emby_multi as _em
+
+    name = (name or "").strip()
+    if not name:
+        raise OpError("用户名不能为空")
+    if len(name) > 32:
+        raise OpError("用户名过长（上限 32 字符）")
+    if re.search(r"[\s/\\\"'<>]", name):
+        raise OpError("用户名不能包含空格、引号或斜杠")
+    if not _em.emby2_configured():
+        raise OpError("追新 Emby 未配置（emby2_host / emby2_api_key）")
+
+    given_pw = bool((password or "").strip())
+    if given_pw:
+        _guard_new_password(password, name)
+
+    for w in (1, 2):
+        for u in list_emby_users(which=w):
+            if _norm(u.get("Name")) == _norm(name):
+                raise OpError(f"账号「{name}」已存在")
+
+    _taken = _em.lookup_name_exists(name, check_emby2=True, q=query_db, skip_emby1=False)
+    _taken_msg = _em.name_conflict_message(_taken)
+    if _taken_msg:
+        raise OpError(_taken_msg.replace("用户名已被使用", f"账号「{name}」已存在"))
+
+    if not given_pw:
+        for _ in range(40):
+            password = _gen_password()
+            if check_password(password, name)[0]:
+                break
+
+    created = []
+    try:
+        for w in (1, 2):
+            res = _api(w).post("/Users/New", json={"Name": name}, timeout=15)
+            if res.status_code != 200:
+                raise OpError(f"创建失败({_which_label(w)}) (HTTP {res.status_code}): {res.text[:200]}")
+            uid = (res.json() or {}).get("Id")
+            if not uid:
+                raise OpError(f"创建失败({_which_label(w)})：接口未返回用户 Id")
+            created.append((w, uid))
+            _set_password(uid, password, which=w)
+            try:
+                src_user = resolve_user(template, which=w) if template else _find_admin_user(which=w)
+                if src_user:
+                    src_policy = src_user.get("Policy") or _pol(src_user["Id"], w)
+                    _spol(uid, _clone_policy(src_policy), w)
+            except OpError:
+                raise
+            except Exception as e:
+                logger.warning(f"[管理] 克隆策略失败({_which_label(w)}): {e}")
+    except Exception:
+        for w_done, uid_done in created:
+            try:
+                _api(w_done).delete(f"/Users/{uid_done}", timeout=10)
+            except Exception:
+                pass
+        raise
+
+    e1 = next(uid for w, uid in created if w == 1)
+    e2 = next(uid for w, uid in created if w == 2)
+    _em._save_link(name, emby1_id=e1, emby2_id=e2, primary_id=e1, q=query_db)
+
+    expire = (_today() + datetime.timedelta(days=days)).strftime("%Y-%m-%d") if days else None
+    _upsert_meta(e1, expire_date=expire, max_concurrent=max_concurrent, is_vip=1 if is_vip else 0)
+    for w in (1, 2):
+        try:
+            list_emby_users(force=True, which=w)
+        except Exception:
+            pass
+    audit("create_user", name, f"days={days} max={max_concurrent} vip={is_vip} which=both")
+    return {
+        "id": e1,
+        "id2": e2,
         "name": name,
         "password": password,
         "expire": expire,
@@ -355,8 +523,9 @@ def _upsert_meta(user_id: str, **fields):
         )
 
 
-def _set_password(user_id: str, new_pw: str) -> bool:
+def _set_password(user_id: str, new_pw: str, which: int = 1) -> bool:
     """管理员重置密码。Emby 4.x 允许 API Key 调用时不校验 CurrentPw。"""
+    api = _api(which)
     payloads = [
         {"Id": user_id, "NewPw": new_pw},
         {"Id": user_id, "CurrentPw": "", "NewPw": new_pw},
@@ -365,7 +534,7 @@ def _set_password(user_id: str, new_pw: str) -> bool:
     last = None
     for body in payloads:
         try:
-            res = media_api.post(f"/Users/{user_id}/Password", json=body, timeout=10)
+            res = api.post(f"/Users/{user_id}/Password", json=body, timeout=10)
             if res.status_code in (200, 204):
                 return True
             last = f"HTTP {res.status_code} {res.text[:120]}"
@@ -374,28 +543,35 @@ def _set_password(user_id: str, new_pw: str) -> bool:
     raise OpError(f"密码设置失败: {last}")
 
 
-def reset_password(key: str, new_pw: Optional[str] = None) -> dict:
-    user = resolve_user(key)
+def reset_password(key: str, new_pw: Optional[str] = None, which=None) -> dict:
+    w, user = _whom(key, which)
     given_pw = bool((new_pw or "").strip())
     if given_pw:
         _guard_new_password(new_pw, user.get("Name") or key)
     pw = new_pw or _gen_password()
-    _set_password(user["Id"], pw)
+    _set_password(user["Id"], pw, which=w)
+    # 通用账号两台密码要一致：另一台也一起改（失败不影响主结果，只记日志）
+    if which is None:
+        for ow, ou in _siblings(user, exclude=w):
+            try:
+                _set_password(ou["Id"], pw, which=ow)
+            except Exception as e:
+                logger.warning(f"[管理] 重置密码同步另一台失败: {e}")
     # 管理员重置为强密码：清掉该账号的弱密码宽限记录，不再提醒/封禁
     try:
         from app.services import weak_pw_guard as _wpg
-        _wpg.clear_weak(user["Id"], "admin_reset_password")
+        _wpg.clear_weak(_canon_uid(user), "admin_reset_password")
     except Exception:
         pass
     audit("reset_password", user.get("Name", key))
     return {"id": user["Id"], "name": user.get("Name"), "password": pw}
 
 
-def renew_user(key: str, days: int) -> dict:
+def renew_user(key: str, days: int, which=None) -> dict:
     if days <= 0:
         raise OpError("续期天数必须大于 0")
-    user = resolve_user(key)
-    meta = get_meta(user["Id"])
+    w, user = _whom(key, which)
+    meta = get_meta(_canon_uid(user))
 
     base = _today()
     cur = meta.get("expire_date")
@@ -408,59 +584,82 @@ def renew_user(key: str, days: int) -> dict:
             pass
 
     new_expire = (base + datetime.timedelta(days=days)).strftime("%Y-%m-%d")
-    _upsert_meta(user["Id"], expire_date=new_expire)
+    _upsert_meta(_canon_uid(user), expire_date=new_expire)
 
-    # 若之前因到期被禁用，一并解停
-    policy = _policy(user["Id"])
-    if policy.get("IsDisabled"):
-        policy["IsDisabled"] = False
-        policy["LoginAttemptsBeforeLockout"] = -1
-        _save_policy(user["Id"], policy)
+    # 若之前因到期被禁用，一并解停（通用账号两台都解）
+    for tw, tu in [(w, user)] + (_siblings(user, exclude=w) if which is None else []):
+        try:
+            policy = _pol(tu["Id"], tw)
+            if policy.get("IsDisabled"):
+                policy["IsDisabled"] = False
+                policy["LoginAttemptsBeforeLockout"] = -1
+                _spol(tu["Id"], policy, tw)
+        except Exception as e:
+            logger.warning(f"[管理] 续期解停失败({_which_label(tw)}): {e}")
 
     audit("renew", user.get("Name", key), f"+{days} -> {new_expire}")
     return {"name": user.get("Name"), "expire": new_expire, "days": days}
 
 
-def set_expire(key: str, date_str: str) -> dict:
-    user = resolve_user(key)
+def set_expire(key: str, date_str: str, which=None) -> dict:
+    w, user = _whom(key, which)
     if _norm(date_str) in ("clear", "none", "0", "-"):
-        _upsert_meta(user["Id"], expire_date="")
+        _upsert_meta(_canon_uid(user), expire_date="")
         audit("set_expire", user.get("Name", key), "cleared")
         return {"name": user.get("Name"), "expire": None}
     try:
         d = datetime.datetime.strptime(date_str, "%Y-%m-%d").date()
     except ValueError:
         raise OpError("日期格式应为 YYYY-MM-DD")
-    _upsert_meta(user["Id"], expire_date=d.strftime("%Y-%m-%d"))
+    _upsert_meta(_canon_uid(user), expire_date=d.strftime("%Y-%m-%d"))
     audit("set_expire", user.get("Name", key), d.strftime("%Y-%m-%d"))
     return {"name": user.get("Name"), "expire": d.strftime("%Y-%m-%d")}
 
 
-def set_disabled(key: str, disabled: bool) -> dict:
-    """启停账号。读全量策略后整份回写，避免清空其他权限。"""
-    user = resolve_user(key)
-    policy = _policy(user["Id"])
-    policy["IsDisabled"] = bool(disabled)
-    if not disabled:
-        policy["LoginAttemptsBeforeLockout"] = -1
-    _save_policy(user["Id"], policy)
-
-    if disabled:
-        kick_user_sessions(user["Id"], reason="账号已被管理员停用")
+def set_disabled(key: str, disabled: bool, which=None) -> dict:
+    """启停账号。读全量策略后整份回写，避免清空其他权限；通用账号两台一起生效。"""
+    w, user = _whom(key, which)
+    targets = [(w, user)] + (_siblings(user, exclude=w) if which is None else [])
+    for tw, tu in targets:
+        policy = _pol(tu["Id"], tw)
+        policy["IsDisabled"] = bool(disabled)
+        if not disabled:
+            policy["LoginAttemptsBeforeLockout"] = -1
+        _spol(tu["Id"], policy, tw)
+        if disabled:
+            kick_user_sessions(tu["Id"], reason="账号已被管理员停用", which=tw)
 
     audit("disable" if disabled else "enable", user.get("Name", key))
     return {"name": user.get("Name"), "disabled": bool(disabled)}
 
 
-def disable_weak_password(user_id: str, username: str = "", dead_at: str = "") -> dict:
-    """弱密码宽限期满自动封禁。
+def set_disabled_by_id(user_id: str, disabled: bool, which: int = 1,
+                       username: str = "", reason: str = "") -> bool:
+    """按 uid 直接启停（调用方已确认这台上的账号 Id，不再按用户名反查）。"""
+    policy = _pol(user_id, which)
+    if bool(policy.get("IsDisabled")) == bool(disabled):
+        return True
+    policy["IsDisabled"] = bool(disabled)
+    if not disabled:
+        policy["LoginAttemptsBeforeLockout"] = -1
+    _spol(user_id, policy, which)
+    if disabled:
+        kick_user_sessions(user_id, reason=reason or "账号已被管理员停用", which=which)
+    audit("disable" if disabled else "enable", username or user_id,
+          f"which={which}")
+    return True
+
+
+def disable_weak_password(user_id: str, username: str = "", dead_at: str = "",
+                          which: int = 1) -> dict:
+    """弱密码宽限期满自动封禁（which：账号所在的 Emby 实例）。
 
     权限口径：走和手工 /ban 完全相同的写策略通道（emby_api_key 整份回写 Policy +
     踢掉在线会话 + 写审计），因此 bot 的自助封禁权限与管理员手动封禁一致。
     管理员账号不自动封禁（防止把后台管理员一起锁死）。
     读/写策略失败会抛 OpError，由调用方保留 pending 下轮重试。
     """
-    policy = _policy(user_id)
+    policy = _pol(user_id, which)
     if policy.get("IsAdministrator"):
         audit("skip_auto_disable_weak_pw", username or user_id,
               f"dead={dead_at} reason=administrator", source="daemon")
@@ -468,46 +667,53 @@ def disable_weak_password(user_id: str, username: str = "", dead_at: str = "") -
     already = bool(policy.get("IsDisabled"))
     if not already:
         policy["IsDisabled"] = True
-        _save_policy(user_id, policy)
-        kick_user_sessions(user_id, reason="弱密码超过宽限期未修改，自动封禁")
+        _spol(user_id, policy, which)
+        kick_user_sessions(user_id, reason="弱密码超过宽限期未修改，自动封禁", which=which)
     audit("auto_disable_weak_pw", username or user_id,
           f"dead={dead_at} already={'1' if already else '0'}", source="daemon")
     return {"disabled": True, "already": already, "name": username}
 
 
-def delete_user(key: str) -> dict:
-    user = resolve_user(key)
+def delete_user(key: str, which=None) -> dict:
+    w, user = _whom(key, which)
     uid = user["Id"]
     if (user.get("Policy") or {}).get("IsAdministrator"):
         raise OpError("拒绝删除管理员账号")
 
+    targets = [(w, user)] + (_siblings(user, exclude=w) if which is None else [])
+    for tw, tu in targets:
+        tuid = tu["Id"]
+        try:
+            kick_user_sessions(tuid, reason="账号已被删除", which=tw)
+        except Exception:
+            pass
+        res = _api(tw).delete(f"/Users/{tuid}", timeout=10)
+        if res.status_code not in (200, 204):
+            raise OpError(f"删除失败({_which_label(tw)}) (HTTP {res.status_code})")
+        list_emby_users(force=True, which=tw)
+
+    query_db("DELETE FROM users_meta WHERE user_id = ?", (_canon_uid(user),))
     try:
-        kick_user_sessions(uid, reason="账号已被删除")
+        from app.core import emby_multi as _em
+        _em._forget_link(str(user.get("Name") or ""), q=query_db)
     except Exception:
         pass
-
-    res = media_api.delete(f"/Users/{uid}", timeout=10)
-    if res.status_code not in (200, 204):
-        raise OpError(f"删除失败 (HTTP {res.status_code})")
-
-    query_db("DELETE FROM users_meta WHERE user_id = ?", (uid,))
-    list_emby_users(force=True)
-    audit("delete_user", user.get("Name", key))
+    audit("delete_user", user.get("Name", key), f"which={w}")
     return {"name": user.get("Name")}
 
 
-def set_vip(key: str, on: bool) -> dict:
-    user = resolve_user(key)
-    _upsert_meta(user["Id"], is_vip=1 if on else 0)
+def set_vip(key: str, on: bool, which=None) -> dict:
+    w, user = _whom(key, which)
+    _upsert_meta(_canon_uid(user), is_vip=1 if on else 0)
     audit("set_vip", user.get("Name", key), str(on))
     return {"name": user.get("Name"), "vip": bool(on)}
 
 
-def set_concurrent(key: str, n: int) -> dict:
+def set_concurrent(key: str, n: int, which=None) -> dict:
     if n < 0:
         raise OpError("并发数不能为负")
-    user = resolve_user(key)
-    _upsert_meta(user["Id"], max_concurrent=n)
+    w, user = _whom(key, which)
+    _upsert_meta(_canon_uid(user), max_concurrent=n)
     audit("set_concurrent", user.get("Name", key), str(n))
     return {"name": user.get("Name"), "max_concurrent": n}
 
@@ -516,10 +722,10 @@ def set_concurrent(key: str, n: int) -> dict:
 # 会话 / 设备
 # ==============================================================
 
-def list_sessions() -> list:
-    _require_media_server()
+def list_sessions(which: int = 1) -> list:
+    _require_media_server(which)
     try:
-        res = media_api.get("/Sessions", timeout=15)
+        res = _api(which).get("/Sessions", timeout=15)
     except Exception as e:
         raise OpError(f"读取会话失败: {e}")
     if res.status_code != 200:
@@ -949,23 +1155,23 @@ def kick_device(s: dict, reason: str = "客户端命中管控规则", which: int
     return ok
 
 
-def kick_user_sessions(user_id: str, reason: str = "管理员操作") -> int:
+def kick_user_sessions(user_id: str, reason: str = "管理员操作", which: int = 1) -> int:
     n = 0
     try:
-        for s in list_sessions():
+        for s in list_sessions(which=which):
             if s.get("UserId") == user_id and s.get("NowPlayingItem"):
-                if kick_session(s.get("Id", ""), reason):
+                if kick_session(s.get("Id", ""), reason, which=which):
                     n += 1
     except Exception:
         pass
     return n
 
 
-def list_devices(user_id: str) -> list:
+def list_devices(user_id: str, which: int = 1) -> list:
     """读取某用户用过的设备。"""
-    _require_media_server()
+    _require_media_server(which)
     try:
-        res = media_api.get("/Devices", params={"UserId": user_id}, timeout=10)
+        res = _api(which).get("/Devices", params={"UserId": user_id}, timeout=10)
     except Exception as e:
         raise OpError(f"读取设备失败: {e}")
     if res.status_code != 200:
@@ -977,9 +1183,9 @@ def list_devices(user_id: str) -> list:
     return items or []
 
 
-def get_device_state(user_id: str) -> dict:
+def get_device_state(user_id: str, which: int = 1) -> dict:
     """返回 {allow_all, enabled: [deviceId], playback: bool}"""
-    policy = _policy(user_id)
+    policy = _pol(user_id, which)
     return {
         "allow_all": bool(policy.get("EnableAllDevices", True)),
         "enabled": [str(x) for x in (policy.get("EnabledDevices") or [])],
@@ -988,67 +1194,70 @@ def get_device_state(user_id: str) -> dict:
     }
 
 
-def allow_all_devices(key: str) -> dict:
-    user = resolve_user(key)
-    policy = _policy(user["Id"])
-    policy["EnableAllDevices"] = True
-    policy["EnabledDevices"] = []
-    _save_policy(user["Id"], policy)
+def allow_all_devices(key: str, which=None) -> dict:
+    w, user = _whom(key, which)
+    for tw, tu in [(w, user)] + (_siblings(user, exclude=w) if which is None else []):
+        policy = _pol(tu["Id"], tw)
+        policy["EnableAllDevices"] = True
+        policy["EnabledDevices"] = []
+        _spol(tu["Id"], policy, tw)
     audit("allow_all_devices", user.get("Name", key))
     return {"name": user.get("Name")}
 
 
-def lock_all_devices(key: str) -> dict:
+def lock_all_devices(key: str, which=None) -> dict:
     """开启白名单模式并清空名单：等于「一台都不许连」，用 allowdev 逐个放行。"""
-    user = resolve_user(key)
-    policy = _policy(user["Id"])
-    policy["EnableAllDevices"] = False
-    policy["EnabledDevices"] = []
-    _save_policy(user["Id"], policy)
-    kick_user_sessions(user["Id"], reason="设备白名单已开启")
+    w, user = _whom(key, which)
+    for tw, tu in [(w, user)] + (_siblings(user, exclude=w) if which is None else []):
+        policy = _pol(tu["Id"], tw)
+        policy["EnableAllDevices"] = False
+        policy["EnabledDevices"] = []
+        _spol(tu["Id"], policy, tw)
+        kick_user_sessions(tu["Id"], reason="设备白名单已开启", which=tw)
     audit("lock_all_devices", user.get("Name", key))
     return {"name": user.get("Name")}
 
 
-def ban_device(key: str, device_id: str) -> dict:
+def ban_device(key: str, device_id: str, which=None) -> dict:
     """把设备移出白名单并强制开启白名单模式。"""
-    user = resolve_user(key)
-    policy = _policy(user["Id"])
+    w, user = _whom(key, which)
+    policy = _pol(user["Id"], w)
     enabled = [str(x) for x in (policy.get("EnabledDevices") or []) if str(x) != str(device_id)]
     policy["EnabledDevices"] = enabled
     policy["EnableAllDevices"] = False
-    _save_policy(user["Id"], policy)
+    _spol(user["Id"], policy, w)
 
-    for s in list_sessions():
+    for s in list_sessions(which=w):
         if s.get("UserId") == user["Id"] and s.get("DeviceId") == device_id:
-            kick_session(s.get("Id", ""), "设备已被封禁")
+            kick_session(s.get("Id", ""), "设备已被封禁", which=w)
             break
 
     audit("ban_device", user.get("Name", key), str(device_id))
     return {"name": user.get("Name"), "allowed": len(enabled)}
 
 
-def allow_device(key: str, device_id: str) -> dict:
-    user = resolve_user(key)
-    policy = _policy(user["Id"])
+def allow_device(key: str, device_id: str, which=None) -> dict:
+    w, user = _whom(key, which)
+    policy = _pol(user["Id"], w)
     enabled = [str(x) for x in (policy.get("EnabledDevices") or [])]
     if str(device_id) not in enabled:
         enabled.append(str(device_id))
     policy["EnabledDevices"] = enabled
     policy["EnableAllDevices"] = False
-    _save_policy(user["Id"], policy)
+    _spol(user["Id"], policy, w)
     audit("allow_device", user.get("Name", key), str(device_id))
     return {"name": user.get("Name"), "allowed": len(enabled)}
 
 
-def set_playback(key: str, allowed: bool) -> dict:
+def set_playback(key: str, allowed: bool, which=None) -> dict:
     """剥夺 / 恢复播放权限。这是 Emby 原生开关，客户端连起播都做不到。"""
-    user = resolve_user(key)
-    policy = _policy(user["Id"])
-    policy["EnableMediaPlayback"] = bool(allowed)
-    _save_policy(user["Id"], policy)
-    if not allowed:
-        kick_user_sessions(user["Id"], reason="播放权限已被关闭")
+    w, user = _whom(key, which)
+    for tw, tu in [(w, user)] + (_siblings(user, exclude=w) if which is None else []):
+        policy = _pol(tu["Id"], tw)
+        policy["EnableMediaPlayback"] = bool(allowed)
+        _spol(tu["Id"], policy, tw)
+        if not allowed:
+            kick_user_sessions(tu["Id"], reason="播放权限已被关闭", which=tw)
     audit("playback_on" if allowed else "playback_off", user.get("Name", key))
     return {"name": user.get("Name"), "allowed": bool(allowed)}
 
@@ -1252,8 +1461,29 @@ def start_enforcer(interval: int = 15):
     return t
 
 
-def disable_expired() -> int:
-    """把已过期的账号真正停用。
+def _uid_targets(uid: str, instances=None):
+    """把面板规范 uid 展开成 [(which, 该台上的 uid)]，两台都有时两台都要停用。"""
+    instances = list(instances or _instances())
+    out = []
+    try:
+        from app.core import emby_multi as _em
+        row = _em.link_row_by_uid(uid, q=query_db)
+        if row:
+            e1 = str(row.get("emby1_id") or "").strip()
+            e2 = str(row.get("emby2_id") or "").strip()
+            if e1 and 1 in instances:
+                out.append((1, e1))
+            if e2 and 2 in instances:
+                out.append((2, e2))
+    except Exception:
+        pass
+    if not out and 1 in instances:
+        out.append((1, uid))
+    return out
+
+
+def disable_expired(instances=None) -> int:
+    """把已过期的账号真正停用（默认扫两台 Emby）。
 
     上游实现向 Policy 接口只 POST 了 {"IsDisabled": True}，
     Emby 是覆盖式写入，这样会把其余策略字段一起清空，这里修正为整份回写。
@@ -1264,24 +1494,33 @@ def disable_expired() -> int:
     if not rows:
         return 0
 
+    inst = list(instances or _instances())
     today = _today().strftime("%Y-%m-%d")
     n = 0
     for r in rows:
         if str(r["expire_date"])[:10] >= today:
             continue
         uid = r["user_id"]
-        try:
-            policy = _policy(uid)
-            if policy.get("IsDisabled"):
-                continue
-            policy["IsDisabled"] = True
-            _save_policy(uid, policy)
-            kick_user_sessions(uid, reason="账号到期自动停用")
-            query_db("UPDATE users_meta SET risk_level = 'expired' WHERE user_id = ?", (uid,))
+        done_any = False
+        for which, target_uid in _uid_targets(uid, inst):
+            try:
+                policy = _pol(target_uid, which)
+                if policy.get("IsDisabled"):
+                    done_any = True
+                    continue
+                policy["IsDisabled"] = True
+                _spol(target_uid, policy, which)
+                kick_user_sessions(target_uid, reason="账号到期自动停用", which=which)
+                done_any = True
+            except Exception as e:
+                logger.warning(f"[管理] 停用到期账号 {uid}(实例{which}) 失败: {e}")
+        if done_any:
+            try:
+                query_db("UPDATE users_meta SET risk_level = 'expired' WHERE user_id = ?", (uid,))
+            except Exception:
+                pass
             audit("auto_disable_expired", uid, str(r["expire_date"]), source="daemon")
             n += 1
-        except Exception as e:
-            logger.warning(f"[管理] 停用到期账号 {uid} 失败: {e}")
     if n:
         logger.info(f"⏳ [管理增强] 已自动停用 {n} 个到期账号")
     return n
@@ -1291,11 +1530,11 @@ def disable_expired() -> int:
 # 诊断：为什么他还能播？
 # ==============================================================
 
-def diagnose(key: str) -> dict:
-    user = resolve_user(key)
+def diagnose(key: str, which=None) -> dict:
+    w, user = _whom(key, which)
     uid = user["Id"]
     meta = get_meta(uid)
-    state = get_device_state(uid)
+    state = get_device_state(uid, which=w)
 
     reasons: list = []
     if state["disabled"]:
@@ -1368,6 +1607,10 @@ def ensure_invite_cols() -> bool:
             conn.execute("ALTER TABLE invitations ADD COLUMN created_by TEXT")
             conn.commit()
             logger.info("[邀请码] invitations.created_by 已添加")
+        if cols and "emby_scope" not in cols:
+            conn.execute("ALTER TABLE invitations ADD COLUMN emby_scope TEXT DEFAULT '1'")
+            conn.commit()
+            logger.info("[邀请码] invitations.emby_scope 已添加")
         conn.close()
     except Exception as e:
         logger.warning(f"[邀请码] 表结构升级失败: {e}")
@@ -1375,18 +1618,30 @@ def ensure_invite_cols() -> bool:
 
 
 def gen_invites(days: int, count: int = 1, template_user_id: Optional[str] = None,
-                created_by: Optional[str] = None) -> list:
+                created_by: Optional[str] = None, emby_scope: str = "1") -> list:
+    """生成邀请码。emby_scope：1=仅常规 / 2=仅追新 / both=通用（两台同名建号）。
+
+    追新未配置时：仅追新直接拒绝；通用降级为仅常规（与网页注册口径一致）。
+    """
     count = max(1, min(int(count), 20))
+    scope = str(emby_scope or "1").strip().lower()
+    if scope not in ("1", "2", "both"):
+        scope = "1"
+    from app.core import emby_multi as _em
+    if scope in ("2", "both") and not _em.emby2_configured():
+        if scope == "2":
+            raise OpError("追新 Emby 未配置，不能生成仅追新邀请码")
+        scope = "1"
     codes = []
     ensure_invite_cols()
     now = datetime.datetime.now().isoformat(timespec="seconds")
     for _ in range(count):
         code = secrets.token_hex(3)
         query_db(
-            "INSERT INTO invitations (code, days, created_at, template_user_id, created_by) "
-            "VALUES (?,?,?,?,?)",
-            (code, days, now, template_user_id, created_by),
+            "INSERT INTO invitations (code, days, created_at, template_user_id, created_by, emby_scope) "
+            "VALUES (?,?,?,?,?,?)",
+            (code, days, now, template_user_id, created_by, scope),
         )
         codes.append(code)
-    audit("gen_invites", f"{count} 个", f"days={days} by={created_by or 'admin'}")
+    audit("gen_invites", f"{count} 个", f"days={days} scope={scope} by={created_by or 'admin'}")
     return codes

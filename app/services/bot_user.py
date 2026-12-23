@@ -75,7 +75,10 @@ def ensure_bind_schema() -> None:
         # （8 处代码按它显示/校验）；新增独立列存真实 TG 用户名与昵称。
         c.execute(f"PRAGMA table_info({BIND_TABLE})")
         _cols = {r[1] for r in c.fetchall()}
-        for _col, _ddl in (("tg_username", "TEXT"), ("tg_first_name", "TEXT"), ("tg_synced_at", "TEXT")):
+        for _col, _ddl in (("tg_username", "TEXT"), ("tg_first_name", "TEXT"), ("tg_synced_at", "TEXT"),
+                           # 多 Emby：绑定来源（1=仅常规 / 2=仅追新 / both=两台都有）与当前选中的来源
+                           ("emby_src", "TEXT"), ("active_src", "TEXT"),
+                           ("emby1_id", "TEXT"), ("emby2_id", "TEXT")):
             if _col not in _cols:
                 c.execute(f"ALTER TABLE {BIND_TABLE} ADD COLUMN {_col} {_ddl}")
         conn.commit()
@@ -221,12 +224,245 @@ def sync_tg_usernames(force: bool = False, limit: int = 0) -> dict:
 def get_binding(cid):
     ensure_bind_schema()
     try:
-        return query_db(f"SELECT * FROM {BIND_TABLE} WHERE chat_id = ?", (str(cid),), one=True)
+        row = query_db(f"SELECT * FROM {BIND_TABLE} WHERE chat_id = ?", (str(cid),), one=True)
     except Exception:
         return None
+    if row is None:
+        return None
+    return _upgrade_binding_row(row)
 
 
-def _save_binding(cid, user_id, username) -> None:
+# ==============================================================
+# 多 Emby：绑定来源（常规 / 追新）
+#
+# tg_bindings 一列 user_id 只存一个 Id，也不够表达「同名账号两台都有」：
+#   emby_src   = '1' 仅常规 / '2' 仅追新 / 'both' 两台都有
+#   active_src = both 时当前选中的来源（1/2），其它情况无意义
+#   emby1_id / emby2_id = 该账号在对应 Emby 上的用户 Id
+# 老数据（四列为空）在第一次读到绑定行时按映射表自动补齐，升级无需人工操作。
+# ==============================================================
+
+SRC_LABEL = {1: "常规", 2: "追新"}
+_SRC_CTX = threading.local()
+
+
+def _bget(row, key, default=None):
+    """从 dict / sqlite3.Row 里取可缺列的字段（兼容测试里的简版绑定 dict）。"""
+    if row is None:
+        return default
+    try:
+        if isinstance(row, dict):
+            v = row.get(key, default)
+            return default if v is None else v
+        keys = row.keys()
+        if key in keys:
+            v = row[key]
+            return default if v is None else v
+    except Exception:
+        pass
+    return default
+
+
+def _em2_on() -> bool:
+    """追新 Emby 是否配置完整。"""
+    try:
+        from app.core import emby_multi as _em
+        return bool(_em.emby2_configured())
+    except Exception:
+        return False
+
+
+def _src_of(b) -> str:
+    """绑定来源：'1' 仅常规 / '2' 仅追新 / 'both' 两台都有。"""
+    if not b:
+        return "1"
+    s = str(_bget(b, "emby_src", "") or "").strip().lower()
+    if s in ("1", "2", "both"):
+        return s
+    e1 = str(_bget(b, "emby1_id", "") or "").strip()
+    e2 = str(_bget(b, "emby2_id", "") or "").strip()
+    if e1 and e2:
+        return "both"
+    if e2 and not e1:
+        return "2"
+    return "1"
+
+
+def _bind_which(b) -> int:
+    """当前生效的来源（1 常规 / 2 追新）；追新未配置时一律回常规。"""
+    if not b:
+        return 1
+    src = _src_of(b)
+    if src == "2":
+        return 2 if _em2_on() else 1
+    if src == "both":
+        act = str(_bget(b, "active_src", "") or "").strip()
+        if act == "2" and _em2_on():
+            return 2
+        return 1
+    return 1
+
+
+def _src_of_name(username, found_which=1) -> str:
+    """按映射表判断某个同名账号的归属（both / 1 / 2）；映射表没有就按找到的那台。"""
+    try:
+        from app.core import emby_multi as _em
+        row = _em.link_row(str(username or ""), q=query_db)
+        if row:
+            e1 = bool(str(row.get("emby1_id") or "").strip())
+            e2 = bool(str(row.get("emby2_id") or "").strip())
+            if e1 and e2:
+                return "both"
+            if e2 and not e1:
+                return "2"
+            if e1:
+                return "1"
+    except Exception:
+        pass
+    return str(found_which or "1")
+
+
+def _sibling_ids(username, exclude=None) -> list:
+    """同名账号在其它台 Emby 上的 (which, uid) 列表（按映射表）。"""
+    out = []
+    try:
+        from app.core import emby_multi as _em
+        if not _em2_on():
+            return out
+        row = _em.link_row(str(username or ""), q=query_db)
+        if not row:
+            return out
+        for w in (1, 2):
+            if exclude is not None and int(w) == int(exclude):
+                continue
+            v = str(row.get("emby1_id" if w == 1 else "emby2_id") or "").strip()
+            if v:
+                out.append((w, v))
+    except Exception:
+        pass
+    return out
+
+
+def _bind_whichs(b) -> list:
+    """这个绑定账号在哪些 Emby 上有账号：['1'] / ['2'] / [1, 2]。"""
+    if not b:
+        return [1]
+    src = _src_of(b)
+    if src == "both":
+        return [1, 2] if _em2_on() else [1]
+    if src == "2":
+        return [2] if _em2_on() else [1]
+    return [1]
+
+
+def _bind_uid(b, which=None) -> str:
+    """该账号在指定台 Emby 上的用户 Id（默认当前生效来源）。"""
+    if not b:
+        return ""
+    w = int(which or _bind_which(b))
+    raw = str(_bget(b, "emby1_id" if w == 1 else "emby2_id", "") or "").strip()
+    if raw:
+        return raw
+    src = _src_of(b)
+    uid = str(_bget(b, "user_id", "") or "").strip()
+    if (w == 1 and src in ("1", "both")) or (w == 2 and src == "2"):
+        # 仅常规 / 仅追新：user_id 就是这台上的 Id（老数据兼容）
+        return uid
+    # 两台都有但缺列：按用户名回映射表捞另一台的 Id
+    try:
+        from app.core import emby_multi as _em
+        row = _em.link_row(str(_bget(b, "username", "") or ""), q=query_db)
+        if row:
+            v = str((row.get("emby1_id") if w == 1 else row.get("emby2_id")) or "").strip()
+            if v:
+                return v
+    except Exception:
+        pass
+    return uid
+
+
+def _ctx_which() -> int:
+    """当前线程正在处理的会话来源（供 _emby_base / _usage_query 等底层默认值使用）。"""
+    return 2 if getattr(_SRC_CTX, "which", 1) == 2 else 1
+
+
+def _enter_src(b=None, cid=None) -> int:
+    """按绑定来源设置线程上下文，返回当前来源。"""
+    if b is None and cid is not None:
+        b = get_binding(cid)
+    w = _bind_which(b) if b else 1
+    _SRC_CTX.which = w
+    return w
+
+
+def _set_binding_src(cid, which) -> bool:
+    """通用账号在 TG 里切换当前来源（仅两台都有才允许）。"""
+    b = get_binding(cid)
+    if not b or _src_of(b) != "both":
+        return False
+    w = 2 if str(which) == "2" else 1
+    if w == 2 and not _em2_on():
+        return False
+    try:
+        conn = sqlite3.connect(DB_PATH, timeout=15)
+        conn.execute(f"UPDATE {BIND_TABLE} SET active_src = ? WHERE chat_id = ?", (str(w), str(cid)))
+        conn.commit()
+        conn.close()
+        _SRC_CTX.which = w
+        return True
+    except Exception as e:
+        logger.warning(f"[绑定] 切换来源失败 {cid}: {e}")
+        return False
+
+
+def _upgrade_binding_row(row):
+    """老绑定行补齐来源列（只跑一次，写入库后下次直接读）。"""
+    try:
+        _d = dict(row)
+    except Exception:
+        return row
+    if str(_d.get("emby_src") or "").strip():
+        return _d
+    src, e1, e2 = "1", str(_d.get("emby1_id") or "").strip(), str(_d.get("emby2_id") or "").strip()
+    uid = str(_d.get("user_id") or "").strip()
+    try:
+        from app.core import emby_multi as _em
+        link = _em.link_row(str(_d.get("username") or ""), q=query_db)
+        if link:
+            e1 = e1 or str(link.get("emby1_id") or "").strip()
+            e2 = e2 or str(link.get("emby2_id") or "").strip()
+    except Exception:
+        pass
+    if e1 and e2:
+        src = "both"
+    elif e2 and not e1:
+        src = "2"
+    elif e1:
+        src = "1"
+    else:
+        # 映射表里查不到：按「追新未配置 / 常规有账号」兜底
+        src = "1"
+    if src == "1" and not e1:
+        e1 = uid
+    if src == "2" and not e2:
+        e2 = uid
+    _d.update({"emby_src": src, "emby1_id": e1 or None, "emby2_id": e2 or None,
+               "active_src": str(_d.get("active_src") or "1")})
+    try:
+        conn = sqlite3.connect(DB_PATH, timeout=15)
+        conn.execute(
+            f"UPDATE {BIND_TABLE} SET emby_src = ?, active_src = COALESCE(active_src, '1'), "
+            f"emby1_id = ?, emby2_id = ? WHERE chat_id = ?",
+            (src, e1 or None, e2 or None, str(_d.get("chat_id") or "")),
+        )
+        conn.commit()
+        conn.close()
+    except Exception:
+        pass
+    return _d
+
+
+def _save_binding(cid, user_id, username, emby_src=None, emby1_id=None, emby2_id=None) -> None:
     ensure_bind_schema()
     # 换绑必须走管理员审批，任何普通绑定写入都不能直接覆盖已有绑定。
     old = query_db(f"SELECT user_id FROM {BIND_TABLE} WHERE chat_id = ?", (str(cid),), one=True)
@@ -239,18 +475,48 @@ def _save_binding(cid, user_id, username) -> None:
     c = conn.cursor()
     c.execute(
         f"""INSERT INTO {BIND_TABLE}
-                (chat_id, user_id, username, bound_at, last_seen, tg_username, tg_first_name, tg_synced_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                (chat_id, user_id, username, bound_at, last_seen, tg_username, tg_first_name, tg_synced_at,
+                 emby_src, active_src, emby1_id, emby2_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(chat_id) DO UPDATE SET
                 user_id=excluded.user_id, username=excluded.username,
                 bound_at=excluded.bound_at, last_seen=excluded.last_seen,
                 tg_username=COALESCE(excluded.tg_username, {BIND_TABLE}.tg_username),
                 tg_first_name=COALESCE(excluded.tg_first_name, {BIND_TABLE}.tg_first_name),
-                tg_synced_at=COALESCE(excluded.tg_synced_at, {BIND_TABLE}.tg_synced_at)""",
-        (str(cid), str(user_id), username, _now(), _now(), tg_uname, tg_fname, tg_synced),
+                tg_synced_at=COALESCE(excluded.tg_synced_at, {BIND_TABLE}.tg_synced_at),
+                emby_src=COALESCE(excluded.emby_src, {BIND_TABLE}.emby_src),
+                emby1_id=COALESCE(excluded.emby1_id, {BIND_TABLE}.emby1_id),
+                emby2_id=COALESCE(excluded.emby2_id, {BIND_TABLE}.emby2_id),
+                active_src=COALESCE({BIND_TABLE}.active_src, excluded.active_src)""",
+        (str(cid), str(user_id), username, _now(), _now(), tg_uname, tg_fname, tg_synced,
+         emby_src, "1", emby1_id, emby2_id),
     )
     conn.commit()
     conn.close()
+
+
+def _save_binding_src(cid, user_id, username, scope) -> None:
+    """按建号范围写绑定（并带上来源 / 两台 Id）。
+
+    范围 1 时保持三参调用，兼容既有打桩与旧行为；映射表里能查到的另一台 Id 一并落库。
+    """
+    sc = str(scope or "1").strip().lower()
+    if sc not in ("2", "both"):
+        _save_binding(cid, user_id, username)
+        return
+    e1 = str(user_id) if sc == "both" else None
+    e2 = str(user_id) if sc == "2" else None
+    if sc == "both":
+        try:
+            from app.core import emby_multi as _em
+            link = _em.link_row(username, q=query_db)
+            if link:
+                e1 = str(link.get("emby1_id") or e1 or "")
+                e2 = str(link.get("emby2_id") or "") or None
+        except Exception:
+            pass
+    _save_binding(cid, user_id, username, emby_src=sc,
+                  emby1_id=e1 or None, emby2_id=e2 or None)
 
 
 def _drop_binding(cid) -> None:
@@ -485,10 +751,25 @@ def _user_center_url() -> str:
     return "http://mibn.mlhyy.top:10309"
 
 
+def _src_switch_row(b) -> list:
+    """通用账号（两台都有）的「常规 / 追新」切换按钮行；单台账号返回空。"""
+    if not b or _src_of(b) != "both" or not _em2_on():
+        return []
+    cur = _bind_which(b)
+    return [[
+        _btn(("✅ " if cur == 1 else "") + "常规", "p_src:1"),
+        _btn(("✅ " if cur == 2 else "") + "追新", "p_src:2"),
+    ]]
+
+
 def _start_kb(cid, bound=None) -> dict:
     """主面板按钮：未注册 / 已注册两套，对齐 Sakura_embyboss 的 judge_start_ikb。"""
+    _b = None
     if bound is None:
-        bound = bool(get_binding(cid))
+        _b = get_binding(cid)
+        bound = bool(_b)
+    else:
+        _b = get_binding(cid) if bound else None
 
     if bound:
         # 主面板按用户要求对齐参考 Bot（每日签到/个人中心/求片/媒体库/改密/状态/播放/统计/网页版）；
@@ -511,6 +792,7 @@ def _start_kb(cid, bound=None) -> dict:
         ]
     kb_rows = [[_btn(b[0], b[1]) if isinstance(b, tuple) else b for b in r] for r in rows]
     if bound:
+        kb_rows.extend(_src_switch_row(_b))
         kb_rows.append([_view_btn("🌐 网页版用户中心", _user_center_url())])
     if _can_manage(cid):
         kb_rows.append([_btn("👮 管理菜单", "p_admin")])
@@ -524,22 +806,57 @@ def _menu(user_name: str = "", bound: bool = True, cid=None) -> dict:
     return _start_kb(cid)
 
 
-def _emby_headers() -> dict:
-    return {"X-Emby-Token": cfg.get("emby_api_key") or ""}
+def _emby_headers(which=None) -> dict:
+    w = _ctx_which() if which is None else (2 if str(which) == "2" else 1)
+    key = ""
+    if w == 2:
+        try:
+            from app.core import emby_multi as _em
+            key = _em.raw_host_key(2)[1]
+        except Exception:
+            key = ""
+    else:
+        key = cfg.get("emby_api_key") or ""
+    return {"X-Emby-Token": key}
 
 
-def _emby_base() -> str:
+def _emby_base(which=None) -> str:
+    w = _ctx_which() if which is None else (2 if str(which) == "2" else 1)
+    if w == 2:
+        try:
+            from app.core import emby_multi as _em
+            return (_em.raw_host_key(2)[0] or "").rstrip("/")
+        except Exception:
+            return ""
     return (cfg.get("emby_host") or "").rstrip("/")
 
 
-def _emby_auth(username: str, password: str):
-    """用 Emby 账号密码验证身份。成功返回 User 字典，失败返回 None。"""
-    host = _emby_base()
+def _emby_auth(username: str, password: str, which=None):
+    """用 Emby 账号密码验证身份（which：1=常规，2=追新；默认当前会话来源）。
+
+    成功返回 User 字典，失败返回 None。
+    """
+    w = _ctx_which() if which is None else (2 if str(which) == "2" else 1)
+    host = _emby_base(w)
     if not host:
         return None
+    if w == 2:
+        try:
+            from app.core import emby_multi as _em
+            if not _em.emby2_configured():
+                return None
+        except Exception:
+            pass
+    path = "/emby/Users/AuthenticateByName"
+    try:
+        st = str(cfg.get("server_type", "emby") or "emby").lower()
+        if st == "jellyfin":
+            path = "/Users/AuthenticateByName"
+    except Exception:
+        pass
     try:
         res = requests.post(
-            f"{host}/emby/Users/AuthenticateByName",
+            f"{host}{path}",
             json={"Username": username, "Pw": password},
             headers={
                 "X-Emby-Authorization": (
@@ -619,9 +936,10 @@ def _expire_info(user_id) -> tuple:
 # 观看统计（读 Emby user_usage_stats 插件；插件不可用时静默降级）
 # ==============================================================
 
-def _usage_query(sql: str):
+def _usage_query(sql: str, which=None):
     """执行一条 PlaybackActivity 自定义查询。插件不可用返回 None。"""
-    host, key = _emby_base(), cfg.get("emby_api_key")
+    w = _ctx_which() if which is None else (2 if str(which) == "2" else 1)
+    host, key = _emby_base(w), _emby_headers(w).get("X-Emby-Token") or ""
     if not host or not key:
         return None
     try:
@@ -1117,33 +1435,38 @@ def _device_os(device: str, client: str = "") -> str:
     return "other"
 
 
-_DEVICES_CACHE = {"items": None, "at": 0.0}
+_DEVICES_CACHE = {}
 _DEVICES_TTL = 120.0
 _DEVICES_LOCK = threading.Lock()
 
 
-def _emby_devices_items(force: bool = False) -> list:
-    """Emby /emby/Devices 全量（2193 台，约 3.4s）：TTL 缓存，失败时回旧值。"""
+def _emby_devices_items(force: bool = False, which=None) -> list:
+    """Emby /emby/Devices 全量（2193 台，约 3.4s）：TTL 缓存，失败时回旧值。
+
+    两台 Emby 各存一份缓存（key=来源 1/2），互不覆盖。
+    """
+    w = _ctx_which() if which is None else (2 if str(which) == "2" else 1)
     now = time.time()
-    cached = _DEVICES_CACHE.get("items")
-    if not force and cached is not None and now - _DEVICES_CACHE.get("at", 0.0) < _DEVICES_TTL:
-        return cached
+    with _DEVICES_LOCK:
+        slot = _DEVICES_CACHE.get(w) or {}
+        cached = slot.get("items")
+        if not force and cached is not None and now - slot.get("at", 0.0) < _DEVICES_TTL:
+            return cached
     try:
-        res = requests.get(f"{_emby_base()}/emby/Devices", headers=_emby_headers(), timeout=15)
+        res = requests.get(f"{_emby_base(w)}/emby/Devices", headers=_emby_headers(w), timeout=15)
         items = (res.json() or {}).get("Items") or []
         if items:
             with _DEVICES_LOCK:
-                _DEVICES_CACHE["items"] = items
-                _DEVICES_CACHE["at"] = now
+                _DEVICES_CACHE[w] = {"items": items, "at": now}
             return items
     except Exception as e:
-        logger.warning(f"[用户命令] 设备表获取失败: {e}")
+        logger.warning(f"[用户命令] 设备表获取失败({SRC_LABEL.get(w, w)}): {e}")
     return cached or []
 
 
-def _devices_from_api(uid) -> list:
+def _devices_from_api(uid, which=None) -> list:
     """插件不可用时的兜底：/emby/Devices 按 LastUserId 过滤。"""
-    items = _emby_devices_items()
+    items = _emby_devices_items(which=which)
     mine = [i for i in items if (i.get("LastUserId") or "") == uid]
     mine.sort(key=lambda x: x.get("DateLastActivity") or "", reverse=True)
     out, agg = [], {}
@@ -1167,14 +1490,14 @@ def _devices_from_api(uid) -> list:
     return out
 
 
-def _registered_devices(uid) -> list:
+def _registered_devices(uid, which=None) -> list:
     """Emby 设备表里挂在该账号下的设备（含只登录、从未上报播放的那类）。
 
     播放统计（PlaybackActivity）只记录客户端主动上报的播放会话，
     有些播放器只调用接口浏览/取流却不回报播放，设备表里能看到它登过录，
     播放记录里却一条都没有——两者对照才能自证"没记录"不是漏记。
     """
-    items = _emby_devices_items()
+    items = _emby_devices_items(which=which)
     agg = {}
     for i in items:
         if (i.get("LastUserId") or "") != uid:
@@ -1200,16 +1523,18 @@ def _registered_devices(uid) -> list:
 _WATCH_CACHE = {}
 
 
-def _watch_stats(uid, with_idle: bool = False) -> dict:
+def _watch_stats(uid, with_idle: bool = False, which=None) -> dict:
     """最后观看 / 常用设备 / 近 30 天统计。SQL 聚合 + 30s 缓存，不再拖 4000 行。"""
     info = {
         "ok": False, "last_rel": "", "last_item": "", "last_client": "",
         "devices": [], "idle": [], "plays30": 0, "dur30": 0,
+        "which": int(which or _ctx_which()),
     }
     if not _safe_uid(uid):
         return info
+    w = int(which or _ctx_which())
     now_ts = time.time()
-    cache_key = (str(uid), bool(with_idle))
+    cache_key = (str(uid), bool(with_idle), w)
     hit = _WATCH_CACHE.get(cache_key)
     if hit and now_ts - hit[0] < 30:
         return hit[1]
@@ -1229,13 +1554,13 @@ def _watch_stats(uid, with_idle: bool = False) -> dict:
         "GROUP BY DeviceName, ClientName ORDER BY c DESC LIMIT 12"
     )
     with ThreadPoolExecutor(max_workers=2) as _ex:
-        _f1 = _ex.submit(_usage_query, last_sql)
-        _f2 = _ex.submit(_usage_query, grouped_sql)
+        _f1 = _ex.submit(_usage_query, last_sql, w)
+        _f2 = _ex.submit(_usage_query, grouped_sql, w)
         rows = _f1.result()
         grouped = _f2.result() or []
 
     if rows is None:
-        info["devices"] = _devices_from_api(uid)
+        info["devices"] = _devices_from_api(uid, which=w)
         _WATCH_CACHE[cache_key] = (now_ts, info)
         return info
 
@@ -1280,7 +1605,7 @@ def _watch_stats(uid, with_idle: bool = False) -> dict:
 
     if with_idle:
         used = set(agg.keys())
-        for d in _registered_devices(uid):
+        for d in _registered_devices(uid, which=w):
             if d["key"] in used:
                 continue
             info["idle"].append({
@@ -1317,9 +1642,14 @@ def cmd_mydevices(bot, cid, args, platform="tg"):
     if not _require_bind(bot, cid, platform):
         return
     b = get_binding(cid)
-    st = _watch_stats(b["user_id"], with_idle=True)
+    _enter_src(b)
+    ew = _bind_which(b)
+    st = _watch_stats(_bind_uid(b), with_idle=True, which=ew)
 
-    lines = ["📺 <b>我的观看记录</b>", "━━━━━━━━━━━━━━"]
+    title = "📺 <b>我的观看记录</b>"
+    if _src_of(b) == "both":
+        title += f"（{SRC_LABEL.get(ew, '常规')}）"
+    lines = [title, "━━━━━━━━━━━━━━"]
     if st["last_rel"]:
         lines.append(f"⏱ 最后观看：<b>{st['last_rel']}</b>")
         if st["last_item"]:
@@ -1566,7 +1896,10 @@ def cmd_safecode(bot, cid, args, platform="tg"):
     if not _require_bind(bot, cid, platform):
         return
     b = get_binding(cid)
+    _enter_src(b)
     uid, uname = b["user_id"], b["username"]
+    euid = _bind_uid(b)
+    ew = _bind_which(b)
     st = _sec_get(uid)
     sub = (args[0].lower() if args else "")
 
@@ -1615,8 +1948,8 @@ def cmd_safecode(bot, cid, args, platform="tg"):
                 platform,
             )
         pw, code = args[1], " ".join(args[2:])
-        user = _emby_auth(uname, pw)
-        if not user or (user.get("Id") or "") != uid:
+        user = _emby_auth(uname, pw, which=ew)
+        if not user or (user.get("Id") or "") != euid:
             return _say(bot, cid, "❌ 当前密码不正确，安全码未设置。\n\n"
                                   "如果密码也忘了，让管理员帮你重置。", platform)
         ok, why = _code_error(code)
@@ -1669,10 +2002,16 @@ def cmd_resetpw(bot, cid, args, platform="tg"):
 
     from app.services import admin_ops
 
+    targets = []          # [(which, uid_on_which)] 需要同步改密的两台账号
+    bind_scope = "1"
     if b:
+        _enter_src(b)
         uid, uname = b["user_id"], b["username"]
         code, new_pw = args[0], " ".join(args[1:])
         bound_after = False
+        for _w in _bind_whichs(b):
+            targets.append((_w, _bind_uid(b, _w)))
+        bind_scope = _src_of(b)
     else:
         if len(args) < 3:
             return _say(
@@ -1684,13 +2023,20 @@ def cmd_resetpw(bot, cid, args, platform="tg"):
                 platform,
             )
         try:
-            u = admin_ops.resolve_user(args[0])
+            _w_found, u = admin_ops.resolve_user_any(args[0])
         except Exception as e:
             return _say(bot, cid, f"❌ {_e(e)}", platform)
-        uid = u.get("Id")
+        uid = str(u.get("Id"))
         uname = u.get("Name") or args[0]
         code, new_pw = args[1], " ".join(args[2:])
         bound_after = True
+        # 通用账号（同名两台都有）两台密码一起改，避免改完一台另一台登不上
+        register_scope = _src_of_name(uname, _w_found)
+        targets.append((_w_found, uid))
+        if register_scope == "both":
+            for _w2, _u2 in _sibling_ids(uname, exclude=_w_found):
+                targets.append((_w2, _u2))
+        bind_scope = register_scope
 
     ok_pw, why_pw = check_password(new_pw, uname)
     if not ok_pw:
@@ -1724,7 +2070,8 @@ def cmd_resetpw(bot, cid, args, platform="tg"):
         )
 
     try:
-        admin_ops._set_password(uid, new_pw)
+        for _w_t, _uid_t in targets:
+            admin_ops._set_password(_uid_t, new_pw, which=_w_t) if _w_t != 1 else admin_ops._set_password(_uid_t, new_pw)
         admin_ops.audit("user_reset_password_by_code", uname,
                         f"chat_id={cid} via=safecode", source="bot")
         try:
@@ -1738,7 +2085,7 @@ def cmd_resetpw(bot, cid, args, platform="tg"):
 
     if bound_after:
         try:
-            _save_binding(cid, uid, uname)
+            _save_binding_src(cid, uid, uname, bind_scope)
         except Exception as e:
             logger.warning(f"[安全码] 自动绑定失败: {e}")
 
@@ -1797,14 +2144,17 @@ def cmd_passwd(bot, cid, args, platform="tg"):
         return _say(bot, cid, "❌ 新密码不能与旧密码相同。", platform)
 
     b = get_binding(cid)
+    _enter_src(b)
     uid, uname = b["user_id"], b["username"]
+    ew = _bind_which(b)
+    euid = _bind_uid(b, ew)
 
     # 拿到用户名后再校验一次（拦截「密码里含用户名」这类弱密码）
     ok2, why2 = check_password(new_pw, uname)
     if not ok2:
         return _say(bot, cid, f"❌ <b>新密码不符合要求</b>\n\n{_e(why2)}", platform)
-    # 1) 旧密码必须真的能登录（不能只凭"已绑定"就允许改）
-    user = _emby_auth(uname, old_pw)
+    # 1) 旧密码必须真的能登录（不能只凭"已绑定"就允许改）—— 按当前选中的那台校验
+    user = _emby_auth(uname, old_pw, which=ew)
     if not user:
         return _say(
             bot, cid,
@@ -1812,17 +2162,22 @@ def cmd_passwd(bot, cid, args, platform="tg"):
             "请确认后重试；忘记密码请联系管理员重置。",
             platform,
         )
-    if (user.get("Id") or "") != uid:
+    if (user.get("Id") or "") != euid:
         return _say(
             bot, cid,
             "❌ 校验到的账号与已绑定账号不一致，已中止本次操作。\n请联系管理员。",
             platform,
         )
 
-    # 2) 旧密码已验过，用服务端 API Key 落新密码
+    # 2) 旧密码已验过，用服务端 API Key 落新密码（通用账号两台一起改，保持密码一致）
     try:
         from app.services import admin_ops
-        admin_ops._set_password(uid, new_pw)
+        for _w_t in _bind_whichs(b):
+            _u_t = _bind_uid(b, _w_t)
+            if _w_t == 1:
+                admin_ops._set_password(_u_t, new_pw)
+            else:
+                admin_ops._set_password(_u_t, new_pw, which=_w_t)
         admin_ops.audit("user_change_password", uname, f"chat_id={cid}", source="bot")
         try:
             from app.services import weak_pw_guard as _wpg
@@ -1850,7 +2205,10 @@ def cmd_me(bot, cid, args, platform="tg"):
     if not _require_bind(bot, cid, platform):
         return
     b = get_binding(cid)
+    _enter_src(b)
     uid, uname = b["user_id"], b["username"]
+    ew = _bind_which(b)
+    euid = _bind_uid(b, ew)
     exp_str, left, expired = _expire_info(uid)
     row = _user_row(uid)
     points = (row["points"] if row and "points" in row.keys() else 0) or 0
@@ -1877,10 +2235,15 @@ def cmd_me(bot, cid, args, platform="tg"):
     except Exception:
         pass
 
+    src_note = ""
+    if _src_of(b) == "both":
+        src_note = f"\n🌐 线路：{SRC_LABEL.get(ew, '常规')}（个人中心可切换）"
+    elif _src_of(b) == "2":
+        src_note = f"\n🌐 线路：{SRC_LABEL.get(ew, '常规')}"
     text = (
         f"👤 <b>账号信息</b>\n"
         f"━━━━━━━━━━━━━━\n"
-        f"用户名：<b>{_e(uname)}</b>\n"
+        f"用户名：<b>{_e(uname)}</b>{src_note}\n"
         f"到期：{exp_line}\n"
         f"并发上限：{conc if conc is not None else '默认'}\n"
         f"会员：{'⭐ VIP' if vip else '普通'}\n"
@@ -1890,7 +2253,7 @@ def cmd_me(bot, cid, args, platform="tg"):
     )
 
     # 观看概况：多两次查询，插件不可用时自动省略，不影响上面信息
-    st = _watch_stats(uid)
+    st = _watch_stats(euid, which=ew)
     if st["last_rel"]:
         text += f"\n\n⏱ 最后观看：{st['last_rel']}"
         if st["last_item"]:
@@ -1911,7 +2274,9 @@ def cmd_quota(bot, cid, args, platform="tg"):
     if not _require_bind(bot, cid, platform):
         return
     b = get_binding(cid)
+    _enter_src(b)
     uid = b["user_id"]
+    euid = _bind_uid(b)
     row = _user_row(uid)
     conc = row["max_concurrent"] if row and "max_concurrent" in row.keys() else None
     default_conc = cfg.get("default_max_concurrent", 2)
@@ -1920,7 +2285,7 @@ def cmd_quota(bot, cid, args, platform="tg"):
     try:
         sessions = requests.get(f"{_emby_base()}/emby/Sessions", headers=_emby_headers(), timeout=10).json()
         for s in sessions or []:
-            if (s.get("UserId") or "") == uid and s.get("NowPlayingItem"):
+            if (s.get("UserId") or "") == euid and s.get("NowPlayingItem"):
                 playing += 1
     except Exception:
         pass
@@ -1943,7 +2308,7 @@ def cmd_quota(bot, cid, args, platform="tg"):
 
 def _latest_items(limit=8):
     """最近入库：走 Items + DateCreated 倒序（Items/Latest 出来的顺序不是纯时间序）。"""
-    host, key = _emby_base(), cfg.get("emby_api_key")
+    host, key = _emby_base(), (_emby_headers().get("X-Emby-Token") or "")
     if not host:
         return []
     try:
@@ -3878,26 +4243,46 @@ _stats_cache = {"at": 0.0, "users": 0}
 
 
 def _emby_user_total() -> int:
-    """Emby 用户总数。列表接口返回体较大（几百 KB），缓存 120 秒。"""
+    """Emby 用户总数（两台合并按用户名去重）。列表接口返回体较大，缓存 120 秒。"""
     import time as _t
     if _t.time() - _stats_cache["at"] < 120 and _stats_cache["users"]:
         return _stats_cache["users"]
+    names = set()
+    got = False
+
+    def _take(users):
+        nonlocal got
+        if users is None:
+            return
+        got = True
+        for u in users:
+            if not isinstance(u, dict):
+                continue
+            nm = str(u.get("Name") or "").strip().lower()
+            names.add(nm or str(u.get("Id") or ""))
+
     try:
         from app.core.users_cache import get_users as _get_cached_users
         users, _err = _get_cached_users()
-        if users is not None:
-            _stats_cache["users"] = len(users)
-            _stats_cache["at"] = _t.time()
-            return _stats_cache["users"]
+        _take(users)
     except Exception:
         pass
-    try:
-        r = requests.get(f"{_emby_base()}/emby/Users", headers=_emby_headers(), timeout=12)
-        if r.status_code == 200:
-            _stats_cache["users"] = len(r.json() or [])
-            _stats_cache["at"] = _t.time()
-    except Exception:
-        pass
+    if not got:
+        try:
+            r = requests.get(f"{_emby_base(1)}/emby/Users", headers=_emby_headers(1), timeout=12)
+            if r.status_code == 200:
+                _take(r.json() or [])
+        except Exception:
+            pass
+    if _em2_on():
+        try:
+            from app.core import emby_multi as _em
+            _take(_em._fetch_users(2))
+        except Exception:
+            pass
+    if got:
+        _stats_cache["users"] = len(names)
+        _stats_cache["at"] = _t.time()
     return _stats_cache["users"]
 
 
@@ -3913,6 +4298,27 @@ def _free_seats() -> int:
         return int((row["n"] if row and "n" in row.keys() else 0) or 0)
     except Exception:
         return 0
+
+
+def _free_seats_by_scope() -> dict:
+    """按邀请码范围拆分剩余席位：{'1': 仅常规, '2': 仅追新, 'both': 通用}。"""
+    out = {"1": 0, "2": 0, "both": 0}
+    try:
+        ensure_invite_schema()
+        rows = query_db(
+            "SELECT COALESCE(emby_scope,'1') AS sc, "
+            "SUM(CASE WHEN COALESCE(used_count,0) < COALESCE(max_uses,1) "
+            "THEN COALESCE(max_uses,1) - COALESCE(used_count,0) ELSE 0 END) AS n "
+            "FROM invitations GROUP BY COALESCE(emby_scope,'1')"
+        ) or []
+        for r in rows:
+            sc = str(r["sc"] or "1").strip().lower()
+            if sc not in out:
+                sc = "1"
+            out[sc] += int(r["n"] or 0)
+    except Exception:
+        pass
+    return out
 
 
 def _reg_quota() -> tuple:
@@ -3965,11 +4371,16 @@ def _panel_text(cid) -> str:
     timing = _timing_left()
     timing_line = f"⏳ 限时注册 | 🟢 剩 {_fmt_left(timing)}\n" if timing else ""
     seat_txt = "不限" if (limit_txt == "不限" and _reg_allowed()) else seats
+    src_line = ""
+    if bound:
+        src_line = (f"🌐 线路 | {SRC_LABEL.get(_bind_which(b), '常规')}"
+                    f"{'（个人中心可切换）' if _src_of(b) == 'both' else ''}\n")
     base = (
         f"{greet}\n"
         f"━━━━━━━━━━━━━━\n"
         f"🆔 用户のID | <code>{_e(str(cid))}</code>\n"
         f"🪪 当前状态 | {state}\n"
+        f"{src_line}"
         f"🍒 茉莉币余额 | <b>{points}</b>"
     )
     # 已经绑定的人不再关心注册名额，那些行只留给未注册的人
@@ -4016,7 +4427,10 @@ def cmd_bind(bot, cid, args, platform="tg"):
         if pending:
             return _say(bot, cid, _rebind_pending_notice(pending), platform, _start_kb(cid))
 
-    user = _emby_auth(username, password)
+    # 两台 Emby 依次认证：都通过 = 通用账号（两台同名同密码），只在其中一台上 = 对应那台的账号。
+    u1 = _emby_auth(username, password, which=1)
+    u2 = _emby_auth(username, password, which=2) if _em2_on() else None
+    user = u1 or u2
     if not user:
         return _say(
             bot, cid,
@@ -4029,24 +4443,34 @@ def cmd_bind(bot, cid, args, platform="tg"):
     real_name = user.get("Name") or username
     if not uid:
         return _say(bot, cid, "❌ 绑定失败：无法识别该 Emby 账号。", platform)
+    src = "both" if (u1 and u2) else ("1" if u1 else "2")
+    e1 = (u1 or {}).get("Id") if u1 else ""
+    e2 = (u2 or {}).get("Id") if u2 else ""
+    _save_kw = {} if src == "1" else {
+        "emby_src": src,
+        "emby1_id": e1 or None,
+        "emby2_id": e2 or None,
+    }
 
     # 首次绑定：保持原流程，校验通过后直接生效。
     if not old:
-        _save_binding(cid, uid, real_name)
+        _save_binding(cid, uid, real_name, **_save_kw)
         policy = user.get("Policy") or {}
         role = "管理员" if policy.get("IsAdministrator") else "会员"
         guard_note = _weak_pw_bind_note(uid, real_name, cid, password)
+        src_note = (f"\n线路：<b>{'常规 + 追新（可切换）' if src == 'both' else SRC_LABEL.get(int(src), src)}</b>"
+                    if src in ("2", "both") else "")
         return _say(
             bot, cid,
             f"✅ <b>绑定成功</b>\n\n"
-            f"账号：<b>{_e(real_name)}</b>（{role}）\n"
+            f"账号：<b>{_e(real_name)}</b>（{role}）{src_note}\n"
             f"现在可以查看到期时间、配额、签到和求片进度了。{guard_note}",
             platform, _start_kb(cid),
         )
 
-    # 已绑定同一账号：无需换绑，只刷新资料。
+    # 已绑定同一账号：无需换绑，只刷新资料（顺手补齐来源信息）。
     if str(old["user_id"]) == str(uid):
-        _save_binding(cid, uid, real_name)
+        _save_binding(cid, uid, real_name, **_save_kw)
         guard_note = _weak_pw_bind_note(uid, real_name, cid, password)
         return _say(
             bot, cid,
@@ -4087,6 +4511,33 @@ def _gen_strong_password(username: str = "") -> str:
         if check_password(pw, username)[0]:
             return pw
     return admin_ops._gen_password(14)
+
+
+def _scope_label(scope) -> str:
+    """邀请码 / 建号范围的中文标签。"""
+    s = str(scope or "1").strip().lower()
+    if s == "2":
+        return "仅追新"
+    if s == "both":
+        return "通用（常规 + 追新）"
+    return "仅常规"
+
+
+_SCOPE_TOKENS = {
+    "1": "1", "常规": "1", "仅常规": "1", "普通": "1",
+    "2": "2", "追新": "2", "仅追新": "2",
+    "both": "both", "通用": "both", "常规+追新": "both", "常规/追新": "both",
+}
+
+
+def _scope_from_tokens(tokens, default: str = "1") -> str:
+    """从回复参数里识别线路范围词（仅常规 / 仅追新 / 通用），没有就返回 default。"""
+    scope = default
+    for t in (tokens or []):
+        key = str(t or "").strip().lower()
+        if key in _SCOPE_TOKENS:
+            scope = _SCOPE_TOKENS[key]
+    return scope
 
 
 def _invite_scope_of(inv) -> str:
@@ -4214,7 +4665,8 @@ def cmd_register(bot, cid, args, platform="tg"):
         return _say(bot, cid, "❌ 该邀请码已被用完", platform)
 
     days = inv["days"] or 30
-    ok, result = _create_emby_user(username, password, days, scope=_invite_scope_of(inv))
+    _scope = _invite_scope_of(inv)
+    ok, result = _create_emby_user(username, password, days, scope=_scope)
     if not ok:
         return _say(bot, cid, f"❌ 注册失败：{_e(result)}", platform)
 
@@ -4228,7 +4680,7 @@ def cmd_register(bot, cid, args, platform="tg"):
     conn.commit()
     conn.close()
 
-    _save_binding(cid, result, username)
+    _save_binding_src(cid, result, username, _scope)
     _say(
         bot, cid,
         f"🎉 <b>注册成功</b>\n\n"
@@ -4236,6 +4688,7 @@ def cmd_register(bot, cid, args, platform="tg"):
         f"密码：<code>{_e(password)}</code>\n"
         f"（已随机生成强密码，请妥善保存）\n"
         f"有效期：<b>{days}</b> 天\n"
+        f"线路：<b>{_scope_label(_scope)}</b>\n"
         f"已自动为你绑定。\n\n"
         f"现在可以在 Emby 客户端登录观看了。\n\n"
         f"🔐 <b>顺手设个安全码</b>（由你自己想，6 位数字就行，不要照抄示例）\n"
@@ -4434,28 +4887,36 @@ def _emby_admin(cid) -> bool:
 
     这样你自己在 TG 里 /bind 之后，即使没把 chat_id 写进 tg_chat_id 白名单，
     也能用管理菜单——和 Sakura 的「emby 管理员进管理面板」是一个意思。
-    结果缓存 60 秒，避免每次点按钮都打一次 Emby API。
+    通用账号两台都会查，任意一台是管理员就算。结果缓存 60 秒。
     """
     b = get_binding(cid)
     if not b:
         return False
-    key = str(b["user_id"])
-    now = time.time()
-    with _emby_admin_lock:
-        hit = _emby_admin_cache.get(key)
-        if hit and now - hit[0] < 60:
-            return hit[1]
     ok = False
-    try:
-        r = requests.get(
-            f"{_emby_base()}/emby/Users/{key}", headers=_emby_headers(), timeout=10
-        )
-        if r.status_code == 200:
-            ok = bool((r.json().get("Policy") or {}).get("IsAdministrator"))
-    except Exception as e:
-        logger.warning(f"[面板] 查询 Emby 管理员身份失败: {e}")
-    with _emby_admin_lock:
-        _emby_admin_cache[key] = (now, ok)
+    for w in _bind_whichs(b):
+        uid = _bind_uid(b, w)
+        if not uid:
+            continue
+        key = f"{w}:{uid}"
+        now = time.time()
+        with _emby_admin_lock:
+            hit = _emby_admin_cache.get(key)
+            if hit and now - hit[0] < 60:
+                if hit[1]:
+                    return True
+                continue
+        one = False
+        try:
+            r = requests.get(
+                f"{_emby_base(w)}/emby/Users/{uid}", headers=_emby_headers(w), timeout=10
+            )
+            if r.status_code == 200:
+                one = bool((r.json().get("Policy") or {}).get("IsAdministrator"))
+        except Exception as e:
+            logger.warning(f"[面板] 查询 Emby 管理员身份失败({SRC_LABEL.get(w, w)}): {e}")
+        with _emby_admin_lock:
+            _emby_admin_cache[key] = (now, one)
+        ok = ok or one
     return ok
 
 
@@ -5231,17 +5692,29 @@ def _member_panel(cid) -> tuple:
         exp_line = f"{exp}（还剩 {left} 天）" if left is not None else exp
     bal = _points_balance(uid)
     has_sec = bool(_sec_get(uid))
+    both = (_src_of(b) == "both" and _em2_on())
+    cur_w = _bind_which(b)
+    src_line = ""
+    if both:
+        src_line = (f"🌐 当前线路：<b>{SRC_LABEL.get(cur_w, '常规')}</b>"
+                    f"（常规 / 追新都有，点下面的按钮切换）\n")
+    elif _src_of(b) == "2":
+        src_line = f"🌐 当前线路：<b>{SRC_LABEL.get(cur_w, '常规')}</b>\n"
     text = (
         f"👤 <b>个人中心</b>\n"
         f"━━━━━━━━━━━━━━\n"
         f"👤 账号：<b>{_e(name)}</b>\n"
+        f"{src_line}"
         f"📅 有效期：{_e(exp_line)}\n"
         f"🍒 茉莉币：<b>{bal}</b>\n"
         f"🔐 安全码：{'✅ 已设置（锁定）' if has_sec else '⚠️ 未设置（只能设一次）'}\n"
         f"━━━━━━━━━━━━━━\n"
         f"点下面的按钮操作，红色状态代表需要注意。"
     )
-    rows = [
+    rows = []
+    if both:
+        rows.append([("🌐 常规", "p_src:1"), ("🌐 追新", "p_src:2")])
+    rows += [
         [("🔐 安全码", "p_safe"), ("🆘 忘记密码", "p_forgot")],
         [("🔑 改密码", "p_pass"), ("💠 我的设备", "u_devices")],
         [("📋 求片进度查询", "u_requests")],
@@ -5326,6 +5799,13 @@ def _admin_panel(cid) -> tuple:
         f"🟢 剩 {_fmt_left(timing_left)}（上限 {_timing_total() or '不限'}）"
         if timing_left else "🔴 未开启"
     )
+    seat_txt = f"{seats}"
+    if _em2_on():
+        try:
+            _sc = _free_seats_by_scope()
+            seat_txt += f"（常规 {_sc.get('1', 0)} / 追新 {_sc.get('2', 0)} / 通用 {_sc.get('both', 0)}）"
+        except Exception:
+            pass
     text = (
         f"⚙️ <b>管理菜单</b>{who}\n"
         f"━━━━━━━━━━━━━━\n"
@@ -5333,7 +5813,7 @@ def _admin_panel(cid) -> tuple:
         f"⏳ 定时注册 | {timing_txt}\n"
         f"🤖 注册天数 | {days} 天\n"
         f"⭕ 注册限制 | {'不限' if limit <= 0 else limit}\n"
-        f"🎟 空闲席位 | {seats}\n"
+        f"🎟 空闲席位 | {seat_txt}\n"
         f"👥 现有用户 | {total}\n"
         f"🎬 求片 | 待审 {req_n} / 待上片 {req_t}\n"
         f"🔁 换绑申请 | 待审 {rebind_n}"
@@ -5395,7 +5875,7 @@ def _admin_open_panel() -> tuple:
 def _admin_codes_panel() -> tuple:
     ensure_invite_schema()
     rows = query_db(
-        "SELECT code, days, used_count, max_uses, created_at, created_by FROM invitations "
+        "SELECT code, days, used_count, max_uses, created_at, created_by, emby_scope FROM invitations "
         "ORDER BY created_at DESC LIMIT 20"
     ) or []
     total = query_db("SELECT COUNT(*) AS n FROM invitations", one=True)
@@ -5426,9 +5906,10 @@ def _admin_codes_panel() -> tuple:
             m = int(r["max_uses"] or 1)
             who = r["created_by"] or "管理员"
             flag = "✅" if u < m else "⌛"
+            sc = _invite_scope_of(r)
             lines.append(
                 f"{flag} <code>{_e(r['code'])}</code>  {r['days'] or 30}天 "
-                f"{u}/{m}　<i>{_e(who)}</i>"
+                f"{u}/{m}　<i>{_e(who)}</i>　[{_scope_label(sc)}]"
             )
         lines += ["", "最近 20 个，按创建时间倒序。"]
     return "\n".join(lines), _cancel_kb()
@@ -5578,9 +6059,12 @@ def _admin_gen_flow(bot, cid, platform, text):
     if not parts:
         return _admin_ask(
             bot, cid, platform, "a_gen",
-            "🎟 <b>生成注册码</b>\n\n回一句话：<b>时长</b> + <b>数量</b>\n"
-            "例：<code>月 5</code> = 5 个 30 天的码\n\n"
-            "时长支持 <code>月 / 季 / 半年 / 年</code>，也可直接写天数。",
+            "🎟 <b>生成注册码</b>\n\n回一句话：<b>时长</b> + <b>数量</b> [+ <b>范围</b>]\n"
+            "例：<code>月 5</code> = 5 个 30 天的常规码\n"
+            "<code>月 5 追新</code> = 5 个仅追新码\n"
+            "<code>月 5 通用</code> = 5 个通用码（常规 + 追新同名建号）\n\n"
+            "时长支持 <code>月 / 季 / 半年 / 年</code>，也可直接写天数；范围支持 "
+            "<code>常规 / 追新 / 通用</code>（不写默认仅常规）。",
         )
     days = _admin_days(parts[0])
     if not days:
@@ -5596,15 +6080,18 @@ def _admin_gen_flow(bot, cid, platform, text):
         except ValueError:
             return _admin_ask(bot, cid, platform, "a_gen", "数量请写数字，例 <code>月 5</code>。")
     count = max(1, min(count, 20))
+    scope = _scope_from_tokens(parts[2:], "1")
 
     from app.services import admin_ops
     try:
-        codes = admin_ops.gen_invites(days, count, created_by=f"管理员 {cid}")
+        codes = admin_ops.gen_invites(days, count, created_by=f"管理员 {cid}", emby_scope=scope)
     except Exception as e:
         return _say(bot, cid, f"❌ 生成失败：{_e(e)}", platform, _admin_panel(cid)[1])
 
+    shown_scope = scope if (scope == "1" or _em2_on()) else "1"
     base = (cfg.get("panel_url") or "").rstrip("/")
-    lines = [f"🎟 <b>已生成 {len(codes)} 个注册码</b>（{days} 天）", "━━━━━━━━━━━━━━"]
+    lines = [f"🎟 <b>已生成 {len(codes)} 个注册码</b>（{days} 天）",
+             f"🌐 范围：<b>{_scope_label(shown_scope)}</b>", "━━━━━━━━━━━━━━"]
     for c in codes:
         lines.append(f"<code>{_e(c)}</code>")
         if base:
@@ -5634,25 +6121,53 @@ def _admin_codes_clear(bot, cid, platform):
 _ADMIN_PER_PAGE = 8
 
 
+def _auid_enc(which, uid) -> str:
+    """管理面板按钮里的账号标识：追新账号带 '2:' 前缀，常规保持裸 uid（兼容旧按钮）。"""
+    w = 2 if str(which) == "2" else 1
+    return f"2:{uid}" if w == 2 else str(uid)
+
+
+def _auid_parse(tok):
+    """解析面板账号标识 → (which, uid)。"""
+    s = str(tok or "").strip()
+    if s.startswith("2:"):
+        return 2, s[2:]
+    if s.startswith("1:"):
+        return 1, s[2:]
+    return 1, s
+
+
 def _admin_users_panel(page=0) -> tuple:
     from app.services import admin_ops
-    users = admin_ops.list_emby_users() or []
-    users = sorted(users, key=lambda u: str(u.get("Name") or "").lower())
+    insts = admin_ops._instances()
+    entries = []
+    for w in insts:
+        try:
+            users = admin_ops.list_emby_users(which=w) or []
+        except Exception:
+            if w == 1:
+                raise
+            users = []
+        for u in users:
+            entries.append((w, u))
+    entries = sorted(entries, key=lambda x: (str((x[1] or {}).get("Name") or "").lower(), x[0]))
     per = _ADMIN_PER_PAGE
-    pages = max(1, (len(users) + per - 1) // per)
+    pages = max(1, (len(entries) + per - 1) // per)
     try:
         page = int(page)
     except (TypeError, ValueError):
         page = 0
     page = max(0, min(page, pages - 1))
-    chunk = users[page * per:(page + 1) * per]
+    chunk = entries[page * per:(page + 1) * per]
 
+    multi = len(insts) > 1
     rows, buf = [], []
-    for u in chunk:
+    for w, u in chunk:
         pol = u.get("Policy") or {}
         dot = "🔴 " if pol.get("IsDisabled") else "🟢 "
         name = str(u.get("Name") or "?")[:12]
-        buf.append((dot + name, f"a_u:{u.get('Id')}"))
+        tag = f"[{'追新' if w == 2 else '常规'}] " if multi else ""
+        buf.append((dot + tag + name, f"a_u:{_auid_enc(w, u.get('Id'))}"))
         if len(buf) == 2:
             rows.append(buf)
             buf = []
@@ -5670,48 +6185,86 @@ def _admin_users_panel(page=0) -> tuple:
     rows.append(nav)
     rows.append([("♻️ 返回管理菜单", "p_admin")])
 
+    by_w = {}
+    for w, _u in entries:
+        by_w[w] = by_w.get(w, 0) + 1
+    split_txt = (f"（常规 {by_w.get(1, 0)} / 追新 {by_w.get(2, 0)}）"
+                 if multi else "")
     text = (
         "👥 <b>用户列表</b>\n"
         "━━━━━━━━━━━━━━\n"
-        f"共 <b>{len(users)}</b> 个账号，🟢 正常 / 🔴 已停用。\n"
+        f"共 <b>{len(entries)}</b> 个账号{split_txt}，🟢 正常 / 🔴 已停用。\n"
         "点名字进详情，可续期、停用、删号、发币。"
     )
     return text, {"inline_keyboard": [[_btn(t, d) for t, d in r] for r in rows]}
 
 
-def _admin_find_user(uid):
+def _admin_find_user_ex(tok):
+    """按面板账号标识查 (which, user)；裸 uid 兼容旧按钮（先常规后追新）。"""
     from app.services import admin_ops
-    for u in (admin_ops.list_emby_users() or []):
-        if str(u.get("Id")) == str(uid):
-            return u
-    return None
+    w, raw = _auid_parse(tok)
+    orders = [w]
+    for x in admin_ops._instances():
+        if x not in orders:
+            orders.append(x)
+    for ww in orders:
+        try:
+            for u in (admin_ops.list_emby_users(which=ww) or []):
+                if str(u.get("Id")) == str(raw):
+                    return ww, u
+        except Exception:
+            continue
+    return None, None
+
+
+def _admin_find_user(uid):
+    return _admin_find_user_ex(uid)[1]
 
 
 def _admin_user_panel(uid) -> tuple:
     from app.services import admin_ops
-    u = _admin_find_user(uid)
+    w, u = _admin_find_user_ex(uid)
     if not u:
         text, kb = _admin_users_panel(0)
         return "❌ 没找到这个账号，可能刚被删除。\n\n" + text, kb
+    real_uid = u.get("Id")
     name = u.get("Name") or "?"
     pol = u.get("Policy") or {}
     dis = bool(pol.get("IsDisabled"))
-    meta = admin_ops.get_meta(uid) or {}
-    exp, left, _expired = _expire_info(uid)
+    try:
+        canon = admin_ops._canon_uid(u)
+    except Exception:
+        canon = real_uid
+    tok = _auid_enc(w, real_uid)
+    meta = admin_ops.get_meta(canon) or {}
+    exp, left, _expired = _expire_info(canon)
     pts = int(meta.get("points") or 0)
     vip = "✅" if meta.get("is_vip") else "—"
     cap = pol.get("SimultaneousStreamLimit")
     cap_t = f"{cap} 路" if cap else "默认"
-    bind = query_db("SELECT chat_id FROM tg_bindings WHERE user_id = ?", (uid,), one=True)
+    bind = query_db(
+        "SELECT chat_id FROM tg_bindings WHERE user_id = ? OR username = ?",
+        (canon, name), one=True,
+    )
     bind_t = f"<code>{_e(str(bind['chat_id']))}</code>" if bind else "未绑定"
     exp_t = _e(str(exp))
     if isinstance(left, int) and left > 0:
         exp_t += f"（剩 {left} 天）"
 
+    try:
+        sibs = admin_ops._siblings(u, exclude=w) if _em2_on() else []
+    except Exception:
+        sibs = []
+    if sibs:
+        line_txt = "通用（常规 + 追新）"
+    else:
+        line_txt = "追新" if w == 2 else "常规"
+
     text = (
         f"👤 <b>{_e(name)}</b>\n"
         "━━━━━━━━━━━━━━\n"
-        f"🆔 ID | <code>{_e(str(uid)[:8])}…</code>\n"
+        f"🆔 ID | <code>{_e(str(real_uid)[:8])}…</code>\n"
+        f"🌐 线路 | {line_txt}\n"
         f"🪪 状态 | {'🔴 已停用' if dis else '🟢 正常'}\n"
         f"📅 到期 | {exp_t}\n"
         f"🎫 VIP | {vip}\n"
@@ -5720,10 +6273,10 @@ def _admin_user_panel(uid) -> tuple:
         f"💬 TG | {bind_t}"
     )
     rows = [
-        [("📅 +30 天", f"a_ud:r30:{uid}"), ("📅 +90 天", f"a_ud:r90:{uid}"), ("📅 +365 天", f"a_ud:r365:{uid}")],
-        [(("▶️ 启用" if dis else "⏸ 停用"), f"a_ud:tog:{uid}"), ("🍒 +100 币", f"a_ud:coin:{uid}")],
-        [("📺 设备", f"a_ud:dev:{uid}"), ("✂️ 踢下线", f"a_ud:kick:{uid}")],
-        [("🗑 删除账号", f"a_udel:{uid}")],
+        [("📅 +30 天", f"a_ud:r30:{tok}"), ("📅 +90 天", f"a_ud:r90:{tok}"), ("📅 +365 天", f"a_ud:r365:{tok}")],
+        [(("▶️ 启用" if dis else "⏸ 停用"), f"a_ud:tog:{tok}"), ("🍒 +100 币", f"a_ud:coin:{tok}")],
+        [("📺 设备", f"a_ud:dev:{tok}"), ("✂️ 踢下线", f"a_ud:kick:{tok}")],
+        [("🗑 删除账号", f"a_udel:{tok}")],
         [("♻️ 返回列表", "a_users:0")],
     ]
     return text, {"inline_keyboard": [[_btn(t, d) for t, d in r] for r in rows]}
@@ -5731,17 +6284,26 @@ def _admin_user_panel(uid) -> tuple:
 
 def _admin_user_do(bot, cid, platform, op, uid):
     from app.services import admin_ops
-    u = _admin_find_user(uid)
-    name = (u or {}).get("Name") or str(uid)[:8]
+    w, u = _admin_find_user_ex(uid)
+    real_uid = (u or {}).get("Id") or _auid_parse(uid)[1]
+    name = (u or {}).get("Name") or str(real_uid)[:8]
+    tok = _auid_enc(w or 1, real_uid)
+    try:
+        canon = admin_ops._canon_uid(u) if u else real_uid
+    except Exception:
+        canon = real_uid
 
     if op == "dev":
         devs = []
         try:
-            devs = admin_ops.list_devices(uid) or []
+            devs = admin_ops.list_devices(real_uid, which=w or 1) or []
         except Exception as e:
             logger.warning(f"[管理] 设备接口不可用，改走兜底: {e}")
         if not devs:
-            devs = _devices_from_api(uid) or []
+            try:
+                devs = _devices_from_api(real_uid, which=w or 1) or []
+            except Exception:
+                devs = []
         lines = [f"📺 <b>{_e(name)} 的设备</b>", "━━━━━━━━━━━━━━"]
         if not devs:
             lines.append("没有设备记录，或设备接口这会儿不通。")
@@ -5750,53 +6312,75 @@ def _admin_user_do(bot, cid, platform, op, uid):
             app = d.get("AppName") or d.get("client") or ""
             last = str(d.get("DateLastActivity") or d.get("last") or "")[:19].replace("T", " ")
             lines.append(f"• {_e(str(nm))} {('· ' + _e(str(app))) if app else ''}\n  <i>{_e(last)}</i>")
-        return _say(bot, cid, "\n".join(lines), platform, _admin_user_panel(uid)[1])
+        return _say(bot, cid, "\n".join(lines), platform, _admin_user_panel(tok)[1])
 
     msg = ""
     if op in ("r30", "r90", "r365"):
         days = {"r30": 30, "r90": 90, "r365": 365}[op]
-        r = admin_ops.renew_user(uid, days)
+        r = admin_ops.renew_user(canon, days)
         msg = f"📅 <b>{_e(name)}</b> 续期 <b>{days}</b> 天，到期日 → <b>{_e(str(r.get('expire')))}</b>"
     elif op == "tog":
         cur = bool(((u or {}).get("Policy") or {}).get("IsDisabled"))
-        admin_ops.set_disabled(uid, not cur)
+        admin_ops.set_disabled(canon, not cur)
         msg = f"{'▶️ 已启用' if cur else '⏸ 已停用'} <b>{_e(name)}</b>"
     elif op == "coin":
-        bal = _add_points(uid, name, 100, "管理员发放")
+        bal = _add_points(canon, name, 100, "管理员发放")
         msg = f"🍒 <b>{_e(name)}</b> +100 币，当前余额 <b>{bal}</b>"
     elif op == "kick":
-        n = admin_ops.kick_user_sessions(uid)
+        targets = [(w or 1, real_uid)]
+        if u and _em2_on():
+            try:
+                for sw, su in admin_ops._siblings(u, exclude=(w or 1)):
+                    targets.append((sw, su.get("Id") or ""))
+            except Exception:
+                pass
+        n = 0
+        for tw, tu in targets:
+            try:
+                n += admin_ops.kick_user_sessions(tu, which=tw)
+            except Exception:
+                pass
         msg = f"✂️ 已中止 <b>{_e(name)}</b> 的 <b>{n}</b> 个播放会话"
     else:
-        return _say(bot, cid, "未知操作。", platform, _admin_user_panel(uid)[1])
+        return _say(bot, cid, "未知操作。", platform, _admin_user_panel(tok)[1])
 
-    _say(bot, cid, msg, platform, _admin_user_panel(uid)[1])
+    _say(bot, cid, msg, platform, _admin_user_panel(tok)[1])
 
 
 def _admin_user_del_confirm(uid) -> tuple:
-    u = _admin_find_user(uid)
-    name = (u or {}).get("Name") or str(uid)[:8]
+    w, u = _admin_find_user_ex(uid)
+    real_uid = (u or {}).get("Id") or _auid_parse(uid)[1]
+    tok = _auid_enc(w or 1, real_uid)
+    name = (u or {}).get("Name") or str(real_uid)[:8]
     text = (
         f"⚠️ <b>确认删除账号</b>\n"
         "━━━━━━━━━━━━━━\n"
         f"用户：<b>{_e(name)}</b>\n"
-        f"ID：<code>{_e(str(uid)[:8])}…</code>\n\n"
+        f"线路：{'追新' if (w or 1) == 2 else '常规'}\n"
+        f"ID：<code>{_e(str(real_uid)[:8])}…</code>\n\n"
         "删除后 Emby 账号、绑定关系都会没了，<b>不可恢复</b>。"
     )
     rows = [
-        [("🗑 确认删除", f"a_udely:{uid}")],
-        [("↩️ 不删了", f"a_u:{uid}")],
+        [("🗑 确认删除", f"a_udely:{tok}")],
+        [("↩️ 不删了", f"a_u:{tok}")],
     ]
     return text, {"inline_keyboard": [[_btn(t, d) for t, d in r] for r in rows]}
 
 
 def _admin_user_del_do(bot, cid, platform, uid):
     from app.services import admin_ops
-    u = _admin_find_user(uid)
-    name = (u or {}).get("Name") or str(uid)[:8]
+    w, u = _admin_find_user_ex(uid)
+    real_uid = (u or {}).get("Id") or _auid_parse(uid)[1]
+    name = (u or {}).get("Name") or str(real_uid)[:8]
     try:
-        admin_ops.delete_user(uid)
-        query_db("DELETE FROM tg_bindings WHERE user_id = ?", (uid,))
+        admin_ops.delete_user(real_uid)
+        try:
+            canon = admin_ops._canon_uid(u) if u else real_uid
+        except Exception:
+            canon = real_uid
+        query_db("DELETE FROM tg_bindings WHERE user_id = ?", (canon,))
+        if str(real_uid) != str(canon):
+            query_db("DELETE FROM tg_bindings WHERE user_id = ?", (real_uid,))
         msg = f"🗑 已删除 <b>{_e(name)}</b>，绑定关系一并清掉了。"
     except Exception as e:
         msg = f"❌ 删除失败：{_e(e)}"
@@ -6703,6 +7287,7 @@ def _flow_renew(bot, cid, platform, text):
     b = get_binding(cid)
     if not b:
         return _say(bot, cid, "🔒 请先绑定账号再续期。", platform, _start_kb(cid))
+    _enter_src(b)
     uid, uname = b["user_id"], b["username"]
 
     exp, _left, _expired = _expire_info(uid)
@@ -6731,6 +7316,7 @@ def _flow_renew(bot, cid, platform, text):
 
     from app.services import admin_ops
     try:
+        # 续期数据挂在规范主键（通用账号 = 常规 Id）；renew_user 默认跨两台定位并同步解停
         r = admin_ops.renew_user(uname, days)
     except Exception as e:
         return _say(bot, cid, f"❌ 续期失败：{_e(e)}\n本次未扣币。", platform, _cancel_kb())
@@ -6775,8 +7361,13 @@ def _flow_invite(bot, cid, platform, text):
         )
 
     from app.services import admin_ops
+    scope = _src_of(b)
+    if scope not in ("1", "2", "both"):
+        scope = "1"
+    if scope in ("2", "both") and not _em2_on():
+        scope = "1"
     try:
-        codes = admin_ops.gen_invites(days, count, created_by=uname)
+        codes = admin_ops.gen_invites(days, count, created_by=uname, emby_scope=scope)
     except Exception as e:
         return _say(bot, cid, f"❌ 发码失败：{_e(e)}\n本次未扣币，请联系管理员。", platform, _cancel_kb())
     if not codes:
@@ -6788,6 +7379,7 @@ def _flow_invite(bot, cid, platform, text):
         "🎉 <b>兑换成功</b>",
         "",
         f"📅 时长：{days} 天　数量：{count}",
+        f"🌐 线路：<b>{_scope_label(scope)}</b>",
         f"💰 花费 {cost} 币，余额 <b>{new_bal}</b>",
         "",
         "<b>你的注册码</b>",
@@ -6801,7 +7393,7 @@ def _flow_invite(bot, cid, platform, text):
     _notify_admins(
         bot,
         f"🎁 <b>商店兑换</b>\n\n👤 {_e(uname)}\n🎟 注册码 {plan}×{count}（{days} 天）\n"
-        f"💰 {cost} 币\n码：{', '.join(codes)}",
+        f"🌐 {_scope_label(scope)}\n💰 {cost} 币\n码：{', '.join(codes)}",
     )
 
 
@@ -6866,7 +7458,7 @@ def _flow_create(bot, cid, platform, text):
             f"❌ 创建失败：{_e(res)}\n\n换个用户名再发一次：<code>用户名</code>",
         )
 
-    _save_binding(cid, res, username)
+    _save_binding_src(cid, res, username, _open_scope)
     _say(
         bot, cid,
         f"🎉 <b>开通成功</b>\n\n"
@@ -6874,6 +7466,7 @@ def _flow_create(bot, cid, platform, text):
         f"🔑 密码：<code>{_e(password)}</code>\n"
         f"（已随机生成强密码，请妥善保存）\n"
         f"📅 有效期：<b>{days}</b> 天\n"
+        f"线路：<b>{_scope_label(_open_scope)}</b>\n"
         f"已自动绑定本 Telegram 号。\n\n"
         f"现在可以在 Emby 客户端登录了。",
         platform, _start_kb(cid),
@@ -6886,11 +7479,14 @@ def _flow_unban(bot, cid, platform):
     b = get_binding(cid)
     if not b:
         return _say(bot, cid, "🔒 请先绑定账号。", platform, _start_kb(cid))
+    _enter_src(b)
     uid, uname = b["user_id"], b["username"]
+    ew = _bind_which(b)
+    euid = _bind_uid(b, ew)
 
     from app.services import admin_ops
-    users = admin_ops.list_emby_users()
-    me = next((u for u in users if str(u.get("Id")) == str(uid)), None)
+    users = admin_ops.list_emby_users(which=ew)
+    me = next((u for u in users if str(u.get("Id")) == str(euid)), None)
     if not me:
         return _say(bot, cid, "❌ 在 Emby 里没找到你的账号，请联系管理员。", platform, _cancel_kb())
     disabled = bool((me.get("Policy") or {}).get("IsDisabled"))
@@ -6918,7 +7514,11 @@ def _flow_unban(bot, cid, platform):
             platform, _cancel_kb(),
         )
     try:
-        admin_ops.set_disabled(uname, False)
+        # 通用账号两台一起解封；单台账号只解当前那台
+        if _src_of(b) == "both":
+            admin_ops.set_disabled(uname, False)
+        else:
+            admin_ops.set_disabled_by_id(euid, False, which=ew, username=uname)
     except Exception as e:
         return _say(bot, cid, f"❌ 解封失败：{_e(e)}\n本次未扣币。", platform, _cancel_kb())
 
@@ -6937,6 +7537,7 @@ def _flow_whitelist(bot, cid, platform):
     b = get_binding(cid)
     if not b:
         return _say(bot, cid, "🔒 请先绑定账号。", platform, _start_kb(cid))
+    _enter_src(b)
     uid, uname = b["user_id"], b["username"]
 
     exp, _left, _expired = _expire_info(uid)
@@ -6954,9 +7555,11 @@ def _flow_whitelist(bot, cid, platform):
 
     from app.services import admin_ops
     try:
-        admin_ops.set_expire(uname, "2099-12-31")
-        admin_ops.set_vip(uname, True)
-        admin_ops.set_disabled(uname, False)
+        # 到期 / VIP 是面板级权益（挂在规范主键），只写 one 份；停用态每台都恢复
+        admin_ops._upsert_meta(uid, expire_date="2099-12-31", is_vip=1)
+        for _w_t in _bind_whichs(b):
+            admin_ops.set_disabled_by_id(_bind_uid(b, _w_t), False, which=_w_t, username=uname)
+        admin_ops.audit("set_expire", uname, "2099-12-31（兑换白名单）", source="bot")
     except Exception as e:
         return _say(bot, cid, f"❌ 兑换失败：{_e(e)}\n本次未扣币。", platform, _cancel_kb())
 
@@ -6978,7 +7581,7 @@ def _flow_codes(bot, cid, platform):
     uname = b["username"]
     ensure_invite_schema()
     rows = query_db(
-        "SELECT code, days, used_count, max_uses, created_at FROM invitations "
+        "SELECT code, days, used_count, max_uses, created_at, emby_scope FROM invitations "
         "WHERE created_by = ? ORDER BY created_at DESC LIMIT 10",
         (uname,),
     ) or []
@@ -6997,7 +7600,7 @@ def _flow_codes(bot, cid, platform):
         flag = "✅ 可用" if left > 0 else "⌛ 已用完"
         lines.append(
             f"• <code>{_e(r['code'])}</code>  {r['days'] or 30}天  "
-            f"{used}/{mx}  {flag}"
+            f"{used}/{mx}  {flag}　[{_scope_label(_invite_scope_of(r))}]"
         )
     lines += ["", "分享给朋友：<code>/register 注册码 用户名</code>（自动生成随机强密码）"]
     _say(bot, cid, "\n".join(lines), platform, _cancel_kb())
@@ -7013,6 +7616,10 @@ def handle_pending(text, cid, platform, bot) -> bool:
     st = _pending_get(cid)
     if not st:
         return False
+    try:
+        _enter_src(cid=cid)
+    except Exception:
+        pass
     raw = (text or "").strip()
     if raw.startswith("/"):
         # 命令永远优先，顺手把半截流程作废，避免下一条普通聊天被误吃。
@@ -7085,9 +7692,12 @@ def _flow_toggle_view(bot, cid, platform):
     b = get_binding(cid)
     if not b:
         return _say(bot, cid, "🔒 请先绑定账号。", platform, _start_kb(cid))
+    _enter_src(b)
+    ew = _bind_which(b)
+    euid = _bind_uid(b, ew)
     from app.services import admin_ops
-    users = admin_ops.list_emby_users()
-    me = next((u for u in users if str(u.get("Id")) == str(b["user_id"])), None)
+    users = admin_ops.list_emby_users(which=ew)
+    me = next((u for u in users if str(u.get("Id")) == str(euid)), None)
     if not me:
         return _say(bot, cid, "❌ 在 Emby 里没找到你的账号。", platform, _cancel_kb())
     disabled = bool((me.get("Policy") or {}).get("IsDisabled"))
@@ -7111,9 +7721,11 @@ def _flow_toggle_do(bot, cid, platform, on: bool):
     b = get_binding(cid)
     if not b:
         return _say(bot, cid, "🔒 请先绑定账号。", platform, _start_kb(cid))
+    _enter_src(b)
     from app.services import admin_ops
     try:
-        admin_ops.set_disabled(b["username"], not on)
+        # 显示/隐藏只作用于当前选中的那台线路
+        admin_ops.set_disabled_by_id(_bind_uid(b), not on, which=_bind_which(b), username=b["username"])
     except Exception as e:
         return _say(bot, cid, f"❌ 操作失败：{_e(e)}", platform, _cancel_kb())
     _say(
@@ -7178,6 +7790,10 @@ def handle_command(text: str, cid, platform: str, bot) -> bool:
 
     # start 每次都允许，保证任何时候都能回到主菜单
     try:
+        _enter_src(cid=cid)
+    except Exception:
+        pass
+    try:
         handler(bot, cid, args, platform)
     except Exception as e:
         logger.error(f"[用户命令] /{cmd} 异常: {e}\n{traceback.format_exc()}")
@@ -7228,10 +7844,12 @@ def _admin_cb(sub: str, cid, bot, platform="tg"):
         _admin_ask(
             bot, cid, platform, "a_gen",
             "🎟 <b>生成注册码</b>\n\n"
-            "回一句话：<b>时长</b> + <b>数量</b>\n"
-            "例：<code>月 5</code> = 5 个 30 天的码\n"
-            "<code>季 2</code> = 2 个 90 天的码\n\n"
-            "时长支持 <code>月 / 季 / 半年 / 年</code>，也可直接写天数。",
+            "回一句话：<b>时长</b> + <b>数量</b> [+ <b>范围</b>]\n"
+            "例：<code>月 5</code> = 5 个 30 天的常规码\n"
+            "<code>季 2 追新</code> = 2 个 90 天的仅追新码\n"
+            "<code>月 5 通用</code> = 5 个通用码（常规 + 追新同名建号）\n\n"
+            "时长支持 <code>月 / 季 / 半年 / 年</code>，也可直接写天数；\n"
+            "范围支持 <code>常规 / 追新 / 通用</code>（不写默认仅常规）。",
         )
     elif sub == "codes":
         _pending_clear(cid)
@@ -7425,6 +8043,14 @@ def _handle_panel_cb(action: str, cid, bot, platform="tg", mid=None):
     elif action == "members":
         _pending_clear(cid)
         _panel_send(bot, cid, platform, _member_panel(cid))
+    elif action.startswith("src:"):
+        # 通用账号在 TG 内切换「常规 / 追新」，后续命令都按选中的那台路由
+        _pending_clear(cid)
+        want = action.split(":", 1)[1]
+        if not _set_binding_src(cid, want):
+            return _say(bot, cid, "❌ 当前账号没有两台 Emby，无法切换线路。", platform,
+                        _start_kb(cid))
+        _panel_send(bot, cid, platform, _member_panel(cid))
     elif action in ("req", "req_progress", "req_query"):
         _pending_clear(cid)
         if not get_binding(cid):
@@ -7553,6 +8179,10 @@ def handle_callback(cq, bot) -> bool:
 
     cid = str(cq["message"]["chat"]["id"])
     _answer_cb_query_async(cq.get("id"))
+    try:
+        _enter_src(cid=cid)
+    except Exception:
+        pass
 
     if data.startswith("p_") or data.startswith("a_"):
         # p_xxx -> "xxx"；a_xxx 保持原样（_handle_panel_cb 里自己判 a_ 转 _admin_cb）

@@ -44,6 +44,127 @@ def _strip_tags(s: str) -> str:
         return re.sub(r"<[^>]+>", "", s or "")
 
 
+# ==============================================================
+# 多 Emby（常规 / 追新）：实例选择与线程上下文
+# ==============================================================
+_SRC_CTX = threading.local()
+
+
+def _em2_on() -> bool:
+    try:
+        from app.core import emby_multi as _em
+        return bool(_em.emby2_configured())
+    except Exception:
+        return False
+
+
+def _whichs() -> list:
+    return [1, 2] if _em2_on() else [1]
+
+
+def _emby_conn(which=1):
+    """按台取 (host, api_key)；追新未配置时返回 ('', '')。"""
+    w = 2 if str(which) == "2" else 1
+    if w == 2:
+        return (str(cfg.get("emby2_host") or "").rstrip("/"),
+                str(cfg.get("emby2_api_key") or ""))
+    return (str(cfg.get("emby_host") or "").rstrip("/"),
+            str(cfg.get("emby_api_key") or ""))
+
+
+def _src_which() -> int:
+    return 2 if getattr(_SRC_CTX, "which", 1) == 2 else 1
+
+
+def _set_src_which(w) -> int:
+    prev = _src_which()
+    _SRC_CTX.which = 2 if str(w) == "2" else 1
+    return prev
+
+
+def _item_which(obj) -> int:
+    try:
+        return 2 if str((obj or {}).get("_Which") or 1) == "2" else 1
+    except Exception:
+        return 1
+
+
+def _which_cn(w) -> str:
+    return "追新" if str(w) == "2" else "常规"
+
+
+class _use_which:
+    """with 块内把默认实例切到指定台：给只认单台的取图/详情调用跟随来源。"""
+
+    def __init__(self, w):
+        self.w = 2 if str(w) == "2" else 1
+        self.prev = 1
+
+    def __enter__(self):
+        self.prev = _src_which()
+        _set_src_which(self.w)
+        return self.w
+
+    def __exit__(self, *a):
+        _set_src_which(self.prev)
+        return False
+
+
+def _lib_key(item_id, which=1) -> str:
+    """library_seen 主键：追新加 '2:' 前缀，与常规的库隔离。"""
+    return f"2:{item_id}" if int(which or 1) == 2 else str(item_id)
+
+
+def _public_base(which=1) -> str:
+    """按台取对外的 Emby 访问地址（用于播放跳转链接）。"""
+    if str(which) == "2":
+        try:
+            from app.core.emby_multi import public_host_of as _pub
+            h = _pub(2)
+            if h:
+                return h.rstrip("/")
+        except Exception:
+            pass
+        return str(cfg.get("emby2_host") or "").rstrip("/")
+    return str(cfg.get_main_public_url() or cfg.get("emby_host") or "").rstrip("/")
+
+
+_WEBHOOK_WHICH_CACHE = {}
+
+
+def _resolve_webhook_which(data) -> int:
+    """Webhook 来自哪台 Emby：按 payload 的 Server.Id 反查，认不出默认常规。"""
+    if not _em2_on():
+        return 1
+    try:
+        sid = str(((data or {}).get("Server") or {}).get("Id")
+                  or (data or {}).get("ServerId") or "").strip()
+    except Exception:
+        sid = ""
+    if not sid:
+        return 1
+    hit = _WEBHOOK_WHICH_CACHE.get(sid)
+    if hit and time.time() - hit[1] < 3600:
+        return hit[0]
+    found, any_ok = 1, False
+    for w in (1, 2):
+        host, key = _emby_conn(w)
+        if not host or not key:
+            continue
+        try:
+            r = requests.get(f"{host}/emby/System/Info?api_key={key}", timeout=3)
+            if r.status_code == 200:
+                any_ok = True
+                if str((r.json() or {}).get("Id") or "") == sid:
+                    found = w
+                    break
+        except Exception:
+            pass
+    if any_ok:
+        _WEBHOOK_WHICH_CACHE[sid] = (found, time.time())
+    return found
+
+
 class _TgNetwork:
     """Telegram 出网兜底（对齐 hermes 的 hostname-preserving 方案）。
 
@@ -150,8 +271,11 @@ class _TgNetwork:
 
 tgnet = _TgNetwork()
 
-def get_admin_id():
-    key = cfg.get("emby_api_key"); host = cfg.get("emby_host")
+def get_admin_id(which=1):
+    w = 2 if str(which) == "2" else 1
+    if w == 2 and not _em2_on():
+        return None
+    host, key = _emby_conn(w)
     if not key or not host: return None
     try:
         res = requests.get(f"{host}/emby/Users?api_key={key}", timeout=5)
@@ -323,6 +447,14 @@ class SystemDaemon:
         # item.added / library.new，原来只认带点的写法，带空格或驼峰的事件
         # 直接落到未命中分支，入库通知只能等库扫描兜底，白白晚几十秒。
         ev = re.sub(r"[^a-z0-9]", "", str(event or "").lower())
+        data = data if isinstance(data, dict) else {}
+        w = _resolve_webhook_which(data)
+        if w == 2:
+            # 打上来源标记，后续入库/通知/详情/取图都按追新台走
+            data = dict(data)
+            data["_Which"] = 2
+            if isinstance(data.get("Item"), dict):
+                _it = dict(data["Item"]); _it["_Which"] = 2; data["Item"] = _it
         if "itemadded" in ev or "librarynew" in ev:
             item = data.get("Item", {})
             if item.get("Id"):
@@ -369,7 +501,8 @@ class SystemDaemon:
 
     def add_library_task(self, item):
         with self.library_lock:
-            if not any(x.get('Id') == item.get('Id') for x in self.library_queue):
+            if not any(x.get('Id') == item.get('Id') and _item_which(x) == _item_which(item)
+                       for x in self.library_queue):
                 self.library_queue.append(item)
 
     def _library_notify_loop(self):
@@ -416,33 +549,42 @@ class SystemDaemon:
 
     def _process_library_group(self, items):
         groups = defaultdict(list)
+        gmeta = {}
         for item in items:
             itype = item.get('Type')
-            if itype in ['Episode', 'Season'] and item.get('SeriesId'): groups[str(item.get('SeriesId'))].append(item)
-            elif itype == 'Series': groups[str(item.get('Id'))].append(item)
-            else: groups[str(item.get('Id'))].append(item)
+            w = _item_which(item)
+            if itype in ['Episode', 'Season'] and item.get('SeriesId'):
+                gid = str(item.get('SeriesId')); gk = (w, 's', gid)
+            elif itype == 'Series':
+                gid = str(item.get('Id')); gk = (w, 's', gid)
+            else:
+                gid = str(item.get('Id')); gk = (w, 'i', gid)
+            groups[gk].append(item)
+            gmeta[gk] = gid
 
-        for group_id, group_items in groups.items():
+        for gk, group_items in groups.items():
+            group_id = gmeta[gk]
+            w = gk[0]
             try:
                 is_tv = any(x.get('Type') in ['Episode', 'Season', 'Series'] for x in group_items)
                 if is_tv:
-                    fresh_episodes = self._check_fresh_episodes(group_id)
-                    if fresh_episodes: self._push_episode_group(group_id, fresh_episodes)
+                    fresh_episodes = self._check_fresh_episodes(group_id, which=w)
+                    if fresh_episodes: self._push_episode_group(group_id, fresh_episodes, which=w)
                     else:
                         series_item = next((x for x in group_items if x.get('Type') == 'Series'), None)
                         if series_item: self._push_single_item(series_item)
                         else:
                             episodes_only = [x for x in group_items if x.get('Type') == 'Episode']
-                            if episodes_only: self._push_episode_group(group_id, episodes_only)
+                            if episodes_only: self._push_episode_group(group_id, episodes_only, which=w)
                 else: self._push_single_item(group_items[0])
                 # 每组推完只需让出一点时间，别让同批后续剧集多等 2 秒
                 time.sleep(0.2)
             except Exception as e: pass
 
-    def _check_fresh_episodes(self, series_id):
-        key = cfg.get("emby_api_key"); host = cfg.get("emby_host")
-        admin_id = get_admin_id()
-        if not admin_id: return []
+    def _check_fresh_episodes(self, series_id, which=1):
+        host, key = _emby_conn(which)
+        admin_id = get_admin_id(which)
+        if not admin_id or not host: return []
         try:
             url = f"{host}/emby/Users/{admin_id}/Items"
             params = { "ParentId": series_id, "Recursive": "true", "IncludeItemTypes": "Episode", "Limit": 1000, "SortBy": "DateCreated", "SortOrder": "Descending", "Fields": "DateCreated,Name,ParentIndexNumber,IndexNumber,Size,Path,SeriesName,SeriesId,Type,RunTimeTicks", "api_key": key }
@@ -461,6 +603,9 @@ class SystemDaemon:
                     delta = abs((last_time - curr_time).total_seconds())
                     if delta <= 120: fresh_list.append(item); last_time = curr_time 
                     else: break 
+            if int(which or 1) == 2:
+                for it in fresh_list:
+                    if isinstance(it, dict): it["_Which"] = 2
             return fresh_list
         except Exception as e: return []
 
@@ -472,9 +617,9 @@ class SystemDaemon:
             else: return datetime.datetime.strptime(clean_str, "%Y-%m-%dT%H:%M:%S")
         except: return None
 
-    def _push_episode_group(self, series_id, episodes):
-        key = cfg.get("emby_api_key"); host = cfg.get("emby_host")
-        admin_id = get_admin_id()
+    def _push_episode_group(self, series_id, episodes, which=1):
+        host, key = _emby_conn(which)
+        admin_id = get_admin_id(which)
         series_info = {}
         
         try:
@@ -498,11 +643,16 @@ class SystemDaemon:
 
         st_tmdb = series_info.get("ProviderIds", {}).get("Tmdb")
         if st_tmdb: self._auto_finish_request(st_tmdb)
-        bus.publish("notify.library.new_episode", { "series_id": series_id, "episodes": episodes, "series_info": series_info })
+        if int(which or 1) == 2:
+            for ep in episodes:
+                if isinstance(ep, dict) and not ep.get("_Which"):
+                    ep["_Which"] = 2
+        bus.publish("notify.library.new_episode", { "series_id": series_id, "episodes": episodes, "series_info": series_info, "_Which": int(which or 1) })
 
     def _push_single_item(self, item):
-        key = cfg.get("emby_api_key"); host = cfg.get("emby_host")
-        admin_id = get_admin_id()
+        w = _item_which(item)
+        host, key = _emby_conn(w)
+        admin_id = get_admin_id(w)
         try:
             # 必须走 /Users/{admin}/Items/{id}；旧的 /emby/Items/{id} 是 404，
             # 之前一直靠 except 吞掉，等于永远拿不到详情（Size/简介/画质全缺）。
@@ -513,6 +663,7 @@ class SystemDaemon:
             res = requests.get(url, timeout=10)
             if res.status_code == 200:
                 item = res.json()
+                if w == 2: item["_Which"] = 2
             else:
                 logger.warning(f"[入库通知] 取单条详情失败 {item.get('Id')} HTTP {res.status_code}")
         except Exception as e:
@@ -548,22 +699,27 @@ class SystemDaemon:
         try:
             rows = query_db("SELECT tmdb_id, media_type, season FROM media_requests WHERE status IN (1, 4)")
             if not rows: return
-            host = cfg.get("emby_host"); key = cfg.get("emby_api_key")
-            admin_id = get_admin_id()
-            if not admin_id: return
-            for r in rows:
-                tid = r['tmdb_id']; mtype = r['media_type']; sn = r['season']
-                type_filter = "Movie" if mtype == "movie" else "Series"
-                url = f"{host}/emby/Users/{admin_id}/Items?AnyProviderIdEquals=tmdb.{tid}&IncludeItemTypes={type_filter}&Recursive=true&api_key={key}"
-                res = requests.get(url, timeout=5).json()
-                if res.get("Items"):
-                    if mtype == "movie": query_db("UPDATE media_requests SET status = 2, updated_at = CURRENT_TIMESTAMP WHERE tmdb_id = ?", (tid,))
-                    else:
-                        sid = res["Items"][0]["Id"]
-                        s_res = requests.get(f"{host}/emby/Shows/{sid}/Seasons?api_key={key}&UserId={admin_id}", timeout=5).json()
-                        local_seasons = [s.get("IndexNumber") for s in s_res.get("Items", [])]
-                        if sn in local_seasons: query_db("UPDATE media_requests SET status = 2, updated_at = CURRENT_TIMESTAMP WHERE tmdb_id = ? AND season = ?", (tid, sn))
-                time.sleep(0.5) 
+            for w in _whichs():
+                host, key = _emby_conn(w)
+                if not host or not key: continue
+                admin_id = get_admin_id(w)
+                if not admin_id: continue
+                for r in rows:
+                    try:
+                        tid = r['tmdb_id']; mtype = r['media_type']; sn = r['season']
+                        type_filter = "Movie" if mtype == "movie" else "Series"
+                        url = f"{host}/emby/Users/{admin_id}/Items?AnyProviderIdEquals=tmdb.{tid}&IncludeItemTypes={type_filter}&Recursive=true&api_key={key}"
+                        res = requests.get(url, timeout=5).json()
+                        if res.get("Items"):
+                            if mtype == "movie": query_db("UPDATE media_requests SET status = 2, updated_at = CURRENT_TIMESTAMP WHERE tmdb_id = ?", (tid,))
+                            else:
+                                sid = res["Items"][0]["Id"]
+                                s_res = requests.get(f"{host}/emby/Shows/{sid}/Seasons?api_key={key}&UserId={admin_id}", timeout=5).json()
+                                local_seasons = [s.get("IndexNumber") for s in s_res.get("Items", [])]
+                                if sn in local_seasons: query_db("UPDATE media_requests SET status = 2, updated_at = CURRENT_TIMESTAMP WHERE tmdb_id = ? AND season = ?", (tid, sn))
+                    except Exception:
+                        pass
+                    time.sleep(0.5)
         except Exception as e: pass
 
     def _check_user_expiration(self):
@@ -939,7 +1095,8 @@ class NotificationBot:
         # 上游事件里没带 Size 时回查一次条目详情兜底。
         size_raw = data.get("size")
         if not size_raw and data.get("item_id"):
-            size_raw = (self._lib_detail(data.get("item_id")) or {}).get("Size")
+            with _use_which(_item_which(data)):
+                size_raw = (self._lib_detail(data.get("item_id")) or {}).get("Size")
         size_s = self._fmt_size(size_raw)
         lines = [f"🎉 <b>残卷补全成功！</b>", "",
                  f"📺 剧集已入库：<b>《{series_name}》 S{str(s_idx).zfill(2)}E{str(e_idx).zfill(2)}</b>"]
@@ -950,10 +1107,11 @@ class NotificationBot:
 
     def on_library_new_episode(self, data):
         if not cfg.get("enable_library_notify"): return
+        w = _item_which(data)
         series_id = data["series_id"]; episodes = data["episodes"]; series_info = data["series_info"]
         # 按剧集 ID 记账：扫描线程只看 Movie/Series，记了它就不会为同一个剧再推一遍
         self._lib_mark(series_id, "Series", series_info.get("Name", ""),
-                       series_info.get("DateCreated", ""), "webhook")
+                       series_info.get("DateCreated", ""), "webhook", which=w)
 
         if not episodes:
             return
@@ -963,6 +1121,8 @@ class NotificationBot:
         eps = []
         for ep in episodes:
             e = dict(ep or {})
+            if w == 2 and not e.get("_Which"):
+                e["_Which"] = 2
             if not e.get("SeriesId"):
                 e["SeriesId"] = series_id
             if not e.get("SeriesName"):
@@ -1019,26 +1179,28 @@ class NotificationBot:
         except Exception as e:
             logger.warning(f"[库扫描] 状态写入失败 {k}: {e}")
 
-    def _lib_row(self, item_id):
+    def _lib_row(self, item_id, which=None):
         """取某条目已记账的那一行（含 size / path，用来判「换源」）。"""
         if not item_id: return None
         _ensure_lib_table()
+        w = which if which in (1, 2) else _src_which()
         try:
             rows = query_db(
                 "SELECT item_id, size, path FROM library_seen WHERE item_id = ? LIMIT 1",
-                (str(item_id),))
+                (_lib_key(item_id, w),))
             return rows[0] if rows else None
         except Exception:
             return None
 
-    def _lib_seen(self, item_id) -> bool:
-        return self._lib_row(item_id) is not None
+    def _lib_seen(self, item_id, which=None) -> bool:
+        return self._lib_row(item_id, which) is not None
 
     def _lib_mark(self, item_id, item_type="", name="", date_created="", source="scan",
                   size=None, path=None, series_id=None, series_name=None,
-                  season=None, episode=None):
+                  season=None, episode=None, which=None):
         if not item_id: return
         _ensure_lib_table()
+        w = which if which in (1, 2) else _src_which()
         try:
             query_db(
                 "INSERT INTO library_seen (item_id, item_type, name, date_created, source,"
@@ -1053,7 +1215,7 @@ class NotificationBot:
                 " series_name=COALESCE(excluded.series_name, library_seen.series_name),"
                 " season=COALESCE(excluded.season, library_seen.season),"
                 " episode=COALESCE(excluded.episode, library_seen.episode)",
-                (str(item_id), str(item_type or ""), str(name or ""),
+                (_lib_key(item_id, w), str(item_type or ""), str(name or ""),
                  str(date_created or ""), source,
                  (int(size) if size else None), (path or None), (series_id or None),
                  (series_name or None),
@@ -1063,8 +1225,9 @@ class NotificationBot:
         except Exception as e:
             logger.warning(f"[库扫描] 记账失败 {item_id}: {e}")
 
-    def _lib_book(self, it, source="scan"):
+    def _lib_book(self, it, source="scan", which=None):
         """把一条 Emby 条目连同指纹一起记账。"""
+        w = which if which in (1, 2) else _item_which(it)
         size = it.get("Size")
         if not size:
             # 列表/webhook 没带 Size 时用详情兜底，别把「记了几次都没有大小」写进表
@@ -1077,9 +1240,10 @@ class NotificationBot:
             source, size=size, path=it.get("Path"),
             series_id=it.get("SeriesId"), series_name=it.get("SeriesName"),
             season=it.get("ParentIndexNumber"), episode=it.get("IndexNumber"),
+            which=w,
         )
 
-    def _lib_book_many(self, items, source="baseline"):
+    def _lib_book_many(self, items, source="baseline", which=None):
         """批量记账（一次事务）。建基线时一次几千条，逐条开会话要几分钟。"""
         if not items: return
         _ensure_lib_table()
@@ -1087,8 +1251,9 @@ class NotificationBot:
         for it in items:
             if not it.get("Id"):
                 continue
+            w = which if which in (1, 2) else _item_which(it)
             rows.append((
-                str(it["Id"]), str(it.get("Type") or ""), str(it.get("Name") or ""),
+                _lib_key(it["Id"], w), str(it.get("Type") or ""), str(it.get("Name") or ""),
                 str(it.get("DateCreated") or ""), source,
                 (int(it.get("Size")) if it.get("Size") else None),
                 (it.get("Path") or None), (it.get("SeriesId") or None),
@@ -1118,15 +1283,14 @@ class NotificationBot:
         except Exception as e:
             logger.warning(f"[库扫描] 批量记账失败({len(rows)}条): {e}")
 
-    def _fetch_recent_items(self, limit=0):
+    def _fetch_recent_items(self, limit=0, which=1):
         """分页拉 Emby 的 Movie / Episode（条目级）。拿不到返回 None。
 
         为什么是 Episode 而不是 Series：Episode 是文件级条目，新增一集、换一个源
         都会产生独立记录，这是唯一能看见「古乐风华录 S01E21 刚入库」的口径。
         """
-        host = (cfg.get("emby_host") or "").rstrip("/")
-        key = cfg.get("emby_api_key") or ""
-        admin_id = get_admin_id()
+        host, key = _emby_conn(which)
+        admin_id = get_admin_id(which)
         if not host or not key or not admin_id:
             return None
         out, start, page, failed = [], 0, 1000, False
@@ -1163,6 +1327,10 @@ class NotificationBot:
                 break
         if not out and failed:
             return None
+        if int(which or 1) == 2:
+            for it in out:
+                if isinstance(it, dict):
+                    it["_Which"] = 2
         return out[:limit] if limit else out
 
     @staticmethod
@@ -1200,6 +1368,7 @@ class NotificationBot:
         iid = it.get("Id")
         if not iid:
             return 0
+        w = _item_which(it)
         tries = max(0, int(retry or 0))
         for attempt in range(tries + 1):
             try:
@@ -1207,9 +1376,10 @@ class NotificationBot:
                     # 重试要绕过缓存，否则还是拿到上一次的空结果
                     cache = getattr(self, "_lib_detail_cache", None)
                     if cache:
-                        try: cache.pop(str(iid), None)
+                        try: cache.pop(_lib_key(iid, w), None)
                         except Exception: pass
-                det = self._lib_detail(iid) or {}
+                with _use_which(w):
+                    det = self._lib_detail(iid) or {}
                 got = int(float(det.get("Size") or 0))
             except Exception:
                 got = 0
@@ -1389,25 +1559,25 @@ class NotificationBot:
         cache = getattr(self, "_lib_detail_cache", None)
         if cache is None:
             cache = self._lib_detail_cache = {}
-        key = str(item_id)
-        if key in cache:
-            return cache[key]
+        w = _src_which()
+        cache_key = _lib_key(item_id, w)
+        if cache_key in cache:
+            return cache[cache_key]
         if len(cache) > 500:
             cache.clear()
-        host = (cfg.get("emby_host") or "").rstrip("/")
-        api_key = cfg.get("emby_api_key") or ""
-        admin_id = get_admin_id()
+        host, api_key = _emby_conn(w)
+        admin_id = get_admin_id(w)
         out = {}
         if host and api_key and admin_id:
             try:
-                r = requests.get(f"{host}/emby/Users/{admin_id}/Items/{key}",
+                r = requests.get(f"{host}/emby/Users/{admin_id}/Items/{item_id}",
                                  params={"api_key": api_key},
                                  proxies=self._get_proxies(), timeout=15)
                 if r.status_code == 200:
                     out = r.json() or {}
             except Exception as e:
-                logger.warning(f"[入库通知] 取详情失败 {key}: {type(e).__name__}")
-        cache[key] = out
+                logger.warning(f"[入库通知] 取详情失败 {item_id}: {type(e).__name__}")
+        cache[cache_key] = out
         return out
 
     @staticmethod
@@ -1568,23 +1738,31 @@ class NotificationBot:
         group 传多集列表时合成一条汇总，避免同一部剧一次进 20 集就刷 20 条。
         """
         eps = [x for x in (group or []) if x]
-        if len(eps) > 1:
-            caption = self._lib_caption_group(eps)
-            poster_id = eps[0].get("SeriesId") or eps[0].get("Id")
-            kind = "episode"
-        else:
-            caption = self._lib_caption_single(it, mode, old_size)
-            is_ep = it.get("Type") == "Episode"
-            poster_id = it.get("SeriesId") if is_ep else it.get("Id")
-            kind = "episode" if is_ep else "movie"
+        base = eps[0] if eps else (it or {})
+        w = _item_which(base) or _item_which(it)
+        prev_w = _set_src_which(w)
+        try:
+            if len(eps) > 1:
+                caption = self._lib_caption_group(eps)
+                poster_id = eps[0].get("SeriesId") or eps[0].get("Id")
+                kind = "episode"
+            else:
+                caption = self._lib_caption_single(it, mode, old_size)
+                is_ep = it.get("Type") == "Episode"
+                poster_id = it.get("SeriesId") if is_ep else it.get("Id")
+                kind = "episode" if is_ep else "movie"
 
-        # 海报取所属剧集：单集自身一般没有 Primary 图。多级回退见 _lib_poster_pair
-        src = dict(eps[0] if eps else it or {})
-        for k in ("Type", "SeriesId", "Id", "SeriesPrimaryImageTag", "ParentBackdropItemId"):
-            if not src.get(k) and (it or {}).get(k):
-                src[k] = it.get(k)
-        primary_io, backdrop_io = self._lib_poster_pair(src) if poster_id else (None, None)
-        img_io = primary_io or backdrop_io
+            # 海报取所属剧集：单集自身一般没有 Primary 图。多级回退见 _lib_poster_pair
+            src = dict(eps[0] if eps else it or {})
+            if w == 2 and not src.get("_Which"):
+                src["_Which"] = 2
+            for k in ("Type", "SeriesId", "Id", "SeriesPrimaryImageTag", "ParentBackdropItemId"):
+                if not src.get(k) and (it or {}).get(k):
+                    src[k] = it.get(k)
+            primary_io, backdrop_io = self._lib_poster_pair(src) if poster_id else (None, None)
+            img_io = primary_io or backdrop_io
+        finally:
+            _set_src_which(prev_w)
         if img_io is None and poster_id:
             # 重试后仍取不到封面：宁可发纯文字，也不把外站通用兜底图当成这部的海报
             # （2026-12-20 上游 502 期间整批通知全挂同一张通用图，用户看到「海报不对」）
@@ -1635,40 +1813,48 @@ class NotificationBot:
         洗版时 DateCreated 不变、排序也不变，探针永远发现不了，只能等
         10 分钟全量扫。把最近一批的 Size/Path 也纳入指纹后，近期换源
         也能在下一个探针周期被立即触发。
+
+        追新配了就连两台一起看，指纹按台分段拼接；单台取不到不拖垮另一台。
         """
-        host = (cfg.get("emby_host") or "").rstrip("/")
-        key = cfg.get("emby_api_key") or ""
-        admin_id = get_admin_id()
-        if not host or not key or not admin_id:
-            return None
-        try:
-            pwin = max(1, int(cfg.get("library_probe_window") or 20))
-        except Exception:
-            pwin = 20
-        try:
-            r = requests.get(
-                f"{host}/emby/Users/{admin_id}/Items",
-                params={
-                    "SortBy": "DateCreated", "SortOrder": "Descending",
-                    "IncludeItemTypes": self._SCAN_TYPES, "Recursive": "true",
-                    "Fields": "DateCreated,Size,Path", "Limit": pwin, "api_key": key,
-                },
-                proxies=self._get_proxies(), timeout=12,
-            )
-            if r.status_code != 200:
-                return None
-            items = (r.json() or {}).get("Items") or []
-            if not items:
-                return None
-            parts = []
-            for it in items:
-                parts.append(
-                    f"{it.get('Id')}|{it.get('DateCreated') or ''}|"
-                    f"{it.get('Size') or 0}|{it.get('Path') or ''}"
+        ws = _whichs()
+        blocks = []
+        for w in ws:
+            host, key = _emby_conn(w)
+            admin_id = get_admin_id(w)
+            if not host or not key or not admin_id:
+                continue
+            try:
+                pwin = max(1, int(cfg.get("library_probe_window") or 20))
+            except Exception:
+                pwin = 20
+            try:
+                r = requests.get(
+                    f"{host}/emby/Users/{admin_id}/Items",
+                    params={
+                        "SortBy": "DateCreated", "SortOrder": "Descending",
+                        "IncludeItemTypes": self._SCAN_TYPES, "Recursive": "true",
+                        "Fields": "DateCreated,Size,Path", "Limit": pwin, "api_key": key,
+                    },
+                    proxies=self._get_proxies(), timeout=12,
                 )
-            return "~".join(parts)
-        except Exception:
+                if r.status_code != 200:
+                    continue
+                items = (r.json() or {}).get("Items") or []
+                if not items:
+                    continue
+                parts = []
+                for it in items:
+                    parts.append(
+                        f"{it.get('Id')}|{it.get('DateCreated') or ''}|"
+                        f"{it.get('Size') or 0}|{it.get('Path') or ''}"
+                    )
+                blocks.append(("~".join(parts)) if len(ws) == 1
+                              else (f"[{_which_cn(w)}]" + "~".join(parts)))
+            except Exception:
+                continue
+        if not blocks:
             return None
+        return "||".join(blocks)
 
     def scan_library_new(self, window: int = 0) -> dict:
         """比对库里的 Movie / Episode，没见过的推「新入库」，文件换过的推「资源已更新」。
@@ -1681,11 +1867,35 @@ class NotificationBot:
 
         window>0 时只拉最近这么多条（探针触发用，800 条够覆盖一次入库高峰），
         省掉每次 5 页 5000 条的拉取时间。
+
+        追新配了会按台分别比对（library_seen 键以 '2:' 前缀与常规隔离），
+        汇总各台结果返回。
         """
         if not cfg.get("enable_library_notify"):
             return {"skipped": "入库通知未开启"}
         _ensure_lib_table()
         self._lib_detail_cache = {}  # 每轮重取详情，别拿上一轮的旧简介/旧大小
+        ws = _whichs()
+        if len(ws) == 1:
+            return self._scan_library_new_one(1, window)
+        agg = {"checked": 0, "notified": 0, "new": 0, "updated": 0, "overflow": 0}
+        skipped = []
+        for w in ws:
+            try:
+                r = self._scan_library_new_one(w, window)
+            except Exception as e:
+                logger.warning(f"[库扫描] {_which_cn(w)}实例异常: {type(e).__name__}: {e}")
+                continue
+            if r.get("skipped"):
+                skipped.append(f"{_which_cn(w)}: {r['skipped']}")
+                continue
+            for k in ("checked", "notified", "new", "updated", "overflow"):
+                agg[k] += int(r.get(k, 0) or 0)
+        if len(skipped) == len(ws):
+            return {"skipped": "；".join(skipped)}
+        return agg
+
+    def _scan_library_new_one(self, which: int = 1, window: int = 0) -> dict:
         try:
             limit = int(cfg.get("library_scan_limit") or 0)
         except Exception:
@@ -1694,19 +1904,25 @@ class NotificationBot:
         want = 0 if limit <= 0 else max(limit, 200) * 3
         if window and window > 0:
             want = max(int(window), int(want or 0))
-        items = self._fetch_recent_items(want)
+        items = self._fetch_recent_items(want, which=which)
         if items is None:
             return {"skipped": "拿不到库数据（检查 EMBY_HOST / API Key / 管理员账号）"}
-        logger.info(f"[库扫描] 拉到 {len(items)} 条，开始比对")
+        tag = f"{_which_cn(which)} " if which == 2 else ""
+        logger.info(f"[库扫描] {tag}拉到 {len(items)} 条，开始比对")
 
         # 老库里只有 Series 记账、一条 Episode 都没有：这种状态要先做一次条目级基线，
         # 否则整个库的几千集会被当成「新入库」一次性刷屏。
+        state_key = "ep_bootstrap" if which == 1 else "ep_bootstrap:2"
         try:
-            ep_seen = query_db(
-                "SELECT COUNT(*) AS c FROM library_seen WHERE item_type = 'Episode'")[0]["c"]
+            if which == 2:
+                ep_seen = query_db(
+                    "SELECT COUNT(*) AS c FROM library_seen WHERE item_type = 'Episode' AND item_id LIKE '2:%'")[0]["c"]
+            else:
+                ep_seen = query_db(
+                    "SELECT COUNT(*) AS c FROM library_seen WHERE item_type = 'Episode' AND item_id NOT LIKE '2:%'")[0]["c"]
         except Exception:
             ep_seen = 0
-        bootstrap = ep_seen == 0 or self._lib_state("ep_bootstrap") != "done"
+        bootstrap = ep_seen == 0 or self._lib_state(state_key) != "done"
         cutoff = self._lib_bootstrap_cutoff() if bootstrap else ""
 
         # 一次性把记账表载进内存：逐条查库在 5000 条窗口下要开 5000 次连接，慢得离谱。
@@ -1717,7 +1933,15 @@ class NotificationBot:
             for r in query_db("SELECT item_id, size, path, source FROM library_seen"):
                 if str(r["source"] or "") == "scan-error":
                     continue
-                known[str(r["item_id"])] = (int(r["size"] or 0), (r["path"] or ""))
+                kid = str(r["item_id"])
+                is2 = kid.startswith("2:")
+                if which == 2:
+                    if not is2:
+                        continue
+                    kid = kid[2:]
+                elif is2:
+                    continue
+                known[kid] = (int(r["size"] or 0), (r["path"] or ""))
         except Exception as e:
             logger.warning(f"[库扫描] 读取记账表失败: {e}")
 
@@ -1747,20 +1971,20 @@ class NotificationBot:
             if changed:
                 upd_items.append((it, old_size))
 
-        logger.info(f"[库扫描] 比对完成：新 {len(new_items)}，更新 {len(upd_items)}，"
+        logger.info(f"[库扫描] {tag}比对完成：新 {len(new_items)}，更新 {len(upd_items)}，"
                     f"基线 {len(base_items)}")
         if not new_items and not upd_items:
             if base_items:
-                self._lib_book_many(base_items, "baseline")
-                logger.info(f"[库扫描] 基线补记 {len(base_items)} 条（不推送）")
+                self._lib_book_many(base_items, "baseline", which=which)
+                logger.info(f"[库扫描] {tag}基线补记 {len(base_items)} 条（不推送）")
             if bootstrap:
-                self._lib_set_state("ep_bootstrap", "done")
+                self._lib_set_state(state_key, "done")
             return {"checked": len(items), "notified": 0, "new": 0, "updated": 0}
 
         # 先把「历史条目」批量记账，再开始推；推的过程中失败也不会把这批历史当新片
         if base_items:
-            self._lib_book_many(base_items, "baseline")
-            logger.info(f"[库扫描] 基线补记 {len(base_items)} 条（不推送）")
+            self._lib_book_many(base_items, "baseline", which=which)
+            logger.info(f"[库扫描] {tag}基线补记 {len(base_items)} 条（不推送）")
 
         try:
             gap = float(cfg.get("library_push_delay", 3))
@@ -1794,7 +2018,7 @@ class NotificationBot:
             label = (f"{self._lib_title(head)} 等 {len(payload)} 集"
                      if len(payload) > 1 else self._lib_title(head))
             try:
-                logger.info(f"[库扫描] 推送 {idx + 1}/{len(jobs)} {label}")
+                logger.info(f"[库扫描] {tag}推送 {idx + 1}/{len(jobs)} {label}")
                 ok_all, chan_ok, chan_errs = self._push_library_entry(head, mode, old_size, group=payload)
                 if not ok_all:
                     # 记账但不静默：这条只到了一部分收件人，日志里能查得到
@@ -1803,19 +2027,19 @@ class NotificationBot:
                         f"错误 {len(chan_errs)} 条：{'; '.join(chan_errs)[:200]}）")
                 # 推成功再记账：失败留在表外，下一轮还会重试，不会静默丢通知
                 for it in payload:
-                    self._lib_book(it, "update" if mode == "update" else "scan")
+                    self._lib_book(it, "update" if mode == "update" else "scan", which=which)
                 sent += len(payload)
             except Exception as e:
-                logger.warning(f"[库扫描] 推送失败 {label}: {e}")
+                logger.warning(f"[库扫描] {tag}推送失败 {label}: {e}")
                 for it in payload:
-                    self._lib_book(it, "scan-error")
+                    self._lib_book(it, "scan-error", which=which)
         if rest:
-            self._lib_book_many(rest, "scan-skip")
+            self._lib_book_many(rest, "scan-skip", which=which)
 
         if bootstrap:
-            self._lib_set_state("ep_bootstrap", "done")
+            self._lib_set_state(state_key, "done")
         logger.info(
-            f"[库扫描] 排查 {len(items)} 条；新入库 {len(new_items)}（推 {len(to_send)}，"
+            f"[库扫描] {tag}排查 {len(items)} 条；新入库 {len(new_items)}（推 {len(to_send)}，"
             f"占位 {len(rest)}），资源更新 {len(upd_items)}，成功 {sent}"
         )
         return {"checked": len(items), "notified": sent, "new": len(new_items),
@@ -1835,6 +2059,8 @@ class NotificationBot:
     def on_playback_event(self, data, action):
         if not cfg.get("enable_notify"): return
         try:
+            w = _item_which(data)
+            host, key = _emby_conn(w)
             session = data.get("Session") or data
             item = data.get("Item") or session.get("NowPlayingItem") or {}
             user = data.get("User") or session
@@ -1865,8 +2091,6 @@ class NotificationBot:
             detail_res = {}
             if target_id and user_id:
                 try:
-                    host = cfg.get("emby_host")
-                    key = cfg.get("emby_api_key")
                     resp = requests.get(f"{host}/emby/Users/{user_id}/Items/{target_id}?api_key={key}", timeout=2)
                     if resp.status_code == 200:
                         detail_res = resp.json()
@@ -1947,15 +2171,16 @@ class NotificationBot:
             if raw_type == "Episode" and series_id: target_jump_id = series_id
             elif raw_type == "Audio" and item.get("AlbumId"): target_jump_id = item.get("AlbumId")
             
-            base_url = cfg.get_main_public_url() or cfg.get("emby_host")
+            base_url = _public_base(w)
             play_url = f"{base_url}/web/index.html#!/item?id={target_jump_id}&serverId={item.get('ServerId','')}" if base_url else "#"
             keyboard = {"inline_keyboard": [[{"text": "🔗 跳转详情", "url": play_url}]]}
 
-            primary_io = self._download_emby_image(target_jump_id, 'Primary') 
-            backdrop_io = self._download_emby_image(target_jump_id, 'Backdrop')
-            if not primary_io and not backdrop_io:
-                primary_io = self._download_emby_image(item.get("Id"), 'Primary')
-                backdrop_io = self._download_emby_image(item.get("Id"), 'Backdrop')
+            with _use_which(w):
+                primary_io = self._download_emby_image(target_jump_id, 'Primary') 
+                backdrop_io = self._download_emby_image(target_jump_id, 'Backdrop')
+                if not primary_io and not backdrop_io:
+                    primary_io = self._download_emby_image(item.get("Id"), 'Primary')
+                    backdrop_io = self._download_emby_image(item.get("Id"), 'Backdrop')
 
             tg_img = primary_io or backdrop_io or REPORT_COVER_URL
             wecom_img = backdrop_io or primary_io or REPORT_COVER_URL
@@ -1986,7 +2211,10 @@ class NotificationBot:
                    f"📱 <b>设备：</b>{client} ({dev_name})\n"
                    f"🕒 <b>时间：</b>{datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
             
-            avatar_io = self._download_user_image(user_id) if user_id else None
+            avatar_io = None
+            if user_id:
+                with _use_which(_item_which(data)):
+                    avatar_io = self._download_user_image(user_id)
             fallback_img = "https://api.dicebear.com/9.x/notionists/png?seed=" + urllib.parse.quote(user_name)
             tg_img = avatar_io or fallback_img
             self.send_photo("sys_notify", tg_img, msg, platform="all", wecom_photo_io=tg_img)
@@ -2042,9 +2270,10 @@ class NotificationBot:
                    f"🕒 <b>时间：</b>{datetime.datetime.now().strftime('%Y-%m-%d %H:%M')}\n\n"
                    f"<i>* 该项目已从媒体库物理存储中被永久移除。</i>")
             
-            primary_io = self._download_emby_image(item.get("Id"), 'Primary') if item.get("Id") else None
-            backdrop_io = self._download_emby_image(item.get("Id"), 'Backdrop') if item.get("Id") else None
-            if not primary_io and not backdrop_io and item.get("SeriesId"): primary_io = self._download_emby_image(item.get("SeriesId"), 'Primary')
+            with _use_which(_item_which(data)):
+                primary_io = self._download_emby_image(item.get("Id"), 'Primary') if item.get("Id") else None
+                backdrop_io = self._download_emby_image(item.get("Id"), 'Backdrop') if item.get("Id") else None
+                if not primary_io and not backdrop_io and item.get("SeriesId"): primary_io = self._download_emby_image(item.get("SeriesId"), 'Primary')
             
             tmdb_img_url = None
             if not primary_io and not backdrop_io:
@@ -2082,7 +2311,7 @@ class NotificationBot:
         return {"http": proxy, "https": proxy} if proxy else None
 
     def _download_user_image(self, user_id):
-        key = cfg.get("emby_api_key"); host = cfg.get("emby_host")
+        host, key = _emby_conn(_src_which())
         if not key or not host or not user_id: return None
         try:
             url = f"{host}/emby/Users/{user_id}/Images/Primary?maxHeight=400&maxWidth=400&quality=90&api_key={key}"
@@ -2092,14 +2321,21 @@ class NotificationBot:
         return None
 
     def _get_username(self, user_id):
+        if not user_id: return "Unknown User"
         if user_id in self.user_cache: return self.user_cache[user_id]
-        key = cfg.get("emby_api_key"); host = cfg.get("emby_host")
-        if not key or not host: return user_id
-        try:
-            res = requests.get(f"{host}/emby/Users?api_key={key}", timeout=2)
-            if res.status_code == 200:
-                for u in res.json(): self.user_cache[u['Id']] = u['Name']
-        except: pass
+        any_conn = False
+        for w in _whichs():
+            host, key = _emby_conn(w)
+            if not key or not host: continue
+            any_conn = True
+            try:
+                res = requests.get(f"{host}/emby/Users?api_key={key}", timeout=2)
+                if res.status_code == 200:
+                    for u in res.json(): self.user_cache[u['Id']] = u['Name']
+            except: pass
+            if user_id in self.user_cache:
+                break
+        if not any_conn: return user_id
         return self.user_cache.get(user_id, "Unknown User")
 
     def _get_subnet_key(self, ip):
@@ -2180,7 +2416,7 @@ class NotificationBot:
            有 tag 时必然 401 → 通知直接没图。改成 tag 与 api_key 同时带上。
         2. 带上 UA：部分反代对空 UA 直接 403。
         """
-        key = cfg.get("emby_api_key"); host = cfg.get("emby_host")
+        host, key = _emby_conn(_src_which())
         if not key or not host or not item_id: return None
         url = f"{host}/emby/Items/{item_id}/Images/{img_type}"
         params = {"maxHeight": 800, "maxWidth": 600, "quality": 90, "api_key": key}
@@ -2213,36 +2449,40 @@ class NotificationBot:
         两路各自独立回退，取到就停。
         """
         it = it or {}
-        # 扫描列表只取少量字段，图片 tag / 父级背景 id 要从详情里补
-        if it.get("Id") and not (it.get("SeriesPrimaryImageTag") or it.get("ParentBackdropItemId")):
-            det = self._lib_detail(it.get("Id")) or {}
-            for k in ("SeriesPrimaryImageTag", "ParentBackdropItemId", "SeriesId", "ImageTags", "BackdropImageTags"):
-                if not it.get(k) and det.get(k):
-                    it[k] = det.get(k)
-        is_ep = (it.get("Type") or "") == "Episode"
-        sid = it.get("SeriesId")
-        iid = it.get("Id")
-        poster_id = sid if is_ep else (sid or iid)
-        stag = it.get("SeriesPrimaryImageTag")
-        pbid = it.get("ParentBackdropItemId")
+        prev_w = _set_src_which(_item_which(it))
+        try:
+            # 扫描列表只取少量字段，图片 tag / 父级背景 id 要从详情里补
+            if it.get("Id") and not (it.get("SeriesPrimaryImageTag") or it.get("ParentBackdropItemId")):
+                det = self._lib_detail(it.get("Id")) or {}
+                for k in ("SeriesPrimaryImageTag", "ParentBackdropItemId", "SeriesId", "ImageTags", "BackdropImageTags"):
+                    if not it.get(k) and det.get(k):
+                        it[k] = det.get(k)
+            is_ep = (it.get("Type") or "") == "Episode"
+            sid = it.get("SeriesId")
+            iid = it.get("Id")
+            poster_id = sid if is_ep else (sid or iid)
+            stag = it.get("SeriesPrimaryImageTag")
+            pbid = it.get("ParentBackdropItemId")
 
-        prim = None
-        for xid, typ, tag in ((poster_id, "Primary", stag), (iid, "Primary", None),
-                              (poster_id, "Thumb", None), (iid, "Thumb", None)):
-            if not xid:
-                continue
-            prim = self._download_emby_image(xid, typ, tag)
-            if prim is not None:
-                break
+            prim = None
+            for xid, typ, tag in ((poster_id, "Primary", stag), (iid, "Primary", None),
+                                  (poster_id, "Thumb", None), (iid, "Thumb", None)):
+                if not xid:
+                    continue
+                prim = self._download_emby_image(xid, typ, tag)
+                if prim is not None:
+                    break
 
-        back = None
-        for xid, typ in ((poster_id, "Backdrop"), (pbid, "Backdrop"), (iid, "Backdrop")):
-            if not xid:
-                continue
-            back = self._download_emby_image(xid, typ)
-            if back is not None:
-                break
-        return prim, back
+            back = None
+            for xid, typ in ((poster_id, "Backdrop"), (pbid, "Backdrop"), (iid, "Backdrop")):
+                if not xid:
+                    continue
+                back = self._download_emby_image(xid, typ)
+                if back is not None:
+                    break
+            return prim, back
+        finally:
+            _set_src_which(prev_w)
 
 
     def _get_wecom_token(self):
@@ -2817,42 +3057,58 @@ class NotificationBot:
         elif text.startswith("/help"): self._cmd_help(cid, platform)
 
     def _cmd_latest(self, cid, platform):
-        key = cfg.get("emby_api_key"); host = cfg.get("emby_host")
         try:
-            user_id = get_admin_id()
-            if not user_id: return self.send_message(cid, "❌ 错误: 无法获取 Emby 用户身份", platform=platform)
-            fields = "DateCreated,Name,SeriesName,Type,ParentIndexNumber,IndexNumber"
-            url = f"{host}/emby/Users/{user_id}/Items/Latest"
-            params = {"IncludeItemTypes": "Movie,Episode", "Limit": 8, "Fields": fields, "api_key": key}
-            
-            res = requests.get(url, params=params, timeout=10)
-            if res.status_code != 200: return self.send_message(cid, f"❌ 查询失败", platform=platform)
-            
-            items = res.json()
-            if not items: return self.send_message(cid, "📭 最近没有新入库的资源", platform=platform)
+            ws = _whichs()
+            blocks, errs = [], []
+            for w in ws:
+                host, key = _emby_conn(w)
+                user_id = get_admin_id(w) if (host and key) else None
+                if not user_id:
+                    errs.append("identity"); continue
+                fields = "DateCreated,Name,SeriesName,Type,ParentIndexNumber,IndexNumber"
+                url = f"{host}/emby/Users/{user_id}/Items/Latest"
+                params = {"IncludeItemTypes": "Movie,Episode", "Limit": 8, "Fields": fields, "api_key": key}
 
-            msg = "🆕 <b>最近入库 (Top 8)</b>\n\n"
-            for i in items:
-                name = i.get("Name", "未知")
-                item_type = i.get("Type")
-                
-                if item_type == "Episode" and i.get("SeriesName"):
-                    s_idx = str(i.get("ParentIndexNumber", 0)).zfill(2) if i.get("ParentIndexNumber") is not None else "01"
-                    e_idx = str(i.get("IndexNumber", 0)).zfill(2) if i.get("IndexNumber") is not None else "XX"
-                    name = f"《{i.get('SeriesName')}》 S{s_idx}E{e_idx} {name}"
-                elif item_type == "Movie":
-                    name = f"《{name}》"
-                
-                date_raw = i.get("DateCreated")
-                date_str = date_raw[:10] if date_raw else "未知时间"
-                type_icon = "🎬" if item_type == "Movie" else "📺"
-                
-                msg += f"{type_icon} <code>{date_str}</code> | <b>{name}</b>\n"
-                
-            self.send_message(cid, msg.strip(), platform=platform)
+                res = requests.get(url, params=params, timeout=10)
+                if res.status_code != 200:
+                    errs.append("query"); continue
+
+                items = res.json()
+                if not items:
+                    continue
+
+                title = "🆕 <b>最近入库 (Top 8)</b>"
+                if len(ws) > 1:
+                    title += f" · {_which_cn(w)}"
+                msg = title + "\n\n"
+                for i in items:
+                    name = i.get("Name", "未知")
+                    item_type = i.get("Type")
+
+                    if item_type == "Episode" and i.get("SeriesName"):
+                        s_idx = str(i.get("ParentIndexNumber", 0)).zfill(2) if i.get("ParentIndexNumber") is not None else "01"
+                        e_idx = str(i.get("IndexNumber", 0)).zfill(2) if i.get("IndexNumber") is not None else "XX"
+                        name = f"《{i.get('SeriesName')}》 S{s_idx}E{e_idx} {name}"
+                    elif item_type == "Movie":
+                        name = f"《{name}》"
+
+                    date_raw = i.get("DateCreated")
+                    date_str = date_raw[:10] if date_raw else "未知时间"
+                    type_icon = "🎬" if item_type == "Movie" else "📺"
+
+                    msg += f"{type_icon} <code>{date_str}</code> | <b>{name}</b>\n"
+
+                blocks.append(msg.strip())
+            if blocks:
+                return self.send_message(cid, "\n\n".join(blocks), platform=platform)
+            if len(errs) == len(ws):
+                if all(e == "identity" for e in errs):
+                    return self.send_message(cid, "❌ 错误: 无法获取 Emby 用户身份", platform=platform)
+                return self.send_message(cid, "❌ 查询失败", platform=platform)
+            return self.send_message(cid, "📭 最近没有新入库的资源", platform=platform)
         except Exception as e:
             logger.error(f"[Bot] latest query error: {e}")
-            self.send_message(cid, f"❌ 查询异常", platform=platform)
+            self.send_message(cid, "❌ 查询异常", platform=platform)
 
     def _extract_tech_info(self, item):
         sources = item.get("MediaSources", [])
@@ -2880,75 +3136,94 @@ class NotificationBot:
         parts = text.split(' ', 1)
         if len(parts) < 2: return self.send_message(chat_id, "🔍 请使用: /search 关键词", platform=platform)
         keyword = parts[1].strip()
-        key = cfg.get("emby_api_key"); host = cfg.get("emby_host")
+        ws = _whichs()
+        blocks, errs = [], []
         try:
-            user_id = get_admin_id()
-            if not user_id: return self.send_message(chat_id, "❌ 错误: 无法获取 Emby 用户身份", platform=platform)
+            for w in ws:
+                host, key = _emby_conn(w)
+                user_id = get_admin_id(w) if (host and key) else None
+                if not user_id:
+                    errs.append("identity"); continue
+                try:
+                    fields = "ProductionYear,Type,Id" 
+                    url = f"{host}/emby/Users/{user_id}/Items"
+                    params = {"SearchTerm": keyword, "IncludeItemTypes": "Movie,Series", "Recursive": "true", "Fields": fields, "Limit": 5, "api_key": key}
+                    res = requests.get(url, params=params, timeout=10)
+                    if res.status_code != 200:
+                        errs.append("query"); continue
+                    items = res.json().get("Items", [])
+                    if not items:
+                        continue
+                    
+                    top = items[0]
+                    type_raw = top.get("Type")
+                    tech_info_str = "查询中..."; ep_count_str = ""; details = {}
 
-            fields = "ProductionYear,Type,Id" 
-            url = f"{host}/emby/Users/{user_id}/Items"
-            params = {"SearchTerm": keyword, "IncludeItemTypes": "Movie,Series", "Recursive": "true", "Fields": fields, "Limit": 5, "api_key": key}
-            res = requests.get(url, params=params, timeout=10)
-            if res.status_code != 200: return self.send_message(chat_id, f"❌ 搜索失败", platform=platform)
-            items = res.json().get("Items", [])
-            if not items: return self.send_message(chat_id, f"📭 未找到与 <b>{keyword}</b> 相关的资源", platform=platform)
-            
-            top = items[0]
-            type_raw = top.get("Type")
-            tech_info_str = "查询中..."; ep_count_str = ""; details = {}
+                    try:
+                        if type_raw == "Series":
+                            meta_url = f"{host}/emby/Users/{user_id}/Items/{top['Id']}?Fields=Overview,CommunityRating,Genres,RecursiveItemCount&api_key={key}"
+                            details = requests.get(meta_url, timeout=5).json()
+                            ep_count = details.get("RecursiveItemCount", 0)
+                            ep_count_str = f"📊 共 {ep_count} 集"
+                            sample_url = f"{host}/emby/Users/{user_id}/Items?ParentId={top['Id']}&Recursive=true&IncludeItemTypes=Episode&Limit=1&Fields=MediaSources&api_key={key}"
+                            sample_res = requests.get(sample_url, timeout=5)
+                            if sample_res.status_code == 200 and sample_res.json().get("Items"):
+                                tech_info_str = self._extract_tech_info(sample_res.json().get("Items")[0])
+                        else:
+                            detail_url = f"{host}/emby/Users/{user_id}/Items/{top['Id']}?Fields=Overview,CommunityRating,Genres,MediaSources&api_key={key}"
+                            details = requests.get(detail_url, timeout=8).json()
+                            tech_info_str = self._extract_tech_info(details)
+                    except Exception: tech_info_str = "暂无技术信息"
 
-            try:
-                if type_raw == "Series":
-                    meta_url = f"{host}/emby/Users/{user_id}/Items/{top['Id']}?Fields=Overview,CommunityRating,Genres,RecursiveItemCount&api_key={key}"
-                    details = requests.get(meta_url, timeout=5).json()
-                    ep_count = details.get("RecursiveItemCount", 0)
-                    ep_count_str = f"📊 共 {ep_count} 集"
-                    sample_url = f"{host}/emby/Users/{user_id}/Items?ParentId={top['Id']}&Recursive=true&IncludeItemTypes=Episode&Limit=1&Fields=MediaSources&api_key={key}"
-                    sample_res = requests.get(sample_url, timeout=5)
-                    if sample_res.status_code == 200 and sample_res.json().get("Items"):
-                        tech_info_str = self._extract_tech_info(sample_res.json().get("Items")[0])
-                else:
-                    detail_url = f"{host}/emby/Users/{user_id}/Items/{top['Id']}?Fields=Overview,CommunityRating,Genres,MediaSources&api_key={key}"
-                    details = requests.get(detail_url, timeout=8).json()
-                    tech_info_str = self._extract_tech_info(details)
-            except Exception: tech_info_str = "暂无技术信息"
+                    name = details.get("Name", top.get("Name"))
+                    year = details.get("ProductionYear", top.get("ProductionYear"))
+                    year_str = f"({year})" if year else ""
+                    rating = details.get("CommunityRating", "N/A")
+                    genres = " / ".join(details.get("Genres", [])[:3]) or "未分类"
+                    
+                    overview = str(details.get("Overview") or "")
+                    overview = re.sub(r'<[^>]+>', '', overview).strip()
+                    if not overview: overview = "暂无简介"
+                    if len(overview) > 120: overview = overview[:120] + "..."
+                    
+                    type_icon = "🎬" if type_raw == "Movie" else "📺"
+                    info_line = f"{ep_count_str} | {tech_info_str}" if type_raw == "Series" else tech_info_str
+                    
+                    base_url = _public_base(w)
+                    play_url = f"{base_url}/web/index.html#!/item?id={top.get('Id')}&serverId={top.get('ServerId')}"
 
-            name = details.get("Name", top.get("Name"))
-            year = details.get("ProductionYear", top.get("ProductionYear"))
-            year_str = f"({year})" if year else ""
-            rating = details.get("CommunityRating", "N/A")
-            genres = " / ".join(details.get("Genres", [])[:3]) or "未分类"
-            
-            overview = str(details.get("Overview") or "")
-            overview = re.sub(r'<[^>]+>', '', overview).strip()
-            if not overview: overview = "暂无简介"
-            if len(overview) > 120: overview = overview[:120] + "..."
-            
-            type_icon = "🎬" if type_raw == "Movie" else "📺"
-            info_line = f"{ep_count_str} | {tech_info_str}" if type_raw == "Series" else tech_info_str
-            
-            base_url = cfg.get_main_public_url() or cfg.get("emby_host")
-            play_url = f"{base_url}/web/index.html#!/item?id={top.get('Id')}&serverId={top.get('ServerId')}"
+                    caption = (f"{type_icon} <b>{name}</b> {year_str}\n"
+                               f"⭐️ {rating}  |  🎭 {genres}\n"
+                               f"💿 {info_line}\n\n"
+                               f"📝 <b>剧情简介：</b>\n{overview}\n")
+                    if len(ws) > 1:
+                        caption = f"🌐 <b>{_which_cn(w)}</b>\n" + caption
+                    
+                    if len(items) > 1:
+                        caption += "\n🔎 <b>其他结果：</b>\n"
+                        for i, sub in enumerate(items[1:]):
+                            sub_year = f"({sub.get('ProductionYear')})" if sub.get('ProductionYear') else ""
+                            sub_type = "📺" if sub.get("Type") == "Series" else "🎬"
+                            caption += f"{sub_type} {sub.get('Name')} {sub_year}\n"
+                    
+                    keyboard = {"inline_keyboard": [[{"text": "▶️ 立即播放", "url": play_url}]]}
+                    with _use_which(w):
+                        primary_io = self._download_emby_image(top.get("Id"), 'Primary')
+                        backdrop_io = self._download_emby_image(top.get("Id"), 'Backdrop')
 
-            caption = (f"{type_icon} <b>{name}</b> {year_str}\n"
-                       f"⭐️ {rating}  |  🎭 {genres}\n"
-                       f"💿 {info_line}\n\n"
-                       f"📝 <b>剧情简介：</b>\n{overview}\n")
-            
-            if len(items) > 1:
-                caption += "\n🔎 <b>其他结果：</b>\n"
-                for i, sub in enumerate(items[1:]):
-                    sub_year = f"({sub.get('ProductionYear')})" if sub.get('ProductionYear') else ""
-                    sub_type = "📺" if sub.get("Type") == "Series" else "🎬"
-                    caption += f"{sub_type} {sub.get('Name')} {sub_year}\n"
-            
-            keyboard = {"inline_keyboard": [[{"text": "▶️ 立即播放", "url": play_url}]]}
-            primary_io = self._download_emby_image(top.get("Id"), 'Primary')
-            backdrop_io = self._download_emby_image(top.get("Id"), 'Backdrop')
-
-            tg_img = primary_io or backdrop_io or REPORT_COVER_URL
-            wecom_img = backdrop_io or primary_io or REPORT_COVER_URL
-            self.send_photo(chat_id, tg_img, caption.strip(), reply_markup=keyboard, platform=platform, wecom_photo_io=wecom_img)
+                    tg_img = primary_io or backdrop_io or REPORT_COVER_URL
+                    wecom_img = backdrop_io or primary_io or REPORT_COVER_URL
+                    blocks.append((caption.strip(), tg_img, wecom_img, keyboard))
+                except Exception:
+                    errs.append("query"); continue
+            if not blocks:
+                if errs and len(errs) == len(ws):
+                    if all(e == "identity" for e in errs):
+                        return self.send_message(chat_id, "❌ 错误: 无法获取 Emby 用户身份", platform=platform)
+                    return self.send_message(chat_id, "❌ 搜索失败", platform=platform)
+                return self.send_message(chat_id, f"📭 未找到与 <b>{keyword}</b> 相关的资源", platform=platform)
+            for caption, tg_img, wecom_img, keyboard in blocks:
+                self.send_photo(chat_id, tg_img, caption, reply_markup=keyboard, platform=platform, wecom_photo_io=wecom_img)
         except Exception as e:
             self.send_message(chat_id, "❌ 搜索时发生错误", platform=platform)
 
@@ -3602,35 +3877,52 @@ class NotificationBot:
                 _fire("week", "stats_week_done", "周榜")
 
     def _cmd_now(self, cid, platform):
-        key = cfg.get("emby_api_key"); host = cfg.get("emby_host")
+        ws = _whichs()
+        blocks, got_any = [], False
         try:
-            res = requests.get(f"{host}/emby/Sessions?api_key={key}", timeout=5)
-            sessions = [s for s in res.json() if s.get("NowPlayingItem")]
-            if not sessions: return self.send_message(cid, "🟢 当前无人在看", platform=platform)
-            
-            msg = f"🟢 <b>当前正在播放 ({len(sessions)} 人)</b>\n\n"
-            for s in sessions:
-                item = s.get('NowPlayingItem', {})
-                title = item.get('Name', '未知')
-                if item.get("Type") == "Episode" and item.get("SeriesName"):
-                    title = f"《{item.get('SeriesName')}》 {title}"
-                elif item.get("Type") == "Movie":
-                    title = f"《{title}》"
-                
-                client = s.get("Client", "未知端")
-                username = s.get('UserName', '未知用户')
-                
-                play_state = s.get('PlayState', {})
-                pos_ticks = play_state.get('PositionTicks', 0)
-                run_ticks = item.get('RunTimeTicks', 1) or 1
-                pct = int((pos_ticks / run_ticks) * 100)
-                pct = min(max(pct, 0), 100)
-                
-                filled = int(pct / 10)
-                bar = "█" * filled + "⚪️" * (10 - filled)
-                
-                msg += f"👤 <b>{username}</b> ({client})\n📺 {title}\n⏳ <code>[{bar}] {pct}%</code>\n\n"
-            self.send_message(cid, msg.strip(), platform=platform)
+            for w in ws:
+                host, key = _emby_conn(w)
+                if not host or not key:
+                    continue
+                try:
+                    res = requests.get(f"{host}/emby/Sessions?api_key={key}", timeout=5)
+                    sessions = [s for s in res.json() if s.get("NowPlayingItem")]
+                except Exception:
+                    continue
+                got_any = True
+                if not sessions:
+                    continue
+                title = f"🟢 <b>当前正在播放 ({len(sessions)} 人)</b>"
+                if len(ws) > 1:
+                    title += f" · {_which_cn(w)}"
+                msg = title + "\n\n"
+                for s in sessions:
+                    item = s.get('NowPlayingItem', {})
+                    name = item.get('Name', '未知')
+                    if item.get("Type") == "Episode" and item.get("SeriesName"):
+                        name = f"《{item.get('SeriesName')}》 {name}"
+                    elif item.get("Type") == "Movie":
+                        name = f"《{name}》"
+
+                    client = s.get("Client", "未知端")
+                    username = s.get('UserName', '未知用户')
+
+                    play_state = s.get('PlayState', {})
+                    pos_ticks = play_state.get('PositionTicks', 0)
+                    run_ticks = item.get('RunTimeTicks', 1) or 1
+                    pct = int((pos_ticks / run_ticks) * 100)
+                    pct = min(max(pct, 0), 100)
+
+                    filled = int(pct / 10)
+                    bar = "█" * filled + "⚪️" * (10 - filled)
+
+                    msg += f"👤 <b>{username}</b> ({client})\n📺 {name}\n⏳ <code>[{bar}] {pct}%</code>\n\n"
+                blocks.append(msg.strip())
+            if not blocks:
+                if not got_any:
+                    return self.send_message(cid, "❌ 连接失败", platform=platform)
+                return self.send_message(cid, "🟢 当前无人在看", platform=platform)
+            self.send_message(cid, "\n\n".join(blocks), platform=platform)
         except: self.send_message(cid, "❌ 连接失败", platform=platform)
 
     def _cmd_recent(self, cid, platform):
@@ -3649,16 +3941,23 @@ class NotificationBot:
             self.send_message(cid, f"❌ 查询失败", platform=platform)
 
     def _cmd_check(self, cid, platform):
-        key = cfg.get("emby_api_key"); host = cfg.get("emby_host")
-        start = time.time()
-        try:
-            res = requests.get(f"{host}/emby/System/Info?api_key={key}", timeout=5)
-            if res.status_code == 200:
+        ws = _whichs()
+        blocks, got_any = [], False
+        for w in ws:
+            host, key = _emby_conn(w)
+            if not host or not key:
+                continue
+            start = time.time()
+            try:
+                res = requests.get(f"{host}/emby/System/Info?api_key={key}", timeout=5)
+                if res.status_code != 200:
+                    continue
                 info = res.json()
+                got_any = True
                 delay = int((time.time()-start)*1000)
                 version = info.get('Version', '未知')
                 os_name = info.get('OperatingSystem', '未知')
-                
+
                 movie_count = series_count = ep_count = 0
                 try:
                     c_res = requests.get(f"{host}/emby/Items/Counts?api_key={key}", timeout=3).json()
@@ -3666,14 +3965,17 @@ class NotificationBot:
                     series_count = c_res.get('SeriesCount', 0)
                     ep_count = c_res.get('EpisodeCount', 0)
                 except: pass
-                
+
                 active_users = 0
                 try:
                     s_res = requests.get(f"{host}/emby/Sessions?api_key={key}", timeout=3).json()
                     active_users = len([s for s in s_res if s.get("NowPlayingItem")])
                 except: pass
 
-                msg = (f"📡 <b>Emby 服务器状态探针</b>\n\n"
+                head = "📡 <b>Emby 服务器状态探针</b>"
+                if len(ws) > 1:
+                    head += f" · {_which_cn(w)}"
+                msg = (f"{head}\n\n"
                        f"🟢 <b>运行状态</b>：在线 (响应延迟: {delay}ms)\n"
                        f"🏷️ <b>系统版本</b>：Emby Server {version}\n"
                        f"💻 <b>宿主环境</b>：{os_name}\n\n"
@@ -3708,8 +4010,13 @@ class NotificationBot:
                 except Exception as e:
                     logger.error(f"Route ping error in bot check: {e}")
 
-                self.send_message(cid, msg.strip(), platform=platform)
-        except: self.send_message(cid, "❌ 离线或无法连接到服务器", platform=platform)
+                blocks.append(msg.strip())
+            except Exception:
+                continue
+        if blocks:
+            self.send_message(cid, "\n\n".join(blocks), platform=platform)
+        else:
+            self.send_message(cid, "❌ 离线或无法连接到服务器", platform=platform)
 
     def _cmd_help(self, cid, platform):
         msg = ("🤖 <b>EmbyPulse 智能助理指南</b>\n\n"

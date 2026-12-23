@@ -131,6 +131,22 @@ def link_row(name: str, q=None):
         return None
 
 
+def link_row_by_uid(uid: str, q=None):
+    """按任意一台的 user_id 反查映射行（dict 或 None）。"""
+    u = str(uid or "").strip()
+    if not u:
+        return None
+    _q = q or query_db
+    try:
+        ensure_links_schema(_q)
+        row = _q(
+            "SELECT * FROM emby_user_links WHERE primary_id = ? OR emby1_id = ? OR emby2_id = ?",
+            (u, u, u), one=True)
+        return dict(row) if row is not None else None
+    except Exception:
+        return None
+
+
 _KEEP = object()
 
 
