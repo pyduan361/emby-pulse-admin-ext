@@ -752,13 +752,16 @@ def _user_center_url() -> str:
 
 
 def _src_switch_row(b) -> list:
-    """通用账号（两台都有）的「常规 / 追新」切换按钮行；单台账号返回空。"""
+    """通用账号（两台都有）的「常规 / 追新」切换按钮行；单台账号返回空。
+
+    回调带 :home 表示切完留在主菜单原地刷新（以前统一跳去个人中心，点按钮像「没反应」）。
+    """
     if not b or _src_of(b) != "both" or not _em2_on():
         return []
     cur = _bind_which(b)
     return [[
-        _btn(("✅ " if cur == 1 else "") + "常规", "p_src:1"),
-        _btn(("✅ " if cur == 2 else "") + "追新", "p_src:2"),
+        _btn(("✅ " if cur == 1 else "") + "常规", "p_src:1:home"),
+        _btn(("✅ " if cur == 2 else "") + "追新", "p_src:2:home"),
     ]]
 
 
@@ -2376,24 +2379,28 @@ def cmd_hot(bot, cid, args, platform="tg"):
     _say(bot, cid, "\n".join(lines), platform)
 
 
-_STATUS_CACHE = {"at": 0.0, "data": None}
+_STATUS_CACHE = {}
 
 
-def _status_snapshot() -> dict:
-    """并发拉 Emby，结果缓存 45 秒。
+def _status_snapshot(force: bool = False) -> dict:
+    """并发拉 Emby，结果按「当前来源」缓存 45 秒。
 
     以前是串行 4 个请求，其中 /emby/Items?Recursive=true 会在大库上扫全表，
     实测点一次「服务器状态」要等 6~10 秒。现在：
       · 媒体数量改走 /Items/Counts（Emby 内部只计数，不返回条目，快一个数量级）
       · 三个 HTTP + 一个本地查询并发跑，总耗时取最慢那个
       · 45 秒内复用上次结果，连点不会重复打 Emby
+      · 缓存按常规/追新分开存：通用账号切线路后看到的是对应那台的状态
     """
+    w = _ctx_which()
     now = time.time()
-    cached = _STATUS_CACHE["data"]
-    if cached and now - _STATUS_CACHE["at"] < 45:
-        return cached
+    cached = _STATUS_CACHE.get(w)
+    if cached and not force and now - cached["at"] < 45:
+        return cached["data"]
 
-    host = _emby_base()
+    host = _emby_base(w)
+    # 子线程读不到 _SRC_CTX，鉴权头必须在父线程按来源先取好，否则追新台会用常规台的密钥
+    hdrs = _emby_headers(w)
     out = {
         "ok": bool(host), "online": 0, "playing": 0, "today": 0,
         "movies": 0, "series": 0, "episodes": 0, "version": "",
@@ -2401,7 +2408,7 @@ def _status_snapshot() -> dict:
 
     def _counts():
         try:
-            d = requests.get(f"{host}/emby/Items/Counts", headers=_emby_headers(), timeout=8).json() or {}
+            d = requests.get(f"{host}/emby/Items/Counts", headers=hdrs, timeout=8).json() or {}
             out["movies"] = int(d.get("MovieCount") or 0)
             out["series"] = int(d.get("SeriesCount") or 0)
             out["episodes"] = int(d.get("EpisodeCount") or 0)
@@ -2410,7 +2417,7 @@ def _status_snapshot() -> dict:
 
     def _sessions():
         try:
-            sessions = requests.get(f"{host}/emby/Sessions", headers=_emby_headers(), timeout=8).json()
+            sessions = requests.get(f"{host}/emby/Sessions", headers=hdrs, timeout=8).json()
         except Exception as e:
             logger.warning(f"[状态] 会话查询失败: {e}")
             return
@@ -2433,17 +2440,19 @@ def _status_snapshot() -> dict:
 
     def _version():
         try:
-            info = requests.get(f"{host}/emby/System/Info", headers=_emby_headers(), timeout=8).json()
+            info = requests.get(f"{host}/emby/System/Info", headers=hdrs, timeout=8).json()
             out["version"] = info.get("Version", "") or ""
         except Exception:
             pass
 
     def _today():
         try:
-            r = query_db(
-                "SELECT COUNT(*) AS c FROM PlaybackActivity "
-                "WHERE DateCreated >= date('now','localtime')", one=True
-            )
+            from app.core.database import playback_source
+            with playback_source(w):
+                r = query_db(
+                    "SELECT COUNT(*) AS c FROM PlaybackActivity "
+                    "WHERE DateCreated >= date('now','localtime')", one=True
+                )
             if r:
                 out["today"] = int((r["c"] if "c" in r.keys() else r[0]) or 0)
         except Exception:
@@ -2456,8 +2465,7 @@ def _status_snapshot() -> dict:
     for t in threads:
         t.join(timeout=9)
 
-    _STATUS_CACHE["at"] = now
-    _STATUS_CACHE["data"] = out
+    _STATUS_CACHE[w] = {"at": now, "data": out}
     return out
 
 
@@ -2508,6 +2516,85 @@ def _emby_routes():
     return routes[:8]
 
 
+def _emby2_route():
+    """追新 Emby 的对外线路（emby2_public_url 优先，其次 emby2_host）。"""
+    try:
+        from app.core import emby_multi as _em
+        if not _em.emby2_configured():
+            return None
+        url = str(_em.public_host_of(2) or "").strip().rstrip("/")
+        if not url:
+            url = str(cfg.get("emby2_public_url") or cfg.get("emby2_host") or "").strip().rstrip("/")
+        if url:
+            return {"name": "追新线路", "url": url, "which": 2}
+    except Exception:
+        pass
+    return None
+
+
+def _allowed_whichs(cid) -> list:
+    """按 TG 用户的账号来源返回其「有权访问」的 Emby 实例列表。
+
+    仅常规 -> [1]；仅追新 -> [2]；通用 -> [1, 2]；未绑定普通用户只有常规权限。
+    未绑定的管理员保留全量（面板运维需要），避免普通用户看到无权实例的任何信息。
+    """
+    try:
+        b = get_binding(cid)
+    except Exception:
+        b = None
+    if b:
+        src = _src_of(b)
+        if src == "2":
+            return [2] if _em2_on() else [1]
+        if src == "both":
+            return [1, 2] if _em2_on() else [1]
+        return [1]
+    try:
+        from app.services import bot_admin as _ba
+        if _ba._can_manage_cmd(cid):
+            return [1, 2] if _em2_on() else [1]
+    except Exception:
+        pass
+    return [1]
+
+
+def _emby_routes_for(b=None, active=None):
+    """按账号来源给线路：仅常规只看常规，仅追新只看追新，通用两条都看。
+
+    active 指定当前生效来源，星标 📌 落在当前使用的线路上；其它情况默认常规。
+    """
+    src = _src_of(b) if b else "1"
+    r2 = _emby2_route()
+    if src == "2" and r2 is None:
+        # 追新未配置时回落到常规，避免状态页线路区空白
+        src = "1"
+    routes = []
+    if src in ("1", "both"):
+        for r in _emby_routes():
+            rr = dict(r)
+            rr["which"] = 1
+            if r2 and rr.get("name") in ("主线路", "未命名线路", "", None):
+                rr["name"] = "常规线路"
+            routes.append(rr)
+    if src in ("2", "both") and r2:
+        routes.append(r2)
+    routes = routes[:8]
+    try:
+        aw = int(active or (2 if src == "2" else 1))
+    except Exception:
+        aw = 1
+    star = False
+    for r in routes:
+        if r.get("which") == aw and not star:
+            r["main"] = True
+            star = True
+        else:
+            r["main"] = False
+    if not star and routes:
+        routes[0]["main"] = True
+    return routes
+
+
 def _route_ping(url, timeout=2.5):
     """测一条线路的延迟，失败返回 None。"""
     try:
@@ -2524,10 +2611,10 @@ def _route_ping(url, timeout=2.5):
 _SPEED_CACHE = {"key": "", "data": [], "at": 0.0}
 
 
-def _route_speed_cached(routes) -> list:
+def _route_speed_cached(routes, force: bool = False) -> list:
     key = ",".join(r["url"] for r in routes)
     now = time.time()
-    if key == _SPEED_CACHE["key"] and now - _SPEED_CACHE["at"] < 90:
+    if (not force) and key == _SPEED_CACHE["key"] and now - _SPEED_CACHE["at"] < 90:
         return _SPEED_CACHE["data"]
     data = _route_speed(routes)
     _SPEED_CACHE["key"] = key
@@ -2553,10 +2640,18 @@ def _route_speed(routes):
 
 
 def cmd_status(bot, cid, args, platform="tg"):
-    """服务器状态。含 Emby 线路，整页只给已绑定账号看。"""
+    """服务器状态。含 Emby 线路，整页只给已绑定账号看。
+
+    线路按账号来源展示：仅常规只显示常规线路，仅追新只显示追新线路，通用两条都显示；
+    统计数字跟随当前选中的来源（通用账号切到追新后看到的是追新那台的数据）。
+    args 带 refresh 时强制绕过 45 秒缓存（点「刷新」按钮用）。
+    """
     if not _require_bind(bot, cid, platform):
         return
-    d = _status_snapshot()
+    b = get_binding(cid)
+    _enter_src(b)
+    force = bool(args and any(str(a).lower() in ("refresh", "force", "1") for a in args))
+    d = _status_snapshot(force=force)
     if not d["ok"]:
         return _say(bot, cid, "❌ 未配置 Emby 地址", platform, _start_kb(cid))
 
@@ -2574,9 +2669,10 @@ def cmd_status(bot, cid, args, platform="tg"):
     if _can_manage(cid) and d["version"]:
         lines.append(f"⚙️ 服务版本：{_e(d['version'])}")
 
-    # Emby 线路：和网页面板同一份配置，未绑定的人进不来（函数入口已拦）
+    # Emby 线路：和网页面板同一份配置，按账号来源过滤（未绑定的人进不来，函数入口已拦）
     try:
-        speeds = _route_speed_cached(_emby_routes())
+        cur_w = _bind_which(b) if b else _ctx_which()
+        speeds = _route_speed_cached(_emby_routes_for(b, cur_w), force=force)
     except Exception as exc:
         logger.warning(f"[服务器状态] 线路测速失败: {exc}")
         speeds = []
@@ -2597,7 +2693,7 @@ def cmd_status(bot, cid, args, platform="tg"):
         lines.append("🌐 <b>Emby 线路</b>：后台还没配置公网入口")
     # 以前这里直接复用 _start_kb，等于把整个主面板又贴一遍——和 /start 的按钮完全重复。
     nav = [[
-        _btn("🔄 刷新", "u_status"),
+        _btn("🔄 刷新", "u_srefresh"),
         _btn("♻️ 返回主菜单", "p_home"),
     ]]
     if _can_manage(cid):
@@ -5713,7 +5809,10 @@ def _member_panel(cid) -> tuple:
     )
     rows = []
     if both:
-        rows.append([("🌐 常规", "p_src:1"), ("🌐 追新", "p_src:2")])
+        rows.append([
+            (("✅ " if cur_w == 1 else "🌐 ") + "常规", "p_src:1:me"),
+            (("✅ " if cur_w == 2 else "🌐 ") + "追新", "p_src:2:me"),
+        ])
     rows += [
         [("🔐 安全码", "p_safe"), ("🆘 忘记密码", "p_forgot")],
         [("🔑 改密码", "p_pass"), ("💠 我的设备", "u_devices")],
@@ -8044,13 +8143,20 @@ def _handle_panel_cb(action: str, cid, bot, platform="tg", mid=None):
         _pending_clear(cid)
         _panel_send(bot, cid, platform, _member_panel(cid))
     elif action.startswith("src:"):
-        # 通用账号在 TG 内切换「常规 / 追新」，后续命令都按选中的那台路由
+        # 通用账号在 TG 内切换「常规 / 追新」，后续命令都按选中的那台路由。
+        # p_src:<which>:home 主菜单里点 → 原地刷新主菜单；p_src:<which>:me 个人中心点 → 刷新个人中心。
+        # 老消息只有 p_src:<which>，按个人中心处理。
         _pending_clear(cid)
-        want = action.split(":", 1)[1]
+        _parts = action.split(":")
+        want = _parts[1] if len(_parts) > 1 else ""
+        page = _parts[2] if len(_parts) > 2 else "me"
         if not _set_binding_src(cid, want):
             return _say(bot, cid, "❌ 当前账号没有两台 Emby，无法切换线路。", platform,
                         _start_kb(cid))
-        _panel_send(bot, cid, platform, _member_panel(cid))
+        if page == "home":
+            cmd_start(bot, cid, [], platform)
+        else:
+            _panel_send(bot, cid, platform, _member_panel(cid))
     elif action in ("req", "req_progress", "req_query"):
         _pending_clear(cid)
         if not get_binding(cid):
@@ -8145,13 +8251,19 @@ def _handle_panel_cb(action: str, cid, bot, platform="tg", mid=None):
         _say(bot, cid, "该按钮已失效，发 /start 刷新面板。", platform, _cancel_kb())
 
 
-def _answer_cb_query_async(cq_id) -> None:
-    """及时应答按钮回执，但不让 Telegram 网络耗时阻塞后面的页面处理。"""
+def _answer_cb_query_async(cq_id, text: str = "") -> None:
+    """及时应答按钮回执，但不让 Telegram 网络耗时阻塞后面的页面处理。
+
+    text 非空时会在 TG 顶部弹一条轻提示（切线路这种「原地改页」看不出反馈时用）。
+    """
     def _work():
         try:
+            payload = {"callback_query_id": cq_id}
+            if text:
+                payload["text"] = text
             requests.post(
                 f"https://api.telegram.org/bot{cfg.get('tg_bot_token')}/answerCallbackQuery",
-                json={"callback_query_id": cq_id}, timeout=2.5,
+                json=payload, timeout=2.5,
             )
         except Exception:
             pass
@@ -8178,7 +8290,18 @@ def handle_callback(cq, bot) -> bool:
         return False
 
     cid = str(cq["message"]["chat"]["id"])
-    _answer_cb_query_async(cq.get("id"))
+    _toast = ""
+    if data.startswith("p_src:"):
+        try:
+            _pb = get_binding(cid)
+            _pw = data.split(":")[1] if len(data.split(":")) > 1 else ""
+            if _pb and _src_of(_pb) == "both":
+                _lbl = SRC_LABEL.get(2 if _pw == "2" else 1, "常规")
+                _toast = (f"当前已是{_lbl}线路" if _bind_which(_pb) == (2 if _pw == "2" else 1)
+                          else f"已切换到{_lbl}线路")
+        except Exception:
+            _toast = ""
+    _answer_cb_query_async(cq.get("id"), _toast)
     try:
         _enter_src(cid=cid)
     except Exception:
@@ -8257,6 +8380,8 @@ def handle_callback(cq, bot) -> bool:
             cmd_quota(bot, cid, [], "tg")
         elif action == "status":
             cmd_status(bot, cid, [], "tg")
+        elif action == "srefresh":
+            cmd_status(bot, cid, ["refresh"], "tg")
         elif action == "count":
             cmd_count(bot, cid, [], "tg")
         else:

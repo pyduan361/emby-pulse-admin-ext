@@ -8576,10 +8576,283 @@ class BotDualInstanceTest(unittest.TestCase):
             row_one = B._src_switch_row({"emby_src": "1"})
         self.assertEqual(len(row_both), 1)
         datas = [x["callback_data"] for x in row_both[0]]
-        self.assertEqual(datas, ["p_src:1", "p_src:2"])
+        self.assertEqual(datas, ["p_src:1:home", "p_src:2:home"])
         texts = [x["text"] for x in row_both[0]]
         self.assertTrue(texts[1].startswith("✅ "))
         self.assertEqual(row_one, [])
+
+    # ---------- 线路切换反馈 / 服务器状态按来源展示 ----------
+
+    def test_member_panel_marks_active_line_with_me_callbacks(self):
+        from app.services import bot_user as B
+        with mock.patch.object(B, "get_binding", return_value={
+                    "user_id": "u1", "username": "sakura",
+                    "emby_src": "both", "active_src": "2",
+                    "emby1_id": "u1", "emby2_id": "u2"}), \
+                mock.patch.object(B, "_expire_info", return_value=("长期有效", None, False)), \
+                mock.patch.object(B, "_points_balance", return_value=742), \
+                mock.patch.object(B, "_sec_get", return_value=None), \
+                mock.patch.object(B, "_em2_on", return_value=True):
+            text, kb = B._member_panel("10001")
+        flat = [(b["text"], b["callback_data"])
+                for row in kb["inline_keyboard"] for b in row]
+        self.assertIn(("✅ 追新", "p_src:2:me"), flat)
+        self.assertIn(("🌐 常规", "p_src:1:me"), flat)
+        self.assertIn("当前线路：<b>追新</b>", text)
+
+    def test_src_home_callback_refreshes_main_menu_in_place(self):
+        from app.services import bot_user as B
+        with mock.patch.object(B, "_pending_clear"), \
+                mock.patch.object(B, "_set_binding_src", return_value=True) as setb, \
+                mock.patch.object(B, "cmd_start") as start, \
+                mock.patch.object(B, "_panel_send") as psend:
+            B._handle_panel_cb("src:2:home", "10001", object(), "tg", mid=5)
+        setb.assert_called_once_with("10001", "2")
+        start.assert_called_once()
+        psend.assert_not_called()
+
+    def test_src_me_callback_refreshes_member_panel(self):
+        from app.services import bot_user as B
+        with mock.patch.object(B, "_pending_clear"), \
+                mock.patch.object(B, "_set_binding_src", return_value=True), \
+                mock.patch.object(B, "_member_panel", return_value=("T", {})) as mp, \
+                mock.patch.object(B, "_panel_send") as psend, \
+                mock.patch.object(B, "cmd_start") as start:
+            B._handle_panel_cb("src:1:me", "10001", "bot", "tg", mid=5)
+        mp.assert_called_once_with("10001")
+        psend.assert_called_once_with("bot", "10001", "tg", ("T", {}))
+        start.assert_not_called()
+
+    def test_src_callback_legacy_data_defaults_to_member_panel(self):
+        from app.services import bot_user as B
+        with mock.patch.object(B, "_pending_clear"), \
+                mock.patch.object(B, "_set_binding_src", return_value=True), \
+                mock.patch.object(B, "_member_panel", return_value=("T", {})), \
+                mock.patch.object(B, "_panel_send") as psend:
+            B._handle_panel_cb("src:2", "10001", "bot", "tg", mid=5)
+        psend.assert_called_once()
+
+    def test_routes_filtered_by_account_source(self):
+        from app.services import bot_user as B
+        reg = [{"name": "主线路", "url": "http://em.example:5895", "main": True}]
+        zx = {"name": "追新线路", "url": "http://w.example:5895", "which": 2}
+        with mock.patch.object(B, "_emby_routes", side_effect=lambda: [dict(x) for x in reg]), \
+                mock.patch.object(B, "_emby2_route", side_effect=lambda: dict(zx)):
+            r1 = B._emby_routes_for({"emby_src": "1"})
+            r2 = B._emby_routes_for({"emby_src": "2"})
+            rb = B._emby_routes_for({"emby_src": "both"}, active=2)
+        self.assertEqual([x["url"] for x in r1], ["http://em.example:5895"])
+        self.assertEqual(r1[0]["name"], "常规线路")
+        self.assertTrue(r1[0]["main"])
+        self.assertEqual([x["url"] for x in r2], ["http://w.example:5895"])
+        self.assertEqual(r2[0]["name"], "追新线路")
+        self.assertEqual([x["url"] for x in rb],
+                         ["http://em.example:5895", "http://w.example:5895"])
+        self.assertEqual([x["name"] for x in rb], ["常规线路", "追新线路"])
+        self.assertTrue(rb[1]["main"])
+        self.assertFalse(rb[0]["main"])
+
+    def test_cmd_status_shows_routes_by_source(self):
+        from app.services import bot_user as B
+        snap = {"ok": True, "online": 1, "playing": 0, "today": 0,
+                "movies": 2, "series": 3, "episodes": 4, "version": ""}
+        reg = [{"name": "主线路", "url": "http://em.example:5895", "main": True}]
+        zx = {"name": "追新线路", "url": "http://w.example:5895", "which": 2}
+        sent = []
+        for src in ("1", "2", "both"):
+            sent.clear()
+            binding = {"user_id": "u1", "username": "a", "emby_src": src,
+                       "active_src": "1", "emby1_id": "u1", "emby2_id": "u2"}
+            with mock.patch.object(B, "_require_bind", return_value=True), \
+                    mock.patch.object(B, "get_binding", return_value=binding), \
+                    mock.patch.object(B, "_enter_src"), \
+                    mock.patch.object(B, "_bind_which", return_value=1), \
+                    mock.patch.object(B, "_can_manage", return_value=False), \
+                    mock.patch.object(B, "_status_snapshot", return_value=snap), \
+                    mock.patch.object(B, "_emby_routes", side_effect=lambda: [dict(x) for x in reg]), \
+                    mock.patch.object(B, "_emby2_route", side_effect=lambda: dict(zx)), \
+                    mock.patch.object(B, "_route_speed_cached",
+                                      side_effect=lambda routes, force=False: [(r, 12) for r in routes]), \
+                    mock.patch.object(B, "_say", side_effect=lambda bot, cid, text, platform="tg", keyboard=None: sent.append(text)):
+                B.cmd_status(object(), "10001", [], "tg")
+            text = sent[-1]
+            if src == "1":
+                self.assertIn("em.example", text)
+                self.assertNotIn("w.example", text)
+            elif src == "2":
+                self.assertIn("w.example", text)
+                self.assertNotIn("em.example", text)
+            else:
+                self.assertIn("em.example", text)
+                self.assertIn("w.example", text)
+                self.assertIn("常规线路", text)
+                self.assertIn("追新线路", text)
+
+    def test_status_refresh_button_forces_refresh(self):
+        from app.services import bot_user as B
+        cq = {"id": "cb-r", "data": "u_srefresh",
+              "message": {"chat": {"id": 10001}, "message_id": 900}}
+        bot = object()
+        with mock.patch.object(B, "_answer_cb_query_async"), \
+                mock.patch.object(B, "_enter_src"), \
+                mock.patch.object(B, "cmd_status") as st, \
+                mock.patch.object(B, "_consume_msg"):
+            self.assertTrue(B.handle_callback(cq, bot))
+        st.assert_called_once_with(bot, "10001", ["refresh"], "tg")
+
+    def test_status_snapshot_cache_is_per_source(self):
+        from app.services import bot_user as B
+        calls = []
+
+        class _R:
+            def __init__(self, payload):
+                self.payload = payload
+
+            def json(self):
+                return self.payload
+
+        def fake_get(url, headers=None, timeout=None):
+            calls.append(url)
+            if "/Sessions" in url:
+                return _R([])
+            if "em.example" in url:
+                return _R({"MovieCount": 11, "SeriesCount": 1,
+                           "EpisodeCount": 2, "Version": "1.0"})
+            return _R({"MovieCount": 22, "SeriesCount": 2,
+                       "EpisodeCount": 3, "Version": "2.0"})
+
+        B._STATUS_CACHE.clear()
+        self.addCleanup(B._STATUS_CACHE.clear)
+        old_ctx = getattr(B._SRC_CTX, "which", 1)
+        self.addCleanup(lambda: setattr(B._SRC_CTX, "which", old_ctx))
+        with mock.patch.object(B, "_emby_base",
+                               side_effect=lambda which=None: ("http://em.example:5895"
+                                                               if int(which or 1) == 1
+                                                               else "http://w.example:5895")), \
+                mock.patch.object(B, "_emby_headers", return_value={}), \
+                mock.patch.object(B, "query_db", return_value=None), \
+                mock.patch.object(B.requests, "get", side_effect=fake_get):
+            B._SRC_CTX.which = 1
+            d1 = B._status_snapshot(force=True)
+            n_em = len([u for u in calls if "em.example" in u])
+            B._SRC_CTX.which = 2
+            d2 = B._status_snapshot(force=True)
+            B._SRC_CTX.which = 1
+            d1b = B._status_snapshot()
+            n_em_after = len([u for u in calls if "em.example" in u])
+        self.assertEqual(d1["movies"], 11)
+        self.assertEqual(d2["movies"], 22)
+        self.assertEqual(d1b["movies"], 11)
+        self.assertEqual(n_em, n_em_after)  # 同来源缓存命中，不再打 Emby
+
+    def test_status_snapshot_uses_matching_instance_headers(self):
+        """状态快照的子线程拿不到线程上下文：追新台请求必须用追新台的密钥。"""
+        from app.services import bot_user as B
+        seen = []
+
+        class _R:
+            def __init__(self, payload):
+                self.payload = payload
+
+            def json(self):
+                return self.payload
+
+        def fake_get(url, headers=None, timeout=None):
+            seen.append((url, (headers or {}).get("X-Emby-Token")))
+            if "/Sessions" in url:
+                return _R([])
+            return _R({"MovieCount": 1, "SeriesCount": 1,
+                       "EpisodeCount": 1, "Version": "x"})
+
+        B._STATUS_CACHE.clear()
+        self.addCleanup(B._STATUS_CACHE.clear)
+        old_ctx = getattr(B._SRC_CTX, "which", 1)
+        self.addCleanup(lambda: setattr(B._SRC_CTX, "which", old_ctx))
+        with mock.patch.object(B, "_emby_base",
+                               side_effect=lambda which=None: ("http://em.example"
+                                                               if int(which or 1) == 1
+                                                               else "http://w.example")), \
+                mock.patch.object(B, "_emby_headers",
+                                  side_effect=lambda which=None: {"X-Emby-Token":
+                                                                  "K2" if int(which or 1) == 2 else "K1"}), \
+                mock.patch.object(B, "query_db", return_value=None), \
+                mock.patch.object(B.requests, "get", side_effect=fake_get):
+            B._SRC_CTX.which = 2
+            d = B._status_snapshot(force=True)
+        self.assertEqual(d["movies"], 1)
+        self.assertFalse(any("em.example" in u for u, _ in seen))
+        w_calls = [(u, t) for u, t in seen if "w.example" in u]
+        self.assertTrue(w_calls)
+        self.assertTrue(all(t == "K2" for _, t in w_calls))
+
+    def test_allowed_whichs_follows_binding_source(self):
+        from app.services import bot_user as B
+        with mock.patch.object(B, "_em2_on", return_value=True):
+            with mock.patch.object(B, "get_binding", return_value={"emby_src": "1"}):
+                self.assertEqual(B._allowed_whichs("c1"), [1])
+            with mock.patch.object(B, "get_binding", return_value={"emby_src": "2"}):
+                self.assertEqual(B._allowed_whichs("c1"), [2])
+            with mock.patch.object(B, "get_binding", return_value={"emby_src": "both"}):
+                self.assertEqual(B._allowed_whichs("c1"), [1, 2])
+            with mock.patch.object(B, "get_binding", return_value=None):
+                self.assertEqual(B._allowed_whichs("c1"), [1])
+            with mock.patch.object(B, "get_binding", return_value=None), \
+                    mock.patch("app.services.bot_admin._can_manage_cmd", return_value=True):
+                self.assertEqual(B._allowed_whichs("c1"), [1, 2])
+
+    def test_latest_only_queries_allowed_instance(self):
+        from app.services import bot_service as BS
+        calls = []
+
+        class _R:
+            status_code = 200
+
+            def json(self):
+                return [{"Name": "E1", "Type": "Episode", "SeriesName": "S",
+                         "ParentIndexNumber": 1, "IndexNumber": 2,
+                         "DateCreated": "2026-01-01T00:00:00Z"}]
+
+        def fake_get(url, **kw):
+            calls.append(url)
+            return _R()
+
+        bot = object.__new__(BS.NotificationBot)
+        with mock.patch.object(BS, "_allowed_whichs", return_value=[2]), \
+                mock.patch.object(BS, "_emby_conn", side_effect=lambda w=1: ("http://w.example:5895" if w == 2 else "http://em.example:5895", "k")), \
+                mock.patch.object(BS, "get_admin_id", return_value="adm"), \
+                mock.patch.object(BS.requests, "get", side_effect=fake_get), \
+                mock.patch.object(BS.NotificationBot, "send_message") as sm:
+            bot._cmd_latest("c1", "tg")
+        self.assertTrue(calls)
+        self.assertTrue(all("w.example" in u for u in calls))
+        self.assertFalse(any("em.example" in u for u in calls))
+        self.assertIn("E1", sm.call_args[0][1])
+        self.assertNotIn("常规", sm.call_args[0][1])
+
+    def test_search_only_queries_allowed_instance(self):
+        from app.services import bot_service as BS
+        calls = []
+
+        class _R:
+            status_code = 200
+
+            def json(self):
+                return {"Items": [], "TotalRecordCount": 0}
+
+        def fake_get(url, **kw):
+            calls.append(url)
+            return _R()
+
+        bot = object.__new__(BS.NotificationBot)
+        with mock.patch.object(BS, "_allowed_whichs", return_value=[1]), \
+                mock.patch.object(BS, "_emby_conn", side_effect=lambda w=1: ("http://w.example:5895" if w == 2 else "http://em.example:5895", "k")), \
+                mock.patch.object(BS, "get_admin_id", return_value="adm"), \
+                mock.patch.object(BS.requests, "get", side_effect=fake_get), \
+                mock.patch.object(BS.NotificationBot, "send_message"):
+            bot._cmd_search("c1", "/search 测试", "tg")
+        self.assertTrue(calls)
+        self.assertTrue(all("em.example" in u for u in calls))
+        self.assertFalse(any("w.example" in u for u in calls))
 
     # ---------- 邀请码范围 ----------
 

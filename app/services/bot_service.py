@@ -62,6 +62,15 @@ def _whichs() -> list:
     return [1, 2] if _em2_on() else [1]
 
 
+def _allowed_whichs(cid) -> list:
+    """按当前 TG 用户的绑定来源裁剪可访问实例，普通用户不暴露无权实例的信息。"""
+    try:
+        from app.services import bot_user as _bu
+        return _bu._allowed_whichs(cid)
+    except Exception:
+        return _whichs()
+
+
 def _emby_conn(which=1):
     """按台取 (host, api_key)；追新未配置时返回 ('', '')。"""
     w = 2 if str(which) == "2" else 1
@@ -3058,7 +3067,7 @@ class NotificationBot:
 
     def _cmd_latest(self, cid, platform):
         try:
-            ws = _whichs()
+            ws = _allowed_whichs(cid)
             blocks, errs = [], []
             for w in ws:
                 host, key = _emby_conn(w)
@@ -3136,7 +3145,7 @@ class NotificationBot:
         parts = text.split(' ', 1)
         if len(parts) < 2: return self.send_message(chat_id, "🔍 请使用: /search 关键词", platform=platform)
         keyword = parts[1].strip()
-        ws = _whichs()
+        ws = _allowed_whichs(chat_id)
         blocks, errs = [], []
         try:
             for w in ws:
@@ -3877,7 +3886,7 @@ class NotificationBot:
                 _fire("week", "stats_week_done", "周榜")
 
     def _cmd_now(self, cid, platform):
-        ws = _whichs()
+        ws = _allowed_whichs(cid)
         blocks, got_any = [], False
         try:
             for w in ws:
@@ -3941,7 +3950,7 @@ class NotificationBot:
             self.send_message(cid, f"❌ 查询失败", platform=platform)
 
     def _cmd_check(self, cid, platform):
-        ws = _whichs()
+        ws = _allowed_whichs(cid)
         blocks, got_any = [], False
         for w in ws:
             host, key = _emby_conn(w)
