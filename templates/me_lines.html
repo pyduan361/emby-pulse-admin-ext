@@ -24,6 +24,12 @@
     .ln-ms { flex: 0 0 auto; font-size: 12px; font-weight: 800; color: #14663d; white-space: nowrap; font-variant-numeric: tabular-nums; }
     .ln-ms.bad { color: #c0392b; }
     .ln-test { flex: 0 0 auto; padding: 5px 11px; border: 1px solid #bcd8c4; border-radius: 999px; background: #fff; color: #14663d; font-size: 11.5px; font-weight: 700; cursor: pointer; }
+    .src-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; padding: 7px 8px 7px 14px; border-radius: 16px; background: #eef6f0; border: 1px solid #d9e9de; }
+    .src-row.hidden { display: none !important; }
+    .src-lbl { font-size: 12.5px; font-weight: 700; color: #14663d; white-space: nowrap; }
+    .src-seg { display: flex; gap: 2px; padding: 3px; border-radius: 999px; background: #fff; border: 1px solid #bcd8c4; }
+    .src-btn { padding: 4px 14px; border: none; border-radius: 999px; background: transparent; color: #7c8a80; font-size: 12.5px; font-weight: 700; cursor: pointer; transition: all .18s; }
+    .src-btn.active { background: linear-gradient(135deg, #1a7a4a, #0e4d2e); color: #fff; box-shadow: 0 2px 8px rgba(14, 77, 46, .22); }
     .coin-empty { padding: 22px 0; text-align: center; font-size: 12.5px; color: #7c8a80; }
     .m-note { margin: 10px 0 0; text-align: center; font-size: 11.5px; color: #a7b3aa; line-height: 1.6; }
     @media (min-width: 768px) { .m-page { max-width: 1080px; padding: 18px 24px 44px; } .m-hero { margin: 0; padding: 22px 24px 24px; border-radius: 24px; } .m-hero h1 { font-size: 26px; } }
@@ -42,6 +48,11 @@
     html.dark .ln-ms { color: #8fe0b3; }
     html.dark .ln-ms.bad { color: #f08a7a; }
     html.dark .ln-test { background: #1a2620; border-color: #2d5a40; color: #8fe0b3; }
+    html.dark .src-row { background: #15221a; border-color: #2f4437; }
+    html.dark .src-lbl { color: #7fd3a3; }
+    html.dark .src-seg { background: #1a2620; border-color: #2d5a40; }
+    html.dark .src-btn { color: #98a89d; }
+    html.dark .src-btn.active { background: linear-gradient(135deg, #1f8b56, #14663d); color: #fff; }
 </style>
 {% endblock %}
 
@@ -51,6 +62,10 @@
         <h1>Emby 线路</h1>
         <p>访问线路列表 · 点测速看是否可达</p>
     </header>
+    <div class="src-row hidden" id="linesSrcRow">
+        <span class="src-lbl"><i class="fa-solid fa-server" style="margin-right:4px"></i>当前 Emby</span>
+        <div class="src-seg" id="linesSrcSeg"></div>
+    </div>
     <div class="m-card">
         <div class="m-card-hd">
             <div class="m-card-t"><i class="fa-solid fa-network-wired"></i> 线路列表</div>
@@ -58,7 +73,7 @@
         </div>
         <div id="linesList"><div class="coin-empty">加载线路…</div></div>
     </div>
-    <p class="m-note">与后台「系统设置 → 公网访问入口」实时同步，列表第一项为首选主线路。<br>延迟为服务器侧测速，仅供参考；播放器里选线路以实际最快为准。</p>
+    <p class="m-note">常规账号展示面板的「公网访问入口」线路；追新账号展示追新专属入口，通用账号可在此切换。<br>延迟为服务器侧测速，仅供参考；播放器里选线路以实际最快为准。</p>
 </div>
 {% endblock %}
 
@@ -68,6 +83,42 @@ function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({
         '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
     }[c]));
+}
+function renderSrcSwitch(src, list) {
+    const row = document.getElementById('linesSrcRow');
+    const seg = document.getElementById('linesSrcSeg');
+    if (!row || !seg) return;
+    const items = (list || []).filter(x => x && (x.which === 1 || x.which === 2));
+    if (items.length < 2) { row.classList.add('hidden'); seg.innerHTML = ''; return; }
+    const cur = Number((src && src.which) || 1);
+    row.classList.remove('hidden');
+    seg.innerHTML = items.map(x => {
+        const w = Number(x.which);
+        return '<button type="button" class="src-btn' + (w === cur ? ' active' : '')
+            + '" data-which="' + w + '" onclick="switchLinesSource(' + w + ')">'
+            + esc(x.label || (w === 2 ? '追新' : '常规')) + '</button>';
+    }).join('');
+}
+let _switching = false;
+async function switchLinesSource(which) {
+    if (_switching) return;
+    const cur = document.querySelector('#linesSrcSeg .src-btn.active');
+    if (cur && Number(cur.dataset.which) === Number(which)) return;
+    _switching = true;
+    let d = null;
+    try {
+        const r = await fetch('/api/user/source', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ which: Number(which) })
+        });
+        d = await r.json();
+    } catch (e) { d = null; }
+    _switching = false;
+    if (!d || d.status !== 'success') {
+        alert((d && d.message) || '切换失败，稍后重试');
+        return;
+    }
+    await loadLines();
 }
 async function loadLines() {
     const box = document.getElementById('linesList');
@@ -79,6 +130,7 @@ async function loadLines() {
         box.innerHTML = '<div class="coin-empty">线路列表取不到，稍后重试</div>';
         return;
     }
+    renderSrcSwitch(d.source, d.sources);
     const rows = d.data || [];
     const cnt = document.getElementById('linesCount');
     if (cnt) cnt.textContent = '共 ' + rows.length + ' 条';
@@ -91,7 +143,7 @@ async function loadLines() {
         const tag = r.main ? '<span class="ln-tag">主线路</span>' : '<span class="ln-tag mute">备用</span>';
         return '<div class="ln-row' + (idx === 0 ? ' first' : '') + '">'
             + '<div class="ln-main"><div class="ln-t">' + esc(r.name || '未命名线路') + tag + '</div>'
-            + '<div class="ln-s">' + esc(r.host || '') + '</div></div>'
+            + '<div class="ln-s">' + esc(r.url || r.host || '') + '</div></div>'
             + '<span class="ln-ms" id="meLineMs' + idx + '">—</span>'
             + '<button type="button" class="ln-test" onclick="testLine(' + idx + ')">测速</button></div>';
     }).join('');

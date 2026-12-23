@@ -8347,3 +8347,106 @@ class CreateUserRollbackTest(unittest.TestCase):
         self.assertIn("read timeout", msg)
         self.assertEqual(delete.call_count, 1)
         self.assertIn("/emby/Users/nx", delete.call_args[0][0])
+
+
+class MemberLinesSourceTest(unittest.TestCase):
+    """个人中心「Emby 线路」按账号来源展示：仅常规→面板现有线路，仅追新→追新地址，通用→可切换。"""
+    setUp = MultiEmbyMergeTest.setUp
+    tearDown = MultiEmbyMergeTest.tearDown
+    _patch_all = MultiEmbyMergeTest._patch_all
+    _ctx = MultiEmbyMergeTest._ctx
+
+    class _Req:
+        def __init__(self, ru):
+            self.session = {"req_user": dict(ru)}
+
+        async def json(self):
+            return {}
+
+    def _patch_scope(self):
+        from app.core import member_scope as ms
+        return mock.patch.object(ms, "query_db", side_effect=self.db.q)
+
+    def _lines(self, req, extra_cfg=None):
+        from app.routers import views as V
+        patches = [self._ctx(), self._patch_scope()]
+        if extra_cfg:
+            patches.insert(1, mock.patch.dict(self.cfg.config, extra_cfg))
+        with patches[0]:
+            with patches[1]:
+                if extra_cfg:
+                    with patches[2]:
+                        return _json.loads(V.api_user_lines(req).body.decode("utf-8"))
+                return _json.loads(V.api_user_lines(req).body.decode("utf-8"))
+
+    def test_regular_only_user_sees_panel_route(self):
+        self.emby.add(1, "alice", uid="e1_alice")
+        req = self._Req({"Id": "e1_alice", "Name": "alice", "EmbyInstance": 1, "EmbyRawId": "e1_alice"})
+        out = self._lines(req)
+        self.assertEqual(out["status"], "success")
+        self.assertEqual(len(out["data"]), 1)
+        self.assertEqual(out["data"][0]["url"], self.emby.hosts[1])
+        self.assertEqual(out["source"], {"which": 1, "label": "常规"})
+        self.assertEqual(out["sources"], [{"which": 1, "label": "常规"}])
+
+    def test_new_only_user_sees_new_route(self):
+        self.emby.add(2, "bob", uid="e2_bob")
+        req = self._Req({"Id": "e2_bob", "Name": "bob", "EmbyInstance": 2, "EmbyRawId": "e2_bob"})
+        out = self._lines(req, {"emby2_public_url": "http://w.mlhyy.top:5895"})
+        self.assertEqual(out["status"], "success")
+        self.assertEqual(len(out["data"]), 1)
+        self.assertEqual(out["data"][0]["url"], "http://w.mlhyy.top:5895")
+        self.assertEqual(out["data"][0]["name"], "追新")
+        self.assertEqual(out["source"]["which"], 2)
+        self.assertEqual(out["sources"], [{"which": 2, "label": "追新"}])
+
+    def test_both_user_lines_follow_selection_and_switch(self):
+        import asyncio
+        from app.core import emby_multi as em
+        from app.core import member_scope as ms
+        from app.routers import media_request as M
+        self.emby.add(1, "alice", uid="e1_alice")
+        self.emby.add(2, "alice", uid="e2_alice")
+        em.ensure_links_schema(self.db.q)
+        em._save_link("alice", emby1_id="e1_alice", emby2_id="e2_alice",
+                      primary_id="e1_alice", q=self.db.q)
+
+        class _BodyReq(self._Req):
+            def __init__(inner, ru, body=None):
+                super().__init__(ru)
+                inner._body = body or {}
+
+            async def json(inner):
+                return inner._body
+
+        req = _BodyReq({"Id": "e1_alice", "Name": "alice", "EmbyInstance": 1, "EmbyRawId": "e1_alice"})
+        # 初始默认登录台（常规）
+        extra = {"emby2_public_url": "http://w.mlhyy.top:5895"}
+        out = self._lines(req, extra)
+        self.assertEqual(out["data"][0]["url"], self.emby.hosts[1])
+        self.assertEqual(out["source"]["which"], 1)
+        self.assertEqual([x["which"] for x in out["sources"]], [1, 2])
+        # 切到追新：线路跟着变
+        req._body = {"which": 2}
+        with self._ctx(), mock.patch.dict(self.cfg.config, extra), self._patch_scope(), \
+                mock.patch.object(M, "query_db", side_effect=self.db.q), \
+                mock.patch.object(em, "query_db", side_effect=self.db.q):
+            sw = asyncio.run(M.set_user_source(req))
+        self.assertEqual(sw["status"], "success")
+        self.assertEqual(req.session.get("member_src"), 2)
+        out2 = self._lines(req, extra)
+        self.assertEqual(out2["data"][0]["url"], "http://w.mlhyy.top:5895")
+        self.assertEqual(out2["source"]["which"], 2)
+        self.assertEqual([x["which"] for x in out2["sources"]], [1, 2])
+        # 切回常规
+        with self._ctx(), self._patch_scope():
+            self.assertTrue(ms.set_active(req, 1))
+        out3 = self._lines(req, extra)
+        self.assertEqual(out3["data"][0]["url"], self.emby.hosts[1])
+        self.assertEqual(out3["source"]["which"], 1)
+
+    def test_lines_page_has_source_switch_widget(self):
+        tpl = open(os.path.join(TEMPLATES_DIR, "me_lines.html"), encoding="utf-8").read()
+        for k in ("linesSrcRow", "linesSrcSeg", "switchLinesSource", "/api/user/source",
+                  "renderSrcSwitch", "r.url"):
+            self.assertIn(k, tpl)

@@ -793,10 +793,23 @@ def api_user_lines(request: Request):
             out.append({
                 "index": i,
                 "name": r.get("name") or "未命名线路",
+                "url": url,
                 "host": host,
                 "main": bool(r.get("main")),
             })
-        return JSONResponse({"status": "success", "data": out})
+        # 当前选中的来源与可切换来源（仅「通用」账号有两台时前端才显示切换按钮）
+        src_info = {"which": 1, "label": "常规"}
+        src_list = []
+        try:
+            from app.core import member_scope as _ms
+            _src = _ms.active(request)
+            src_info = {"which": int(_src.get("which") or 1), "label": _src.get("label") or "常规"}
+            src_list = [{"which": int(x.get("which") or 1), "label": x.get("label") or ""}
+                        for x in (_src.get("instances") or [])]
+        except Exception:
+            pass
+        return JSONResponse({"status": "success", "data": out,
+                             "source": src_info, "sources": src_list})
     except Exception as e:
         return JSONResponse({"status": "error", "message": f"线路读取失败: {str(e)}"})
 
