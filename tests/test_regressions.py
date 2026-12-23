@@ -7346,21 +7346,25 @@ class DashboardEmbySourceSwitchTest(unittest.TestCase):
         self.assertIn('id="live-source"', tpl)
 
     def test_dashboard_shows_total_library(self):
+        """2026-12-23 晚：去掉「总资源量 XXX 部」大数字，只保留明细一行。"""
         tpl = self._idx()
-        self.assertIn('id="lib-total"', tpl)
-        self.assertIn("总资源量", tpl)
+        self.assertNotIn('id="lib-total"', tpl)
+        self.assertNotIn('id="lib-movies"', tpl)
+        self.assertNotIn('id="lib-series"', tpl)
+        self.assertNotIn('id="lib-episodes"', tpl)
+        self.assertIn('id="lib-source-tag"', tpl)
         self.assertIn('id="lib-detail"', tpl)
         # 明细文案：电影 X 部 · 剧集 Y 部 · 共 Z 集
         self.assertIn("电影 <b>${fmtInt(movie)}</b> 部", tpl)
         self.assertIn("共 <b>${fmtInt(episode)}</b> 集", tpl)
 
     def test_total_counts_items_not_episodes(self):
-        """总资源量按「部」算（电影+剧集），不能把集数一起加进来。"""
+        """不再计算「部」总数，也不允许把部数与集数混加成一个数。"""
         tpl = self._idx()
         seg = tpl[tpl.index("function renderLibrary("):]
         seg = seg[:seg.index("async function loadLibrary()")]
-        self.assertIn("const total = movie + series;", seg)
-        self.assertNotIn("movie + series + episode", seg)
+        self.assertNotIn("movie + series", seg)
+        self.assertNotIn("+ episode", seg)
 
     def test_switch_reloads_scoped_data(self):
         tpl = self._idx()

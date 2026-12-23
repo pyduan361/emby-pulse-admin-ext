@@ -28,13 +28,12 @@
         .p-head-index #range-seg { flex-basis: auto; width: auto; margin-top: 0; order: 3; }
         .p-head-index .p-head-refresh { position: static; order: 4; }
     }
-    /* 总资源量卡片：与 KPI 同一套外观，数值下补一行明细说明 */
-    .p-lib-sum { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+    /* 媒体库储量卡片：不显示总数，只显示明细一行（电影 X 部 · 剧集 Y 部 · 共 Z 集） */
     .p-lib-detail {
-        margin-top: 6px; font-size: 12px; line-height: 1.6; font-weight: 600;
-        color: var(--p-muted, #6b7280);
+        margin-top: 10px; font-size: 15px; line-height: 1.7; font-weight: 600;
+        color: var(--p-muted, #6b7280); font-variant-numeric: tabular-nums;
     }
-    .p-lib-detail b { color: var(--p-text, #111827); font-variant-numeric: tabular-nums; }
+    .p-lib-detail b { color: var(--p-text, #111827); font-size: 20px; font-weight: 800; }
     .p-src-tag {
         display: inline-flex; align-items: center; gap: 4px; margin-left: 6px;
         padding: 1px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 800;
@@ -115,30 +114,13 @@
         </div>
     </div>
 
-    <!-- ============ 媒体库储量（跟随顶栏选择的来源） ============ -->
-    <div class="p-grid p-grid-4 mb-4">
-        <div class="p-kpi">
-            <div class="p-kpi-label">
-                <i class="fa-solid fa-database"></i> 总资源量
-                <span class="p-src-tag" id="lib-source-tag">EMBY1</span>
-            </div>
-            <div class="p-kpi-value p-lib-sum">
-                <span id="lib-total" class="p-num">—</span><span class="p-kpi-unit">部</span>
-            </div>
-            <div class="p-lib-detail" id="lib-detail">电影 — 部 · 剧集 — 部 · 共 — 集</div>
+    <!-- ============ 媒体库储量（跟随顶栏选择的来源，只显示明细） ============ -->
+    <div class="p-kpi mb-4">
+        <div class="p-kpi-label">
+            <i class="fa-solid fa-database"></i> 媒体库储量
+            <span class="p-src-tag" id="lib-source-tag">EMBY1</span>
         </div>
-        <div class="p-kpi">
-            <div class="p-kpi-label"><i class="fa-solid fa-film"></i> 电影</div>
-            <div class="p-kpi-value"><span id="lib-movies" class="p-num">—</span><span class="p-kpi-unit">部</span></div>
-        </div>
-        <div class="p-kpi">
-            <div class="p-kpi-label"><i class="fa-solid fa-tv"></i> 剧集</div>
-            <div class="p-kpi-value"><span id="lib-series" class="p-num">—</span><span class="p-kpi-unit">部</span></div>
-        </div>
-        <div class="p-kpi">
-            <div class="p-kpi-label"><i class="fa-solid fa-layer-group"></i> 总集数</div>
-            <div class="p-kpi-value"><span id="lib-episodes" class="p-num">—</span><span class="p-kpi-unit">集</span></div>
-        </div>
+        <div class="p-lib-detail" id="lib-detail">电影 — 部 · 剧集 — 部 · 共 — 集</div>
     </div>
 
     <!-- ============ 趋势 + 正在播放 ============ -->
@@ -532,15 +514,7 @@ function libSourceName(which) {
 function renderLibrary(lib, which) {
     const c = lib || {};
     const movie = Number(c.movie || 0), series = Number(c.series || 0), episode = Number(c.episode || 0);
-    // 「总资源量」按「部」算：电影部数 + 剧集部数。集数是另一维度，
-    // 直接把三种数字相加会得到没有意义的 187244（部 + 集混算）。
-    const total = movie + series;
     const name = libSourceName(which);
-
-    document.getElementById('lib-total').textContent = fmtInt(total);
-    document.getElementById('lib-movies').textContent = fmtInt(movie);
-    document.getElementById('lib-series').textContent = fmtInt(series);
-    document.getElementById('lib-episodes').textContent = fmtInt(episode);
 
     const tag = document.getElementById('lib-source-tag');
     if (tag) tag.textContent = name;
