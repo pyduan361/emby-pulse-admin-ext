@@ -1000,7 +1000,7 @@ class NotificationBot:
     # 更新第 21 集时 Series.DateCreated 一动不动，靠它永远发现不了新集。
     _SCAN_TYPES = "Movie,Episode"
     _SCAN_FIELDS = ("DateCreated,Path,Size,SeriesId,SeriesName,ParentIndexNumber,"
-                    "IndexNumber,ProductionYear,CommunityRating,RunTimeTicks")
+                    "IndexNumber,ProductionYear,CommunityRating,RunTimeTicks,Genres")
 
     def _lib_state(self, k, default=""):
         try:
@@ -1247,6 +1247,68 @@ class NotificationBot:
 
     # ---------- 入库通知文案：技术信息提取 ----------
 
+    # 题材 → 大类。Emby 的 Genres 是「动画 / 奇幻 / 古装」这类题材，
+    # 用户想看的是「这部属于什么类」，所以先按题材归类，再按 Type 兜底。
+    _KIND_RULES = (
+        ("动漫", ("动画", "动漫", "anime", "国漫", "日漫")),
+        ("综艺", ("综艺", "真人秀", "脱口秀", "访谈", "选秀", "晚会", "talk show")),
+        ("纪录片", ("纪录片", "documentary", "记录片", "纪实")),
+        ("儿童", ("儿童", "少儿", "亲子", "kids", "family")),
+    )
+
+    # 路径兜底：Emby 里题材没刮到（新番刚入库还没洗干净元数据）时，
+    # 靠媒体库目录名判断，比如 /media/动漫/仙逆/... 必然是动漫
+    _PATH_KIND_HINTS = (
+        ("动漫", ("动漫", "动画", "anime", "番剧", "国漫")),
+        ("综艺", ("综艺", "真人秀", "variety")),
+        ("纪录片", ("纪录片", "documentary")),
+        ("儿童", ("少儿", "儿童", "kids")),
+    )
+
+    @classmethod
+    def _lib_kind(cls, info, series_info=None):
+        """判断这条入库属于什么类：动漫 / 电影 / 剧集 / 综艺 / 纪录片 / 儿童。
+
+        依据优先级：剧集级题材 > 条目题材 > 路径目录名 > 条目 Type。
+        单集的 Genres 常常是空的（题材挂在剧集上），所以要把剧集详情传进来。
+        """
+        info = info or {}
+        series_info = series_info or {}
+        genres = []
+        for src in (series_info, info):
+            for g in (src.get("Genres") or []):
+                genres.append(str(g))
+        txt = " ".join(genres).lower()
+
+        # 电影永远是「电影」，题材再怎么写也不该被归成动漫
+        if (info.get("Type") or "") == "Movie":
+            if any(k in txt for k in cls._KIND_RULES[3][1]):
+                return "儿童"
+            return "电影"
+
+        for label, keys in cls._KIND_RULES:
+            if any(k.lower() in txt for k in keys):
+                return label
+
+        path = str(series_info.get("Path") or info.get("Path") or "").lower()
+        for label, keys in cls._PATH_KIND_HINTS:
+            if any(k in path for k in keys):
+                return label
+
+        return "剧集" if (info.get("Type") in ("Episode", "Series", "Season")) else ""
+
+    @staticmethod
+    def _lib_genres(info, series_info=None, limit=3):
+        """题材标签，如「奇幻 / 冒险 / 古装」；剧集级优先，条目级补充。"""
+        out, seen = [], set()
+        for src in (series_info or {}, info or {}):
+            for g in (src.get("Genres") or []):
+                s = str(g).strip()
+                if s and s not in seen:
+                    seen.add(s)
+                    out.append(s)
+        return " / ".join(out[:limit])
+
     _QUALITY_SRC = (("remux", "REMUX"), ("blu-ray", "BluRay"), ("bluray", "BluRay"),
                     ("web-dl", "WEB-DL"), ("webdl", "WEB-DL"), ("web-rip", "WEBRip"),
                     ("webrip", "WEBRip"), ("hdtv", "HDTV"), ("dvdrip", "DVDRip"))
@@ -1373,19 +1435,25 @@ class NotificationBot:
         for k, v in (self._lib_detail(it.get("Id")) or {}).items():
             if v not in (None, "", [], {}):
                 info[k] = v
+        # 单集的题材/类型挂在剧集上，得单独取一次剧集详情
+        series_info = self._lib_detail(it.get("SeriesId")) if is_ep else {}
 
         quality, codec = self._lib_tech(info)
         rating = self._fmt_rating(info.get("CommunityRating"))
-        year = info.get("ProductionYear") or ""
+        year = info.get("ProductionYear") or (series_info.get("ProductionYear") if is_ep else "") or ""
         size_s = self._fmt_size(self._item_size(info) or self._item_size(it))
         old_s = self._fmt_size(old_size)
         overview = self._plain(info.get("Overview"), 200)
         if not overview and is_ep:
             # 单集没写简介时，用所属剧集的简介兜底
-            overview = self._plain((self._lib_detail(it.get("SeriesId")) or {}).get("Overview"), 200)
+            overview = self._plain((series_info or {}).get("Overview"), 200)
+
+        # 类型：动漫 / 电影 / 剧集 / 综艺 / 纪录片 / 儿童
+        kind = self._lib_kind(info, series_info)
+        genres = self._lib_genres(info, series_info)
 
         if is_ep:
-            icon = "📺"
+            icon = {"动漫": "🌸", "综艺": "🎤", "纪录片": "🎥", "儿童": "🧸"}.get(kind, "📺")
             series = info.get("SeriesName") or it.get("SeriesName") or "未知剧集"
             s, e = it.get("ParentIndexNumber"), it.get("IndexNumber")
             tag = f" S{int(s):02d}E{int(e):02d}" if (s is not None and e is not None) else ""
@@ -1394,7 +1462,7 @@ class NotificationBot:
                 tag += f" {ep_name}"
             title = f"{series}{tag}"
         else:
-            icon = "🎬"
+            icon = {"动漫": "🌸", "综艺": "🎤", "纪录片": "🎥", "儿童": "🧸"}.get(kind, "🎬")
             title = str(info.get("Name") or it.get("Name") or "未知")
 
         if mode == "update":
@@ -1407,6 +1475,10 @@ class NotificationBot:
             done = "💾 入库完成！"
 
         lines = [head, "", f"{icon} {html.escape(title)}"]
+        # 类型行：动漫 / 电影 / 剧集 / 综艺 / 纪录片 + 题材标签（如「奇幻 / 冒险」）
+        kind_txt = " / ".join(x for x in (kind, genres) if x)
+        if kind_txt:
+            lines.append(f"🏷️ {html.escape(kind_txt)}")
         tech = []
         if quality:
             tech.append(f"🎬 {quality}")
@@ -1455,10 +1527,15 @@ class NotificationBot:
         rating = self._fmt_rating(info.get("CommunityRating"))
         year = info.get("ProductionYear") or ""
         overview = self._plain(info.get("Overview"), 180)
+        kind = self._lib_kind(info, detail)
+        genres = self._lib_genres(info, detail)
 
         lines = ["🎉 <b>叮咚~ 新番收容成功！</b>", "",
                  "仓库又进新货了呢！快来看看是什么宝藏！✨", "",
                  f"📺 <b>新番收容：《{html.escape(str(series))}》{se}{rng} (共{len(eps)}集)</b>"]
+        kind_txt = " / ".join(x for x in (kind, genres) if x)
+        if kind_txt:
+            lines.append(f"🏷️ {html.escape(kind_txt)}")
         # 汇总行只放分辨率（样例口径），片源码放哪家留给单条通知说
         res_only = quality.split()[-1] if quality else ""
         row1 = []
@@ -1501,9 +1578,12 @@ class NotificationBot:
             poster_id = it.get("SeriesId") if is_ep else it.get("Id")
             kind = "episode" if is_ep else "movie"
 
-        # 海报取所属剧集：单集自身一般没有 Primary 图
-        primary_io = self._download_emby_image(poster_id, "Primary") if poster_id else None
-        backdrop_io = self._download_emby_image(poster_id, "Backdrop") if poster_id else None
+        # 海报取所属剧集：单集自身一般没有 Primary 图。多级回退见 _lib_poster_pair
+        src = dict(eps[0] if eps else it or {})
+        for k in ("Type", "SeriesId", "Id", "SeriesPrimaryImageTag", "ParentBackdropItemId"):
+            if not src.get(k) and (it or {}).get(k):
+                src[k] = it.get(k)
+        primary_io, backdrop_io = self._lib_poster_pair(src) if poster_id else (None, None)
         img_io = primary_io or backdrop_io
         if img_io is None and poster_id:
             # 重试后仍取不到封面：宁可发纯文字，也不把外站通用兜底图当成这部的海报
@@ -2094,15 +2174,23 @@ class NotificationBot:
 
         2026-12-20 15:58 库扫描一次补推 34 条，上游恰好 502，原来单次静默返回 None，
         整批入库通知都拿到同一张外站通用兜底图（看起来就是「海报不对」）。
+
+        2026-12-22 修正两个坑：
+        1. 原来传了 image_tag 就**不带 api_key**（三元表达式二选一），等于匿名请求，
+           有 tag 时必然 401 → 通知直接没图。改成 tag 与 api_key 同时带上。
+        2. 带上 UA：部分反代对空 UA 直接 403。
         """
         key = cfg.get("emby_api_key"); host = cfg.get("emby_host")
         if not key or not host or not item_id: return None
-        url = f"{host}/emby/Items/{item_id}/Images/{img_type}?maxHeight=800&maxWidth=600&quality=90"
-        url += f"&tag={image_tag}" if image_tag else f"&api_key={key}"
+        url = f"{host}/emby/Items/{item_id}/Images/{img_type}"
+        params = {"maxHeight": 800, "maxWidth": 600, "quality": 90, "api_key": key}
+        if image_tag:
+            params["tag"] = image_tag
         last = ""
         for attempt in range(3):
             try:
-                res = requests.get(url, timeout=12)
+                res = requests.get(url, params=params, timeout=12,
+                                   headers={"User-Agent": "EmbyPulse/1.0"})
                 if res.status_code == 200 and res.content:
                     return io.BytesIO(res.content)
                 last = f"HTTP {res.status_code}"
@@ -2115,6 +2203,47 @@ class NotificationBot:
                 time.sleep(0.4 * (attempt + 1))
         logger.warning(f"[图片] 取图失败 {item_id}/{img_type}: {last or '空响应'}")
         return None
+
+    def _lib_poster_pair(self, it):
+        """入库通知的封面：竖版主图 + 横版背景，多级回退。
+
+        2026-12-22 有一批（尤其新番单集）SeriesId 的 Primary 取不到，
+        但图其实在库里，只是挂在 Thumb / ParentBackdrop 上，于是通知裸奔。
+        这里按「剧集主图(带 tag) → 自身主图 → Thumb → 父级背景」依次试，
+        两路各自独立回退，取到就停。
+        """
+        it = it or {}
+        # 扫描列表只取少量字段，图片 tag / 父级背景 id 要从详情里补
+        if it.get("Id") and not (it.get("SeriesPrimaryImageTag") or it.get("ParentBackdropItemId")):
+            det = self._lib_detail(it.get("Id")) or {}
+            for k in ("SeriesPrimaryImageTag", "ParentBackdropItemId", "SeriesId", "ImageTags", "BackdropImageTags"):
+                if not it.get(k) and det.get(k):
+                    it[k] = det.get(k)
+        is_ep = (it.get("Type") or "") == "Episode"
+        sid = it.get("SeriesId")
+        iid = it.get("Id")
+        poster_id = sid if is_ep else (sid or iid)
+        stag = it.get("SeriesPrimaryImageTag")
+        pbid = it.get("ParentBackdropItemId")
+
+        prim = None
+        for xid, typ, tag in ((poster_id, "Primary", stag), (iid, "Primary", None),
+                              (poster_id, "Thumb", None), (iid, "Thumb", None)):
+            if not xid:
+                continue
+            prim = self._download_emby_image(xid, typ, tag)
+            if prim is not None:
+                break
+
+        back = None
+        for xid, typ in ((poster_id, "Backdrop"), (pbid, "Backdrop"), (iid, "Backdrop")):
+            if not xid:
+                continue
+            back = self._download_emby_image(xid, typ)
+            if back is not None:
+                break
+        return prim, back
+
 
     def _get_wecom_token(self):
         corpid = cfg.get("wecom_corpid"); corpsecret = cfg.get("wecom_corpsecret")
