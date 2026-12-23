@@ -321,12 +321,12 @@ async def register_page(request: Request, invite: str = ""):
     if _sc not in ("1", "2", "both"):
         _sc = "1"
     if _sc == "both":
-        _sc_text = "常规、追新（同名账号）" if has2 else "常规"
+        _sc_text = "常规 + 追新（同名账号）" if has2 else "常规账号"
     elif _sc == "2":
-        _sc_text = "追新" if has2 else "追新（未启用）"
+        _sc_text = "追新账号" if has2 else "追新（未启用）"
     else:
         _sc = "1"
-        _sc_text = "常规"
+        _sc_text = "常规账号"
     return templates.TemplateResponse("register.html", {
         "request": request, "code": "", "valid": True, "closed": False,
         "open_mode": True, "days": open_days(),
@@ -349,12 +349,12 @@ def _invite_scope_of(invite):
     except Exception:
         has2 = False
     if scope == "both":
-        text = "常规、追新（同名账号）" if has2 else "常规"
+        text = "常规 + 追新（同名账号）" if has2 else "常规账号"
     elif scope == "2":
         # 追新未配置时保留原范围并标注未启用，不显示成「常规」误导用户
-        text = "追新" if has2 else "追新（未启用）"
+        text = "追新账号" if has2 else "追新（未启用）"
     else:
-        scope, text = "1", "常规"
+        scope, text = "1", "常规账号"
     return scope, text
 
 
@@ -370,7 +370,7 @@ async def invite_page(code: str, request: Request):
         except (TypeError, ValueError):
             days = 0
     client_url = cfg.get("client_download_url") or "https://emby.media/download.html"
-    emby_scope, scope_text = _invite_scope_of(invite) if valid else ("1", "常规")
+    emby_scope, scope_text = _invite_scope_of(invite) if valid else ("1", "常规账号")
     # 邀请码注册不受普通注册开关影响：未开放注册时有效邀请码仍可完成注册
     return templates.TemplateResponse("register.html", {
         "request": request, "code": (code or "").strip(), "valid": valid, "closed": False,

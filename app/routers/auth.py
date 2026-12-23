@@ -125,11 +125,11 @@ async def api_invite_check(code: str = ""):
 def _scope_label(scope: str, has_second: bool = True) -> str:
     s = str(scope or "1").strip().lower()
     if s == "both":
-        return "常规、追新" if has_second else "常规"
+        return "常规 + 追新（同名账号）" if has_second else "常规账号"
     if s == "2":
         # 仅追新的范围在追新未配置时不能悄悄改写成常规，文案直接标明未启用
-        return "追新" if has_second else "追新（未启用）"
-    return "常规"
+        return "追新账号" if has_second else "追新（未启用）"
+    return "常规账号"
 
 
 def _register_targets(scope: str, has_second: bool):

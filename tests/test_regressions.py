@@ -6025,7 +6025,7 @@ class MultiEmbyMergeTest(unittest.TestCase):
         body = _json.loads(resp.body.decode("utf-8"))
         self.assertEqual(body["status"], "success")
         self.assertEqual(body["emby_scope"], "2")
-        self.assertEqual(body["scope_text"], "追新")
+        self.assertEqual(body["scope_text"], "追新账号")
 
     def test_second_emby_settings_roundtrip_and_validation(self):
         from app.routers import system as S
@@ -7931,10 +7931,10 @@ class EmbyNamingTest(unittest.TestCase):
 
     def test_scope_label_uses_new_names(self):
         from app.routers import auth as A
-        self.assertEqual(A._scope_label("both", True), "常规、追新")
-        self.assertEqual(A._scope_label("both", False), "常规")
-        self.assertEqual(A._scope_label("2", True), "追新")
-        self.assertEqual(A._scope_label("1", True), "常规")
+        self.assertEqual(A._scope_label("both", True), "常规 + 追新（同名账号）")
+        self.assertEqual(A._scope_label("both", False), "常规账号")
+        self.assertEqual(A._scope_label("2", True), "追新账号")
+        self.assertEqual(A._scope_label("1", True), "常规账号")
 
     def test_templates_do_not_show_old_names(self):
         for fn in ("settings.html", "users.html", "me.html", "index.html"):
@@ -7970,16 +7970,16 @@ class RegisterScopeTest(unittest.TestCase):
     def test_scope_labels_when_second_missing(self):
         from app.routers import auth as A, views as V
         self.assertEqual(A._scope_label("2", False), "追新（未启用）")
-        self.assertEqual(A._scope_label("2", True), "追新")
-        self.assertEqual(A._scope_label("both", False), "常规")
-        self.assertEqual(A._scope_label("1", False), "常规")
+        self.assertEqual(A._scope_label("2", True), "追新账号")
+        self.assertEqual(A._scope_label("both", False), "常规账号")
+        self.assertEqual(A._scope_label("1", False), "常规账号")
         with mock.patch("app.core.emby_multi.emby2_configured", return_value=False):
             scope, text = V._invite_scope_of({"emby_scope": "2"})
         self.assertEqual(scope, "2")
         self.assertEqual(text, "追新（未启用）")
         with mock.patch("app.core.emby_multi.emby2_configured", return_value=False):
             scope, text = V._invite_scope_of({"emby_scope": "both"})
-        self.assertEqual(text, "常规")
+        self.assertEqual(text, "常规账号")
 
     def test_gen_invite_rejects_only_new_when_disabled(self):
         from types import SimpleNamespace
@@ -8009,3 +8009,27 @@ class RegisterScopeTest(unittest.TestCase):
         st = open(os.path.join(TEMPLATES_DIR, "settings.html"), encoding="utf-8").read()
         self.assertIn("「仅追新」会提示无法注册", st)
         self.assertNotIn("或「仅追新」会自动回落到常规建号", st)
+
+
+class InviteScopeUxTest(unittest.TestCase):
+    """生成邀请码时按「仅常规 / 仅追新 / 通用」三种类型区分，避免发错码。"""
+
+    def test_users_template_has_three_scope_types_and_helper(self):
+        tpl = open(os.path.join(TEMPLATES_DIR, "users.html"), encoding="utf-8").read()
+        for k in ("邀请码类型（决定建号落到哪台）", "仅常规 · 只创建常规账号",
+                  "仅追新 · 只创建追新账号", "通用 · 同时创建常规 + 追新（同名账号）",
+                  'id="invite-scope-hint"', "onInviteScopeChange()", "inviteScopeInfo(",
+                  "'通用'", "'仅追新'", "'仅常规'", "邀请码类型："):
+            self.assertIn(k, tpl)
+        # 列表徽标不再用旧的「两台都有」叫法表示通用码
+        self.assertNotIn(">两台都有</span>", tpl)
+
+    def test_settings_open_reg_scope_uses_general_label(self):
+        st = open(os.path.join(TEMPLATES_DIR, "settings.html"), encoding="utf-8").read()
+        self.assertIn("通用 · 同时创建常规 + 追新（同名）", st)
+
+    def test_invite_scope_texts_are_unambiguous(self):
+        from app.routers import auth as A
+        self.assertEqual(A._scope_label("1", True), "常规账号")
+        self.assertEqual(A._scope_label("2", True), "追新账号")
+        self.assertEqual(A._scope_label("both", True), "常规 + 追新（同名账号）")

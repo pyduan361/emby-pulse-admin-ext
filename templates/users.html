@@ -551,12 +551,13 @@
                 <input type="number" id="invite-count" value="1" min="1" max="50" class="w-full px-4 py-3 rounded-xl border border-gray-200/80 dark:border-white/10 bg-gray-50 dark:bg-black/20 outline-none text-[13px] focus:ring-2 focus:ring-emerald-500 shadow-sm">
             </div>
             <div>
-                <label class="block text-[11px] font-bold text-gray-500 mb-2 uppercase">注册到哪几台 Emby</label>
-                <select id="invite-emby-scope" class="w-full px-4 py-3 rounded-xl border border-gray-200/80 dark:border-white/10 bg-gray-50 dark:bg-black/20 outline-none text-[13px] focus:ring-2 focus:ring-emerald-500 shadow-sm cursor-pointer">
-                    <option value="1">仅常规</option>
-                    <option value="2">仅追新</option>
-                    <option value="both">常规、追新（相同用户名）</option>
+                <label class="block text-[11px] font-bold text-gray-500 mb-2 uppercase">邀请码类型（决定建号落到哪台）</label>
+                <select id="invite-emby-scope" onchange="onInviteScopeChange()" class="w-full px-4 py-3 rounded-xl border border-gray-200/80 dark:border-white/10 bg-gray-50 dark:bg-black/20 outline-none text-[13px] focus:ring-2 focus:ring-emerald-500 shadow-sm cursor-pointer">
+                    <option value="1">仅常规 · 只创建常规账号</option>
+                    <option value="2">仅追新 · 只创建追新账号</option>
+                    <option value="both">通用 · 同时创建常规 + 追新（同名账号）</option>
                 </select>
+                <p id="invite-scope-hint" class="text-[10.5px] text-gray-500 dark:text-gray-400 leading-relaxed mt-2 pl-1">只给这个人开常规号：用「仅常规」邀请码，注册后只创建常规账号。</p>
             </div>
             <div>
                 <label class="block text-[11px] font-bold text-gray-500 mb-2 uppercase">权限继承源 (全量克隆)</label>
@@ -747,7 +748,7 @@ function renderInvites() {
                     ${inv.code}
                     <button onclick="copyToClipboard('${fullLink}')" class="ml-2 px-1.5 py-0.5 text-[10px] text-brand-500 bg-brand-50 dark:bg-brand-500/10 rounded hover:bg-brand-100 transition"><i class="fa-regular fa-copy"></i></button>
                 </td>
-                <td class="px-4 py-3 text-[12px] whitespace-nowrap text-center">${inv.emby_scope === 'both' ? '<span class="px-2 py-0.5 rounded bg-brand-50 text-brand-600 dark:bg-brand-500/15 dark:text-brand-300 text-[10px] font-bold">两台都有</span>' : (inv.emby_scope === '2' ? '<span class="px-2 py-0.5 rounded bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-300 text-[10px] font-bold">仅追新</span>' : '<span class="px-2 py-0.5 rounded bg-teal-50 text-teal-600 dark:bg-teal-500/15 dark:text-teal-300 text-[10px] font-bold">仅常规</span>')}</td>
+                <td class="px-4 py-3 text-[12px] whitespace-nowrap text-center">${(() => { const s = inviteScopeInfo(inv.emby_scope); return `<span class="px-2 py-0.5 rounded ${s.cls} text-[10px] font-bold" title="${s.tip}">${s.label}</span>`; })()}</td>
                 <td class="px-4 py-3 text-[12px] whitespace-nowrap text-center">${daysText}</td>
                 <td class="px-4 py-3 whitespace-nowrap text-center">${statusBadge}</td>
                 <td class="px-4 py-3 text-[11px] text-gray-500 font-mono whitespace-nowrap text-center">${dateStr}</td>
@@ -1482,12 +1483,19 @@ async function generateInvite(e) {
             const container = document.getElementById('invite-links-container');
             container.innerHTML = "";
             generatedInviteCodes = json.codes.slice();
+            const _scopeInfo = inviteScopeInfo(json.emby_scope);
+            container.innerHTML = `
+                <div class="flex items-center gap-2 px-1 pb-1 text-[11px] text-gray-500 dark:text-gray-400">
+                    邀请码类型：<span class="px-2 py-0.5 rounded ${_scopeInfo.cls} text-[10px] font-bold">${_scopeInfo.label}</span>
+                    <span class="truncate">${_scopeInfo.tip}</span>
+                </div>`;
             json.codes.forEach(c => {
                 const link = window.location.origin + '/invite/' + c;
                 container.innerHTML += `
                     <div class="bg-white dark:bg-apple-hoverDark p-3 rounded-xl border border-gray-100 dark:border-white/5 shadow-sm space-y-2">
                         <div class="flex items-center gap-2">
                             <span class="flex-1 min-w-0 font-mono text-[15px] font-bold text-gray-900 dark:text-gray-100 select-all">${c}</span>
+                            <span class="shrink-0 px-2 py-0.5 rounded ${_scopeInfo.cls} text-[10px] font-bold" title="${_scopeInfo.tip}">${_scopeInfo.label}</span>
                             <button onclick="copyToClipboard('${c}', '邀请码已复制')" class="shrink-0 text-emerald-600 dark:text-emerald-400 font-bold px-3 py-1.5 text-xs rounded-lg bg-emerald-50 dark:bg-emerald-500/10 hover:bg-emerald-100 dark:hover:bg-emerald-500/20 transition">复制邀请码</button>
                         </div>
                         <div class="flex items-center gap-2 pt-2 border-t border-gray-100 dark:border-white/5">
@@ -1860,12 +1868,41 @@ function openInviteModal() {
         }
         if (!_e2) _scopeSel.value = '1';
     }
+    onInviteScopeChange();
     setTimeout(() => { modal.classList.add('flex'); }, 10);
 }
 
 function closeInviteModal() {
     document.getElementById('invite-modal').classList.remove('flex');
     document.getElementById('invite-modal').classList.add('hidden');
+}
+
+// 邀请码类型：1=仅常规 / 2=仅追新 / both=通用（常规+追新同名创建）
+function inviteScopeInfo(scope) {
+    const s = String(scope || '1').toLowerCase();
+    if (s === 'both') {
+        return { label: '通用', tip: '同时创建常规 + 追新（同名账号）',
+                 cls: 'bg-brand-50 text-brand-600 dark:bg-brand-500/15 dark:text-brand-300' };
+    }
+    if (s === '2') {
+        return { label: '仅追新', tip: '只创建追新账号',
+                 cls: 'bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-300' };
+    }
+    return { label: '仅常规', tip: '只创建常规账号',
+             cls: 'bg-teal-50 text-teal-600 dark:bg-teal-500/15 dark:text-teal-300' };
+}
+
+function onInviteScopeChange() {
+    const sel = document.getElementById('invite-emby-scope');
+    const hint = document.getElementById('invite-scope-hint');
+    if (!sel || !hint) return;
+    const v = String(sel.value || '1').toLowerCase();
+    const map = {
+        '1': '只给这个人开常规号：用「仅常规」邀请码，注册后只创建常规账号，不带追新。',
+        '2': '只给这个人开追新号：用「仅追新」邀请码，注册后只创建追新账号，不带常规。',
+        'both': '通用邀请码：注册时同时创建常规 + 追新两个同名账号，管理里合并为同一个人。'
+    };
+    hint.textContent = map[v] || map['1'];
 }
 
 function generateRandomAvatar() {
