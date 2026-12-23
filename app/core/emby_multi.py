@@ -9,6 +9,7 @@
 import datetime
 import logging
 import re
+import threading
 
 import requests
 
@@ -305,37 +306,45 @@ def _create_user_on(which, name: str, password=None, policy: dict = None, templa
         if not new_id:
             return False, "创建返回异常", 500
 
+        def _drop_partial():
+            """账号已在 Emby 建出来但后续步骤失败：回滚删除，避免留下半成品/无密码账号。"""
+            try:
+                requests.delete(f"{host}/emby/Users/{new_id}?api_key={key}", timeout=timeout)
+            except Exception:
+                pass
+
         if password:
             pwd_res = requests.post(f"{host}/emby/Users/{new_id}/Password?api_key={key}",
                                     json={"Id": new_id, "NewPw": password}, timeout=timeout)
             if pwd_res.status_code not in (200, 204):
-                try:
-                    requests.delete(f"{host}/emby/Users/{new_id}?api_key={key}", timeout=timeout)
-                except Exception:
-                    pass
+                _drop_partial()
                 return False, "密码设置失败", pwd_res.status_code
 
         # 读取当前策略再合并写回，避免覆盖式接口清空权限
-        p_res = requests.get(f"{host}/emby/Users/{new_id}?api_key={key}", timeout=timeout)
-        policy_obj = dict((p_res.json() or {}).get("Policy", {}) or {}) if p_res.status_code == 200 else {}
-        if template_policy:
-            for k, v in template_policy.items():
-                if k in ("IsAdministrator", "IsDisabled", "LoginAttemptsBeforeLockout"):
-                    continue
-                policy_obj[k] = v
-        policy_obj["IsDisabled"] = False
-        policy_obj["LoginAttemptsBeforeLockout"] = -1
-        if policy:
-            policy_obj.update(policy)
-        if extra_policy:
-            policy_obj.update(extra_policy)
-        if enabled_folders is not None:
-            policy_obj["EnableAllFolders"] = bool(enable_all_folders)
-            policy_obj["EnabledFolders"] = [str(x) for x in (enabled_folders or [])] if not enable_all_folders else []
-        if excluded_sub_folders is not None:
-            policy_obj["ExcludedSubFolders"] = list(excluded_sub_folders or [])
-        requests.post(f"{host}/emby/Users/{new_id}/Policy?api_key={key}", json=policy_obj, timeout=timeout)
-        return True, new_id, 200
+        try:
+            p_res = requests.get(f"{host}/emby/Users/{new_id}?api_key={key}", timeout=timeout)
+            policy_obj = dict((p_res.json() or {}).get("Policy", {}) or {}) if p_res.status_code == 200 else {}
+            if template_policy:
+                for k, v in template_policy.items():
+                    if k in ("IsAdministrator", "IsDisabled", "LoginAttemptsBeforeLockout"):
+                        continue
+                    policy_obj[k] = v
+            policy_obj["IsDisabled"] = False
+            policy_obj["LoginAttemptsBeforeLockout"] = -1
+            if policy:
+                policy_obj.update(policy)
+            if extra_policy:
+                policy_obj.update(extra_policy)
+            if enabled_folders is not None:
+                policy_obj["EnableAllFolders"] = bool(enable_all_folders)
+                policy_obj["EnabledFolders"] = [str(x) for x in (enabled_folders or [])] if not enable_all_folders else []
+            if excluded_sub_folders is not None:
+                policy_obj["ExcludedSubFolders"] = list(excluded_sub_folders or [])
+            requests.post(f"{host}/emby/Users/{new_id}/Policy?api_key={key}", json=policy_obj, timeout=timeout)
+            return True, new_id, 200
+        except Exception as e:
+            _drop_partial()
+            return False, str(e), 500
     except Exception as e:
         return False, str(e), 500
 
@@ -401,34 +410,50 @@ def _copy_avatar_on(which, uid, img_bytes, content_type="image/jpeg", timeout=8)
         return False
 
 
-def lookup_name_exists(name: str, check_emby2: bool = True, q=None):
-    """检查用户名是否已被占用。
+# 建号串行化：查重 -> 建号 -> 写映射必须原子，否则并发注册可能两台各建出一个同名账号
+NAME_LOCK = threading.Lock()
 
-    返回 dict：{"exists": bool, "where": "面板"/"常规"/"追新", "emby1_id", "emby2_id"}。
+
+def lookup_name_exists(name: str, check_emby2: bool = True, q=None, skip_emby1: bool = False):
+    """检查用户名是否已被占用（全局口径：任意一台 Emby + 面板记录）。
+
+    返回 dict：{"exists": bool, "where": "面板"/"常规"/"追新", "emby1_id", "emby2_id",
+    "unverified": [无法校验的台]}。
     规则：与任意一台 Emby 现有用户名重复，或与面板已有用户（users_meta/映射表）重复，都算已被使用。
+    关键约束：某台 Emby 用户列表拉取失败时**不能当成没有重名**，记入 unverified，
+    由调用方拒绝本次创建（否则上游抖动时会建出跨台同名账号）。
     """
     nm = str(name or "").strip()
     key = _norm(nm)
     _q = q or query_db
-    out = {"exists": False, "where": "", "emby1_id": "", "emby2_id": ""}
+    out = {"exists": False, "where": "", "emby1_id": "", "emby2_id": "", "unverified": []}
     if not key:
         return out
     # 1) 常规 Emby
-    for u in (_fetch_users(1) or []):
-        if _norm(u.get("Name")) == key:
-            out["exists"] = True
-            out["where"] = "常规"
-            out["emby1_id"] = str(u.get("Id") or "")
-            break
+    if not skip_emby1:
+        users1 = _fetch_users(1)
+        if users1 is None:
+            out["unverified"].append("常规")
+        else:
+            for u in users1:
+                if _norm(u.get("Name")) == key:
+                    out["exists"] = True
+                    out["where"] = "常规"
+                    out["emby1_id"] = str(u.get("Id") or "")
+                    break
     # 2) 追新 Emby
     if check_emby2 and emby2_configured():
-        for u in (_fetch_users(2) or []):
-            if _norm(u.get("Name")) == key:
-                out["exists"] = True
-                if not out["where"]:
-                    out["where"] = "追新"
-                out["emby2_id"] = str(u.get("Id") or "")
-                break
+        users2 = _fetch_users(2)
+        if users2 is None:
+            out["unverified"].append("追新")
+        else:
+            for u in users2:
+                if _norm(u.get("Name")) == key:
+                    out["exists"] = True
+                    if not out["where"]:
+                        out["where"] = "追新"
+                    out["emby2_id"] = str(u.get("Id") or "")
+                    break
     # 3) 面板已有用户（映射表 + 面板主键对应的 users_meta）
     row = link_row(nm, _q)
     if row and (str(row.get("emby1_id") or "").strip() or str(row.get("emby2_id") or "").strip()):
@@ -455,6 +480,22 @@ def lookup_name_exists(name: str, check_emby2: bool = True, q=None):
             except Exception:
                 continue
     return out
+
+
+def name_conflict_message(taken) -> str:
+    """把 lookup_name_exists 的结果翻成给用户看的拒绝原因；无冲突返回空串。
+
+    - 任意一台 Emby 或面板已被占用 → 用户名已被使用
+    - 某台 Emby 用户列表拉不到 → 无法确认是否重名，拒绝创建，避免跨台重名
+    """
+    if not taken:
+        return ""
+    if taken.get("exists"):
+        return "用户名已被使用"
+    bad = [str(x) for x in (taken.get("unverified") or []) if str(x).strip()]
+    if bad:
+        return f"暂时无法校验{'、'.join(bad)} Emby 的用户列表，请稍后重试"
+    return ""
 
 
 def build_register_policy(template_policy=None):

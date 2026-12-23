@@ -260,18 +260,31 @@ def create_user(
     if re.search(r"[\s/\\\"'<>]", name):
         raise OpError("用户名不能包含空格、引号或斜杠")
 
-    for u in list_emby_users():
-        if _norm(u.get("Name")) == _norm(name):
-            raise OpError(f"账号「{name}」已存在")
-
-    # 模板先校验，避免建完号才发现模板名写错、留下没有元数据的孤儿账号
-    tpl_user = resolve_user(template) if template else None
-
     given_pw = bool((password or "").strip())
     if given_pw:
         # 管理员自填密码也必须过硬密码规则（与面板/bot 改密同一套）
         _guard_new_password(password, name)
-    password = password or _gen_password()
+
+    for u in list_emby_users():
+        if _norm(u.get("Name")) == _norm(name):
+            raise OpError(f"账号「{name}」已存在")
+
+    # 跨台 + 面板查重：即使只建常规，也不能与追新 Emby 或面板已有账号重名
+    from app.core import emby_multi as _em
+    _taken = _em.lookup_name_exists(name, check_emby2=_em.emby2_configured(), q=query_db, skip_emby1=True)
+    _taken_msg = _em.name_conflict_message(_taken)
+    if _taken_msg:
+        raise OpError(_taken_msg.replace("用户名已被使用", f"账号「{name}」已存在"))
+
+    # 模板先校验，避免建完号才发现模板名写错、留下没有元数据的孤儿账号
+    tpl_user = resolve_user(template) if template else None
+
+    if not given_pw:
+        # 自动生成的初始密码也要过强密码规则（含「不能包含用户名」）
+        for _ in range(40):
+            password = _gen_password()
+            if check_password(password, name)[0]:
+                break
 
     try:
         res = media_api.post("/Users/New", json={"Name": name}, timeout=15)

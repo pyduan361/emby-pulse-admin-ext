@@ -1053,6 +1053,12 @@ def _apply_emby_membership(name, want1, want2, password=None, uid_hint=""):
         which_txt = "、".join("常规" if w == 1 else "追新" for w in need_create)
         return False, (f"该用户在{which_txt} Emby 里还没有账号，请先在「重置密码」里填写密码再保存："
                        "Emby 密码无法读取，只能两端同时设成同一个值，否则新建的账号没有密码登录不了"), None
+    if need_create and password:
+        # 新建出来的账号同样必须是强密码（不管建在常规还是追新）
+        from app.core.password_policy import check_password
+        ok_pw, why_pw = check_password(password, nm)
+        if not ok_pw:
+            return False, "密码强度不足：" + why_pw, None
 
     # ---- 取消勾选：只删「实时列表里按名字精确命中的那个账号」----
     if not want1:
@@ -1154,7 +1160,9 @@ def api_manage_user_update(data: UserUpdateModelEx, request: Request):
     try:
         if data.password:
             from app.core.password_policy import check_password
-            ok_pw, why_pw = check_password(data.password)
+            _ln = _find_link_by_uid(data.user_id)
+            _pw_user = str((_ln or {}).get("name") or "").strip()
+            ok_pw, why_pw = check_password(data.password, _pw_user or None)
             if not ok_pw:
                 return {"status": "error", "message": "密码强度不足：" + why_pw}
 
@@ -1298,70 +1306,99 @@ def api_manage_user_update(data: UserUpdateModelEx, request: Request):
         return {"status": "success", "message": msg, "policy_failed": _policy_fail}
     except Exception as e: return {"status": "error", "message": str(e)}
 
+def _gen_strong_password(username: str = "") -> str:
+    """生成满足强密码规则（且不含用户名）的初始密码。"""
+    from app.core.password_policy import check_password
+    try:
+        from app.services import admin_ops as _ao
+        _gen = _ao._gen_password
+    except Exception:
+        import random, string as _str
+        _alpha = "".join(c for c in (_str.ascii_letters + _str.digits) if c not in "0O1lI")
+        _gen = lambda n=12: "".join(random.choice(_alpha) for _ in range(n))
+    pw = ""
+    for _ in range(40):
+        pw = _gen(12)
+        if check_password(pw, username or None)[0]:
+            return pw
+    return pw
+
+
 @router.post("/api/manage/user/new")
 def api_manage_user_new(data: NewUserModelEx, request: Request):
     if not request.session.get("user"): return {"status": "error"}
     try:
-        if data.password:
-            from app.core.password_policy import check_password
-            ok_pw, why_pw = check_password(data.password, data.name)
-            if not ok_pw:
-                return {"status": "error", "message": "密码强度不足：" + why_pw}
-
-        # ===== 多 Emby：用户名查重（两台 + 面板都不能重）=====
         nm = str(data.name or "").strip()
         if not nm:
             return {"status": "error", "message": "用户名不能为空"}
-        taken = em.lookup_name_exists(nm, check_emby2=em.emby2_configured(), q=query_db)
-        if taken.get("exists"):
-            return {"status": "error", "message": "用户名已被使用"}
+        # 强密码：填了就必须过强密码规则；留空则自动生成一个强密码
+        pw = str(data.password or "").strip()
+        if pw:
+            from app.core.password_policy import check_password
+            ok_pw, why_pw = check_password(pw, nm)
+            if not ok_pw:
+                return {"status": "error", "message": "密码强度不足：" + why_pw}
 
-        # 目标实例：前端显式传入优先；未传时常规必建，配了追新则两台同名创建
-        if data.emby1 is None and data.emby2 is None:
-            want1, want2 = True, em.emby2_configured()
-        else:
-            want1 = True if data.emby1 is None else bool(data.emby1)
-            want2 = bool(data.emby2) if em.emby2_configured() else False
-        if not want1 and not want2:
-            return {"status": "error", "message": "请至少选择一台 Emby"}
+        # ===== 查重 + 建号 + 写映射串行执行（跨台全局不重名，防并发）=====
+        with em.NAME_LOCK:
+            # 多 Emby：用户名查重（两台 + 面板都不能重；某台拉不到名单就拒绝，不能当没重名）
+            taken = em.lookup_name_exists(nm, check_emby2=em.emby2_configured(), q=query_db)
+            taken_msg = em.name_conflict_message(taken)
+            if taken_msg:
+                return {"status": "error", "message": taken_msg}
 
-        # 模板在各台 Emby 中的对应 Id（同名账号 Id 不同）
-        tpl_ids = {}
-        if data.template_user_id:
-            tpl_ids = {w: mu for w, mu in _member_ids(data.template_user_id)}
+            # 初始密码留空：自动生成强密码（创建出来的账号也绝不允许无密码/弱密码）
+            generated_pw = ""
+            if not pw:
+                pw = _gen_strong_password(nm)
+                generated_pw = pw
 
-        created = []   # [(which, uid)]
-        for which in ([1] if want1 else []) + ([2] if want2 else []):
-            src_policy = None
+            # 目标实例：前端显式传入优先；未传时常规必建，配了追新则两台同名创建
+            if data.emby1 is None and data.emby2 is None:
+                want1, want2 = True, em.emby2_configured()
+            else:
+                want1 = True if data.emby1 is None else bool(data.emby1)
+                want2 = bool(data.emby2) if em.emby2_configured() else False
+            if not want1 and not want2:
+                return {"status": "error", "message": "请至少选择一台 Emby"}
+
+            # 模板在各台 Emby 中的对应 Id（同名账号 Id 不同）
+            tpl_ids = {}
             if data.template_user_id:
-                tid = tpl_ids.get(which) or (data.template_user_id if which == 1 else None)
-                if not tid and which == 2:
-                    # 模板只存在于常规时，用常规策略克隆到追新
-                    try:
-                        r1 = media_api.get(f"/Users/{tpl_ids.get(1, data.template_user_id)}", timeout=5)
-                        if r1.status_code == 200:
-                            src_policy = r1.json().get('Policy', {})
-                    except Exception:
-                        src_policy = None
-                elif tid:
-                    src_policy = em.fetch_template_policy(which, tid)
-            ok, rid, st = em._create_user_on(
-                which, nm, password=data.password, template_policy=src_policy,
-                enable_all_folders=data.copy_library, enabled_folders=None, excluded_sub_folders=None,
-                timeout=8,
-            )
-            if not ok:
-                for w_done, u_done in created:
-                    em._delete_user_on(w_done, u_done)
-                if str(rid) == "exists":
-                    return {"status": "error", "message": "用户名已被使用"}
-                return {"status": "error", "message": f"创建失败: {rid}"}
-            created.append((which, rid))
+                tpl_ids = {w: mu for w, mu in _member_ids(data.template_user_id)}
 
-        e1_id = next((u for w, u in created if w == 1), "")
-        e2_id = next((u for w, u in created if w == 2), "")
-        new_id = e1_id or e2_id
-        em._save_link(nm, emby1_id=e1_id or None, emby2_id=e2_id or None, primary_id=new_id, q=query_db)
+            created = []   # [(which, uid)]
+            for which in ([1] if want1 else []) + ([2] if want2 else []):
+                src_policy = None
+                if data.template_user_id:
+                    tid = tpl_ids.get(which) or (data.template_user_id if which == 1 else None)
+                    if not tid and which == 2:
+                        # 模板只存在于常规时，用常规策略克隆到追新
+                        try:
+                            r1 = media_api.get(f"/Users/{tpl_ids.get(1, data.template_user_id)}", timeout=5)
+                            if r1.status_code == 200:
+                                src_policy = r1.json().get('Policy', {})
+                        except Exception:
+                            src_policy = None
+                    elif tid:
+                        src_policy = em.fetch_template_policy(which, tid)
+                ok, rid, st = em._create_user_on(
+                    which, nm, password=pw, template_policy=src_policy,
+                    enable_all_folders=data.copy_library, enabled_folders=None, excluded_sub_folders=None,
+                    timeout=8,
+                )
+                if not ok:
+                    for w_done, u_done in created:
+                        em._delete_user_on(w_done, u_done)
+                    if str(rid) == "exists":
+                        return {"status": "error", "message": "用户名已被使用"}
+                    return {"status": "error", "message": f"创建失败: {rid}"}
+                created.append((which, rid))
+
+            e1_id = next((u for w, u in created if w == 1), "")
+            e2_id = next((u for w, u in created if w == 2), "")
+            new_id = e1_id or e2_id
+            em._save_link(nm, emby1_id=e1_id or None, emby2_id=e2_id or None, primary_id=new_id, q=query_db)
 
         v_exp = data.expire_date if data.expire_date else None
         v_max = data.max_concurrent
@@ -1370,7 +1407,11 @@ def api_manage_user_new(data: NewUserModelEx, request: Request):
         query_db("INSERT INTO users_meta (user_id, expire_date, max_concurrent, is_vip, remark, created_at) VALUES (?, ?, ?, ?, ?, ?)", (new_id, v_exp, v_max, v_vip, v_remark, datetime.datetime.now().isoformat()))
 
         invalidate_users()   # 新建用户后列表要立刻能看到
-        return {"status": "success", "message": "用户创建成功",
+        msg = "用户创建成功"
+        if generated_pw:
+            msg += f"（初始密码：{generated_pw}，已自动生成强密码，请立即转告用户）"
+        return {"status": "success", "message": msg,
+                "generated_password": generated_pw,
                 "emby1_id": e1_id, "emby2_id": e2_id}
     except Exception as e: return {"status": "error", "message": str(e)}
 

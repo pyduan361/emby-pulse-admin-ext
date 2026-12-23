@@ -4089,49 +4089,93 @@ def _gen_strong_password(username: str = "") -> str:
     return admin_ops._gen_password(14)
 
 
-def _create_emby_user(username: str, password: str, days: int):
-    """创建 Emby 用户并设置密码。返回 (ok, user_id 或 错误信息)。"""
-    host, key = _emby_base(), cfg.get("emby_api_key")
-    if not host or not key:
-        return False, "系统未配置 Emby 连接"
-
+def _invite_scope_of(inv) -> str:
+    """取邀请码的建号范围（1=仅常规 / 2=仅追新 / both=通用），兼容旧行无该列。"""
+    if inv is None:
+        return "1"
+    v = None
     try:
-        res = requests.post(f"{host}/emby/Users/New?api_key={key}", json={"Name": username}, timeout=15)
-        if res.status_code != 200:
-            return False, "用户名已存在或不合规"
-        uid = res.json().get("Id")
+        v = inv["emby_scope"]
+    except Exception:
+        try:
+            v = inv.get("emby_scope")
+        except Exception:
+            v = None
+    s = str(v or "1").strip().lower()
+    return s if s in ("1", "2", "both") else "1"
 
-        pwd = requests.post(
-            f"{host}/emby/Users/{uid}/Password?api_key={key}",
-            json={"Id": uid, "NewPw": password}, timeout=15,
-        )
-        if pwd.status_code not in (200, 204):
-            requests.delete(f"{host}/emby/Users/{uid}?api_key={key}", timeout=10)
-            return False, "密码设置失败"
 
-        # 读全量策略再写回，避免覆盖式接口清空其他权限
-        cur = requests.get(f"{host}/emby/Users/{uid}?api_key={key}", timeout=10)
-        policy = (cur.json().get("Policy") or {}) if cur.status_code == 200 else {}
-        policy["IsDisabled"] = False
-        policy["EnableMediaPlayback"] = True
-        policy["LoginAttemptsBeforeLockout"] = -1
-        requests.post(f"{host}/emby/Users/{uid}/Policy?api_key={key}", json=policy, timeout=15)
+def _create_emby_user(username: str, password: str, days: int, scope: str = "1"):
+    """按范围（常规 / 追新 / 通用）创建 Emby 用户并设置强密码。返回 (ok, 主键 user_id 或 错误信息)。
 
-        # 记录到期
-        exp = (datetime.date.today() + datetime.timedelta(days=int(days))).strftime("%Y-%m-%d")
-        conn = sqlite3.connect(DB_PATH, timeout=15)
-        conn.execute(
-            "INSERT INTO users_meta (user_id, expire_date, created_at, risk_level, is_vip) "
-            "VALUES (?, ?, ?, 'safe', 0) "
-            "ON CONFLICT(user_id) DO UPDATE SET expire_date=excluded.expire_date",
-            (uid, exp, _now()),
-        )
-        conn.commit()
-        conn.close()
-        return True, uid
-    except Exception as e:
-        logger.error(f"[用户命令] 创建用户异常: {e}")
-        return False, str(e)[:80]
+    统一口径（与网页注册一致）：
+    - 密码必须是强密码（拒绝弱密码）
+    - 用户名不能与任意一台 Emby 或面板已有账号重名（拉不到某台名单就拒绝，不冒险）
+    - 通用码两台同名创建，任意一台失败回滚已建账号
+    """
+    from app.core import emby_multi as _em
+    from app.routers import auth as _auth
+
+    ok_pw, why_pw = check_password(password, username)
+    if not ok_pw:
+        return False, "密码强度不足：" + why_pw
+
+    has2 = _em.emby2_configured()
+    targets, scope_err = _auth._register_targets(scope, has2)
+    if scope_err:
+        return False, scope_err
+    if not targets:
+        return False, "未找到可建号的 Emby"
+
+    with _em.NAME_LOCK:
+        taken = _em.lookup_name_exists(username, check_emby2=has2, q=query_db)
+        msg = _em.name_conflict_message(taken)
+        if msg:
+            return False, msg
+
+        created = []   # [(which, uid)]
+        try:
+            for which in targets:
+                ok, rid, _st = _em._create_user_on(
+                    which, username, password=password,
+                    policy={"EnableMediaPlayback": True}, timeout=15,
+                )
+                if not ok:
+                    for w_done, u_done in created:
+                        _em._delete_user_on(w_done, u_done)
+                    if str(rid) == "exists":
+                        return False, "用户名已被使用"
+                    return False, str(rid)[:80]
+                created.append((which, rid))
+
+            e1_id = next((u for w, u in created if w == 1), "")
+            e2_id = next((u for w, u in created if w == 2), "")
+            primary = e1_id or e2_id
+            _em._save_link(username, emby1_id=e1_id or None, emby2_id=e2_id or None,
+                           primary_id=primary, q=query_db)
+
+            # 记录到期（永久码不设到期日）
+            try:
+                d_int = int(days)
+            except (TypeError, ValueError):
+                d_int = 30
+            exp = ((datetime.date.today() + datetime.timedelta(days=d_int)).strftime("%Y-%m-%d")
+                   if d_int > 0 else None)
+            query_db(
+                "INSERT INTO users_meta (user_id, expire_date, created_at, risk_level, is_vip) "
+                "VALUES (?, ?, ?, 'safe', 0) "
+                "ON CONFLICT(user_id) DO UPDATE SET expire_date=excluded.expire_date",
+                (primary, exp, _now()),
+            )
+            return True, primary
+        except Exception as e:
+            for w_done, u_done in created:
+                try:
+                    _em._delete_user_on(w_done, u_done)
+                except Exception:
+                    pass
+            logger.error(f"[用户命令] 创建用户异常: {e}")
+            return False, str(e)[:80]
 
 
 def cmd_register(bot, cid, args, platform="tg"):
@@ -4170,7 +4214,7 @@ def cmd_register(bot, cid, args, platform="tg"):
         return _say(bot, cid, "❌ 该邀请码已被用完", platform)
 
     days = inv["days"] or 30
-    ok, result = _create_emby_user(username, password, days)
+    ok, result = _create_emby_user(username, password, days, scope=_invite_scope_of(inv))
     if not ok:
         return _say(bot, cid, f"❌ 注册失败：{_e(result)}", platform)
 
@@ -6814,7 +6858,8 @@ def _flow_create(bot, cid, platform, text):
     username = parts[0]
     password = _gen_strong_password(username)
     days = int(cfg.get("open_days") or 30)
-    ok, res = _create_emby_user(username, password, days)
+    _open_scope = str(cfg.get("open_reg_emby_scope", "both") or "both").strip().lower()
+    ok, res = _create_emby_user(username, password, days, scope=_open_scope)
     if not ok:
         return _ask(
             bot, cid, platform, "create",

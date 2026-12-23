@@ -248,38 +248,41 @@ async def api_register(data: UserRegisterModel):
         if scope_err:
             return JSONResponse(content={"status": "error", "message": scope_err})
 
-        # ===== 用户名查重：不能与任意一台 Emby 或面板已有用户重复 =====
-        taken = _em.lookup_name_exists(data.username, check_emby2=has_emby2, q=query_db)
-        if taken.get("exists"):
-            return JSONResponse(content={"status": "error", "message": "用户名已被使用"})
+        # ===== 查重 + 建号 + 写映射串行执行：防止并发注册在两台各建出同名账号 =====
+        with _em.NAME_LOCK:
+            # ===== 用户名查重：不能与任意一台 Emby 或面板已有用户重复 =====
+            taken = _em.lookup_name_exists(data.username, check_emby2=has_emby2, q=query_db)
+            taken_msg = _em.name_conflict_message(taken)
+            if taken_msg:
+                return JSONResponse(content={"status": "error", "message": taken_msg})
 
-        template_id = _inv_get(invite, "template_user_id", None) if invite is not None else None
+            template_id = _inv_get(invite, "template_user_id", None) if invite is not None else None
 
-        # ===== 按范围逐台建号（两台时同名创建）；任一台失败则回滚已建账号 =====
-        created = []   # [(which, uid)]
-        for which in targets:
-            tpl_policy = None
-            try:
-                if template_id:
-                    tpl_policy = _em.fetch_template_policy(which, template_id)
-            except Exception:
+            # ===== 按范围逐台建号（两台时同名创建）；任一台失败则回滚已建账号 =====
+            created = []   # [(which, uid)]
+            for which in targets:
                 tpl_policy = None
-            policy = _em.build_register_policy(tpl_policy)
-            ok, res_id, code_status = _em._create_user_on(which, data.username, password=data.password, policy=policy)
-            if not ok:
-                # 建号失败：回滚此前已创建的账号
-                for w_done, u_done in created:
-                    _em._delete_user_on(w_done, u_done)
-                if str(res_id) == "exists":
-                    return JSONResponse(content={"status": "error", "message": "用户名已被使用"})
-                return JSONResponse(content={"status": "error", "message": f"用户名可能已存在" if code_status == 400 else str(res_id)})
-            created.append((which, res_id))
+                try:
+                    if template_id:
+                        tpl_policy = _em.fetch_template_policy(which, template_id)
+                except Exception:
+                    tpl_policy = None
+                policy = _em.build_register_policy(tpl_policy)
+                ok, res_id, code_status = _em._create_user_on(which, data.username, password=data.password, policy=policy)
+                if not ok:
+                    # 建号失败：回滚此前已创建的账号
+                    for w_done, u_done in created:
+                        _em._delete_user_on(w_done, u_done)
+                    if str(res_id) == "exists":
+                        return JSONResponse(content={"status": "error", "message": "用户名已被使用"})
+                    return JSONResponse(content={"status": "error", "message": f"用户名可能已存在" if code_status == 400 else str(res_id)})
+                created.append((which, res_id))
 
-        # ===== 记录同名映射：常规 Id 为面板主键；只有追新时也以该 Id 为主键 =====
-        e1_id = next((u for w, u in created if w == 1), "")
-        e2_id = next((u for w, u in created if w == 2), "")
-        primary_id = e1_id or e2_id
-        _em._save_link(data.username, emby1_id=e1_id or None, emby2_id=e2_id or None, primary_id=primary_id, q=query_db)
+            # ===== 记录同名映射：常规 Id 为面板主键；只有追新时也以该 Id 为主键 =====
+            e1_id = next((u for w, u in created if w == 1), "")
+            e2_id = next((u for w, u in created if w == 2), "")
+            primary_id = e1_id or e2_id
+            _em._save_link(data.username, emby1_id=e1_id or None, emby2_id=e2_id or None, primary_id=primary_id, q=query_db)
 
         # ===== 写面板权益（users_meta 只存一份，以主键挂靠）=====
         expire_date = None

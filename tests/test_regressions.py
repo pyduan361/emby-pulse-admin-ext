@@ -2955,7 +2955,7 @@ class BotAutoStrongPasswordTest(unittest.TestCase):
                     def close(self_inner): pass
                 return Conn()
 
-        def create_user(name, pw, days):
+        def create_user(name, pw, days, *a, **kw):
             created.append((name, pw, days))
             return True, "uid-new1"
 
@@ -3003,7 +3003,7 @@ class BotAutoStrongPasswordTest(unittest.TestCase):
         from app.core.password_policy import check_password
         bot = self._bot()
         created = []
-        def create_user(name, pw, days):
+        def create_user(name, pw, days, *a, **kw):
             created.append((name, pw, days))
             return True, "uid-new2"
         with mock.patch.object(B, "get_binding", return_value=None), \
@@ -3966,7 +3966,7 @@ class RegistrationGateTest(unittest.TestCase):
                     def close(self_inner): pass
                 return Conn()
 
-        def create_user(name, pw, days):
+        def create_user(name, pw, days, *a, **kw):
             created.append((name, pw, days))
             return True, "uid-inv"
 
@@ -4027,6 +4027,7 @@ class RegistrationGateTest(unittest.TestCase):
                 mock.patch.object(A, "registration_open", return_value=False), \
                 mock.patch.object(A, "query_db", side_effect=fake_q), \
                 mock.patch.object(A.cfg, "get", side_effect=fake_get), \
+                mock.patch("app.core.emby_multi._fetch_users", return_value=[]), \
                 mock.patch.object(A.requests, "post",
                                   side_effect=[self._resp(200, {"Id": "newid"}),
                                                self._resp(204), self._resp(200)]) as post, \
@@ -4056,6 +4057,7 @@ class RegistrationGateTest(unittest.TestCase):
                 mock.patch.object(A, "open_days", return_value=15), \
                 mock.patch.object(A, "query_db", side_effect=fake_q), \
                 mock.patch.object(A.cfg, "get", side_effect=fake_get), \
+                mock.patch("app.core.emby_multi._fetch_users", return_value=[]), \
                 mock.patch.object(A.requests, "post",
                                   side_effect=[self._resp(200, {"Id": "newid"}),
                                                self._resp(204), self._resp(200)]) as post, \
@@ -8033,3 +8035,315 @@ class InviteScopeUxTest(unittest.TestCase):
         self.assertEqual(A._scope_label("1", True), "常规账号")
         self.assertEqual(A._scope_label("2", True), "追新账号")
         self.assertEqual(A._scope_label("both", True), "常规 + 追新（同名账号）")
+
+
+class GlobalNameUniquenessTest(unittest.TestCase):
+    """新建账号必须与所有已有账号全局不重名：两台 Emby 任一 + 面板都算，
+    并且拉不到某台用户名单时拒绝创建（不能当成「没重名」）。"""
+
+    def _q(self, *a, **kw):
+        return None
+
+    def test_lookup_checks_both_emby_and_reports_where(self):
+        from app.core import emby_multi as em
+        users = {1: [{"Id": "e1", "Name": "alice"}], 2: [{"Id": "e2", "Name": "bob"}]}
+        with mock.patch.object(em, "emby2_configured", return_value=True), \
+                mock.patch.object(em, "_fetch_users", side_effect=lambda w: users.get(w)):
+            t1 = em.lookup_name_exists("Bob", q=self._q)
+            t2 = em.lookup_name_exists("ALICE", q=self._q)
+            t3 = em.lookup_name_exists("nobody", q=self._q)
+        self.assertTrue(t1["exists"])
+        self.assertEqual(t1["where"], "追新")
+        self.assertEqual(t2["where"], "常规")
+        self.assertFalse(t3["exists"])
+        self.assertEqual(t3["unverified"], [])
+
+    def test_lookup_marks_unverified_when_list_unavailable(self):
+        from app.core import emby_multi as em
+        with mock.patch.object(em, "emby2_configured", return_value=True), \
+                mock.patch.object(em, "_fetch_users", side_effect=lambda w: [] if w == 1 else None):
+            t = em.lookup_name_exists("newbie", q=self._q)
+        self.assertFalse(t["exists"])
+        self.assertIn("追新", t["unverified"])
+        msg = em.name_conflict_message(t)
+        self.assertIn("无法校验", msg)
+        self.assertIn("追新", msg)
+
+    def test_name_conflict_message_variants(self):
+        from app.core import emby_multi as em
+        self.assertEqual(em.name_conflict_message({"exists": True}), "用户名已被使用")
+        self.assertEqual(em.name_conflict_message({"exists": True, "unverified": ["追新"]}), "用户名已被使用")
+        self.assertEqual(em.name_conflict_message({"exists": False, "unverified": []}), "")
+        self.assertIn("常规", em.name_conflict_message({"exists": False, "unverified": ["常规"]}))
+
+    def test_register_unverified_rejects_without_create(self):
+        from app.routers import auth as A
+        from app.schemas.models import UserRegisterModel
+        import asyncio, json
+        data = UserRegisterModel(code="X1", username="newbie", password="Pulse2026!@")
+        fake_cfg = {"emby_host": "http://emby.test", "emby_api_key": "k",
+                    "emby_public_url": "http://pub.test", "welcome_message": "hi"}
+        with mock.patch.object(A, "lookup_invite", return_value=({"code": "X1", "days": 30, "emby_scope": "2"}, "")), \
+                mock.patch.object(A.cfg, "get", side_effect=lambda k, d=None: fake_cfg.get(k, d)), \
+                mock.patch("app.core.emby_multi.emby2_configured", return_value=True), \
+                mock.patch("app.core.emby_multi.lookup_name_exists",
+                           return_value={"exists": False, "unverified": ["追新"]}), \
+                mock.patch("app.core.emby_multi._create_user_on") as create:
+            resp = asyncio.run(A.api_register(data))
+        body = json.loads(resp.body.decode("utf-8"))
+        self.assertEqual(body["status"], "error")
+        self.assertIn("无法校验", body["message"])
+        create.assert_not_called()
+
+    def test_admin_new_unverified_rejects_without_create(self):
+        from app.routers import users as U
+        from app.core import emby_multi as em
+
+        class Req:
+            session = {"user": {"id": "adm1", "is_admin": True}}
+
+        with mock.patch.object(em, "emby2_configured", return_value=True), \
+                mock.patch.object(em, "lookup_name_exists",
+                                  return_value={"exists": False, "unverified": ["常规"]}), \
+                mock.patch.object(em, "_create_user_on") as create:
+            out = U.api_manage_user_new(U.NewUserModelEx(name="newbie", password="Pulse2026!@"), Req())
+        self.assertEqual(out["status"], "error")
+        self.assertIn("无法校验", out["message"])
+        create.assert_not_called()
+
+    def test_admin_ops_create_user_checks_second_emby(self):
+        from app.services import admin_ops
+        from app.core import emby_multi as em
+        with mock.patch.object(admin_ops, "list_emby_users", return_value=[]), \
+                mock.patch.object(em, "emby2_configured", return_value=True), \
+                mock.patch.object(em, "_fetch_users",
+                                  side_effect=lambda w: [] if w == 1 else [{"Id": "e2x", "Name": "bob"}]), \
+                mock.patch.object(em, "query_db", side_effect=self._q), \
+                mock.patch.object(admin_ops.media_api, "post") as post:
+            err = None
+            try:
+                admin_ops.create_user("bob", days=7, password="Pulse2026!@")
+            except admin_ops.OpError as e:
+                err = e
+        self.assertIsNotNone(err)
+        self.assertIn("已存在", str(err))
+        self.assertEqual(post.call_count or 0, 0)
+
+    def test_bot_create_user_rejects_second_emby_conflict(self):
+        from app.services import bot_user as B
+        from app.core import emby_multi as em
+        with mock.patch.object(em, "emby2_configured", return_value=True), \
+                mock.patch.object(em, "_fetch_users",
+                                  side_effect=lambda w: [] if w == 1 else [{"Id": "e2x", "Name": "bob"}]), \
+                mock.patch.object(em, "query_db", side_effect=self._q), \
+                mock.patch.object(em, "_create_user_on") as create, \
+                mock.patch.object(em, "_save_link") as save_link:
+            ok, msg = B._create_emby_user("bob", "Pulse2026!@", 30, scope="2")
+        self.assertFalse(ok)
+        self.assertEqual(msg, "用户名已被使用")
+        create.assert_not_called()
+        save_link.assert_not_called()
+
+    def test_bot_create_user_scope_both_creates_same_name_on_both(self):
+        from app.services import bot_user as B
+        from app.core import emby_multi as em
+        with mock.patch.object(em, "emby2_configured", return_value=True), \
+                mock.patch.object(em, "_fetch_users", return_value=[]), \
+                mock.patch.object(em, "_create_user_on",
+                                  side_effect=[(True, "e1_new", 200), (True, "e2_new", 200)]) as create, \
+                mock.patch.object(em, "_save_link") as save_link, \
+                mock.patch.object(B, "query_db", side_effect=lambda *a, **k: None) as q:
+            ok, uid = B._create_emby_user("newbie", "Pulse2026!@", 30, scope="both")
+        self.assertTrue(ok, uid)
+        self.assertEqual(uid, "e1_new")
+        self.assertEqual([c.args[0] for c in create.call_args_list], [1, 2])
+        self.assertEqual([c.kwargs.get("password") for c in create.call_args_list],
+                         ["Pulse2026!@", "Pulse2026!@"])
+        kw = save_link.call_args.kwargs
+        self.assertEqual(kw.get("emby1_id"), "e1_new")
+        self.assertEqual(kw.get("emby2_id"), "e2_new")
+        self.assertEqual(kw.get("primary_id"), "e1_new")
+        self.assertTrue(any("INSERT INTO users_meta" in str(c.args[0]) for c in q.call_args_list))
+
+    def test_bot_create_user_rejects_only_new_when_disabled(self):
+        from app.services import bot_user as B
+        from app.core import emby_multi as em
+        with mock.patch.object(em, "emby2_configured", return_value=False), \
+                mock.patch.object(em, "_create_user_on") as create:
+            ok, msg = B._create_emby_user("newbie", "Pulse2026!@", 30, scope="2")
+        self.assertFalse(ok)
+        self.assertIn("追新", msg)
+        create.assert_not_called()
+
+    def test_bot_register_passes_invite_scope(self):
+        from app.services import bot_user as B
+
+        class Bot:
+            def __init__(self_inner):
+                self_inner.sent = []
+
+            def send_message(self_inner, cid, text, platform="tg", reply_markup=None):
+                self_inner.sent.append((str(cid), text))
+
+        class FakeSql:
+            def connect(self_inner, *a, **kw):
+                class Conn:
+                    def execute(self_inner, *a, **kw): pass
+                    def commit(self_inner): pass
+                    def close(self_inner): pass
+                return Conn()
+
+        captured = {}
+
+        def fake_create(name, pw, days, *a, **kw):
+            captured.update(name=name, pw=pw, scope=kw.get("scope"))
+            return True, "uid-new"
+
+        def fake_q(sql, *a, **kw):
+            if "FROM invitations" in str(sql):
+                return {"code": "INV2", "days": 30, "used_count": 0, "max_uses": 1, "emby_scope": "2"}
+            return None
+
+        with mock.patch.object(B, "get_binding", return_value=None), \
+                mock.patch.object(B, "query_db", side_effect=fake_q), \
+                mock.patch.object(B, "sqlite3", FakeSql()), \
+                mock.patch.object(B, "_create_emby_user", side_effect=fake_create), \
+                mock.patch.object(B, "_save_binding"), \
+                mock.patch.object(B, "_start_kb", return_value=None):
+            B.cmd_register(Bot(), "c1", ["INV2", "newbie"], "tg")
+        self.assertEqual(captured.get("scope"), "2")
+
+
+class RegisterStrongPasswordTest(unittest.TestCase):
+    """不管注册到常规、追新还是两台，创建账号都必须使用强密码。"""
+
+    def test_web_register_rejects_weak_password_for_all_scopes(self):
+        from app.routers import auth as A
+        from app.schemas.models import UserRegisterModel
+        import asyncio, json
+        for scope in ("1", "2", "both"):
+            data = UserRegisterModel(code="INVW", username="bob", password="12345678")
+            with mock.patch.object(A, "lookup_invite",
+                                   return_value=({"code": "INVW", "days": 30, "emby_scope": scope}, "")), \
+                    mock.patch("app.core.emby_multi._create_user_on") as create:
+                resp = asyncio.run(A.api_register(data))
+            body = json.loads(resp.body.decode("utf-8"))
+            self.assertEqual(body["status"], "error", scope)
+            self.assertIn("密码不符合要求", body["message"])
+            create.assert_not_called()
+
+    def test_web_register_rejects_password_containing_username(self):
+        from app.routers import auth as A
+        from app.schemas.models import UserRegisterModel
+        import asyncio, json
+        data = UserRegisterModel(code="INVW", username="alice", password="alicePulse2026!")
+        with mock.patch.object(A, "lookup_invite", return_value=({"code": "INVW", "days": 30, "emby_scope": "2"}, "")), \
+                mock.patch("app.core.emby_multi._create_user_on") as create:
+            resp = asyncio.run(A.api_register(data))
+        body = json.loads(resp.body.decode("utf-8"))
+        self.assertEqual(body["status"], "error")
+        self.assertIn("密码不符合要求", body["message"])
+        create.assert_not_called()
+
+    def test_admin_new_empty_password_auto_generates_strong(self):
+        from app.routers import users as U
+        from app.core import emby_multi as em
+        from app.core.password_policy import check_password
+
+        class Req:
+            session = {"user": {"id": "adm1", "is_admin": True}}
+
+        with mock.patch.object(em, "emby2_configured", return_value=False), \
+                mock.patch.object(em, "lookup_name_exists",
+                                  return_value={"exists": False, "unverified": []}), \
+                mock.patch.object(em, "_create_user_on", return_value=(True, "newuid", 200)) as create, \
+                mock.patch.object(em, "_save_link"), \
+                mock.patch.object(U, "query_db"), \
+                mock.patch.object(U, "invalidate_users"):
+            out = U.api_manage_user_new(
+                U.NewUserModelEx(name="alice", password="", emby1=True, emby2=False), Req())
+        self.assertEqual(out["status"], "success", out)
+        pw = out.get("generated_password") or ""
+        self.assertTrue(pw)
+        self.assertTrue(check_password(pw, "alice")[0])
+        self.assertEqual(create.call_args.kwargs.get("password"), pw)
+        self.assertIn("初始密码", out.get("message") or "")
+
+    def test_admin_new_rejects_weak_or_username_password(self):
+        from app.routers import users as U
+
+        class Req:
+            session = {"user": {"id": "adm1", "is_admin": True}}
+
+        for bad in ("12345678", "alicePulse2026!"):
+            out = U.api_manage_user_new(
+                U.NewUserModelEx(name="alice", password=bad, emby1=True, emby2=False), Req())
+            self.assertEqual(out["status"], "error", bad)
+            self.assertIn("强度", out["message"])
+
+    def test_admin_update_patch_missing_account_requires_strong_password(self):
+        from app.routers import users as U
+        from app.core import emby_multi as em
+        with mock.patch.object(em, "link_row", return_value=None), \
+                mock.patch.object(em, "emby2_configured", return_value=True), \
+                mock.patch.object(U, "_instance_users", side_effect=lambda w: []), \
+                mock.patch.object(em, "_create_user_on") as create:
+            ok, msg, link = U._apply_emby_membership("alice", True, True, password="12345678")
+        self.assertFalse(ok)
+        self.assertIn("强度", msg)
+        create.assert_not_called()
+
+    def test_bot_create_user_rejects_weak_password(self):
+        from app.services import bot_user as B
+        from app.core import emby_multi as em
+        for bad in ("12345678", "newbiePulse2026!"):
+            with mock.patch.object(em, "_create_user_on") as create:
+                ok, msg = B._create_emby_user("newbie", bad, 30, scope="both")
+            self.assertFalse(ok, bad)
+            self.assertIn("密码强度不足", msg)
+            create.assert_not_called()
+
+    def test_admin_ops_create_user_rejects_password_with_username(self):
+        from app.services import admin_ops
+        with mock.patch.object(admin_ops, "list_emby_users", return_value=[]), \
+                mock.patch.object(admin_ops.media_api, "post") as post:
+            err = None
+            try:
+                admin_ops.create_user("alice", days=7, password="alicePulse2026!")
+            except admin_ops.OpError as e:
+                err = e
+        self.assertIsNotNone(err)
+        self.assertIn("强度", str(err))
+        self.assertEqual(post.call_count or 0, 0)
+
+    def test_pages_show_auto_strong_password_hint(self):
+        tpl = open(os.path.join(TEMPLATES_DIR, "users.html"), encoding="utf-8").read()
+        for k in ("留空自动生成强密码", "自动生成强密码", "generated_password", "初始密码"):
+            self.assertIn(k, tpl)
+        self.assertNotIn("留空则不设置密码", tpl)
+        src = open(os.path.join(APP_ROOT, "app", "routers", "users.py"), encoding="utf-8").read()
+        self.assertIn("_gen_strong_password", src)
+
+
+class CreateUserRollbackTest(unittest.TestCase):
+    """建号后续步骤（设密码后读策略）超时/异常时，要把已建出来的半成品账号删掉。"""
+
+    def test_partial_account_is_deleted_when_policy_step_fails(self):
+        from app.core import emby_multi as em
+
+        def resp(code=200, data=None):
+            r = mock.Mock(status_code=code)
+            r.json.return_value = data if data is not None else {}
+            return r
+
+        with mock.patch.dict(em.cfg.config, {"emby_host": "http://e1.test", "emby_api_key": "k"}), \
+                mock.patch.object(em, "_fetch_users", return_value=[]), \
+                mock.patch.object(em.requests, "post", side_effect=[resp(200, {"Id": "nx"}), resp(204, {})]) as post, \
+                mock.patch.object(em.requests, "get", side_effect=RuntimeError("read timeout")), \
+                mock.patch.object(em.requests, "delete", return_value=resp(204, {})) as delete:
+            ok, msg, st = em._create_user_on(1, "newbie", password="Pulse2026!@")
+        self.assertFalse(ok)
+        self.assertEqual(st, 500)
+        self.assertIn("read timeout", msg)
+        self.assertEqual(delete.call_count, 1)
+        self.assertIn("/emby/Users/nx", delete.call_args[0][0])
