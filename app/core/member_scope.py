@@ -1,4 +1,4 @@
-"""会员端 Emby 来源（第一台 / 第二台）解析与切换。
+"""会员端 Emby 来源（常规 / 追新）解析与切换。
 
 多 Emby 合并后，同一个面板账号可能在两台 Emby 里各有一个用户（同名合并）。
 个人中心默认展示登录所在那台；若账号在两台都有，可在个人中心切换查看哪一台。
@@ -10,7 +10,7 @@ from app.core.config import cfg
 from app.core.database import query_db
 from app.core import emby_multi as em
 
-LABELS = {1: "EMBY1", 2: "EMBY2"}
+LABELS = {1: "常规", 2: "追新"}
 
 
 def _norm(s) -> str:
@@ -139,14 +139,14 @@ def active(request) -> dict:
         chosen = avail[0]
     uid_map = dict(inst)
     raw_uid = str(uid_map.get(chosen) or login_raw or canonical)
-    items = [{"which": w, "label": LABELS.get(w, "EMBY%d" % w), "uid": str(uid_map.get(w) or "")}
+    items = [{"which": w, "label": LABELS.get(w, "来源%d" % w), "uid": str(uid_map.get(w) or "")}
              for w in avail]
     return {
         "canonical": canonical,
         "name": name,
         "which": chosen,
         "uid": raw_uid,
-        "label": LABELS.get(chosen, "EMBY%d" % chosen),
+        "label": LABELS.get(chosen, "来源%d" % chosen),
         "instances": items,
         "available": avail,
         "single": len(avail) <= 1,

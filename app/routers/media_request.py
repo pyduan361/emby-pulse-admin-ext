@@ -268,7 +268,7 @@ def request_system_login(data: RequestLoginModel, request: Request):
 def _source_payload(s):
     return {
         "which": int(s.get("which") or 1),
-        "label": s.get("label") or "EMBY1",
+        "label": s.get("label") or ("追新" if int(s.get("which") or 1) == 2 else "常规"),
         "raw_uid": str(s.get("uid") or ""),
         "instances": [{"which": x.get("which"), "label": x.get("label"), "raw_uid": x.get("uid")}
                       for x in (s.get("instances") or [])],
@@ -460,7 +460,7 @@ def check_auth(request: Request):
                      "account_age_days": age_days, "points": points, "req_quota": req_quota,
                      "emby_status": emby_status, "emby_status_short": emby_status_short,
                      "in_emby1": bool(in1), "in_emby2": bool(in2)},
-            "source": _source_payload(_src if _src else {"which": _which, "label": "EMBY%d" % _which, "uid": _raw_uid}),
+            "source": _source_payload(_src if _src else {"which": _which, "uid": _raw_uid}),
             "sources": _source_payload(_src if _src else {}).get("instances") or [],
             "server_url": emby_url.rstrip('/')
         }

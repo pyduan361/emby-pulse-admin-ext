@@ -7310,7 +7310,7 @@ class AutoEmbyNoWebCollateralTest(unittest.TestCase):
 
 
 class DashboardEmbySourceSwitchTest(unittest.TestCase):
-    """2026-12-23 需求：总资源量在仪表盘显示，顶栏加 EMBY1 / EMBY2 切换。
+    """2026-12-23 需求：总资源量在仪表盘显示，顶栏加「常规 / 追新」切换。
 
     切换后仪表盘里的总资源量、正在播放、最近入库都要换成对应来源的数据，
     并且当前选中项要明确可见（active 高亮 + 标题里的来源标识）。
@@ -7330,8 +7330,10 @@ class DashboardEmbySourceSwitchTest(unittest.TestCase):
         self.assertIn('id="source-seg"', tpl)
         self.assertIn('data-src="1"', tpl)
         self.assertIn('data-src="2"', tpl)
-        self.assertIn("EMBY1", tpl)
-        self.assertIn("EMBY2", tpl)
+        self.assertIn("常规", tpl)
+        self.assertIn("追新", tpl)
+        self.assertNotIn("EMBY1", tpl)
+        self.assertNotIn("EMBY2", tpl)
         # 默认选中第一台
         seg = tpl[tpl.index('id="source-seg"'):]
         seg = seg[:seg.index("</div>", seg.index("source-btn-2"))]
@@ -7724,7 +7726,7 @@ class KickDevicePersistentBanTest(unittest.TestCase):
 
 
 class MemberSourceSwitchTest(unittest.TestCase):
-    """个人中心按 EMBY1 / EMBY2 区分：两台都有才给切换按钮，单台只展示那一台。"""
+    """个人中心按「常规 / 追新」区分：两台都有才给切换按钮，单台只展示那一台。"""
     setUp = MultiEmbyMergeTest.setUp
     tearDown = MultiEmbyMergeTest.tearDown
     _patch_all = MultiEmbyMergeTest._patch_all
@@ -7759,16 +7761,16 @@ class MemberSourceSwitchTest(unittest.TestCase):
             a = ms.active(req)
             self.assertEqual(a["which"], 1)
             self.assertEqual(a["uid"], "e1_alice")
-            self.assertEqual(a["label"], "EMBY1")
+            self.assertEqual(a["label"], "常规")
             self.assertFalse(a["single"])
             self.assertEqual([x["which"] for x in a["instances"]], [1, 2])
-            self.assertEqual([x["label"] for x in a["instances"]], ["EMBY1", "EMBY2"])
+            self.assertEqual([x["label"] for x in a["instances"]], ["常规", "追新"])
             self.assertTrue(ms.set_active(req, 2))
             self.assertEqual(req.session.get("member_src"), 2)
             b = ms.active(req)
             self.assertEqual(b["which"], 2)
             self.assertEqual(b["uid"], "e2_alice")
-            self.assertEqual(b["label"], "EMBY2")
+            self.assertEqual(b["label"], "追新")
             # 第二台登录的账号默认看第二台
             req2 = self._Req({"Id": "e1_alice", "Name": "alice", "EmbyInstance": 2, "EmbyRawId": "e2_alice"})
             self.assertEqual(ms.active(req2)["which"], 2)
@@ -7804,7 +7806,7 @@ class MemberSourceSwitchTest(unittest.TestCase):
                 {"which": 2})))
             self.assertEqual(out["status"], "success")
             self.assertEqual(out["data"]["which"], 2)
-            self.assertEqual(out["data"]["label"], "EMBY2")
+            self.assertEqual(out["data"]["label"], "追新")
             self.assertEqual(out["data"]["raw_uid"], "e2_alice")
             chk = M.check_auth(req)
             self.assertEqual(chk["source"]["which"], 1)
@@ -7812,7 +7814,7 @@ class MemberSourceSwitchTest(unittest.TestCase):
             req.session["member_src"] = 2
             chk2 = M.check_auth(req)
             self.assertEqual(chk2["source"]["which"], 2)
-            self.assertEqual(chk2["source"]["label"], "EMBY2")
+            self.assertEqual(chk2["source"]["label"], "追新")
             self.assertEqual(chk2["source"]["raw_uid"], "e2_alice")
 
     def test_source_api_rejects_unavailable_instance(self):
@@ -7872,8 +7874,8 @@ class MemberSourceSwitchTest(unittest.TestCase):
             self.assertEqual(d1["coins"], 742)
             self.assertEqual(d2["coins"], 742, "积分是面板账号共用的一份")
             self.assertEqual(d1["jasmine_no"], d2["jasmine_no"])
-            self.assertEqual(d1["source"]["label"], "EMBY1")
-            self.assertEqual(d2["source"]["label"], "EMBY2")
+            self.assertEqual(d1["source"]["label"], "常规")
+            self.assertEqual(d2["source"]["label"], "追新")
             self.assertGreaterEqual(d1["join_days"], 29)
             self.assertLessEqual(d2["join_days"], 6, "切到 EMBY2 后入驻天数应跟着第二台的创建时间")
             self.assertEqual([c.args[0] for c in ws.call_args_list], ["e1_alice", "e2_alice"])

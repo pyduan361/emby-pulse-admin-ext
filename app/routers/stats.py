@@ -211,11 +211,11 @@ def api_emby_sources():
         from app.core import emby_multi as em
     except Exception:
         return {"status": "error", "data": []}
-    out = [{"which": 1, "name": "EMBY1", "label": "第一台",
+    out = [{"which": 1, "name": "常规", "label": "常规",
             "url": em.public_host_of(1), "enabled": True}]
     try:
         if em.emby2_configured():
-            out.append({"which": 2, "name": "EMBY2", "label": "第二台",
+            out.append({"which": 2, "name": "追新", "label": "追新",
                         "url": em.public_host_of(2), "enabled": True})
     except Exception:
         pass

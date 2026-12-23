@@ -764,7 +764,7 @@ def _member_routes(request: Request):
     if which == 2:
         from app.core.config import cfg as _cfg
         url = str(_cfg.get("emby2_public_url") or _cfg.get("emby2_host") or "").strip().rstrip("/")
-        return [{"name": _cfg.get("emby2_label") or "EMBY2", "url": url, "main": True}] if url else []
+        return [{"name": _cfg.get("emby2_label") or "追新", "url": url, "main": True}] if url else []
     from app.services import bot_user as _bot_user
     return _bot_user._emby_routes()
 

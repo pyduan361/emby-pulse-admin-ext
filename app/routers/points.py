@@ -355,7 +355,7 @@ def _identity_payload(uid, use_cache=True, which=1, raw_uid="", name=""):
 
     · 积分 / 勋章 / 称号 / 茉莉号是面板账号共用的（只存一份，挂在规范主键 uid 上）；
     · 观影时长、观影部数、入驻天数按当前选中的 Emby 来源（which / 该台原始用户 ID）取，
-      这样个人中心切到 EMBY1 / EMBY2 时数字跟所选那台对应。
+      这样个人中心切到「常规 / 追新」时数字跟所选那台对应。
     """
     which = 2 if int(which or 1) == 2 else 1
     raw_uid = str(raw_uid or "").strip()
@@ -374,7 +374,7 @@ def _identity_payload(uid, use_cache=True, which=1, raw_uid="", name=""):
     strek = int((row["sign_streak"] if row else 0) or 0)
     created = (row["created_at"] if row else "") or ""
     meta_days = _days_since(created)
-    # 入驻天数：优先取当前选中那台 Emby 上该账号的创建时间（切换 EMBY1/EMBY2 后随来源变化），
+    # 入驻天数：优先取当前选中那台 Emby 上该账号的创建时间（切换常规/追新后随来源变化），
     # 取不到再退回面板侧记录的时间
     src_days = None
     try:
@@ -418,7 +418,7 @@ def _identity_payload(uid, use_cache=True, which=1, raw_uid="", name=""):
     payload = {
         "coins": coins, "signed": signed,
         "jasmine_no": no, "join_seq": int(no), "join_days": join_days,
-        "source": {"which": which, "label": ("EMBY2" if which == 2 else "EMBY1")},
+        "source": {"which": which, "label": ("追新" if which == 2 else "常规")},
         "growth": growth, "worn_title_id": worn, "sign_streak": strek,
         "stats": {"hours": hours, "count": count, "streak": strek,
                   "requests": requests_total, "help": help_cnt, "done": done_cnt},

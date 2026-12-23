@@ -35,7 +35,7 @@
     .me-name { font-size: 16.5px; font-weight: 700; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 150px; }
     .me-badge-gold { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; background: linear-gradient(135deg, #f7d774, #eeb84a); color: var(--gold-ink); font-size: 10.5px; font-weight: 700; white-space: nowrap; }
     .me-badge-emby { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; background: var(--green-50); border: 1px solid #9fc7ab; color: var(--green-700); font-size: 10.5px; font-weight: 700; white-space: nowrap; }
-    /* Emby 来源切换条（仅当账号在 EMBY1 / EMBY2 两台都有时显示；单台用户整条隐藏） */
+    /* Emby 来源切换条（仅当账号在「常规 / 追新」两台都有时显示；单台用户整条隐藏） */
     .me-src-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; padding: 6px 6px 6px 12px; border-radius: 14px; background: var(--green-50); }
     .me-src-row.hidden { display: none !important; }
     .me-src-lbl { font-size: 12.5px; color: var(--muted); white-space: nowrap; }
@@ -718,7 +718,7 @@ function rollNumber(el, to, dur) {
 let _meSource = 1;
 let _srcBusy = false;
 
-/* Emby 来源切换：只有账号在 EMBY1 / EMBY2 两台都有时才显示，单台整条隐藏 */
+/* Emby 来源切换：只有账号在「常规 / 追新」两台都有时才显示，单台整条隐藏 */
 function renderSourceSwitch(d) {
     const src = (d && d.source) || {};
     let list = (d && d.sources) || src.instances || [];
@@ -730,7 +730,7 @@ function renderSourceSwitch(d) {
     if (list.length > 1) {
         seg.innerHTML = list.map(x => {
             const w = Number(x.which || 1);
-            const lb = String(x.label || ('EMBY' + w));
+            const lb = String(x.label || (w === 2 ? '追新' : '常规'));
             return '<button type="button" class="me-src-btn' + (w === _meSource ? ' active' : '') + '" data-which="' + w + '" onclick="switchSource(' + w + ')">' + esc(lb) + '</button>';
         }).join('');
         row.classList.remove('hidden');
@@ -746,7 +746,7 @@ async function switchSource(which) {
     const d = await postJSON('/api/user/source', { which: which });
     _srcBusy = false;
     if (!d || d.status !== 'success') { toast((d && d.message) || '切换失败'); return; }
-    const lb = (d.data && d.data.label) || ('EMBY' + which);
+    const lb = (d.data && d.data.label) || (which === 2 ? '追新' : '常规');
     toast('已切换到 ' + lb);
     await Promise.all([loadProfile(), loadIdentity(), loadReqs()]);
     try { if (typeof refreshTopbarAvatar === 'function' && _meUid) refreshTopbarAvatar(_meUid, ''); } catch (e) {}
