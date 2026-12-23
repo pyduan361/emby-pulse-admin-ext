@@ -48,6 +48,15 @@
         #batch-action-bar > div:last-child > button { flex-shrink: 0; }
         #batch-action-bar.bar-on { display: flex !important; }
     }
+    /* 手机端用户列表卡片：全量渲染时逐张 backdrop-filter 模糊与 transition 会让滚动掉帧，
+       这里仅对移动端列表卡片关闭模糊/过渡（不影响桌面端与数据展示） */
+    @media (max-width: 767px) {
+        #user-list-body-mobile > .apple-card {
+            backdrop-filter: none;
+            -webkit-backdrop-filter: none;
+            transition: none;
+        }
+    }
 
     input:-webkit-autofill, input:-webkit-autofill:hover, input:-webkit-autofill:focus, input:-webkit-autofill:active{ -webkit-box-shadow: 0 0 0 30px white inset !important; }
     .dark input:-webkit-autofill, .dark input:-webkit-autofill:hover, .dark input:-webkit-autofill:focus, .dark input:-webkit-autofill:active{ -webkit-box-shadow: 0 0 0 30px #1f2937 inset !important; -webkit-text-fill-color: white !important; }
@@ -143,28 +152,28 @@
         <button onclick="openBatchTemplateModal()" class="flex items-center gap-1.5 px-3 md:px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-xs md:text-[13px] font-bold transition shadow-md active:scale-95 whitespace-nowrap">
             <i class="fa-solid fa-wand-magic-sparkles"></i><span class="hidden sm:inline">批量套用</span><span class="sm:hidden">套用</span>
         </button>
-        <button onclick="batchAction('enable')" class="flex items-center gap-1.5 px-2.5 md:px-3 py-2 bg-green-50 dark:bg-green-900/20 hover:bg-green-100 dark:hover:bg-green-900/40 text-green-600 dark:text-green-400 rounded-xl text-xs md:text-[13px] font-bold transition whitespace-nowrap border border-transparent hover:border-green-200 dark:hover:border-green-800/50 active:scale-95">
+        <button onclick="batchAction('enable', this)" class="flex items-center gap-1.5 px-2.5 md:px-3 py-2 bg-green-50 dark:bg-green-900/20 hover:bg-green-100 dark:hover:bg-green-900/40 text-green-600 dark:text-green-400 rounded-xl text-xs md:text-[13px] font-bold transition whitespace-nowrap border border-transparent hover:border-green-200 dark:hover:border-green-800/50 active:scale-95">
             <i class="fa-solid fa-play"></i><span>启用</span>
         </button>
-        <button onclick="batchAction('disable')" class="flex items-center gap-1.5 px-2.5 md:px-3 py-2 bg-amber-50 dark:bg-amber-900/20 hover:bg-amber-100 dark:hover:bg-amber-900/40 text-amber-600 dark:text-amber-400 rounded-xl text-xs md:text-[13px] font-bold transition whitespace-nowrap border border-transparent hover:border-amber-200 dark:hover:border-amber-800/50 active:scale-95">
+        <button onclick="batchAction('disable', this)" class="flex items-center gap-1.5 px-2.5 md:px-3 py-2 bg-amber-50 dark:bg-amber-900/20 hover:bg-amber-100 dark:hover:bg-amber-900/40 text-amber-600 dark:text-amber-400 rounded-xl text-xs md:text-[13px] font-bold transition whitespace-nowrap border border-transparent hover:border-amber-200 dark:hover:border-amber-800/50 active:scale-95">
             <i class="fa-solid fa-pause"></i><span>禁用</span>
         </button>
-        <button onclick="batchAction('vip_on')" class="flex items-center gap-1.5 px-2.5 md:px-3 py-2 bg-brand-50 dark:bg-brand-900/20 hover:bg-brand-100 dark:hover:bg-brand-900/40 text-brand-600 dark:text-brand-400 rounded-xl text-xs md:text-[13px] font-bold transition whitespace-nowrap border border-transparent hover:border-brand-200 dark:hover:border-brand-800/50 active:scale-95">
+        <button onclick="batchAction('vip_on', this)" class="flex items-center gap-1.5 px-2.5 md:px-3 py-2 bg-brand-50 dark:bg-brand-900/20 hover:bg-brand-100 dark:hover:bg-brand-900/40 text-brand-600 dark:text-brand-400 rounded-xl text-xs md:text-[13px] font-bold transition whitespace-nowrap border border-transparent hover:border-brand-200 dark:hover:border-brand-800/50 active:scale-95">
             <i class="fa-solid fa-crown"></i><span>VIP 开</span>
         </button>
-        <button onclick="batchAction('vip_off')" class="flex items-center gap-1.5 px-2.5 md:px-3 py-2 bg-gray-50 dark:bg-gray-800/40 hover:bg-gray-100 dark:hover:bg-gray-800/70 text-gray-600 dark:text-gray-300 rounded-xl text-xs md:text-[13px] font-bold transition whitespace-nowrap border border-transparent hover:border-gray-200 dark:hover:border-gray-700 active:scale-95">
+        <button onclick="batchAction('vip_off', this)" class="flex items-center gap-1.5 px-2.5 md:px-3 py-2 bg-gray-50 dark:bg-gray-800/40 hover:bg-gray-100 dark:hover:bg-gray-800/70 text-gray-600 dark:text-gray-300 rounded-xl text-xs md:text-[13px] font-bold transition whitespace-nowrap border border-transparent hover:border-gray-200 dark:hover:border-gray-700 active:scale-95">
             <i class="fa-solid fa-crown"></i><span>VIP 关</span>
         </button>
-        <button onclick="batchPoints()" class="flex items-center gap-1.5 px-2.5 md:px-3 py-2 bg-brand-50 dark:bg-brand-900/20 hover:bg-brand-100 dark:hover:bg-brand-900/40 text-brand-600 dark:text-brand-400 rounded-xl text-xs md:text-[13px] font-bold transition whitespace-nowrap border border-transparent hover:border-brand-200 dark:hover:border-brand-800/50 active:scale-95">
+        <button onclick="batchPoints(this)" class="flex items-center gap-1.5 px-2.5 md:px-3 py-2 bg-brand-50 dark:bg-brand-900/20 hover:bg-brand-100 dark:hover:bg-brand-900/40 text-brand-600 dark:text-brand-400 rounded-xl text-xs md:text-[13px] font-bold transition whitespace-nowrap border border-transparent hover:border-brand-200 dark:hover:border-brand-800/50 active:scale-95">
             <i class="fa-solid fa-coins"></i><span>加积分</span>
         </button>
-        <button onclick="batchQuota()" class="flex items-center gap-1.5 px-2.5 md:px-3 py-2 bg-teal-50 dark:bg-teal-900/20 hover:bg-teal-100 dark:hover:bg-teal-900/40 text-teal-600 dark:text-teal-400 rounded-xl text-xs md:text-[13px] font-bold transition whitespace-nowrap border border-transparent hover:border-teal-200 dark:hover:border-teal-800/50 active:scale-95">
+        <button onclick="batchQuota(this)" class="flex items-center gap-1.5 px-2.5 md:px-3 py-2 bg-teal-50 dark:bg-teal-900/20 hover:bg-teal-100 dark:hover:bg-teal-900/40 text-teal-600 dark:text-teal-400 rounded-xl text-xs md:text-[13px] font-bold transition whitespace-nowrap border border-transparent hover:border-teal-200 dark:hover:border-teal-800/50 active:scale-95">
             <i class="fa-solid fa-ticket"></i><span>求片额度</span>
         </button>
         <button onclick="exportSelectedCsv()" class="flex items-center gap-1.5 px-2.5 md:px-3 py-2 bg-brand-50 dark:bg-brand-900/20 hover:bg-brand-100 dark:hover:bg-brand-900/40 text-brand-600 dark:text-brand-400 rounded-xl text-xs md:text-[13px] font-bold transition whitespace-nowrap border border-transparent hover:border-brand-200 dark:hover:border-brand-800/50 active:scale-95">
             <i class="fa-solid fa-file-arrow-down"></i><span>导出</span>
         </button>
-        <button onclick="batchAction('delete')" class="flex items-center justify-center w-8 h-8 md:w-9 md:h-9 bg-red-50 dark:bg-red-900/20 hover:bg-red-100 dark:hover:bg-red-900/40 text-red-500 rounded-xl transition ml-0.5 shrink-0 active:scale-95 border border-transparent hover:border-red-200 dark:hover:border-red-800/50" title="批量删除">
+        <button onclick="batchAction('delete', this)" class="flex items-center justify-center w-8 h-8 md:w-9 md:h-9 bg-red-50 dark:bg-red-900/20 hover:bg-red-100 dark:hover:bg-red-900/40 text-red-500 rounded-xl transition ml-0.5 shrink-0 active:scale-95 border border-transparent hover:border-red-200 dark:hover:border-red-800/50" title="批量删除">
             <i class="fa-solid fa-trash text-xs md:text-[13px]"></i>
         </button>
     </div>
@@ -618,6 +627,7 @@ let currentAvatarUrl = "";
 let currentAvatarFile = null;
 let currentExcludedSubFolders = [];
 let selectedUsers = new Set();
+let batchBusy = false;
 let currentFilter = 'all';
 let invitesList = [];
 let selectedInvites = new Set();
@@ -988,7 +998,7 @@ function renderUsers() {
                                     <span class="${u.TgUsername ? 'text-brand-600 dark:text-brand-400' : (u.TgSyncedAt ? 'text-gray-600 dark:text-gray-300' : 'text-amber-600 dark:text-amber-400')} font-bold">${u.TgUsername ? '@' + escHtml(u.TgUsername) : escHtml(u.TgFirstName || (u.TgSyncedAt ? '未设用户名' : '已绑定·未同步'))}</span>
                                     <span class="text-gray-400 font-mono">${escHtml(u.TgChatId)}</span>
                                 </div>` : ''}
-                                <div class="text-[10px] text-gray-400 uppercase font-mono mt-0.5 flex gap-2">
+                                <div class="text-[10px] text-gray-400 uppercase font-mono mt-0.5 flex items-center gap-1.5 whitespace-nowrap">
                                     <span>到期: ${u.ExpireDate||'永久'}</span>
                                     <span class="text-gray-300 dark:text-gray-600">|</span>
                                     <span>并发: ${concurrentTextMob}</span>
@@ -1007,8 +1017,16 @@ function renderUsers() {
             </div>`;
     });
 
-    desktopBody.innerHTML = desktopHtml || '<tr><td colspan="7" class="text-center py-8 text-gray-400 text-[13px]">无符合条件的用户</td></tr>';
-    mobileBody.innerHTML = mobileHtml || '<div class="text-center py-8 text-gray-400 text-[13px]">无符合条件的用户</div>';
+    // 只渲染当前视口可见的列表：另一套（桌面表格 / 移动卡片）在隐藏状态下仍会占用大量 DOM 节点，
+    // 手机端用户量大时会明显拖慢滚动；跨断点（如旋屏）时由下方 matchMedia 监听重新渲染。
+    const mobileView = window.matchMedia('(max-width: 767px)').matches;
+    if (mobileView) {
+        desktopBody.innerHTML = '';
+        mobileBody.innerHTML = mobileHtml || '<div class="text-center py-8 text-gray-400 text-[13px]">无符合条件的用户</div>';
+    } else {
+        desktopBody.innerHTML = desktopHtml || '<tr><td colspan="7" class="text-center py-8 text-gray-400 text-[13px]">无符合条件的用户</td></tr>';
+        mobileBody.innerHTML = '';
+    }
 
     const allBoxD = document.getElementById('selectAll-desktop');
     const allBoxM = document.getElementById('selectAll-mobile');
@@ -1063,9 +1081,44 @@ async function deleteUser(uid) {
     } catch(e) {}
 }
 
-async function batchAction(actionName) {
+const BATCH_ACTION_LABELS = { enable: '启用', disable: '禁用', vip_on: 'VIP 开', vip_off: 'VIP 关', delete: '删除' };
+
+// 批量操作即时反馈：请求可能要等几秒，期间按钮显示加载态，完成后弹提示
+function showUsersToast(msg, ok = true) {
+    let box = document.getElementById('users-toast');
+    if (!box) {
+        box = document.createElement('div');
+        box.id = 'users-toast';
+        box.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);z-index:300;padding:10px 16px;border-radius:14px;font-size:13px;font-weight:700;color:#fff;box-shadow:0 10px 30px rgba(0,0,0,.25);transition:opacity .2s;pointer-events:none;max-width:86vw;text-align:center';
+        document.body.appendChild(box);
+    }
+    box.style.top = window.matchMedia('(max-width: 767px)').matches ? '72px' : '24px';
+    box.style.bottom = 'auto';
+    box.style.background = ok ? '#14663d' : '#dc2626';
+    box.textContent = msg;
+    box.style.opacity = '0';
+    requestAnimationFrame(() => { box.style.opacity = '1'; });
+    clearTimeout(box._timer);
+    box._timer = setTimeout(() => { box.style.opacity = '0'; }, 2400);
+}
+
+function lockBatchBtn(btn, text) {
+    if (!btn) return () => {};
+    const old = btn.innerHTML;
+    btn.disabled = true;
+    btn.style.opacity = '.65';
+    btn.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin"></i>' + (text ? `<span>${text}</span>` : '');
+    return () => { btn.disabled = false; btn.style.opacity = ''; btn.innerHTML = old; };
+}
+
+async function batchAction(actionName, btn) {
     if (selectedUsers.size === 0) return;
+    if (batchBusy) { showUsersToast('正在处理上一个操作，请稍候', false); return; }
     if (actionName === 'delete' && !confirm(`彻底删除 ${selectedUsers.size} 个账号？`)) return;
+    batchBusy = true;
+    const label = BATCH_ACTION_LABELS[actionName] || '处理';
+    const restore = lockBatchBtn(btn, actionName === 'delete' ? '' : label + '中…');
+    const count = selectedUsers.size;
     try {
         const res = await fetch('/api/manage/users/batch', {
             method: 'POST',
@@ -1074,12 +1127,15 @@ async function batchAction(actionName) {
         });
         const json = await res.json();
         if (json.status === 'success') {
+            if (json.failed) alert(json.message || `部分用户操作失败（${json.failed} 个）`);
+            else showUsersToast(`已${label} ${json.ok ?? count} 个账号`);
             selectedUsers.clear();
             loadUsers();
         } else {
-            alert(json.message || '操作失败');
+            showUsersToast(json.message || '操作失败', false);
         }
-    } catch(e) { alert('网络异常'); }
+    } catch(e) { showUsersToast('网络异常，请稍后刷新用户列表确认', false); }
+    finally { batchBusy = false; restore(); }
 }
 
 async function toggleUserDisabled(uid, isDisabled) {
@@ -1097,12 +1153,16 @@ async function toggleUserDisabled(uid, isDisabled) {
     } catch(e) { alert('网络异常'); }
 }
 
-async function batchPoints() {
+async function batchPoints(btn) {
     if (selectedUsers.size === 0) return;
+    if (batchBusy) { showUsersToast('正在处理上一个操作，请稍候', false); return; }
     const v = prompt(`给选中的 ${selectedUsers.size} 个用户加/减积分，输入正负整数：\n例如 100 或 -50`, '100');
     if (v === null) return;
     const delta = parseInt(v, 10);
-    if (!delta) return alert('请输入非 0 整数');
+    if (!delta) return showUsersToast('请输入非 0 整数', false);
+    batchBusy = true;
+    const restore = lockBatchBtn(btn, '处理中…');
+    const count = selectedUsers.size;
     try {
         const res = await fetch('/api/manage/users/batch', {
             method: 'POST',
@@ -1111,14 +1171,18 @@ async function batchPoints() {
         });
         const json = await res.json();
         if (json.status === 'success') {
+            if (json.failed) alert(json.message || `部分用户操作失败（${json.failed} 个）`);
+            else showUsersToast(`已调整 ${json.ok ?? count} 个账号积分`);
             selectedUsers.clear();
             loadUsers();
-        } else alert(json.message || '操作失败');
-    } catch(e) { alert('网络异常'); }
+        } else showUsersToast(json.message || '操作失败', false);
+    } catch(e) { showUsersToast('网络异常，请稍后刷新用户列表确认', false); }
+    finally { batchBusy = false; restore(); }
 }
 
-async function batchQuota() {
-    if (selectedUsers.size === 0) return alert('先勾选用户');
+async function batchQuota(btn) {
+    if (selectedUsers.size === 0) return showUsersToast('先勾选用户', false);
+    if (batchBusy) { showUsersToast('正在处理上一个操作，请稍候', false); return; }
     const v = prompt(
         `给选中的 ${selectedUsers.size} 个用户调整求片额度：\n\n` +
         `· 输入 10        → 追加 10 次（原本「不限」的用户会直接变成 10 次）\n` +
@@ -1135,7 +1199,10 @@ async function batchQuota() {
     if (isSet) raw = raw.slice(1).trim();
     const n = parseInt(raw, 10);
     if (isNaN(n)) return alert('请输入整数');
-    if (!isSet && n === 0) return alert('追加模式下请输入非 0 的整数；要清零请用 =0');
+    if (!isSet && n === 0) return showUsersToast('追加模式下请输入非 0 的整数；要清零请用 =0', false);
+    batchBusy = true;
+    const restore = lockBatchBtn(btn, '处理中…');
+    const count = selectedUsers.size;
     try {
         const res = await fetch('/api/manage/users/batch', {
             method: 'POST',
@@ -1148,10 +1215,13 @@ async function batchQuota() {
         });
         const json = await res.json();
         if (json.status === 'success') {
+            if (json.failed) alert(json.message || `部分用户操作失败（${json.failed} 个）`);
+            else showUsersToast(`已调整 ${json.ok ?? count} 个账号求片额度`);
             selectedUsers.clear();
             loadUsers();
-        } else alert(json.message || '操作失败');
-    } catch(e) { alert('网络异常'); }
+        } else showUsersToast(json.message || '操作失败', false);
+    } catch(e) { showUsersToast('网络异常，请稍后刷新用户列表确认', false); }
+    finally { batchBusy = false; restore(); }
 }
 
 function exportUsersCsv() {
@@ -1719,5 +1789,13 @@ async function submitBatchTemplate() {
         btn.innerHTML = '执行套用';
     }
 }
+
+// 视口跨断点（如旋屏 / 窗口缩放）时重新渲染对应的列表
+(function () {
+    const mq = window.matchMedia('(max-width: 767px)');
+    const onChange = () => { if (typeof renderUsers === 'function') renderUsers(); };
+    if (mq.addEventListener) mq.addEventListener('change', onChange);
+    else if (mq.addListener) mq.addListener(onChange);
+})();
 </script>
 {% endblock %}

@@ -11,6 +11,8 @@
     .badge-off { background:rgba(239,68,68,.12); color:#dc2626; }
     .badge-warn { background:rgba(234,179,8,.15); color:#ca8a04; }
     .badge-mute { background:rgba(107,114,128,.12); color:#6b7280; }
+    /* 分页按钮：消除移动端双击缩放等待，降低点击延迟与误触 */
+    #users-prev, #users-next { touch-action: manipulation; }
 </style>
 {% endblock %}
 
@@ -358,5 +360,49 @@ async function createUser() {
 }
 
 document.addEventListener('DOMContentLoaded', loadAll);
+
+/* 移动端分页按钮防误触：手指在按钮上滑动（或滑动收尾经过按钮）时浏览器仍会合成 click 导致误切页。
+   记录触摸起点，位移超过阈值即视为滑动并拦截随后的 click；桌面端鼠标点击无 touch 事件，不受影响。
+   注意：位移小于原生 touch slop 时浏览器不会派发 touchmove，因此也必须用 touchend 的 changedTouches 判断。 */
+(function () {
+    var moved = false, sx = 0, sy = 0, resetTimer = null;
+    function isSlip(t) {
+        return !!t && (Math.abs(t.clientX - sx) > 5 || Math.abs(t.clientY - sy) > 5);
+    }
+    function bindPagerGuard(id) {
+        var btn = document.getElementById(id);
+        if (!btn) return;
+        btn.addEventListener('touchstart', function (e) {
+            var t = e.touches && e.touches[0];
+            if (!t) return;
+            moved = false; sx = t.clientX; sy = t.clientY;
+        }, { passive: true });
+        btn.addEventListener('touchmove', function (e) {
+            var t = e.touches && e.touches[0];
+            if (!isSlip(t)) return;
+            moved = true;
+            if (resetTimer) clearTimeout(resetTimer);
+            resetTimer = setTimeout(function () { moved = false; resetTimer = null; }, 600);
+        }, { passive: true });
+        btn.addEventListener('touchend', function (e) {
+            var t = e.changedTouches && e.changedTouches[0];
+            if (isSlip(t)) {
+                moved = true;
+                if (resetTimer) clearTimeout(resetTimer);
+                resetTimer = setTimeout(function () { moved = false; resetTimer = null; }, 600);
+            }
+        }, { passive: true });
+        btn.addEventListener('click', function (e) {
+            if (!moved) return;
+            e.preventDefault();
+            e.stopPropagation();
+            e.stopImmediatePropagation();
+            moved = false;
+            if (resetTimer) { clearTimeout(resetTimer); resetTimer = null; }
+        }, true);
+    }
+    bindPagerGuard('users-prev');
+    bindPagerGuard('users-next');
+})();
 </script>
 {% endblock %}
