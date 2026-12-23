@@ -5036,7 +5036,13 @@ class PageDesignConsistencyTest(unittest.TestCase):
             self.assertIn(k, reg)
         layout = self._read(TEMPLATES_DIR, "layout.html")
         self.assertIn('content="#14663d"', layout)
-        self.assertIn("brand: { 50: '#eef6f0', 100: '#e3f0e6'", layout)
+        # Tailwind 已改为构建期预编译：layout 不再加载 Play CDN，改为静态 CSS；主题色定义在配置文件
+        self.assertNotIn("tailwind.min.js", layout)
+        self.assertIn("/static/css/tailwind.build.css", layout)
+        tw_cfg = self._read(APP_ROOT, "tools", "tailwind", "tailwind.config.js")
+        self.assertIn("brand: {", tw_cfg)
+        self.assertIn("50: '#eef6f0'", tw_cfg)
+        self.assertIn("500: '#14663d'", tw_cfg)
         # 站内模板不再残留旧蓝/紫/青工具类（认证页除外）
         import glob
         legacy = re.compile(r"-(?:indigo|blue|sky|purple|violet|cyan)-\d{2,3}")

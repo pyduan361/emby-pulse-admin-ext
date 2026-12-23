@@ -13,20 +13,6 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="{% if active_page == 'about' %}EmbyPulse{% else %}茉莉 Emby{% endif %}">
-    <script src="/static/vendor/tailwind.min.js"></script>
-    <script>
-        tailwind.config = {
-            darkMode: 'class',
-            theme: {
-                extend: {
-                    colors: {
-                        apple: { bgLight: '#F2F2F7', bgDark: '#000000', cardLight: '#FFFFFF', cardDark: '#1C1C1E', hoverDark: '#2C2C2E', activeDark: '#3A3A3C', borderLight: '#E5E5EA', borderDark: '#38383A' },
-                        brand: { 50: '#eef6f0', 100: '#e3f0e6', 200: '#c6e3d1', 300: '#9dd3b2', 400: '#3aa76c', 500: '#14663d', 600: '#0e4d2e', 700: '#0a3a23', 800: '#082e1c', 900: '#062417' }
-                    }
-                }
-            }
-        }
-    </script>
     <link rel="stylesheet" href="/static/css/pulse.css?v=22">
     <link rel="stylesheet" href="/static/css/mobile-dock.css?v=9">
     <link rel="stylesheet" href="/static/vendor/fa/all.min.css">
@@ -268,6 +254,9 @@ window.epCopy = function (text, onOk, onFail) {
 
     </style>
     {% block head %}{% endblock %}
+    <!-- Tailwind 3.4.16 构建期预编译产物（源：tools/tailwind，替代原 451KB Play CDN 运行时 JIT）。
+         仍保持最后加载：与原 CDN 运行时注入到 head 末尾的层叠顺序一致，工具类优先级不变。 -->
+    <link rel="stylesheet" href="/static/css/tailwind.build.css?v=1">
 </head>
 
 {% set _topbar_keep = {'dashboard': 1} %}

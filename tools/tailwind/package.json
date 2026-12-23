@@ -1,0 +1,12 @@
+{
+  "name": "emby-pulse-tailwind-build",
+  "private": true,
+  "version": "1.0.0",
+  "description": "构建期预编译 Tailwind CSS（输出到 static/css/tailwind.build.css）",
+  "scripts": {
+    "build": "cd ../.. && tailwindcss -c tools/tailwind/tailwind.config.js -i tools/tailwind/input.css -o static/css/tailwind.build.css --minify"
+  },
+  "devDependencies": {
+    "tailwindcss": "3.4.16"
+  }
+}

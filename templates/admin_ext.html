@@ -182,18 +182,25 @@ function openModal(id) { document.getElementById(id).classList.add('open'); }
 function closeModal(id) { document.getElementById(id).classList.remove('open'); }
 
 async function loadAll() {
-    try {
-        const o = await api('/api/ext/overview');
+    // 概览 / 账号 / 封禁名单互不依赖：并发请求，首屏耗时取三者最慢值（原来串行 await 是累加）
+    loadSessions();
+    const [ov, us, cl] = await Promise.allSettled([
+        api('/api/ext/overview'),
+        api('/api/ext/users'),
+        api('/api/ext/clients')
+    ]);
+    if (ov.status === 'fulfilled') {
+        const o = ov.value;
         document.getElementById('stat-users').textContent = o.users;
         document.getElementById('stat-playing').textContent = o.playing;
         document.getElementById('stat-blocked').textContent = o.blocked_clients;
         document.getElementById('stat-auto').textContent =
             o.risk_auto_action === 'ban' ? '自动封禁' : (o.risk_auto_action === 'kick' ? '自动中断' : '仅告警');
-    } catch (e) { console.warn(e); }
+    } else { console.warn(ov.reason); }
 
-    try { USERS = await api('/api/ext/users'); renderUsers(); } catch (e) { toast(e.message, true); }
-    try { CLIENTS = await api('/api/ext/clients'); renderClients(); } catch (e) {}
-    loadSessions();
+    if (us.status === 'fulfilled') { USERS = us.value; renderUsers(); }
+    else { toast((us.reason && us.reason.message) || '加载账号失败', true); }
+    if (cl.status === 'fulfilled') { CLIENTS = cl.value; renderClients(); }
 }
 
 async function loadSessions() {

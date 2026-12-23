@@ -4,7 +4,8 @@
    目标：干净 SaaS 风（分组导航 / 高信息密度 / 强层级），保留深浅双主题。
 
    用法：在 layout.html 里 <link rel="stylesheet" href="/static/css/pulse.css">
-   放在 tailwind CDN 之后，这样本文件的规则能覆盖 tailwind 的同类工具类。
+   放在 tailwind 预编译产物（tailwind.build.css，由 tools/tailwind 构建）之后，
+   这样本文件的规则能覆盖 tailwind 的同类工具类。
 
    兼容策略：旧页面 19 个模板共 160+ 处 .apple-card，本文件把它重定义为
    新卡片，所以旧页面不需要改一行就能换肤。

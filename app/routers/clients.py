@@ -538,8 +538,11 @@ _CC_LOCK = threading.Lock()
 _CC_CACHE: Dict[str, tuple] = {}
 
 _DEV_TTL = 300.0      # 设备列表变化慢（2192 台），5 分钟内复用
+_DEV_STALE = 3600.0   # 过期后先返回旧值 + 后台刷新（/Devices 冷拉一次实测 10s）
 _SESS_TTL = 8.0       # 在线状态要跟手，只挡同屏多请求
-_DIST_TTL = 60.0      # 历史分布
+_DIST_TTL = 300.0     # 历史分布（远端 SQL 实测 2.3s，变化慢，5 分钟足够）
+_DEV_LOCK = threading.Lock()
+_DEV_REFRESHING = False
 
 _CC_UPSTREAM_TIMEOUT = (3.5, 12.0)
 
@@ -560,11 +563,53 @@ def _cc_set(key, val):
         _CC_CACHE[key] = (time.time(), val)
 
 
+def _refresh_devices_bg():
+    """后台刷新设备列表：成功后写回缓存，失败保留旧值。"""
+    global _DEV_REFRESHING
+    try:
+        items = None
+        try:
+            from app.services import bot_user as _bu
+            shared = _bu._emby_devices_items()
+            if shared:
+                items = shared
+        except Exception:
+            pass
+        if items is None:
+            res = media_api.get("/Devices", timeout=_CC_UPSTREAM_TIMEOUT)
+            if res.status_code == 200:
+                items = res.json().get("Items", []) or []
+        if items:
+            _cc_set("devices", items)
+    except Exception:
+        pass
+    finally:
+        with _DEV_LOCK:
+            _DEV_REFRESHING = False
+
+
 def _fetch_devices():
-    """返回 (items, err)。复用 bot 已缓存的 Emby 设备表，避免两边各拉一次。"""
-    cached = _cc_get("devices", _DEV_TTL)
-    if cached is not None:
-        return cached, None
+    """返回 (items, err)。复用 bot 已缓存的 Emby 设备表，避免两边各拉一次。
+
+    设备表 2192 台、上游 /Devices 冷拉一次实测 10s，是全站最慢的上游请求。
+    过期后不再同步等：先返回旧值（最多 _DEV_STALE 秒）并由后台线程刷新，
+    只有完全没缓存时才同步拉一次。
+    """
+    global _DEV_REFRESHING
+    now = time.time()
+    with _CC_LOCK:
+        hit = _CC_CACHE.get("devices")
+    if hit is not None:
+        age = now - hit[0]
+        if age <= _DEV_TTL:
+            return hit[1], None
+        if age <= _DEV_STALE:
+            with _DEV_LOCK:
+                if not _DEV_REFRESHING:
+                    _DEV_REFRESHING = True
+                    threading.Thread(target=_refresh_devices_bg, daemon=True,
+                                     name="clients-dev-refresh").start()
+            return hit[1], None
     try:
         from app.services import bot_user as _bu
         shared = _bu._emby_devices_items()

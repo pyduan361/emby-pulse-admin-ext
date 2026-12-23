@@ -1,4 +1,5 @@
 import sqlite3
+import threading
 import os
 import requests
 import json
@@ -162,6 +163,19 @@ def _interpolate_sql(query: str, args) -> str:
         res += val + parts[i+1]
     return res
 
+_TLI = threading.local()
+
+
+def _tl_conn():
+    """每个线程复用一个 SQLite 连接（row_factory=Row）。"""
+    conn = getattr(_TLI, "conn", None)
+    if conn is None:
+        conn = sqlite3.connect(DB_PATH, timeout=20.0)
+        conn.row_factory = sqlite3.Row
+        _TLI.conn = conn
+    return conn
+
+
 def query_db(query, args=(), one=False):
     mode = cfg.get("playback_data_mode", "sqlite")
     is_playback_query = "PlaybackActivity" in query or "PlaybackReporting" in query
@@ -244,19 +258,21 @@ def query_db(query, args=(), one=False):
         return None
         
     try:
-        conn = sqlite3.connect(DB_PATH, timeout=20.0)
-        conn.row_factory = sqlite3.Row
+        # 线程本地连接复用：原来每次查询都 sqlite3.connect + PRAGMA + close，
+        # 本地面板页一轮要跑几十上百次小查询（users_meta、策略、配置），反复开连接白耗时间。
+        conn = _tl_conn()
         cur = conn.cursor()
         cur.execute(query, args)
         if query.strip().upper().startswith("SELECT"):
             rv = cur.fetchall()
-            conn.close()
             return (rv[0] if rv else None) if one else rv
         else:
             conn.commit()
-            conn.close()
             return True
     except Exception as e: 
+        # 连接可能已被关闭/失效（例如文件被替换），丢弃后下次重建
+        try: _TLI.conn = None
+        except Exception: pass
         if is_playback_query: print(f"[SQLite 引擎] 💥 执行失败: {e}")
         return None
 

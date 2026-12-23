@@ -95,6 +95,10 @@ def _prewarm_users():
         _bu._status_snapshot()
         from app.services import admin_ops as _aops
         _aops.playing_sessions()
+        # 客户端管控页的 /Devices（实测冷拉 10s）与分布 SQL 也提前预热，首访不用等
+        from app.routers import clients as _cl
+        _cl._fetch_devices()
+        _cl._load_dist()
     except Exception:
         pass
     try:
@@ -321,6 +325,10 @@ class _FontMimeStaticFiles(StaticFiles):
             }
             if ext in mimes:
                 resp.headers["content-type"] = mimes[ext]
+        # 静态资源（JS/CSS/字体/图片）给一天强缓存：省掉每次切页/换页的 304 往返。
+        # HTML 页面在 RoleGate 里单独 no-store，不受影响；带 ?v= 的 CSS 靠改版本号刷新。
+        if not low.endswith((".html", ".htm")):
+            resp.headers["Cache-Control"] = "public, max-age=86400"
         return resp
 
 

@@ -16,6 +16,9 @@ import threading
 import time
 
 router = APIRouter()
+
+# /api/users 合并结果短缓存（30s）：历史页筛选下拉用
+_USERS_LIST_CACHE = {"at": 0.0, "data": None}
 logger = logging.getLogger("uvicorn")
 
 # 🔥 自动无损升级数据库，确保有 remark 字段
@@ -792,13 +795,22 @@ def api_get_users(request: Request):
         from fastapi import HTTPException
         raise HTTPException(status_code=403, detail="管理员权限不足")
     try:
-        res = media_api.get("/Users", timeout=5)
-        if res.status_code == 200:
-            hidden = cfg.get("hidden_users") or []
-            data = [{"UserId": u['Id'], "UserName": u['Name'], "IsHidden": u['Id'] in hidden} for u in res.json()]
-            data.sort(key=lambda x: x['UserName'])
-            return {"status": "success", "data": data}
-        return {"status": "success", "data": []}
+        # 下拉选项用的轻列表：复用全局 users_cache（/Users 1.7MB 的 stale-while-revalidate 缓存），
+        # 再把结果缓存 30s，避免每次打开历史页都同步打一遍 /Users。
+        now = time.time()
+        hit = _USERS_LIST_CACHE.get("data")
+        if hit is not None and now - _USERS_LIST_CACHE.get("at", 0.0) < 30.0:
+            return hit
+        first_users, _e1 = get_users()
+        if not first_users:
+            return {"status": "success", "data": []}
+        hidden = cfg.get("hidden_users") or []
+        data = [{"UserId": u['Id'], "UserName": u['Name'], "IsHidden": u['Id'] in hidden} for u in first_users]
+        data.sort(key=lambda x: x['UserName'])
+        payload = {"status": "success", "data": data}
+        _USERS_LIST_CACHE["data"] = payload
+        _USERS_LIST_CACHE["at"] = now
+        return payload
     except: return {"status": "error"}
 
 # ==========================================

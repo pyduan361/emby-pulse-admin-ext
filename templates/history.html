@@ -106,8 +106,9 @@
 
     document.addEventListener('DOMContentLoaded', init);
 
-    async function init() {
-        await loadUsers();
+    function init() {
+        // 用户下拉与第一页记录互不依赖：并发发起，首屏不用再等 /api/users（原先串行多等约 3s）
+        loadUsers();
         loadHistory(1);
     }
 
@@ -132,13 +133,15 @@
         const keyword = document.getElementById('filter-keyword').value;
         const tbody = document.getElementById('history-table-body');
         const mobileList = document.getElementById('history-mobile-list');
+        // 桌面表格与手机列表只渲染当前可见的那一套，避免同一页数据构建两份 DOM（少一半节点与字符串拼接）
+        const isMobile = window.matchMedia('(max-width: 767px)').matches;
         
         // 高级骨架屏风格 Loading
         const loadingHTML = '<tr><td colspan="6" class="text-center py-20"><i class="fa-solid fa-circle-notch fa-spin text-3xl text-slate-400"></i><p class="text-xs font-bold text-slate-400 mt-3 animate-pulse tracking-widest">调取时空数据...</p></td></tr>';
         const mobileLoading = '<div class="text-center py-20"><i class="fa-solid fa-circle-notch fa-spin text-3xl text-slate-400"></i><p class="text-xs font-bold text-slate-400 mt-3 animate-pulse tracking-widest">调取时空数据...</p></div>';
         
-        tbody.innerHTML = loadingHTML;
-        mobileList.innerHTML = mobileLoading;
+        tbody.innerHTML = isMobile ? '' : loadingHTML;
+        mobileList.innerHTML = isMobile ? mobileLoading : '';
 
         try {
             const res = await fetch(`/api/history/list?page=${page}&limit=20&user_id=${userId}&keyword=${encodeURIComponent(keyword)}`);
@@ -154,13 +157,13 @@
 
                 if(data.length === 0) {
                     const emptyHTML = '<tr><td colspan="6" class="text-center py-24 text-gray-400 text-[13px] font-bold tracking-widest"><i class="fa-solid fa-ghost mr-2 opacity-50"></i> 当前维度下暂无记录</td></tr>';
-                    tbody.innerHTML = emptyHTML;
-                    mobileList.innerHTML = '<div class="text-center py-24 text-gray-400 text-[13px] font-bold tracking-widest"><i class="fa-solid fa-ghost mr-2 opacity-50"></i> 当前维度下暂无记录</div>';
+                    tbody.innerHTML = isMobile ? '' : emptyHTML;
+                    mobileList.innerHTML = isMobile ? '<div class="text-center py-24 text-gray-400 text-[13px] font-bold tracking-widest"><i class="fa-solid fa-ghost mr-2 opacity-50"></i> 当前维度下暂无记录</div>' : '';
                     return;
                 }
 
                 // 渲染表格 (电脑端)
-                tbody.innerHTML = data.map(item => `
+                if (!isMobile) tbody.innerHTML = data.map(item => `
                     <tr class="hover:bg-gray-50/80 dark:hover:bg-apple-hoverDark/40 transition-colors group cursor-default">
                         <td class="px-4 py-3 whitespace-nowrap text-[11px] text-gray-500 font-mono tracking-tight group-hover:text-slate-500 transition-colors">${item.DateStr}</td>
                         <td class="px-4 py-3 whitespace-nowrap">
@@ -182,7 +185,7 @@
                 `).join('');
 
                 // 渲染列表 (手机端 - iOS 设置风)
-                mobileList.innerHTML = data.map(item => `
+                if (isMobile) mobileList.innerHTML = data.map(item => `
                     <div class="p-4 flex flex-col gap-2 hover:bg-gray-50 dark:hover:bg-apple-hoverDark/40 transition-colors active:bg-gray-100 dark:active:bg-apple-activeDark">
                         <div class="flex justify-between items-center">
                             <div class="flex items-center gap-2.5">
@@ -206,14 +209,14 @@
             } 
             else {
                 const errHtml = `<tr><td colspan="6" class="text-center py-20"><div class="inline-flex items-center gap-2 bg-red-50 dark:bg-red-900/20 text-red-500 px-4 py-2 rounded-xl text-xs font-bold border border-red-100 dark:border-red-800/50"><i class="fa-solid fa-circle-exclamation"></i> 核心数据拉取失败: ${json.message}</div></td></tr>`;
-                tbody.innerHTML = errHtml;
-                mobileList.innerHTML = `<div class="p-6 flex justify-center">${errHtml.replace('<tr><td colspan="6" class="text-center py-20">', '').replace('</td></tr>', '')}</div>`;
+                tbody.innerHTML = isMobile ? '' : errHtml;
+                mobileList.innerHTML = isMobile ? `<div class="p-6 flex justify-center">${errHtml.replace('<tr><td colspan="6" class="text-center py-20">', '').replace('</td></tr>', '')}</div>` : '';
             }
         } catch(e) {
             console.error(e);
             const errHtml = `<tr><td colspan="6" class="text-center py-20"><div class="inline-flex items-center gap-2 bg-red-50 dark:bg-red-900/20 text-red-500 px-4 py-2 rounded-xl text-xs font-bold border border-red-100 dark:border-red-800/50"><i class="fa-solid fa-wifi"></i> 服务器连接中断，请检查网络链路</div></td></tr>`;
-            tbody.innerHTML = errHtml;
-            mobileList.innerHTML = `<div class="p-6 flex justify-center">${errHtml.replace('<tr><td colspan="6" class="text-center py-20">', '').replace('</td></tr>', '')}</div>`;
+            tbody.innerHTML = isMobile ? '' : errHtml;
+            mobileList.innerHTML = isMobile ? `<div class="p-6 flex justify-center">${errHtml.replace('<tr><td colspan="6" class="text-center py-20">', '').replace('</td></tr>', '')}</div>` : '';
         }
     }
 
@@ -223,6 +226,14 @@
             loadHistory(newPage);
         }
     }
+
+    // 旋屏 / 窗口跨断点时重新渲染当前页，保证可见容器里有内容
+    (function () {
+        var mq = window.matchMedia('(max-width: 767px)');
+        var onChange = function () { loadHistory(currentPage); };
+        if (mq.addEventListener) mq.addEventListener('change', onChange);
+        else if (mq.addListener) mq.addListener(onChange);
+    })();
 
     function updatePagination() {
         document.getElementById('page-info').innerText = `第 ${currentPage} 页 / 共 ${totalPages} 页`;

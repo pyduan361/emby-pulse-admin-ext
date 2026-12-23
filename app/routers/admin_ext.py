@@ -150,9 +150,20 @@ def ext_users(request: Request, kw: str = ""):
         if kw:
             users = [u for u in users if kw.lower() in str(u.get("Name", "")).lower()]
 
+        # 一次取回全部 users_meta 建 map：原来 546 个账号逐个 get_meta() 要开 546 次 SQLite 连接（实测 1.1s）
+        meta_map = {}
+        try:
+            for row in (query_db("SELECT * FROM users_meta") or []):
+                try:
+                    meta_map[str(row["user_id"])] = dict(row)
+                except Exception:
+                    continue
+        except Exception:
+            meta_map = {}
+
         out = []
         for u in sorted(users, key=lambda x: str(x.get("Name", "")).lower()):
-            meta = admin_ops.get_meta(u.get("Id"))
+            meta = meta_map.get(str(u.get("Id"))) or admin_ops.get_meta(u.get("Id"))
             policy = u.get("Policy") or {}
             out.append({
                 "id": u.get("Id"),
@@ -302,6 +313,9 @@ def ext_playback(body: PlaybackBody, request: Request):
 def ext_sessions(request: Request):
     try:
         _guard(request)
+        # 前端只展示正在播放的会话（.filter(s => s.playing)）。原来这里调 list_sessions() 每次
+        # 全量拉 /Sessions（2~3.7s、不带 ActiveWithinSeconds、无缓存），和概览刚拉过的数据重复。
+        # 改用 playing_sessions()：复用 15s 缓存 + ActiveWithinSeconds=3600，返回字段口径不变。
         rows = [{
             "id": s.get("Id"),
             "user": s.get("UserName"),
@@ -311,7 +325,7 @@ def ext_sessions(request: Request):
             "item": (s.get("NowPlayingItem") or {}).get("Name"),
             "last_activity": s.get("LastActivityDate"),
             "playing": bool(s.get("NowPlayingItem")),
-        } for s in admin_ops.list_sessions()]
+        } for s in admin_ops.playing_sessions()]
         return _ok(rows)
     except OpError as e:
         return _err(e)
