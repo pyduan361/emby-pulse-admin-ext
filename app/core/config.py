@@ -46,7 +46,7 @@ DEFAULT_CONFIG = {
     "emby2_host": os.getenv("EMBY2_HOST", "").strip().rstrip('/'),
     "emby2_api_key": os.getenv("EMBY2_API_KEY", "").strip(),
     "emby2_public_url": "",
-    "emby2_label": "第二台 Emby",
+    "emby2_label": "追新",
     # 普通（免邀请码）注册默认创建到哪几台：both=两台都有 / 1=仅第一台 / 2=仅第二台
     "open_reg_emby_scope": "both",
     "tmdb_api_key": os.getenv("TMDB_API_KEY", "").strip(),

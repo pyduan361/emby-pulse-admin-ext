@@ -34,7 +34,7 @@ def api_get_settings(request: Request):
             "emby2_host": cfg.get("emby2_host", ""),
             "emby2_api_key": cfg.get("emby2_api_key", ""),
             "emby2_public_url": cfg.get("emby2_public_url", ""),
-            "emby2_label": cfg.get("emby2_label", "第二台 Emby"),
+            "emby2_label": (lambda _v: "追新" if _v in ("", "第二台 Emby", "第二台") else _v)(str(cfg.get("emby2_label") or "").strip()),
             "open_reg_emby_scope": cfg.get("open_reg_emby_scope", "both"),
         }
     }
@@ -85,15 +85,16 @@ def api_update_settings(data: SettingsModel, request: Request):
                 timeout=5,
             )
             if r2.status_code != 200:
-                return {"status": "error", "message": "第二台 Emby 无法连接，请检查地址或 API Key"}
+                return {"status": "error", "message": "追新 Emby 无法连接，请检查地址或 API Key"}
         except Exception:
-            return {"status": "error", "message": "第二台 Emby 服务器地址无法访问"}
+            return {"status": "error", "message": "追新 Emby 服务器地址无法访问"}
     elif e2_host or e2_key:
-        return {"status": "error", "message": "第二台 Emby 需同时填写 Host 与 API Key（或两项都留空停用）"}
+        return {"status": "error", "message": "追新 Emby 需同时填写 Host 与 API Key（或两项都留空停用）"}
     cfg["emby2_host"] = e2_host
     cfg["emby2_api_key"] = e2_key
     cfg["emby2_public_url"] = (getattr(data, "emby2_public_url", "") or "").strip().rstrip('/')
-    cfg["emby2_label"] = (getattr(data, "emby2_label", "") or "第二台 Emby").strip() or "第二台 Emby"
+    _lbl = (getattr(data, "emby2_label", "") or "").strip()
+    cfg["emby2_label"] = "追新" if _lbl in ("", "第二台 Emby", "第二台") else _lbl
     _sc = str(getattr(data, "open_reg_emby_scope", "both") or "both").strip().lower()
     if _sc not in ("1", "2", "both"):
         _sc = "both"

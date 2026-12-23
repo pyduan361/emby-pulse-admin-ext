@@ -32,7 +32,7 @@ class SettingsModel(BaseModel):
     emby2_host: Optional[str] = ""
     emby2_api_key: Optional[str] = ""
     emby2_public_url: Optional[str] = ""
-    emby2_label: Optional[str] = "第二台 Emby"
+    emby2_label: Optional[str] = "追新"
     # 普通（免邀请码）注册默认创建到哪几台：1=仅第一台 / 2=仅第二台 / both=两台都有
     open_reg_emby_scope: Optional[str] = "both"
 

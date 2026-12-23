@@ -5848,11 +5848,11 @@ class MultiEmbyMergeTest(unittest.TestCase):
         self.assertEqual(resp["status"], "success", resp)
         rows = {u["Name"]: u for u in resp["data"]}
         self.assertEqual(len(resp["data"]), 3, "两台同名账号应只显示一行")
-        self.assertEqual(rows["alice"]["EmbyStatus"], "两台 Emby 都有")
+        self.assertEqual(rows["alice"]["EmbyStatus"], "常规、追新都有")
         self.assertTrue(rows["alice"]["InEmby1"] and rows["alice"]["InEmby2"])
         self.assertEqual(rows["alice"]["Id"], "e1_alice", "面板主键优先第一台 Id")
-        self.assertEqual(rows["bob"]["EmbyStatus"], "仅第一台 Emby")
-        self.assertEqual(rows["carol"]["EmbyStatus"], "仅第二台 Emby")
+        self.assertEqual(rows["bob"]["EmbyStatus"], "仅常规")
+        self.assertEqual(rows["carol"]["EmbyStatus"], "仅追新")
         # 同名账号被登记为同一用户
         link = self.db.link("alice")
         self.assertEqual(link["emby1_id"], "e1_alice")
@@ -5877,7 +5877,7 @@ class MultiEmbyMergeTest(unittest.TestCase):
         self.assertFalse(link["emby2_id"], "映射表应清空第二台 Id，状态才能立刻更新")
         resp2 = self._manage_users()
         row = [u for u in resp2["data"] if u["Name"] == "alice"][0]
-        self.assertEqual(row["EmbyStatus"], "仅第一台 Emby")
+        self.assertEqual(row["EmbyStatus"], "仅常规")
 
     # ---------- 验收 5：重新勾选不存在 → 自动注册；已存在 → 直接关联 ----------
     def test_update_recheck_emby2_creates_missing_account_with_panel_rights(self):
@@ -5902,7 +5902,7 @@ class MultiEmbyMergeTest(unittest.TestCase):
         self.assertEqual(link["emby2_id"], u2["Id"])
         resp = self._manage_users()
         row = [u for u in resp["data"] if u["Name"] == "alice"][0]
-        self.assertEqual(row["EmbyStatus"], "两台 Emby 都有")
+        self.assertEqual(row["EmbyStatus"], "常规、追新都有")
 
     def test_update_recheck_emby2_without_password_is_rejected(self):
         """需要新建账号但没给密码时必须报错，不能悄悄建一个无密码账号。"""
@@ -5976,7 +5976,7 @@ class MultiEmbyMergeTest(unittest.TestCase):
         self.assertEqual(out["status"], "success")
         u = out["user"]
         self.assertEqual(u["Name"], "alice")
-        self.assertEqual(u["emby_status"], "两台 Emby 都有")
+        self.assertEqual(u["emby_status"], "常规、追新都有")
         self.assertEqual(u["emby_status_short"], "两台都有")
         self.assertTrue(u["in_emby1"] and u["in_emby2"])
         self.assertEqual(u["Id"], "e1_alice", "用户端只返回一个用户身份")
@@ -5999,7 +5999,7 @@ class MultiEmbyMergeTest(unittest.TestCase):
             em._save_link("solo2", emby1_id=None, emby2_id="e2_solo", primary_id="e2_solo")
             out = M.check_auth(Req())
         u = out["user"]
-        self.assertEqual(u["emby_status_short"], "仅第二台")
+        self.assertEqual(u["emby_status_short"], "仅追新")
         self.assertFalse(u["in_emby1"])
         self.assertTrue(u["in_emby2"])
 
@@ -6025,7 +6025,7 @@ class MultiEmbyMergeTest(unittest.TestCase):
         body = _json.loads(resp.body.decode("utf-8"))
         self.assertEqual(body["status"], "success")
         self.assertEqual(body["emby_scope"], "2")
-        self.assertEqual(body["scope_text"], "第二台 Emby")
+        self.assertEqual(body["scope_text"], "追新")
 
     def test_second_emby_settings_roundtrip_and_validation(self):
         from app.routers import system as S
@@ -6206,7 +6206,7 @@ class MultiEmbyAdminOpsTest(unittest.TestCase):
         self.assertIn("id=\"emby-scope-msg\"", reg_tpl)
         # 设置页：第二台 Emby 配置项
         for k in ("id=\"emby2_host\"", "id=\"emby2_api_key\"", "id=\"emby2_public_url\"",
-                  "id=\"open_reg_emby_scope\"", "第二台 Emby"):
+                  "id=\"open_reg_emby_scope\"", "追新 Emby"):
             self.assertIn(k, settings_tpl)
 
 class LogoutSessionCookieTest(unittest.TestCase):
@@ -7914,3 +7914,33 @@ class MemberSourceSwitchTest(unittest.TestCase):
         seg = seg[:seg.index("async function loadProfile(")]
         for k in ("loadProfile()", "loadIdentity()", "loadReqs()"):
             self.assertIn(k, seg)
+
+
+
+class EmbyNamingTest(unittest.TestCase):
+    """两个 Emby 来源统一用「常规 / 追新」称呼，对外不再出现第一台/第二台。"""
+
+    def test_status_text_and_short_use_new_names(self):
+        from app.core import emby_multi as em
+        self.assertEqual(em.status_text(True, True), "常规、追新都有")
+        self.assertEqual(em.status_text(True, False), "仅常规")
+        self.assertEqual(em.status_text(False, True), "仅追新")
+        self.assertEqual(em.status_short(True, True), "两台都有")
+        self.assertEqual(em.status_short(True, False), "仅常规")
+        self.assertEqual(em.status_short(False, True), "仅追新")
+
+    def test_scope_label_uses_new_names(self):
+        from app.routers import auth as A
+        self.assertEqual(A._scope_label("both", True), "常规、追新")
+        self.assertEqual(A._scope_label("both", False), "常规")
+        self.assertEqual(A._scope_label("2", True), "追新")
+        self.assertEqual(A._scope_label("1", True), "常规")
+
+    def test_templates_do_not_show_old_names(self):
+        for fn in ("settings.html", "users.html", "me.html", "index.html"):
+            tpl = open(os.path.join(TEMPLATES_DIR, fn), encoding="utf-8").read()
+            self.assertNotIn("第一台", tpl, fn)
+            self.assertNotIn("第二台", tpl, fn)
+        st = open(os.path.join(TEMPLATES_DIR, "settings.html"), encoding="utf-8").read()
+        for k in ("常规", "追新", "追新 Emby（同名用户合并管理）"):
+            self.assertIn(k, st)

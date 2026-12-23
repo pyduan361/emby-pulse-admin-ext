@@ -127,15 +127,15 @@
         <div class="apple-card flex flex-col h-full p-5 md:p-6 lg:col-span-2 xl:col-span-2">
             <h3 class="text-[15px] font-bold text-gray-800 dark:text-gray-200 mb-6 flex items-center shrink-0">
                 <div class="w-8 h-8 rounded-lg bg-brand-50 dark:bg-brand-500/10 text-brand-500 flex items-center justify-center mr-3 shadow-sm"><i class="fa-solid fa-layer-group text-sm"></i></div>
-                第二台 Emby（同名用户合并管理）
+                追新 Emby（同名用户合并管理）
             </h3>
             <div class="flex-1 grid grid-cols-1 md:grid-cols-3 gap-5">
                 <div>
-                    <label class="block text-[11px] font-bold text-gray-500 dark:text-gray-400 mb-2 uppercase tracking-wider pl-1">第二台 Emby 内网地址 (Host)</label>
-                    <input type="text" id="emby2_host" class="w-full px-4 py-3 rounded-xl border border-transparent bg-gray-100 hover:bg-gray-200 dark:bg-apple-hoverDark dark:hover:bg-apple-activeDark text-[13px] font-mono text-gray-800 dark:text-gray-100 focus:bg-white dark:focus:bg-black/30 focus:ring-2 focus:ring-brand-500/50 outline-none transition-all placeholder-gray-400" placeholder="http://172.17.0.1:8097（留空 = 不启用第二台）">
+                    <label class="block text-[11px] font-bold text-gray-500 dark:text-gray-400 mb-2 uppercase tracking-wider pl-1">追新内网地址 (Host)</label>
+                    <input type="text" id="emby2_host" class="w-full px-4 py-3 rounded-xl border border-transparent bg-gray-100 hover:bg-gray-200 dark:bg-apple-hoverDark dark:hover:bg-apple-activeDark text-[13px] font-mono text-gray-800 dark:text-gray-100 focus:bg-white dark:focus:bg-black/30 focus:ring-2 focus:ring-brand-500/50 outline-none transition-all placeholder-gray-400" placeholder="http://172.17.0.1:8097（留空 = 不启用追新）">
                 </div>
                 <div>
-                    <label class="block text-[11px] font-bold text-gray-500 dark:text-gray-400 mb-2 uppercase tracking-wider pl-1">第二台系统 API Key</label>
+                    <label class="block text-[11px] font-bold text-gray-500 dark:text-gray-400 mb-2 uppercase tracking-wider pl-1">追新系统 API Key</label>
                     <div class="relative">
                         <input type="password" id="emby2_api_key" class="w-full px-4 pr-10 py-3 rounded-xl border border-transparent bg-gray-100 hover:bg-gray-200 dark:bg-apple-hoverDark dark:hover:bg-apple-activeDark text-[13px] font-mono text-gray-800 dark:text-gray-100 focus:bg-white dark:focus:bg-black/30 focus:ring-2 focus:ring-brand-500/50 outline-none transition-all">
                         <button type="button" onclick="toggleShow('emby2_api_key')" class="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 text-gray-400 hover:text-brand-500 transition-colors flex items-center justify-center">
@@ -144,12 +144,12 @@
                     </div>
                 </div>
                 <div>
-                    <label class="block text-[11px] font-bold text-gray-500 dark:text-gray-400 mb-2 uppercase tracking-wider pl-1">第二台对外访问地址 (可选)</label>
+                    <label class="block text-[11px] font-bold text-gray-500 dark:text-gray-400 mb-2 uppercase tracking-wider pl-1">追新对外访问地址 (可选)</label>
                     <input type="text" id="emby2_public_url" class="w-full px-4 py-3 rounded-xl border border-transparent bg-gray-100 hover:bg-gray-200 dark:bg-apple-hoverDark dark:hover:bg-apple-activeDark text-[13px] font-mono text-gray-800 dark:text-gray-100 focus:bg-white dark:focus:bg-black/30 focus:ring-2 focus:ring-brand-500/50 outline-none transition-all placeholder-gray-400" placeholder="https://emby2.example.com">
                 </div>
             </div>
             <div class="mt-4 text-[10.5px] text-gray-500 dark:text-gray-400 leading-relaxed pl-1">
-                填写后自动启用「两台 Emby 同名用户合并管理」：两台同名账号在面板中合并为同一用户；注册、删除、权益修改会按该用户所在的 Emby 同步执行。两项都留空即保持单台模式。
+                填写后自动启用「常规 / 追新同名用户合并管理」：同名账号在面板中合并为同一用户；注册、删除、权益修改会按该用户所在的 Emby 同步执行。两项都留空即保持单台模式。
             </div>
         </div>
 
@@ -162,9 +162,9 @@
                 <div>
                     <label class="block text-[11px] font-bold text-gray-500 dark:text-gray-400 mb-2 uppercase tracking-wider pl-1">免邀请码注册默认创建到</label>
                     <select id="open_reg_emby_scope" class="w-full px-4 py-3 rounded-xl border border-transparent bg-gray-100 hover:bg-gray-200 dark:bg-apple-hoverDark dark:hover:bg-apple-activeDark text-[13px] text-gray-800 dark:text-gray-100 focus:bg-white dark:focus:bg-black/30 focus:ring-2 focus:ring-brand-500/50 outline-none transition-all cursor-pointer">
-                        <option value="both">两台 Emby 都有（同名创建）</option>
-                        <option value="1">仅第一台 Emby</option>
-                        <option value="2">仅第二台 Emby</option>
+                        <option value="both">常规、追新都有（同名创建）</option>
+                        <option value="1">仅常规</option>
+                        <option value="2">仅追新</option>
                     </select>
                     <p class="text-[10.5px] text-gray-500 dark:text-gray-400 leading-relaxed mt-2.5 pl-1">
                         仅作用于<strong class="text-gray-700 dark:text-gray-300">未使用邀请码</strong>的开放注册；带邀请码注册时，以邀请码自身指定的范围为准。
@@ -172,7 +172,7 @@
                 </div>
                 <div class="bg-amber-50/80 dark:bg-amber-500/10 p-3.5 rounded-xl border border-amber-100 dark:border-amber-500/20 shadow-sm">
                     <p class="text-[11px] text-amber-800 dark:text-amber-300 leading-relaxed font-medium">
-                        <i class="fa-solid fa-triangle-exclamation mr-1"></i> 第二台 Emby 未配置时，选「两台」或「仅第二台」会自动回落到第一台建号。
+                        <i class="fa-solid fa-triangle-exclamation mr-1"></i> 追新未配置时，选「常规、追新」或「仅追新」会自动回落到常规建号。
                     </p>
                 </div>
             </div>

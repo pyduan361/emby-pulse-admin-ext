@@ -209,39 +209,39 @@ def canonical_uid(uid: str, name: str = "", q=None) -> str:
 
 
 def status_of_name(name: str) -> str:
-    """按映射表返回所在 Emby 状态文案：仅第一台 Emby / 仅第二台 Emby / 两台 Emby 都有。"""
+    """按映射表返回所在 Emby 状态文案：仅常规 / 仅追新 / 常规、追新都有。"""
     row = link_row(name)
     if not row:
         return ""
     e1 = bool(str(row.get("emby1_id") or "").strip())
     e2 = bool(str(row.get("emby2_id") or "").strip())
     if e1 and e2:
-        return "两台 Emby 都有"
+        return "常规、追新都有"
     if e1:
-        return "仅第一台 Emby"
+        return "仅常规"
     if e2:
-        return "仅第二台 Emby"
+        return "仅追新"
     return ""
 
 
 def status_text(e1: bool, e2: bool) -> str:
     if e1 and e2:
-        return "两台 Emby 都有"
+        return "常规、追新都有"
     if e1:
-        return "仅第一台 Emby"
+        return "仅常规"
     if e2:
-        return "仅第二台 Emby"
+        return "仅追新"
     return "未加入 Emby"
 
 
 def status_short(e1: bool, e2: bool) -> str:
-    """短标签（用户端徽标用）：仅第一台 / 仅第二台 / 两台都有。"""
+    """短标签（用户端徽标用）：仅常规 / 仅追新 / 两台都有。"""
     if e1 and e2:
         return "两台都有"
     if e1:
-        return "仅第一台"
+        return "仅常规"
     if e2:
-        return "仅第二台"
+        return "仅追新"
     return "未加入"
 
 
@@ -404,7 +404,7 @@ def _copy_avatar_on(which, uid, img_bytes, content_type="image/jpeg", timeout=8)
 def lookup_name_exists(name: str, check_emby2: bool = True, q=None):
     """检查用户名是否已被占用。
 
-    返回 dict：{"exists": bool, "where": "面板"/"第一台 Emby"/"第二台 Emby", "emby1_id", "emby2_id"}。
+    返回 dict：{"exists": bool, "where": "面板"/"常规"/"追新", "emby1_id", "emby2_id"}。
     规则：与任意一台 Emby 现有用户名重复，或与面板已有用户（users_meta/映射表）重复，都算已被使用。
     """
     nm = str(name or "").strip()
@@ -417,7 +417,7 @@ def lookup_name_exists(name: str, check_emby2: bool = True, q=None):
     for u in (_fetch_users(1) or []):
         if _norm(u.get("Name")) == key:
             out["exists"] = True
-            out["where"] = "第一台 Emby"
+            out["where"] = "常规"
             out["emby1_id"] = str(u.get("Id") or "")
             break
     # 2) 第二台 Emby
@@ -426,7 +426,7 @@ def lookup_name_exists(name: str, check_emby2: bool = True, q=None):
             if _norm(u.get("Name")) == key:
                 out["exists"] = True
                 if not out["where"]:
-                    out["where"] = "第二台 Emby"
+                    out["where"] = "追新"
                 out["emby2_id"] = str(u.get("Id") or "")
                 break
     # 3) 面板已有用户（映射表 + 面板主键对应的 users_meta）

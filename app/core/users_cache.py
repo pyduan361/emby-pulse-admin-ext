@@ -64,7 +64,7 @@ def _fetch2(timeout=6):
     try:
         from app.core.config import cfg
         if not (cfg.get("emby2_host") or "").strip() or not (cfg.get("emby2_api_key") or "").strip():
-            return None, "未配置第二台 Emby"
+            return None, "未配置追新"
         from app.core.media_adapter import media_api2
         res = media_api2.get("/Users", timeout=timeout)
         if res.status_code != 200:
@@ -84,7 +84,7 @@ def _log_err2(err):
         if now - _LAST_ERR_LOG2 < 300:
             return
         _LAST_ERR_LOG2 = now
-    logger.warning("[用户缓存] 第二台 Emby /Users 不可用: %s；5 分钟内不再重复记录", err)
+    logger.warning("[用户缓存] 追新 Emby /Users 不可用: %s；5 分钟内不再重复记录", err)
 
 
 def _refresh_now2(seen_ts=0.0, timeout=6):

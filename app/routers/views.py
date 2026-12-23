@@ -320,7 +320,7 @@ async def register_page(request: Request, invite: str = ""):
         _sc = "both"
     if not has2 or _sc not in ("1", "2", "both"):
         _sc = "1"
-    _sc_text = "两台 Emby（同名账号）" if _sc == "both" else ("第二台 Emby" if _sc == "2" else "第一台 Emby")
+    _sc_text = "常规、追新（同名账号）" if _sc == "both" else ("追新" if _sc == "2" else "常规")
     return templates.TemplateResponse("register.html", {
         "request": request, "code": "", "valid": True, "closed": False,
         "open_mode": True, "days": open_days(),
@@ -343,11 +343,11 @@ def _invite_scope_of(invite):
     except Exception:
         has2 = False
     if scope == "both":
-        text = "两台 Emby（同名账号）" if has2 else "第一台 Emby"
+        text = "常规、追新（同名账号）" if has2 else "常规"
     elif scope == "2":
-        text = "第二台 Emby" if has2 else "第一台 Emby"
+        text = "追新" if has2 else "常规"
     else:
-        scope, text = "1", "第一台 Emby"
+        scope, text = "1", "常规"
     return scope, text
 
 
@@ -363,7 +363,7 @@ async def invite_page(code: str, request: Request):
         except (TypeError, ValueError):
             days = 0
     client_url = cfg.get("client_download_url") or "https://emby.media/download.html"
-    emby_scope, scope_text = _invite_scope_of(invite) if valid else ("1", "第一台 Emby")
+    emby_scope, scope_text = _invite_scope_of(invite) if valid else ("1", "常规")
     # 邀请码注册不受普通注册开关影响：未开放注册时有效邀请码仍可完成注册
     return templates.TemplateResponse("register.html", {
         "request": request, "code": (code or "").strip(), "valid": valid, "closed": False,
@@ -764,7 +764,10 @@ def _member_routes(request: Request):
     if which == 2:
         from app.core.config import cfg as _cfg
         url = str(_cfg.get("emby2_public_url") or _cfg.get("emby2_host") or "").strip().rstrip("/")
-        return [{"name": _cfg.get("emby2_label") or "追新", "url": url, "main": True}] if url else []
+        nm = str(_cfg.get("emby2_label") or "").strip()
+        if not nm or nm in ("第二台 Emby", "第二台"):
+            nm = "追新"
+        return [{"name": nm, "url": url, "main": True}] if url else []
     from app.services import bot_user as _bot_user
     return _bot_user._emby_routes()
 

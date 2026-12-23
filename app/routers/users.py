@@ -1038,9 +1038,9 @@ def _apply_emby_membership(name, want1, want2, password=None, uid_hint=""):
     warnings = []
     # 勾选的一台拿不到用户列表 → 无法确认账号在不在，直接中止（绝不当成「不存在」去乱建/乱清映射）
     if want1 and not e1_known:
-        return False, "第一台 Emby 暂时无法连接，本次勾选未做任何改动，请稍后重试", None
+        return False, "常规 Emby 暂时无法连接，本次勾选未做任何改动，请稍后重试", None
     if want2 and em.emby2_configured() and not e2_known:
-        return False, "第二台 Emby 暂时无法连接，本次勾选未做任何改动，请稍后重试", None
+        return False, "追新 Emby 暂时无法连接，本次勾选未做任何改动，请稍后重试", None
 
     need_create = []
     if want1 and not e1_real:
@@ -1048,7 +1048,7 @@ def _apply_emby_membership(name, want1, want2, password=None, uid_hint=""):
     if want2 and em.emby2_configured() and not e2_real:
         need_create.append(2)
     if need_create and not password:
-        which_txt = "、".join("第一台" if w == 1 else "第二台" for w in need_create)
+        which_txt = "、".join("常规" if w == 1 else "追新" for w in need_create)
         return False, (f"该用户在{which_txt} Emby 里还没有账号，请先在「重置密码」里填写密码再保存："
                        "Emby 密码无法读取，只能两端同时设成同一个值，否则新建的账号没有密码登录不了"), None
 
@@ -1058,14 +1058,14 @@ def _apply_emby_membership(name, want1, want2, password=None, uid_hint=""):
             em._delete_user_on(1, e1_real)
             e1_real = ""
         elif not e1_known:
-            warnings.append("第一台 Emby 暂时连不上，未做删除")
+            warnings.append("常规 Emby 暂时连不上，未做删除")
             e1_real = str(old_link.get("emby1_id") or "").strip()   # 保留原映射
     if not want2 and em.emby2_configured():
         if e2_known and e2_real:
             em._delete_user_on(2, e2_real)
             e2_real = ""
         elif not e2_known:
-            warnings.append("第二台 Emby 暂时连不上，未做删除")
+            warnings.append("追新 Emby 暂时连不上，未做删除")
             e2_real = str(old_link.get("emby2_id") or "").strip()
 
     # ---- 勾选：不存在则创建（带同一份密码），已存在直接关联 ----
@@ -1083,7 +1083,7 @@ def _apply_emby_membership(name, want1, want2, password=None, uid_hint=""):
                         e2_real = rid2
                     continue
                 return False, "该用户名在目标 Emby 中已存在，请刷新列表后重试", None
-            return False, f"在{'第一台' if which == 1 else '第二台'} Emby 创建账号失败：{rid}", None
+            return False, f"在{'常规' if which == 1 else '追新'} Emby 创建账号失败：{rid}", None
         if which == 1:
             e1_real = str(rid)
         else:
@@ -1091,7 +1091,7 @@ def _apply_emby_membership(name, want1, want2, password=None, uid_hint=""):
 
     # ---- 需要建号但拿不到列表的那一台：不能当成「已建好」，明确报错 ----
     if want1 and not e1_real:
-        return False, "该用户在面板所在的第一台 Emby 中已找不到账号，请刷新列表后重试", None
+        return False, "该用户在面板所在的常规 Emby 中已找不到账号，请刷新列表后重试", None
 
     primary_id = str(uid_hint or "").strip() or e1_real or e2_real or str(old_link.get("primary_id") or "").strip()
     em._save_link(nm, emby1_id=e1_real or None, emby2_id=e2_real or None, primary_id=primary_id, q=query_db)
@@ -1258,9 +1258,9 @@ def api_manage_user_update(data: UserUpdateModelEx, request: Request):
                 if w_res.status_code not in (200, 204):
                     # 原来这里是 except: pass —— 第二台写失败时界面照样显示「已禁止下载」，
                     # 用户以为设好了，实际那台还是能下。必须留痕。
-                    _policy_fail.append(f"{'第一台' if which == 1 else '第二台'} HTTP {w_res.status_code}")
+                    _policy_fail.append(f"{'常规' if which == 1 else '追新'} HTTP {w_res.status_code}")
             except Exception as e:
-                _policy_fail.append(f"{'第一台' if which == 1 else '第二台'} {e}")
+                _policy_fail.append(f"{'常规' if which == 1 else '追新'} {e}")
 
         # ===== 保留会员赠送茉莉币（对标 FlixPilot 的“赠送爆米花（本次）”） =====
         if data.gift_points:

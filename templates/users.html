@@ -98,7 +98,7 @@
                 <i class="fa-solid fa-file-arrow-down"></i>
                 <span>导出 CSV</span>
             </button>
-            <button onclick="checkDownloadDrift(this)" class="md:flex-none flex items-center justify-center gap-2 whitespace-nowrap bg-amber-50 hover:bg-amber-100 dark:bg-amber-500/10 dark:hover:bg-amber-500/20 text-amber-600 dark:text-amber-400 px-3 py-2 rounded-xl transition-colors shadow-sm font-semibold text-[13px] border border-amber-200/50 dark:border-amber-500/20" title="检查两台 Emby 上同名账号的「禁止下载」是否一致，并把不一致的按第一台修正">
+            <button onclick="checkDownloadDrift(this)" class="md:flex-none flex items-center justify-center gap-2 whitespace-nowrap bg-amber-50 hover:bg-amber-100 dark:bg-amber-500/10 dark:hover:bg-amber-500/20 text-amber-600 dark:text-amber-400 px-3 py-2 rounded-xl transition-colors shadow-sm font-semibold text-[13px] border border-amber-200/50 dark:border-amber-500/20" title="检查常规 / 追新上同名账号的「禁止下载」是否一致，并把不一致的按常规修正">
                 <i class="fa-solid fa-shield-halved"></i>
                 <span>禁下载体检</span>
             </button>
@@ -277,10 +277,10 @@
                 <div class="text-[11px] font-bold text-gray-500 dark:text-gray-400 mb-2 uppercase tracking-wider"><i class="fa-solid fa-layer-group mr-1 text-brand-500"></i>创建到哪几台 Emby</div>
                 <div class="flex flex-wrap gap-x-5 gap-y-2">
                     <label class="flex items-center gap-1.5 text-[12px] font-bold text-gray-700 dark:text-gray-200 cursor-pointer">
-                        <input type="checkbox" id="new-emby1" checked class="w-4 h-4 rounded text-brand-500"> 第一台 Emby
+                        <input type="checkbox" id="new-emby1" checked class="w-4 h-4 rounded text-brand-500"> 常规 Emby
                     </label>
                     <label class="flex items-center gap-1.5 text-[12px] font-bold text-gray-700 dark:text-gray-200 cursor-pointer" id="new-emby2-wrap">
-                        <input type="checkbox" id="new-emby2" checked class="w-4 h-4 rounded text-brand-500"> 第二台 Emby
+                        <input type="checkbox" id="new-emby2" checked class="w-4 h-4 rounded text-brand-500"> 追新 Emby
                     </label>
                 </div>
                 <div class="text-[10px] text-gray-400 mt-1.5">两块都勾选时两台使用相同用户名创建。</div>
@@ -408,11 +408,11 @@
                         </div>
                         <div class="mt-2.5 space-y-2" id="edit-emby-members">
                             <label class="flex items-center justify-between p-2.5 bg-white dark:bg-black/20 rounded-lg border border-gray-100 dark:border-white/10 cursor-pointer">
-                                <span class="text-[12px] font-bold text-gray-700 dark:text-gray-200"><i class="fa-solid fa-server mr-1 text-brand-500"></i>第一台 Emby</span>
+                                <span class="text-[12px] font-bold text-gray-700 dark:text-gray-200"><i class="fa-solid fa-server mr-1 text-brand-500"></i>常规 Emby</span>
                                 <input type="checkbox" id="edit-emby1" class="w-4 h-4 rounded text-brand-500 cursor-pointer">
                             </label>
                             <label class="flex items-center justify-between p-2.5 bg-white dark:bg-black/20 rounded-lg border border-gray-100 dark:border-white/10 cursor-pointer">
-                                <span class="text-[12px] font-bold text-gray-700 dark:text-gray-200"><i class="fa-solid fa-server mr-1 text-emerald-500"></i>第二台 Emby</span>
+                                <span class="text-[12px] font-bold text-gray-700 dark:text-gray-200"><i class="fa-solid fa-server mr-1 text-emerald-500"></i>追新 Emby</span>
                                 <input type="checkbox" id="edit-emby2" class="w-4 h-4 rounded text-brand-500 cursor-pointer">
                             </label>
                         </div>
@@ -553,9 +553,9 @@
             <div>
                 <label class="block text-[11px] font-bold text-gray-500 mb-2 uppercase">注册到哪几台 Emby</label>
                 <select id="invite-emby-scope" class="w-full px-4 py-3 rounded-xl border border-gray-200/80 dark:border-white/10 bg-gray-50 dark:bg-black/20 outline-none text-[13px] focus:ring-2 focus:ring-emerald-500 shadow-sm cursor-pointer">
-                    <option value="1">仅第一台 Emby</option>
-                    <option value="2">仅第二台 Emby</option>
-                    <option value="both">两台 Emby（相同用户名）</option>
+                    <option value="1">仅常规</option>
+                    <option value="2">仅追新</option>
+                    <option value="both">常规、追新（相同用户名）</option>
                 </select>
             </div>
             <div>
@@ -747,7 +747,7 @@ function renderInvites() {
                     ${inv.code}
                     <button onclick="copyToClipboard('${fullLink}')" class="ml-2 px-1.5 py-0.5 text-[10px] text-brand-500 bg-brand-50 dark:bg-brand-500/10 rounded hover:bg-brand-100 transition"><i class="fa-regular fa-copy"></i></button>
                 </td>
-                <td class="px-4 py-3 text-[12px] whitespace-nowrap text-center">${inv.emby_scope === 'both' ? '<span class="px-2 py-0.5 rounded bg-brand-50 text-brand-600 dark:bg-brand-500/15 dark:text-brand-300 text-[10px] font-bold">两台都有</span>' : (inv.emby_scope === '2' ? '<span class="px-2 py-0.5 rounded bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-300 text-[10px] font-bold">仅第二台</span>' : '<span class="px-2 py-0.5 rounded bg-teal-50 text-teal-600 dark:bg-teal-500/15 dark:text-teal-300 text-[10px] font-bold">仅第一台</span>')}</td>
+                <td class="px-4 py-3 text-[12px] whitespace-nowrap text-center">${inv.emby_scope === 'both' ? '<span class="px-2 py-0.5 rounded bg-brand-50 text-brand-600 dark:bg-brand-500/15 dark:text-brand-300 text-[10px] font-bold">两台都有</span>' : (inv.emby_scope === '2' ? '<span class="px-2 py-0.5 rounded bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-300 text-[10px] font-bold">仅追新</span>' : '<span class="px-2 py-0.5 rounded bg-teal-50 text-teal-600 dark:bg-teal-500/15 dark:text-teal-300 text-[10px] font-bold">仅常规</span>')}</td>
                 <td class="px-4 py-3 text-[12px] whitespace-nowrap text-center">${daysText}</td>
                 <td class="px-4 py-3 whitespace-nowrap text-center">${statusBadge}</td>
                 <td class="px-4 py-3 text-[11px] text-gray-500 font-mono whitespace-nowrap text-center">${dateStr}</td>
@@ -951,15 +951,15 @@ function renderUsers() {
     let desktopHtml = "";
     let mobileHtml = "";
 
-    // 多 Emby：所在 Emby 状态徽标（仅第一台 / 仅第二台 / 两台都有）
+    // 多 Emby：所在 Emby 状态徽标（仅常规 / 仅追新 / 两台都有）
     function embyStatusBadge(u) {
         const in1 = !!u.InEmby1, in2 = !!u.InEmby2;
         let label = u.EmbyStatus || '未加入 Emby';
         let title = label;
         let cls = 'bg-gray-100 text-gray-500 dark:bg-white/5 dark:text-gray-400';
         if (in1 && in2) { label = '两台都有'; cls = 'bg-brand-50 text-brand-600 dark:bg-brand-500/15 dark:text-brand-300'; }
-        else if (in1) { label = '仅第一台'; cls = 'bg-teal-50 text-teal-600 dark:bg-teal-500/15 dark:text-teal-300'; }
-        else if (in2) { label = '仅第二台'; cls = 'bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-300'; }
+        else if (in1) { label = '仅常规'; cls = 'bg-teal-50 text-teal-600 dark:bg-teal-500/15 dark:text-teal-300'; }
+        else if (in2) { label = '仅追新'; cls = 'bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-300'; }
         return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold whitespace-nowrap ${cls}" title="${escHtml(title)}"><i class="fa-solid fa-layer-group text-[9px]"></i>${escHtml(label)}</span>`;
     }
 
@@ -1358,14 +1358,14 @@ async function checkDownloadDrift(btn) {
         const res = await fetch('/api/manage/policy_drift');
         const json = await res.json();
         if (json.status !== 'success') { alert(json.message || '体检失败'); }
-        else if (!json.count) { alert('体检通过：两台 Emby 上同名账号的「禁止下载」设置完全一致。'); }
+        else if (!json.count) { alert('体检通过：常规 / 追新上同名账号的「禁止下载」设置完全一致。'); }
         else {
             const lines = json.data.slice(0, 12).map(d =>
-                `· ${d.name}　第一台：${d.emby1 ? '允许下载' : '禁止下载'}　第二台：${d.emby2 ? '允许下载' : '禁止下载'}`);
+                `· ${d.name}　常规：${d.emby1 ? '允许下载' : '禁止下载'}　追新：${d.emby2 ? '允许下载' : '禁止下载'}`);
             const more = json.count > 12 ? `\n…另有 ${json.count - 12} 个` : '';
             if (!confirm(`发现 ${json.count} 个账号两台设置不一致（他们可以从「允许下载」那一台下原文件）：\n\n`
                 + lines.join('\n') + more
-                + '\n\n按第一台为准修正第二台？（只改「禁止下载」这一项，不动其它权限）')) {
+                + '\n\n按常规为准修正追新？（只改「禁止下载」这一项，不动其它权限）')) {
                 // 不修也把清单刷到页面上，让管理员自己看
             } else {
                 const r2 = await fetch('/api/manage/policy_drift/fix', { method: 'POST' });
@@ -1702,8 +1702,8 @@ async function submitEditUser() {
     const _was1 = !!editOriginIn1, _was2 = !!editOriginIn2;
     const _pwVal = (document.getElementById('edit-password').value || '').trim();
     const _newOn = [];
-    if (_w1 && !_was1) _newOn.push('第一台');
-    if (_w2 && !_was2) _newOn.push('第二台');
+    if (_w1 && !_was1) _newOn.push('常规');
+    if (_w2 && !_was2) _newOn.push('追新');
     if (_newOn.length && !_pwVal) {
         alert("该用户在" + _newOn.join('、') + " Emby 里还没有账号，需要在那边新建。\n"
             + "Emby 密码无法读取，只能两端设成同一个值 —— 请先在「重置密码」里填写密码再保存，"
@@ -1849,7 +1849,7 @@ function openInviteModal() {
     document.getElementById('custom-duration').value = '';
     selectDuration(30);
     populateTemplates('invite-template');
-    // 多 Emby：第二台未启用时，注册范围固定为第一台，避免生成无效范围
+    // 多 Emby：追新未启用时，注册范围固定为常规，避免生成无效范围
     const _scopeSel = document.getElementById('invite-emby-scope');
     if (_scopeSel) {
         const _e2 = !!window.EMBY2_ENABLED;

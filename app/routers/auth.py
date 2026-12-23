@@ -125,10 +125,10 @@ async def api_invite_check(code: str = ""):
 def _scope_label(scope: str, has_second: bool = True) -> str:
     s = str(scope or "1").strip().lower()
     if s == "both":
-        return "两台 Emby" if has_second else "第一台 Emby"
+        return "常规、追新" if has_second else "常规"
     if s == "2":
-        return "第二台 Emby"
-    return "第一台 Emby"
+        return "追新"
+    return "常规"
 
 
 def _public_routes_json(fallback_host: str = "") -> str:
