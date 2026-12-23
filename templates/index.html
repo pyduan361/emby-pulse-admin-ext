@@ -8,16 +8,38 @@
     .p-head-index .p-head-main { flex: 1 1 auto; min-width: 0; padding-right: 46px; }
     .p-head-index .p-head-refresh { position: absolute; top: 15px; right: 15px; z-index: 2; }
     .p-head-index #range-seg { flex-basis: 100%; width: 100%; margin-top: 2px; }
+    /* 顶栏的来源切换：宽度按内容自适应，不再占满整行（移动端避免右侧大片留白） */
+    .p-head-index #source-seg { flex-basis: auto; width: auto; align-self: flex-start; margin-top: 6px; }
+    .p-head-index #source-seg .p-seg-item { gap: 6px; }
+    .p-head-index #source-seg .p-src-dot {
+        width: 6px; height: 6px; border-radius: 999px; background: currentColor; opacity: .5; flex-shrink: 0;
+    }
+    .p-head-index #source-seg .p-seg-item.active .p-src-dot { opacity: 1; }
     @media (max-width: 640px) {
         .p-head-index { padding: 16px 14px 16px !important; }
         .p-head-index .p-head-refresh { top: 13px; right: 13px; }
         .p-head-index #range-seg { margin-top: 8px; }
+        .p-head-index #source-seg { margin-top: 8px; }
     }
     @media (min-width: 768px) {
         .p-head-index { flex-wrap: nowrap; }
         .p-head-index .p-head-main { padding-right: 0; }
+        .p-head-index #source-seg { flex-basis: auto; width: auto; margin-top: 0; order: 2; }
         .p-head-index #range-seg { flex-basis: auto; width: auto; margin-top: 0; order: 3; }
         .p-head-index .p-head-refresh { position: static; order: 4; }
+    }
+    /* 总资源量卡片：与 KPI 同一套外观，数值下补一行明细说明 */
+    .p-lib-sum { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+    .p-lib-detail {
+        margin-top: 6px; font-size: 12px; line-height: 1.6; font-weight: 600;
+        color: var(--p-muted, #6b7280);
+    }
+    .p-lib-detail b { color: var(--p-text, #111827); font-variant-numeric: tabular-nums; }
+    .p-src-tag {
+        display: inline-flex; align-items: center; gap: 4px; margin-left: 6px;
+        padding: 1px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 800;
+        background: var(--p-brand-soft, rgba(20,102,61,.1)); color: #14663d;
+        vertical-align: middle;
     }
 </style>
 {% endblock %}
@@ -25,13 +47,21 @@
 {% block content %}
 <div class="p-page">
 
-    <!-- ============ 页头：标题 + 时间范围 ============ -->
+    <!-- ============ 页头：标题 + 来源切换 + 时间范围 ============ -->
     <div class="p-page-head p-head-index">
         <div class="p-head-main">
             <h1 class="p-page-title">
                 <i class="fa-solid fa-chart-line text-brand-500 text-[20px]"></i> 仪表盘
             </h1>
-            <p class="p-page-desc">全站播放与媒体库概览 · <span id="range-label">近 7 天</span></p>
+            <p class="p-page-desc">全站播放与媒体库概览 · <span id="range-label">近 7 天</span><span id="source-desc"></span></p>
+        </div>
+        <div class="p-seg" id="source-seg">
+            <button class="p-seg-item active" data-src="1">
+                <span class="p-src-dot"></span>EMBY1
+            </button>
+            <button class="p-seg-item" data-src="2" id="source-btn-2">
+                <span class="p-src-dot"></span>EMBY2
+            </button>
         </div>
         <button onclick="loadAll(true)" class="p-btn p-btn-ghost p-btn-icon p-head-refresh" title="刷新数据">
             <i class="fa-solid fa-rotate" id="refresh-icon"></i>
@@ -85,24 +115,29 @@
         </div>
     </div>
 
-    <!-- ============ 媒体库储量 ============ -->
+    <!-- ============ 媒体库储量（跟随顶栏选择的来源） ============ -->
     <div class="p-grid p-grid-4 mb-4">
         <div class="p-kpi">
+            <div class="p-kpi-label">
+                <i class="fa-solid fa-database"></i> 总资源量
+                <span class="p-src-tag" id="lib-source-tag">EMBY1</span>
+            </div>
+            <div class="p-kpi-value p-lib-sum">
+                <span id="lib-total" class="p-num">—</span><span class="p-kpi-unit">部</span>
+            </div>
+            <div class="p-lib-detail" id="lib-detail">电影 — 部 · 剧集 — 部 · 共 — 集</div>
+        </div>
+        <div class="p-kpi">
             <div class="p-kpi-label"><i class="fa-solid fa-film"></i> 电影</div>
-            <div class="p-kpi-value"><span id="lib-movies" class="p-num">—</span></div>
+            <div class="p-kpi-value"><span id="lib-movies" class="p-num">—</span><span class="p-kpi-unit">部</span></div>
         </div>
         <div class="p-kpi">
             <div class="p-kpi-label"><i class="fa-solid fa-tv"></i> 剧集</div>
-            <div class="p-kpi-value"><span id="lib-series" class="p-num">—</span></div>
+            <div class="p-kpi-value"><span id="lib-series" class="p-num">—</span><span class="p-kpi-unit">部</span></div>
         </div>
         <div class="p-kpi">
             <div class="p-kpi-label"><i class="fa-solid fa-layer-group"></i> 总集数</div>
-            <div class="p-kpi-value"><span id="lib-episodes" class="p-num">—</span></div>
-        </div>
-        <div class="p-kpi">
-            <div class="p-kpi-label"><i class="fa-solid fa-satellite-dish"></i> 正在播放</div>
-            <div class="p-kpi-value"><span id="live-count" class="p-num">—</span><span class="p-kpi-unit">路</span></div>
-            <div class="p-kpi-foot"><span class="p-dot live"></span><span>实时</span></div>
+            <div class="p-kpi-value"><span id="lib-episodes" class="p-num">—</span><span class="p-kpi-unit">集</span></div>
         </div>
     </div>
 
@@ -129,7 +164,10 @@
 
         <div class="p-card p-col-4 flex flex-col">
             <div class="p-card-head">
-                <div class="p-card-title"><i class="fa-solid fa-satellite-dish"></i> 正在播放</div>
+                <div>
+                    <div class="p-card-title"><i class="fa-solid fa-satellite-dish"></i> 正在播放</div>
+                    <div class="p-card-sub">当前来源 <b id="live-source" class="text-brand-500">EMBY1</b></div>
+                </div>
                 <span class="p-badge brand" id="live-badge">—</span>
             </div>
             <div class="p-card-body flex-1 overflow-y-auto p-scroll-x" style="max-height: 380px;" id="live-list">
@@ -220,10 +258,13 @@
    仪表盘 v2
    数据源：/api/stats/overview | distribution | heatmap | top_content
           | live_sessions | /api/stats/latest | /api/stats/dashboard
+   多 Emby：顶栏「来源」切换 STATE.which（1/2），媒体库储量 / 正在播放 /
+          最近入库都按所选来源取数；播放统计来自播放记录库，不受此切换影响。
    ============================================================ */
-const STATE = { range: '7d', start: '', end: '', metric: 'plays', cat: 'all' };
+const STATE = { range: '7d', start: '', end: '', metric: 'plays', cat: 'all', which: 1 };
 const COLORS = ['#14663d','#3aa76c','#b97a1a','#2563a8','#8fbf6f','#c0392b','#f59e0b','#7c8a80'];
 let trendChart = null;
+let SOURCES = [{ which: 1, name: 'EMBY1' }];
 
 /* ---------- 工具 ---------- */
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => (
@@ -249,7 +290,7 @@ function deltaHtml(v) {
     return '<span class="p-delta flat">持平</span>';
 }
 function qs(extra) {
-    const p = new URLSearchParams({ range: STATE.range });
+    const p = new URLSearchParams({ range: STATE.range, which: STATE.which });
     if (STATE.range === 'custom') { p.set('start', STATE.start); p.set('end', STATE.end); }
     if (extra) Object.entries(extra).forEach(([k, v]) => v != null && p.set(k, v));
     return p.toString();
@@ -290,7 +331,9 @@ function renderKpis(d) {
     document.getElementById('d-avg').innerHTML   = deltaHtml(d.delta.avg);
     document.getElementById('range-label').textContent = d.label;
     document.getElementById('trend-sub').textContent =
-        (d.bucket === 'hour' ? '按小时聚合' : '按天聚合') + ' · ' + d.label;
+        (d.bucket === 'hour' ? '按小时聚合' : '按天聚合') + ' · ' + d.label
+        + ' · 来源 ' + libSourceName(STATE.which)
+        + (STATE.which === 2 && !d.current.plays ? '（暂无播放记录）' : '');
     renderTrend(d);
 }
 
@@ -432,7 +475,7 @@ function renderLatest(items) {
             ? `<span class="p-poster-new">+${it.EpisodeCount}</span>` : '';
         return `
         <div class="p-poster" title="${esc(title)}${sub ? ' · ' + esc(sub) : ''}">
-            <img src="/api/proxy/smart_image?item_id=${encodeURIComponent(it.Id)}&type=Primary"
+            <img src="/api/proxy/smart_image?item_id=${encodeURIComponent(it.Id)}&type=Primary${STATE.which === 2 ? '&which=2' : ''}"
                  loading="lazy" alt="${esc(title)}" onerror="this.style.display='none'">
             <span class="p-poster-tag">${isSeries ? '剧集' : '电影'}</span>
             ${newBadge}
@@ -449,6 +492,8 @@ function renderLive(d) {
     const el = document.getElementById('live-list');
     const badge = document.getElementById('live-badge');
     const cnt = document.getElementById('live-count');
+    const src = document.getElementById('live-source');
+    if (src) src.textContent = libSourceName(STATE.which);
     if (!el) return;
     const list = (d && d.data) || [];
     if (cnt) cnt.textContent = list.length;
@@ -478,14 +523,45 @@ function renderLive(d) {
         </div>`).join('');
 }
 
-/* ---------- 媒体库储量 ---------- */
+/* ---------- 媒体库储量（按当前来源） ---------- */
+function libSourceName(which) {
+    const s = SOURCES.find(x => Number(x.which) === Number(which));
+    return (s && s.name) || ('EMBY' + which);
+}
+
+function renderLibrary(lib, which) {
+    const c = lib || {};
+    const movie = Number(c.movie || 0), series = Number(c.series || 0), episode = Number(c.episode || 0);
+    // 「总资源量」按「部」算：电影部数 + 剧集部数。集数是另一维度，
+    // 直接把三种数字相加会得到没有意义的 187244（部 + 集混算）。
+    const total = movie + series;
+    const name = libSourceName(which);
+
+    document.getElementById('lib-total').textContent = fmtInt(total);
+    document.getElementById('lib-movies').textContent = fmtInt(movie);
+    document.getElementById('lib-series').textContent = fmtInt(series);
+    document.getElementById('lib-episodes').textContent = fmtInt(episode);
+
+    const tag = document.getElementById('lib-source-tag');
+    if (tag) tag.textContent = name;
+
+    const det = document.getElementById('lib-detail');
+    if (det) {
+        if (c.ok === false) {
+            det.innerHTML = '取数失败 · 稍后自动重试';
+        } else {
+            det.innerHTML = `电影 <b>${fmtInt(movie)}</b> 部 · 剧集 <b>${fmtInt(series)}</b> 部 · 共 <b>${fmtInt(episode)}</b> 集`;
+        }
+    }
+}
+
 async function loadLibrary() {
-    const j = await getJSON('/api/stats/dashboard');
-    if (!j || j.status !== 'success') return;
-    const lib = (j.data && j.data.library) || {};
-    document.getElementById('lib-movies').textContent = fmtInt(lib.movie);
-    document.getElementById('lib-series').textContent = fmtInt(lib.series);
-    document.getElementById('lib-episodes').textContent = fmtInt(lib.episode);
+    const j = await getJSON('/api/stats/dashboard?which=' + STATE.which);
+    if (!j || j.status !== 'success') {
+        renderLibrary({ ok: false }, STATE.which);
+        return;
+    }
+    renderLibrary((j.data && j.data.library) || {}, STATE.which);
 }
 
 /* ---------- 加载 ---------- */
@@ -513,13 +589,52 @@ async function loadAll(manual) {
 }
 
 async function loadLive() {
-    const j = await getJSON('/api/stats/live_sessions');
+    const j = await getJSON('/api/stats/live_sessions?which=' + STATE.which);
     renderLive(j);
 }
 
 async function loadLatest() {
-    const j = await getJSON('/api/stats/latest?limit=' + gridLimit(document.getElementById('latest-grid')));
+    const j = await getJSON('/api/stats/latest?limit=' + gridLimit(document.getElementById('latest-grid'))
+        + '&which=' + STATE.which);
     if (j && j.status === 'success') renderLatest(j.data);
+}
+
+/* ---------- 来源（EMBY1 / EMBY2）切换 ---------- */
+async function loadSources() {
+    const j = await getJSON('/api/stats/emby_sources');
+    if (j && j.status === 'success' && Array.isArray(j.data) && j.data.length) {
+        SOURCES = j.data;
+    }
+    const btn2 = document.getElementById('source-btn-2');
+    const only2 = SOURCES.filter(s => Number(s.which) === 2).length > 0;
+    if (btn2) btn2.classList.toggle('hidden', !only2);
+    if (!only2 && STATE.which === 2) setSource(1, false);
+    syncSourceUI();
+}
+
+function syncSourceUI() {
+    document.querySelectorAll('#source-seg .p-seg-item').forEach(b => {
+        const on = Number(b.dataset.src) === Number(STATE.which);
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    const desc = document.getElementById('source-desc');
+    if (desc) {
+        const s = SOURCES.find(x => Number(x.which) === Number(STATE.which));
+        desc.innerHTML = ' · <span class="font-semibold" style="opacity:.92">数据来源 '
+            + esc(libSourceName(STATE.which)) + (s && s.url ? '（' + esc(s.url) + '）' : '') + '</span>';
+    }
+}
+
+function setSource(which, reload) {
+    STATE.which = Number(which) === 2 ? 2 : 1;
+    syncSourceUI();
+    if (reload !== false) {
+        loadAll(false);
+        loadLibrary();
+        loadLive();
+        loadLatest();
+    }
 }
 
 /* ---------- 交互 ---------- */
@@ -533,6 +648,19 @@ function applyCustomRange() {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
+    // 来源（EMBY1 / EMBY2）切换：媒体库储量、正在播放、最近入库同步切
+    const srcSeg = document.getElementById('source-seg');
+    if (srcSeg) srcSeg.addEventListener('click', ev => {
+        const btn = ev.target.closest('.p-seg-item');
+        if (!btn || btn.classList.contains('hidden')) return;
+        const w = Number(btn.dataset.src);
+        if (w === STATE.which) return;
+        setSource(w);
+        if (window.showGlobalToast) {
+            showGlobalToast('已切换到 ' + libSourceName(w), 'success');
+        }
+    });
+
     // 时间范围切换
     document.getElementById('range-seg').addEventListener('click', ev => {
         const btn = ev.target.closest('.p-seg-item');
@@ -572,12 +700,14 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('custom-start').value = toLocal(weekAgo);
     document.getElementById('custom-end').value = toLocal(now);
 
-    loadLibrary();
+    loadSources().then(() => {
+        loadLibrary();
+        loadLive();
+        loadLatest();
+    });
     loadAll(false);
-    loadLatest();
-    loadLive();
     setInterval(loadLive, 15000);   // 实时会话 15s 轮询
-    setInterval(() => loadAll(false), 120000);  // 统计 2 分钟刷新
+    setInterval(() => { loadAll(false); loadLibrary(); }, 120000);  // 统计 2 分钟刷新
 
     // 窗口尺寸变化后重排列数，保证海报墙还是整行铺满
     let rzTimer = null;

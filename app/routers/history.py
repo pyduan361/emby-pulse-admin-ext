@@ -21,7 +21,8 @@ _WIN_TTL = 180.0
 _COUNT_TTL = 180.0
 _HIST_LOCK = threading.Lock()
 _HIST_COUNT = {}          # fkey -> (ts, total)
-_HIST_WIN = {}            # fkey -> (ts, start, rows)
+_HIST_WIN = {}            # (fkey, start) -> (ts, rows)，按窗口多槽保留，避免预取覆盖当前窗
+_HIST_WIN_MAX = 16
 _HIST_PENDING = {}        # (fkey, start) -> Event，正在拉的窗口，避免同一窗重复打远端
 
 # --- 内部工具：获取用户映射 ---
@@ -93,13 +94,24 @@ def _hist_fetch_window(where_sql, params, start):
     return query_db(data_sql, list(params) + [_WIN, int(start)]) or []
 
 
+def _hist_win_put(fkey, start, rows):
+    now = time.time()
+    wkey = (fkey, start)
+    with _HIST_LOCK:
+        # 先清过期，再按最旧时间淘汰，保留最近用过的多个窗口
+        stale = [k for k, v in _HIST_WIN.items() if now - v[0] > _WIN_TTL]
+        for k in stale:
+            _HIST_WIN.pop(k, None)
+        if wkey not in _HIST_WIN and len(_HIST_WIN) >= _HIST_WIN_MAX:
+            oldest = min(_HIST_WIN.items(), key=lambda kv: kv[1][0])[0]
+            _HIST_WIN.pop(oldest, None)
+        _HIST_WIN[wkey] = (now, rows)
+
+
 def _hist_finish_window(fkey, where_sql, params, start, ev=None):
     try:
         rows = _hist_fetch_window(where_sql, params, start)
-        with _HIST_LOCK:
-            if len(_HIST_WIN) > 8:
-                _HIST_WIN.clear()
-            _HIST_WIN[fkey] = (time.time(), start, rows)
+        _hist_win_put(fkey, start, rows)
         return rows
     finally:
         with _HIST_LOCK:
@@ -117,14 +129,15 @@ def _hist_prefetch(fkey, where_sql, params, start, ev):
 
 def _hist_rows(fkey, where_sql, params, start):
     now = time.time()
+    wkey = (fkey, start)
     with _HIST_LOCK:
-        hit = _HIST_WIN.get(fkey)
-        if hit and hit[1] == start and now - hit[0] <= _WIN_TTL:
-            return hit[2]
-        pending = _HIST_PENDING.get((fkey, start))
+        hit = _HIST_WIN.get(wkey)
+        if hit and now - hit[0] <= _WIN_TTL:
+            return hit[1]
+        pending = _HIST_PENDING.get(wkey)
         if pending is None:
             pending = threading.Event()
-            _HIST_PENDING[(fkey, start)] = pending
+            _HIST_PENDING[wkey] = pending
             owner = True
         else:
             owner = False
@@ -132,9 +145,9 @@ def _hist_rows(fkey, where_sql, params, start):
         # 同一窗正在被预取：等它完成即可，不再重复发一次远端查询
         pending.wait(timeout=30)
         with _HIST_LOCK:
-            hit = _HIST_WIN.get(fkey)
-        if hit and hit[1] == start and time.time() - hit[0] <= _WIN_TTL:
-            return hit[2]
+            hit = _HIST_WIN.get(wkey)
+        if hit and time.time() - hit[0] <= _WIN_TTL:
+            return hit[1]
         return []
     try:
         rows = _hist_finish_window(fkey, where_sql, params, start)
@@ -193,9 +206,9 @@ def api_get_history(page: int = 1, limit: int = 20, user_id: Optional[str] = Non
         now = time.time()
         with _HIST_LOCK:
             c_hit = _HIST_COUNT.get(fkey)
-            w_hit = _HIST_WIN.get(fkey)
+            w_hit = _HIST_WIN.get((fkey, start))
         total = c_hit[1] if (c_hit and now - c_hit[0] <= _COUNT_TTL) else None
-        rows = w_hit[2] if (w_hit and w_hit[1] == start and now - w_hit[0] <= _WIN_TTL) else None
+        rows = w_hit[1] if (w_hit and now - w_hit[0] <= _WIN_TTL) else None
         # 冷启动（总数和当前窗都没缓存）：并发拉取，省掉一次远端往返（约 3.3s -> 1.7s）
         if total is None and rows is None:
             box = {}

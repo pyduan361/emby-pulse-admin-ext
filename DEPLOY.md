@@ -178,6 +178,7 @@ curl -s -o /dev/null -w "门户 %{http_code}\n" http://127.0.0.1:10308/
    - `EMBY_HOST`：`http://127.0.0.1:8096`（host 模式下就是本机）
    - `EMBY_API_KEY`：Emby 后台 → 高级 → API 密钥 → 新建
    - `TMDB_API_KEY`（可选，求片/日历/海报需要）
+   - 第二台 Emby（可选）：`emby2_host` / `emby2_api_key`，也可在 `.env` 里用 `EMBY2_HOST` / `EMBY2_API_KEY`；留空即单台
 4. 要开机器人再填 `tg_bot_token`、`tg_chat_id`，并打开 `enable_bot`
 
 > `tg_chat_id` 必须填。本版管理命令只在白名单内生效，**白名单为空时所有管理命令一律拒绝**——

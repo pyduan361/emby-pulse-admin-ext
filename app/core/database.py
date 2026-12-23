@@ -5,9 +5,38 @@ import requests
 import json
 import logging
 import datetime  # 🔥 新增导入 datetime 模块
+import contextvars
+from contextlib import contextmanager
 from app.core.config import cfg, DB_PATH
 
 logger = logging.getLogger("uvicorn")
+
+# 当前请求要读哪一台 Emby 的播放统计（1 = 第一台，2 = 第二台）。
+# 播放数据走 user_usage_stats 插件时，host/token 必须跟着仪表盘的「来源」切换，
+# 否则不管选哪台都只会拿到第一台的数据。
+_PLAYBACK_WHICH = contextvars.ContextVar("playback_which", default=1)
+
+
+def playback_which_default():
+    try:
+        return 2 if int(_PLAYBACK_WHICH.get() or 1) == 2 else 1
+    except Exception:
+        return 1
+
+
+@contextmanager
+def playback_source(which):
+    """在 with 块内把 query_db 的播放统计来源切到指定那台 Emby。"""
+    try:
+        w = 2 if int(which or 1) == 2 else 1
+    except Exception:
+        w = 1
+    tok = _PLAYBACK_WHICH.set(w)
+    try:
+        yield w
+    finally:
+        _PLAYBACK_WHICH.reset(tok)
+
 
 def init_db():
     db_dir = os.path.dirname(DB_PATH)
@@ -31,8 +60,18 @@ def init_db():
         try: c.execute("ALTER TABLE users_meta ADD COLUMN is_vip INTEGER DEFAULT 0")
         except: pass
 
-        c.execute('''CREATE TABLE IF NOT EXISTS invitations (code TEXT PRIMARY KEY, days INTEGER, used_count INTEGER DEFAULT 0, max_uses INTEGER DEFAULT 1, created_at TEXT, used_at DATETIME, used_by TEXT, status INTEGER DEFAULT 0, template_user_id TEXT)''')
+        c.execute('''CREATE TABLE IF NOT EXISTS invitations (code TEXT PRIMARY KEY, days INTEGER, used_count INTEGER DEFAULT 0, max_uses INTEGER DEFAULT 1, created_at TEXT, used_at DATETIME, used_by TEXT, status INTEGER DEFAULT 0, template_user_id TEXT, emby_scope TEXT DEFAULT '1')''')
         try: c.execute("ALTER TABLE invitations ADD COLUMN template_user_id TEXT")
+        except: pass
+        # 多 Emby：邀请码注册作用范围（1=仅第一台 / 2=仅第二台 / both=两台都有）
+        try: c.execute("ALTER TABLE invitations ADD COLUMN emby_scope TEXT DEFAULT '1'")
+        except: pass
+
+        # 多 Emby 同名用户合并：记录每个用户名在两台 Emby 中的用户 ID 与面板规范身份
+        c.execute('''CREATE TABLE IF NOT EXISTS emby_user_links (
+            name TEXT PRIMARY KEY, name_key TEXT, emby1_id TEXT, emby2_id TEXT,
+            primary_id TEXT, updated_at TEXT)''')
+        try: c.execute("CREATE INDEX IF NOT EXISTS idx_emby_user_links_key ON emby_user_links(name_key)")
         except: pass
         
         c.execute('''CREATE TABLE IF NOT EXISTS tv_calendar_cache (id TEXT PRIMARY KEY, series_id TEXT, season INTEGER, episode INTEGER, air_date TEXT, status TEXT, data_json TEXT)''')
@@ -186,6 +225,12 @@ def query_db(query, args=(), one=False):
     if mode == "api" and is_playback_query:
         host = cfg.get("emby_host")
         token = cfg.get("emby_api_key")
+        # 按当前数据来源切到第二台；未配置时退回第一台
+        if playback_which_default() == 2:
+            h2 = cfg.get("emby2_host")
+            t2 = cfg.get("emby2_api_key")
+            if h2 and t2:
+                host, token = h2, t2
         if host and token:
             full_sql = _interpolate_sql(query, args)
             url = f"{host.rstrip('/')}/emby/user_usage_stats/submit_custom_query"
@@ -245,8 +290,12 @@ def query_db(query, args=(), one=False):
                     return True
                 else:
                     print(f"[API 引擎] ❌ 接口拒绝请求! 响应: {res.text[:200]}")
+                    # 远端插件不可用（例如第二台没装 Playback Reporting）时直接返回空，
+                    # 不能掉回本地 SQLite —— 那里是另一台的数据/空表，口径会串台。
+                    return None if one else []
             except Exception as e:
                 print(f"[API 引擎] ❌ 网络崩溃异常: {e}")
+                return None if one else []
         else:
             print("[API 引擎] ⚠️ 警告: Emby Host 或 Token 未配置，自动降级回 SQLite。")
             

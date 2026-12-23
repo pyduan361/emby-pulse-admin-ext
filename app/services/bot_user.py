@@ -469,7 +469,20 @@ def _view_btn(text: str, url: str) -> dict:
 
 
 # 会员端网页版用户中心（Bot 主菜单底部按钮直达）
-_USER_CENTER_URL = "http://mibn.mlhyy.top:10309"
+# 用户中心地址：默认走 10309，可用环境变量 USER_CENTER_URL 覆盖；
+# 也可在 config.json 的 pulse_url 里配置，优先于默认值。
+def _user_center_url() -> str:
+    env_url = (os.getenv("USER_CENTER_URL") or "").strip()
+    if env_url:
+        return env_url.rstrip("/")
+    try:
+        from app.core.config import cfg as _cfg
+        conf_url = (_cfg.get("pulse_url", "") or "").strip()
+        if conf_url:
+            return conf_url.rstrip("/")
+    except Exception:
+        pass
+    return "http://mibn.mlhyy.top:10309"
 
 
 def _start_kb(cid, bound=None) -> dict:
@@ -498,7 +511,7 @@ def _start_kb(cid, bound=None) -> dict:
         ]
     kb_rows = [[_btn(b[0], b[1]) if isinstance(b, tuple) else b for b in r] for r in rows]
     if bound:
-        kb_rows.append([_view_btn("🌐 网页版用户中心", _USER_CENTER_URL)])
+        kb_rows.append([_view_btn("🌐 网页版用户中心", _user_center_url())])
     if _can_manage(cid):
         kb_rows.append([_btn("👮 管理菜单", "p_admin")])
     return {"inline_keyboard": kb_rows}

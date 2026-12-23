@@ -27,7 +27,7 @@ from typing import Any, Optional
 
 from app.core.config import cfg, DB_PATH
 from app.core.database import query_db
-from app.core.media_adapter import media_api
+from app.core.media_adapter import media_api, media_api2
 from app.core.password_policy import check_password, describe_rules
 
 logger = logging.getLogger("uvicorn")
@@ -82,6 +82,21 @@ def _norm(s: Any) -> str:
 def _require_media_server():
     if not cfg.get("emby_host") or not cfg.get("emby_api_key"):
         raise OpError("媒体服务器未配置完整（emby_host / emby_api_key）")
+
+def _api(which: int = 1):
+    """取指定 Emby 实例的适配器（1=第一台，2=第二台）。"""
+    return media_api2 if int(which or 1) == 2 else media_api
+
+def _instances() -> list:
+    """已配置的 Emby 实例列表，见 emby2_configured()。"""
+    out = [1]
+    try:
+        from app.core import emby_multi as em
+        if em.emby2_configured():
+            out.append(2)
+    except Exception:
+        pass
+    return out
 
 
 def audit(action: str, target: str, detail: str = "", source: str = "bot"):
@@ -506,20 +521,29 @@ _PLAY_LOCK = threading.Lock()
 
 
 def _refresh_playing_sessions():
+    """抓「正在播放」会话，两台 Emby 都扫，并给每条会话打上 _Which 标记。
+
+    多 Emby 下这里原来只看第一台 —— 第二台上用被封客户端的会话永远扫不到，
+    等于「加进黑名单也不踢」。_Which 同时给 kick_device 用：踢设备必须打到
+    会话真正所在的那一台，否则拿着第一台的 key 去踢第二台的会话只会 404。
+    """
     global _PLAY_CACHE
-    try:
-        _require_media_server()
-        res = media_api.get("/Sessions?ActiveWithinSeconds=3600", timeout=15)
-        if res.status_code == 200:
-            data = [s for s in (res.json() or []) if s.get("NowPlayingItem")]
-            with _PLAY_LOCK:
-                _PLAY_CACHE["data"] = data
-                _PLAY_CACHE["at"] = time.time()
-                _PLAY_CACHE["refreshing"] = False
-            return
-    except Exception as e:
-        logger.warning(f"[管理] 读取正在播放失败: {e}")
+    data = []
+    for which in _instances():
+        try:
+            res = _api(which).get("/Sessions?ActiveWithinSeconds=3600", timeout=15)
+            if res.status_code != 200:
+                continue
+            for s in (res.json() or []):
+                if not s.get("NowPlayingItem"):
+                    continue
+                s["_Which"] = which
+                data.append(s)
+        except Exception as e:
+            logger.warning(f"[管理] 读取正在播放失败(实例{which}): {e}")
     with _PLAY_LOCK:
+        _PLAY_CACHE["data"] = data
+        _PLAY_CACHE["at"] = time.time()
         _PLAY_CACHE["refreshing"] = False
 
 
@@ -563,22 +587,26 @@ _LOGIN_LOCK = threading.Lock()
 
 
 def _refresh_login_sessions():
+    """抓「已登录未播放」会话，两台 Emby 都扫（同 _refresh_playing_sessions）。"""
     global _LOGIN_CACHE
-    try:
-        _require_media_server()
-        # 用 24h 窗口覆盖「登录后长时间挂着的黑名单客户端」——只看 1 小时会漏掉
-        # 一直在线但超过 1 小时没上报活动的会话（线上实测存在这种会话）。
-        res = media_api.get("/Sessions?ActiveWithinSeconds=86400", timeout=15)
-        if res.status_code == 200:
-            data = [s for s in (res.json() or []) if not _is_web_data_session(s)]
-            with _LOGIN_LOCK:
-                _LOGIN_CACHE["data"] = data
-                _LOGIN_CACHE["at"] = time.time()
-                _LOGIN_CACHE["refreshing"] = False
-            return
-    except Exception as e:
-        logger.warning(f"[管理] 读取登录会话失败: {e}")
+    data = []
+    for which in _instances():
+        try:
+            # 用 24h 窗口覆盖「登录后长时间挂着的黑名单客户端」——只看 1 小时会漏掉
+            # 一直在线但超过 1 小时没上报活动的会话（线上实测存在这种会话）。
+            res = _api(which).get("/Sessions?ActiveWithinSeconds=86400", timeout=15)
+            if res.status_code != 200:
+                continue
+            for s in (res.json() or []):
+                if _is_web_data_session(s):
+                    continue
+                s["_Which"] = which
+                data.append(s)
+        except Exception as e:
+            logger.warning(f"[管理] 读取登录会话失败(实例{which}): {e}")
     with _LOGIN_LOCK:
+        _LOGIN_CACHE["data"] = data
+        _LOGIN_CACHE["at"] = time.time()
         _LOGIN_CACHE["refreshing"] = False
 
 
@@ -603,9 +631,9 @@ def login_sessions() -> list:
     return _LOGIN_CACHE.get("data") or []
 
 
-def kick_session(session_id: str, reason: str = "管理员强制中止播放") -> bool:
+def kick_session(session_id: str, reason: str = "管理员强制中止播放", which: int = 1) -> bool:
     try:
-        res = media_api.post(f"/Sessions/{session_id}/Playing/Stop", timeout=8)
+        res = _api(which).post(f"/Sessions/{session_id}/Playing/Stop", timeout=8)
         ok = res.status_code in (200, 204)
     except Exception as e:
         logger.warning(f"[管理] 踢出会话失败 {session_id}: {e}")
@@ -615,29 +643,266 @@ def kick_session(session_id: str, reason: str = "管理员强制中止播放") -
     return ok
 
 
-def kick_device(s: dict, reason: str = "客户端命中管控规则") -> bool:
-    """彻底踢掉一个设备会话：停止播放 + 注销会话 + 删除设备授权。
+# ==============================================================
+# 持久拦截：设备级白名单（auth 阶段就挡，客户端重连也没用）
+# ==============================================================
 
-    只 Stop 播放的话，会话仍在、客户端下次还能连，等于没拦住。这里按用户
-    选定的力度做三步：
-      1) Playing/Stop   —— 立即中断正在播的内容；
-      2) 会话注销        —— 把用户从该会话移除，客户端需重新登录；
-      3) 删除设备授权    —— 该设备下次连接需管理员在 Emby 重新授权。
+# Emby 的「删除设备」只删设备记录，客户端自己保存着 token/账号密码，会在
+# 1~2 秒内自动重连 —— 这就是「明明加了黑名单、每 15 秒踢一次，他却一直在
+# 播」的原因。真正能持久拦住的只有 Policy.EnableAllDevices=False +
+# EnabledDevices 白名单：auth 阶段直接 403，已签发的 token 也当场失效。
 
-    任一步成功即算处置成功（返回 True），用于决定是否写拦截审计。三步都
-    尽力执行、互不阻断；Emby 版本不支持某步时降级也不影响其它步。
+
+def _device_deny_key(user_id: str) -> str:
+    return f"devdeny:{user_id}"
+
+
+# /Devices 全量 2200+ 台 ≈ 600KB / 3~4 秒，踢设备时每次都拉会把守护线程拖死。
+# 只缓存 60 秒：够一轮 15 秒守护复用，又不至于拿太旧的清单做减法。
+_DEV_CACHE = {"at": 0.0, "which": 0, "data": None}
+_DEV_CACHE_LOCK = threading.Lock()
+_DEV_CACHE_TTL = 60.0
+
+
+def _devices_of_user(user_id: str, which: int = 1, refresh: bool = False) -> list:
+    """某用户用过的设备记录（含 ReportedDeviceId）。
+
+    注意：Emby 的 `GET /Devices?UserId=xxx` 在这台上会 500
+    （"The input string '...' was not in a correct format"），所以只能拉全量
+    /Devices 再按 LastUserId 本地过滤。实测有效。
     """
+    uid = str(user_id or "").strip()
+    if not uid:
+        return []
+    now = time.time()
+    with _DEV_CACHE_LOCK:
+        cache_ok = (not refresh
+                    and _DEV_CACHE["data"] is not None
+                    and _DEV_CACHE["which"] == which
+                    and now - _DEV_CACHE["at"] < _DEV_CACHE_TTL)
+        cached = _DEV_CACHE["data"]
+    if cache_ok:
+        items = cached
+    else:
+        try:
+            res = _api(which).get("/Devices", timeout=(3.5, 20.0))
+            if res.status_code != 200:
+                return []
+            body = res.json()
+            items = body.get("Items") if isinstance(body, dict) else body
+            items = items or []
+        except Exception as e:
+            logger.warning(f"[管理] 读取设备清单失败(实例{which}): {e}")
+            return []
+        with _DEV_CACHE_LOCK:
+            _DEV_CACHE["at"] = now
+            _DEV_CACHE["which"] = which
+            _DEV_CACHE["data"] = items
+    return [it for it in items if str(it.get("LastUserId") or "") == uid]
+
+
+def banned_device_ids(user_id: str) -> list:
+    """该用户被禁止的设备 DeviceId 列表（存在 client_policy KV 里）。"""
+    try:
+        from app.core import client_rules as CR
+        raw = CR.get_flag(_device_deny_key(user_id), "") or ""
+        return [x for x in (v.strip() for v in raw.split(",")) if x]
+    except Exception:
+        return []
+
+
+def _save_banned_device_ids(user_id: str, ids) -> list:
+    from app.core import client_rules as CR
+    uniq = []
+    for x in ids:
+        x = str(x or "").strip()
+        if x and x not in uniq:
+            uniq.append(x)
+    CR.set_flag(_device_deny_key(user_id), ",".join(uniq))
+    return uniq
+
+
+def _deny_allowed_list(user_id: str, denied: list, which: int = 1,
+                       keep_extra=(), refresh: bool = False) -> list:
+    """算出「除被拒设备外还该放行哪些设备」的 EnabledDevices 列表。
+
+    Emby 的 EnabledDevices 认的是**客户端自报的 ReportedDeviceId**，不是
+    /Devices 里的数字记录 Id（实测：写记录 Id 连自己那台也 403）。所以这里
+    必须回设备表把 ReportedDeviceId 取出来。
+
+    为什么非要算这个：原来 allowed 直接取 policy.EnabledDevices，而
+    EnableAllDevices=True 时该字段是空数组 —— 于是「只拦这一台」实际变成
+    「该账号所有设备全禁」，他自己的手机/电视也一起进不来，看起来就像
+    「封了没用，人家照样用别的端」。
+    """
+    denied_set = {str(x) for x in (denied or [])}
+    # 同一款被封的客户端可能在他手上还有别的设备 ID（手机 + 平板都装了）。
+    # 只按 DeviceId 排除会把这些兄弟设备放进白名单，等于留了后门。
+    from app.core import client_rules as _CR
+    try:
+        _bl = _CR.blacklist_keys()
+    except Exception:
+        _bl = set()
+
+    def _app_blocked(app: str) -> bool:
+        if not app:
+            return False
+        try:
+            if _CR.auto_emby_hit(app):
+                return True
+            return _CR.key_hit(_CR.canon_app(app), _bl, mode="contains")
+        except Exception:
+            return False
+
+    out = []
+    for d in _devices_of_user(user_id, which=which, refresh=refresh):
+        rid = str(d.get("ReportedDeviceId") or "").strip()
+        if not rid or rid in denied_set:
+            continue
+        app = (d.get("AppName") or "").strip()
+        # 网页/面板这类管理端不写进设备白名单：写了反而把「网页豁免」变成白名单依赖
+        if app in ("EmbyPulse", "Emby Web") or app.lower().find("pulse") >= 0:
+            continue
+        if _app_blocked(app):
+            continue
+        if rid not in out:
+            out.append(rid)
+    # 设备表的 LastUserId 会在踢设备后被清空，光靠它可能算出一份空白的放行清单，
+    # 那等于把整个账号锁死。当前会话里还在用的设备一定是他自己的，补进来。
+    try:
+        for s in (playing_sessions() + login_sessions()):
+            if str(s.get("UserId") or "") != str(user_id):
+                continue
+            if int(s.get("_Which") or 1) != int(which or 1):
+                continue
+            rid = str(s.get("DeviceId") or "").strip()
+            cli = (s.get("Client") or "").lower()
+            if not rid or rid in denied_set or rid in out:
+                continue
+            if "pulse" in cli or cli in ("emby web", "embyweb"):
+                continue
+            if _app_blocked(s.get("Client") or ""):
+                continue
+            out.append(rid)
+    except Exception:
+        pass
+    for x in (keep_extra or ()):
+        x = str(x or "").strip()
+        # keep_extra 只有 DeviceId，查不到客户端名，只做去重与排除
+        if x and x not in denied_set and x not in out:
+            out.append(x)
+    return out
+
+
+def apply_device_deny(user_id: str, device_id: str, which: int = 1) -> dict:
+    """把一台设备写进「拒绝名单」，并只放行该账号其余正常设备。
+
+    语义：只关这一台的门，不把整个账号封死。落地形式仍是
+    Policy.EnableAllDevices=False + EnabledDevices 白名单（auth 阶段 403），
+    但白名单里保留他自己其它设备，所以不会误伤。
+
+    返回里带 `locked_all=True` 表示算不出其它设备、该账号已整号禁连 ——
+    这种情况页面要提示管理员，别以为是「只封了一台」。
+    """
+    did = str(device_id or "").strip()
+    if not did:
+        return {"ok": False, "message": "缺少 DeviceId"}
+    api = _api(which)
+    try:
+        r = api.get(f"/Users/{user_id}", timeout=10)
+        if r.status_code != 200:
+            return {"ok": False, "message": f"读取用户策略失败 HTTP {r.status_code}"}
+        policy = r.json().get("Policy", {}) or {}
+    except Exception as e:
+        return {"ok": False, "message": f"读取用户策略失败：{e}"}
+
+    denied = _save_banned_device_ids(user_id, banned_device_ids(user_id) + [did])
+    # 已经显式放行过的设备要保住（用户可能在别处 allow_device 过）
+    keep = [str(x) for x in (policy.get("EnabledDevices") or []) if str(x) not in denied]
+    allowed = _deny_allowed_list(user_id, denied, which=which, keep_extra=keep)
+    if not allowed:
+        # 设备表有 60 秒缓存，刚登录的新设备可能还没进去。强制刷新一次再算 ——
+        # 不刷新就跳过，等于「封了没反应」，用户看到的就是「一直不生效」。
+        allowed = _deny_allowed_list(user_id, denied, which=which, keep_extra=keep,
+                                     refresh=True)
+    if not allowed:
+        # 算不出一台可放行的设备 = 一写下去就是「整号禁连」。这跟「封这一台客户端」
+        # 是两件事，不能悄悄干。宁可不做持久封禁（本轮照样被踢，守护线程每 15 秒
+        # 继续踢），也不要把账号连带锁死。
+        logger.warning(f"[管理] {user_id} 算不出可放行设备，跳过整号锁死式封禁")
+        audit("device_deny_skipped", user_id,
+              f"device={did} reason=no_allowed_device", source="enforcer")
+        return {"ok": False, "message": "该账号没有其它可放行设备，已跳过持久封禁（仅本轮踢出）",
+                "locked_all": True, "denied": banned_device_ids(user_id)}
+    policy["EnableAllDevices"] = False
+    policy["EnabledDevices"] = allowed
+    try:
+        w = api.post(f"/Users/{user_id}/Policy", json=policy, timeout=10)
+        if w.status_code not in (200, 204):
+            return {"ok": False, "message": f"写入设备白名单失败 HTTP {w.status_code}"}
+    except Exception as e:
+        return {"ok": False, "message": f"写入设备白名单失败：{e}"}
+    audit("device_deny", user_id,
+          f"device={did} allowed={len(allowed)} locked_all={'1' if not allowed else '0'}",
+          source="enforcer")
+    return {"ok": True, "allowed": allowed, "denied": denied,
+            "locked_all": not allowed}
+
+
+def release_device_deny(user_id: str, device_id: str = "", which: int = 1) -> dict:
+    """解除设备级拒绝。device_id 为空 = 全部解除并恢复「允许所有设备」。"""
+    did = str(device_id or "").strip()
+    denied = banned_device_ids(user_id)
+    if did:
+        denied = [x for x in denied if x != did]
+    else:
+        denied = []
+    _save_banned_device_ids(user_id, denied)
+    api = _api(which)
+    try:
+        r = api.get(f"/Users/{user_id}", timeout=10)
+        policy = r.json().get("Policy", {}) or {} if r.status_code == 200 else {}
+        if not denied:
+            policy["EnableAllDevices"] = True
+            policy["EnabledDevices"] = []
+        else:
+            policy["EnableAllDevices"] = False
+            policy["EnabledDevices"] = _deny_allowed_list(user_id, denied, which=which)
+        api.post(f"/Users/{user_id}/Policy", json=policy, timeout=10)
+    except Exception as e:
+        return {"ok": False, "message": str(e)}
+    audit("device_deny_release", user_id, f"device={did or '*'}", source="manual")
+    return {"ok": True, "denied": denied}
+
+
+def kick_device(s: dict, reason: str = "客户端命中管控规则", which: int = None,
+                persist: bool = True) -> bool:
+    """彻底踢掉一个设备会话：停播 + 注销会话 + 删设备授权 + 设备级拒绝。
+
+    只 Stop/删设备是打不死的：Emby 的「删除设备」只删设备记录，客户端会
+    在 1~2 秒内用自己保存的凭证重连（线上实测每 15 秒踢一次、日志刷满，
+    但他一直在播）。所以真正落地的处置是第 4 步：把设备写进用户策略的
+    设备白名单（EnableAllDevices=False），auth 阶段直接 403，token 当场失效。
+
+    which：会话所在的 Emby 实例。不给就用会话自带的 _Which，最后退回第一台。
+    persist：是否做「持久封禁」。连带踢（同账号其它端）时必须传 False ——
+             那是「打断共享号」而不是「封掉这个人所有设备」。以前连带也持久
+             封，结果他用一次 Themby，自己手机/电视上的 Infuse 也一起永久进
+             不来，管理员只看到「我一封他，他整个人都没了」。
+    """
+    w = int(which or s.get("_Which") or 1)
+    api = _api(w)
     sid = s.get("Id", "")
     uid = s.get("UserId", "")
     did = s.get("DeviceId", "")
     ok = False
     # 1) 停止播放（kill_session 内部会写 kick_session 审计）
     if sid:
-        ok = kick_session(sid, reason) or ok
+        ok = kick_session(sid, reason, which=w) or ok
     # 2) 注销会话：把用户从会话移除（可重新登录）
     if sid and uid:
         try:
-            res = media_api.post(f"/Sessions/{sid}/Users/{uid}/Delete", timeout=8)
+            res = api.post(f"/Sessions/{sid}/Users/{uid}/Delete", timeout=8)
             if res.status_code in (200, 204):
                 ok = True
                 audit("session_logout", uid, reason)
@@ -646,12 +911,28 @@ def kick_device(s: dict, reason: str = "客户端命中管控规则") -> bool:
     # 3) 删除设备授权：需管理员在 Emby 重新授权才能再连
     if did:
         try:
-            res = media_api.post("/Devices/Delete", params={"Id": did}, timeout=8)
+            res = api.post("/Devices/Delete", params={"Id": did}, timeout=8)
             if res.status_code in (200, 204):
                 ok = True
                 audit("device_deleted", did, reason)
         except Exception as e:
             logger.warning(f"[管理] 删除设备失败 {did}: {e}")
+    # 4) 设备级拒绝（关键）：把它关在门外，重连也进不来
+    #    连带踢传 persist=False：只打断这一轮，不往用户策略里写永久拒绝。
+    if uid and did and persist:
+        try:
+            r = apply_device_deny(uid, did, which=w)
+            if r.get("ok"):
+                ok = True
+            else:
+                # 失败必须留痕：以前这里只吃 exception，POST 返回非 200 时
+                # 一声不响，结果「名单显示已封、人一直在用」，查不到原因。
+                logger.warning(f"[管理] 设备级拒绝未生效 {did}: {r.get('message')}")
+                audit("device_deny_failed", uid,
+                      f"device={did} msg={r.get('message')}", source="enforcer")
+        except Exception as e:
+            logger.warning(f"[管理] 设备级拒绝失败 {did}: {e}")
+            audit("device_deny_failed", uid, f"device={did} err={e}", source="enforcer")
     return ok
 
 
@@ -813,15 +1094,18 @@ def enforce_client_bans() -> int:
     即可，否则一个新客户端会误伤该账号所有端。
 
     双触发：playing_sessions()（正在播放）+ login_sessions()（已登录未播放）。
+    这两个来源都会扫**两台** Emby，并给会话打 _Which 标记，因此第二台上用
+    被封客户端的会话也会被拦（原来只看第一台，第二台等于没管控）。
     网页看数据（网页客户端 + 无 NowPlayingItem）在 login_sessions 源头被排除，
     因此「看数据不封」成立；网页一旦播放（有 NowPlayingItem）仍照常拦截。
-    处置走 kick_device：停播 + 注销会话 + 删设备授权，不封账号。
+    处置走 kick_device：停播 + 注销会话 + 删设备授权 + 设备级拒绝（持久）。
     """
     from app.core import client_rules as CR
 
     legacy = _blocked_set()
     mode = CR.get_mode()
-    if mode == CR.MODE_BLACKLIST and not legacy and not CR.blacklist_keys():
+    # 自动规则（名字带 emby）在名单为空时也可能命中，不能提前退出
+    if mode == CR.MODE_BLACKLIST and not legacy and not CR.blacklist_keys() and not CR.auto_emby_enabled():
         return 0
     # 白名单空的时候绝对不能跑「不在名单就踢」——那等于全服清场。
     # 空名单只可能来自：还没导入、表被清、DB 异常。一律拒绝执行。
@@ -832,19 +1116,23 @@ def enforce_client_bans() -> int:
     n = 0
     try:
         # 第一遍：判定每条会话，收集「用了黑名单客户端的账号」。
-        # 命中粒度是账号（UserId）而不是单条会话 —— 这是杀全端的关键。
+        # 命中粒度是账号（UserId + 实例）而不是单条会话 —— 这是杀全端的关键。
+        # 两台 Emby 的 UserId 是不同的值，所以 key 用 (which, uid)，否则会把
+        # 第一台的账号连带规则错用到第二台的同名账号上。
         rows = []
         offenders: set = set()
         # 双触发：正在播放 + 已登录未播放。同一个会话可能同时出现在两边的
-        # 缓存快照里，按 Id 去重，避免同一设备被踢两次、审计重复。
+        # 缓存快照里，按 (which, Id) 去重，避免同一设备被踢两次、审计重复。
         seen_ids = set()
         all_sessions = []
         for s in (playing_sessions() + login_sessions()):
+            w = int(s.get("_Which") or 1)
             sid = s.get("Id", "")
-            if sid and sid in seen_ids:
+            dk = (w, sid)
+            if sid and dk in seen_ids:
                 continue
             if sid:
-                seen_ids.add(sid)
+                seen_ids.add(dk)
             all_sessions.append(s)
         for s in all_sessions:
             client = s.get("Client") or ""
@@ -861,19 +1149,20 @@ def enforce_client_bans() -> int:
             if blocked and verdict["reason"] != "not_in_whitelist":
                 uid = s.get("UserId") or ""
                 if uid:
-                    offenders.add(uid)
+                    offenders.add((int(s.get("_Which") or 1), uid))
 
         # 第二遍：命中黑名单的账号 -> 所有端一起踢（含同账号未命中的会话）；
         # 白名单模式未授权 -> 只踢命中那条。
         for s, client, verdict, blocked in rows:
             uid = s.get("UserId") or ""
-            cascade = bool(uid and uid in offenders and not blocked)
+            w = int(s.get("_Which") or 1)
+            cascade = bool(uid and (w, uid) in offenders and not blocked)
             if not blocked and not cascade:
                 continue
 
             sid = s.get("Id", "")
             if blocked and verdict["reason"] == "not_in_whitelist":
-                if kick_device(s, f"客户端 {client} 不在白名单，拦截并踢设备"):
+                if kick_device(s, f"客户端 {client} 不在白名单，拦截并踢设备", which=w):
                     n += 1
                     try:
                         CR.record_seen(client, verdict="pending")
@@ -896,7 +1185,10 @@ def enforce_client_bans() -> int:
                 if reason == "blacklist_mode":   # legacy 旧封禁表命中
                     reason = "legacy"
                 tip = "命中黑名单，踢设备"
-            if kick_device(s, f"客户端 {client} 已被管控拦截（{tip}）"):
+            # 持久封禁只对「真正命中的那条会话」做。连带踢只打断当下，
+            # 否则同账号的正常设备会被逐台写进永久拒绝名单 —— 那是封号不是封端。
+            if kick_device(s, f"客户端 {client} 已被管控拦截（{tip}）", which=w,
+                           persist=not cascade):
                 n += 1
                 try:
                     audit_client_block(client, s, reason)
@@ -919,6 +1211,13 @@ def start_enforcer(interval: int = 15):
                 pass
 
             tick += interval
+            if tick % 60 == 0:      # 每分钟把新冒出来的 emby 系客户端补登记进黑名单
+                try:
+                    from app.core import client_rules as _CR
+                    _cli_names = [(s.get("Client") or "") for s in (playing_sessions() + login_sessions())]
+                    _CR.auto_seed_blacklist(extra_names=_cli_names)
+                except Exception:
+                    pass
             if tick >= 300:  # 每 5 分钟扫一次到期账号、弱密码宽限账号
                 tick = 0
                 try:

@@ -32,6 +32,30 @@ sys.path.insert(0, APP_ROOT)
 TEMPLATES_DIR = os.environ.get("EP_TEMPLATES", os.path.join(APP_ROOT, "templates"))
 
 
+class _BotTokenMixin:
+    """让 bot 原地改页/发送相关用例不依赖部署机 config.json 里的 tg_bot_token。
+
+    _try_edit_in_place / _say_page / _card_edit_or_send 都先判断 token 非空才会
+    走 Telegram API 分支；测试环境若恰好没配 token（例如本地/洁净容器）就会
+    掉进降级分支，导致原本要验证的「原地改页」路径根本没执行。这里统一注入
+    一个测试 token，真实请求已被 mock，不会外发。
+    """
+
+    def setUp(self):
+        super().setUp()
+        from app.core.config import cfg
+        orig_get = cfg.get
+
+        def _fake_get(key, default=None):
+            if key == "tg_bot_token":
+                return "123456:TEST-TOKEN"
+            return orig_get(key, default)
+
+        p = mock.patch.object(cfg, "get", side_effect=_fake_get)
+        p.start()
+        self.addCleanup(p.stop)
+
+
 class LayoutAvatarTest(unittest.TestCase):
     """P0：/history /calendar /points /cards /announce 整页 500 的根因回归。"""
 
@@ -367,7 +391,7 @@ class PosterBatchTest(unittest.TestCase):
         items = [{"item_id": "e1", "item_type": "Episode"},
                  {"item_id": "m1", "item_type": "Movie"}]
         with mock.patch.object(self.a, "_poster_map", return_value={"e1": "s1"}), \
-                mock.patch.object(self.a, "_poster_for", side_effect=lambda i, t: "/x/%s" % i):
+                mock.patch.object(self.a, "_poster_for", side_effect=lambda i, t, w=1: "/x/%s" % i):
             self.a._fill_posters(items)
         self.assertTrue(items[0]["poster"].endswith("item_id=s1&type=Primary"))
         self.assertEqual(items[1]["poster"], "/x/m1")   # 电影走单片回退
@@ -1024,16 +1048,37 @@ class ClientRulesTest(unittest.TestCase):
 
     # --- 导入幂等 ---
     def test_seed_whitelist_idempotent(self):
+        """seed_whitelist 从 dev_map / session_snap 收集现存客户端并加白，且可重复执行。
+
+        测试自带一条 zztest 样本数据：洁净环境里 dev_map / session_snap 为空时
+        collect_app_names() 返回空，老写法 first["added"] 恒为 0 而误报失败。
+        """
         CR = self.CR
         backup = CR._rows("SELECT app_name, app_key, variants, created_at FROM client_whitelist")
+        CR._exec("CREATE TABLE IF NOT EXISTS dev_map (device_id TEXT PRIMARY KEY, "
+                 "user_id TEXT, username TEXT, app_name TEXT, last_activity TEXT, "
+                 "ip_hash TEXT, updated_at TEXT)")
+        CR._exec("CREATE TABLE IF NOT EXISTS session_snap (minute TEXT NOT NULL, "
+                 "session_id TEXT NOT NULL, user_id TEXT, username TEXT, device_id TEXT, "
+                 "remote_ip TEXT, client TEXT, app_ver TEXT, item_id TEXT, item_name TEXT, "
+                 "series_name TEXT, play_method TEXT, bitrate INTEGER DEFAULT 0, "
+                 "width INTEGER DEFAULT 0, height INTEGER DEFAULT 0, paused INTEGER DEFAULT 0, "
+                 "pos_sec INTEGER DEFAULT 0, PRIMARY KEY (minute, session_id))")
+        CR._exec("INSERT OR REPLACE INTO dev_map (device_id, app_name) VALUES (?, ?)",
+                 ("zztest-seed-dev", "Zztest Seed App"))
+        CR._exec("INSERT OR REPLACE INTO session_snap (minute, session_id, client) VALUES (?, ?, ?)",
+                 ("2026-01-01T00:00", "zztest-seed-sess", "Zztest Seed App"))
         try:
             CR._exec("DELETE FROM client_whitelist")
             CR._bust()
             first = CR.seed_whitelist()
             second = CR.seed_whitelist()
+            self.assertIn("zztestseed", [x["key"] for x in first["items"]])
             self.assertGreater(first["added"], 0)
             self.assertEqual(second["added"], 0, "第二次导入必须一条都不加")
         finally:
+            CR._exec("DELETE FROM dev_map WHERE device_id = ?", ("zztest-seed-dev",))
+            CR._exec("DELETE FROM session_snap WHERE session_id = ?", ("zztest-seed-sess",))
             CR._exec("DELETE FROM client_whitelist")
             for r in backup:
                 CR._exec("INSERT OR REPLACE INTO client_whitelist "
@@ -3155,7 +3200,7 @@ class BotStartKeyboardTest(unittest.TestCase):
             self.assertFalse(any(kw in tx for tx, _ in flat))
 
 
-class AdminCommandFusionTest(unittest.TestCase):
+class AdminCommandFusionTest(_BotTokenMixin, unittest.TestCase):
     """参考 Bot 的管理员指令（/users /notify /ban /unban /admin /card /open）已融合；/downloading 与 /invite 已下线。"""
 
     def test_reference_admin_commands_registered(self):
@@ -3397,7 +3442,7 @@ class BotCancelDeletesSubpageTest(unittest.TestCase):
         self.assertIn("editMessageReplyMarkup", post.call_args_list[1][0][0])
 
 
-class BotRequestSinglePageTest(unittest.TestCase):
+class BotRequestSinglePageTest(_BotTokenMixin, unittest.TestCase):
     """求片流程单页交互：追问页取消+返回主菜单两行；回复后收掉旧追问页只留新页。"""
 
     def test_ask_keyboard_has_cancel_then_home_below(self):
@@ -3486,7 +3531,7 @@ class BotRequestSinglePageTest(unittest.TestCase):
         self.assertEqual(kw.get("tmdb"), "603")
 
 
-class BotInPlaceEditPageTest(unittest.TestCase):
+class BotInPlaceEditPageTest(_BotTokenMixin, unittest.TestCase):
     """参考视频交互：点过的按钮消息原地编辑成新页面，不再删旧发新。"""
 
     def tearDown(self):
@@ -3988,7 +4033,8 @@ class RegistrationGateTest(unittest.TestCase):
             resp = asyncio.run(A.api_register(data))
         body = json.loads(resp.body.decode("utf-8"))
         self.assertEqual(body["status"], "success")
-        self.assertEqual(body["server_url"], "http://pub.test")
+        _routes = json.loads(body["server_url"])
+        self.assertEqual(_routes[0]["url"], "http://pub.test")
         self.assertEqual(post.call_args_list[0][0][0], "http://emby.test/emby/Users/New?api_key=k")
         self.assertTrue(any("UPDATE invitations" in s for s in sqls))
 
@@ -5435,6 +5481,732 @@ class LoginPageRedesignTest(unittest.TestCase):
         self.assertIn("env(safe-area-inset-bottom, 0px)", login)
         self.assertIn("prefers-reduced-motion: reduce", login)
         self.assertIn("viewport-fit=cover", login)
+# =====================================================================
+# 单面板多 Emby：两台 Emby 同名用户合并管理（7 条验收标准）
+# =====================================================================
+import sqlite3 as _sqlite3
+import json as _json
+from urllib.parse import urlparse as _urlparse
+
+
+class _MemDB:
+    """内存 SQLite，避免多 Emby 专项测试触碰真实业务库。"""
+
+    def __init__(self):
+        self.conn = _sqlite3.connect(":memory:", check_same_thread=False)
+        self.conn.row_factory = _sqlite3.Row
+        c = self.conn.cursor()
+        c.execute("CREATE TABLE users_meta (user_id TEXT PRIMARY KEY, expire_date TEXT, note TEXT, "
+                  "created_at TEXT, max_concurrent INTEGER, is_vip INTEGER DEFAULT 0, remark TEXT DEFAULT '', "
+                  "req_quota INTEGER DEFAULT -1, points INTEGER DEFAULT 0)")
+        c.execute("CREATE TABLE emby_user_links (name TEXT PRIMARY KEY, name_key TEXT, emby1_id TEXT, "
+                  "emby2_id TEXT, primary_id TEXT, updated_at TEXT)")
+        c.execute("CREATE TABLE invitations (code TEXT PRIMARY KEY, days INTEGER, created_at TEXT, "
+                  "template_user_id TEXT, emby_scope TEXT DEFAULT '1', used_count INTEGER DEFAULT 0, "
+                  "max_uses INTEGER DEFAULT 1, used_by TEXT, used_at TEXT, status INTEGER DEFAULT 0)")
+        c.execute("CREATE TABLE tg_bindings (chat_id TEXT, user_id TEXT, username TEXT, tg_username TEXT, "
+                  "tg_first_name TEXT, bound_at TEXT, tg_synced_at TEXT)")
+        c.execute("CREATE TABLE request_users (id INTEGER PRIMARY KEY AUTOINCREMENT, tmdb_id INTEGER, "
+                  "user_id TEXT, username TEXT, season INTEGER DEFAULT 0, "
+                  "requested_at DATETIME DEFAULT CURRENT_TIMESTAMP)")
+        c.execute("CREATE TABLE point_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT, "
+                  "username TEXT, action TEXT, amount INTEGER, balance INTEGER, "
+                  "created_at DATETIME DEFAULT CURRENT_TIMESTAMP)")
+        self.conn.commit()
+        self.sqls = []
+
+    def q(self, sql, args=(), one=False):
+        s = " ".join(str(sql).split())
+        self.sqls.append((s, tuple(args or ())))
+        cur = self.conn.execute(sql, tuple(args or ()))
+        if s.upper().startswith("SELECT") or s.upper().startswith("PRAGMA"):
+            rows = cur.fetchall()
+            return (rows[0] if rows else None) if one else rows
+        self.conn.commit()
+        return True
+
+    def link(self, name_key):
+        cur = self.conn.execute("SELECT * FROM emby_user_links WHERE name_key = ?", (name_key,))
+        r = cur.fetchone()
+        return dict(r) if r else None
+
+    def seed_invite(self, code, days=30, scope="1", template_user_id=None):
+        self.conn.execute(
+            "INSERT INTO invitations (code, days, created_at, template_user_id, emby_scope, used_count, max_uses, status) "
+            "VALUES (?, ?, ?, ?, ?, 0, 1, 0)",
+            (code, days, "2026-01-01T00:00:00", template_user_id, scope))
+        self.conn.commit()
+
+
+class _FakeEmby:
+    """两台假 Emby：同时实现 requests 直连风格（全 URL）与适配器风格（相对路径）。"""
+
+    def __init__(self):
+        self.hosts = {1: "http://e1.test", 2: "http://e2.test"}
+        self.users = {1: {}, 2: {}}
+        self.passwords = {}
+        self.calls = []
+        self.seq = 0
+
+    # ---- 测试辅助 ----
+    def add(self, which, name, uid=None, policy=None):
+        self.seq += 1
+        uid = uid or ("e%d_%d" % (which, self.seq))
+        self.users[which][uid] = {"Id": uid, "Name": name,
+                                  "Policy": dict(policy or {"IsDisabled": False})}
+        return uid
+
+    def find(self, which, name):
+        for u in self.users[which].values():
+            if str(u["Name"]).lower() == str(name).lower():
+                return u
+        return None
+
+    @staticmethod
+    def _resp(code=200, data=None):
+        r = mock.Mock(status_code=code)
+        r.json.return_value = data if data is not None else {}
+        r.content = b""
+        r.headers = {}
+        return r
+
+    def _which(self, url):
+        for w, h in self.hosts.items():
+            if str(url).startswith(h):
+                return w
+        return 1
+
+    # ---- requests 直连（emby_multi / auth 用）----
+    def raw_get(self, url, params=None, headers=None, timeout=None, **kw):
+        self.calls.append(("GET", url))
+        w = self._which(url)
+        path = _urlparse(url).path
+        if path.rstrip("/").endswith("/Users"):
+            return self._resp(200, list(self.users[w].values()))
+        if "/Images/Primary" in path:
+            return self._resp(404, {})
+        m = re.search(r"/Users/([^/]+)$", path)
+        if m:
+            u = self.users[w].get(m.group(1))
+            return self._resp(200, dict(u)) if u else self._resp(404, {})
+        return self._resp(404, {})
+
+    def raw_post(self, url, json=None, headers=None, data=None, timeout=None, **kw):
+        self.calls.append(("POST", url))
+        w = self._which(url)
+        path = _urlparse(url).path
+        body = json or {}
+        if path.rstrip("/").endswith("/Users/New"):
+            nm = str(body.get("Name") or "")
+            if self.find(w, nm):
+                return self._resp(400, {})
+            uid = self.add(w, nm)
+            return self._resp(200, {"Id": uid})
+        if path.rstrip("/").endswith("/Policy"):
+            m = re.search(r"/Users/([^/]+)/Policy$", path)
+            if m and m.group(1) in self.users[w]:
+                self.users[w][m.group(1)]["Policy"] = dict(body)
+                return self._resp(200, {})
+            return self._resp(404, {})
+        if path.rstrip("/").endswith("/Password"):
+            m = re.search(r"/Users/([^/]+)/Password$", path)
+            if m and m.group(1) in self.users[w]:
+                self.passwords[m.group(1)] = body.get("NewPw")
+                return self._resp(204, {})
+            return self._resp(404, {})
+        if "/Images/Primary" in path:
+            return self._resp(200, {})
+        return self._resp(404, {})
+
+    def raw_delete(self, url, headers=None, timeout=None, **kw):
+        self.calls.append(("DELETE", url))
+        w = self._which(url)
+        path = _urlparse(url).path
+        m = re.search(r"/Users/([^/]+)$", path)
+        if m and m.group(1) in self.users[w]:
+            del self.users[w][m.group(1)]
+            return self._resp(204, {})
+        return self._resp(404, {})
+
+    # ---- 适配器风格（media_api / media_api2 用）----
+    def _adapter_call(self, which, method):
+        def _fn(url, json=None, data=None, headers=None, timeout=None, **kw):
+            self.calls.append((method, url))
+            p = str(url)
+            w = which
+            if method == "GET":
+                if p.rstrip("/") == "/Users":
+                    return self._resp(200, list(self.users[w].values()))
+                m = re.search(r"/Users/([^/]+)$", p)
+                if m:
+                    u = self.users[w].get(m.group(1))
+                    return self._resp(200, dict(u)) if u else self._resp(404, {})
+                return self._resp(404, {})
+            if method == "POST":
+                if p.rstrip("/").endswith("/AuthenticateByName"):
+                    nm = str((json or {}).get("Username") or "")
+                    for u in self.users[w].values():
+                        if str(u.get("Name") or "").lower() == nm.lower():
+                            return self._resp(200, {"User": {"Id": u["Id"], "Name": u["Name"],
+                                                             "Policy": dict(u.get("Policy") or {})}})
+                    return self._resp(401, {})
+                m = re.search(r"/Users/([^/]+)/Policy$", p)
+                if m and m.group(1) in self.users[w]:
+                    self.users[w][m.group(1)]["Policy"] = dict(json or {})
+                    return self._resp(200, {})
+                m = re.search(r"/Users/([^/]+)/Password$", p)
+                if m and m.group(1) in self.users[w]:
+                    self.passwords[m.group(1)] = (json or {}).get("NewPw")
+                    return self._resp(204, {})
+                if "/Images/Primary" in p:
+                    return self._resp(200, {})
+                return self._resp(404, {})
+            if method == "DELETE":
+                m = re.search(r"/Users/([^/]+)$", p)
+                if m and m.group(1) in self.users[w]:
+                    del self.users[w][m.group(1)]
+                    return self._resp(204, {})
+                return self._resp(404, {})
+            return self._resp(404, {})
+        return _fn
+
+    def adapter(self, which):
+        return (self._adapter_call(which, "GET"), self._adapter_call(which, "POST"),
+                self._adapter_call(which, "DELETE"))
+
+
+class MultiEmbyMergeTest(unittest.TestCase):
+    """两台 Emby 同名用户合并管理：注册查重 / 列表合并 / 勾选联动 / 权益同步 / 状态展示。"""
+
+    def setUp(self):
+        from app.core.config import cfg
+        self.cfg = cfg
+        self._cfg_backup = dict(cfg.config)
+        self.db = _MemDB()
+        self.emby = _FakeEmby()
+
+    def tearDown(self):
+        self.cfg.config.clear()
+        self.cfg.config.update(self._cfg_backup)
+
+    def _patch_all(self):
+        from app.core import emby_multi as em
+        from app.core import users_cache as uc
+        from app.routers import users as U
+        from app.routers import auth as A
+        import requests as _rq
+
+        g1, p1, d1 = self.emby.adapter(1)
+        g2, p2, d2 = self.emby.adapter(2)
+        from app.core import media_adapter as _MA
+        patches = [
+            mock.patch.dict(self.cfg.config, {
+                "emby_host": self.emby.hosts[1], "emby_api_key": "k1",
+                "emby_public_url": self.emby.hosts[1], "server_type": "emby",
+                "emby2_host": self.emby.hosts[2], "emby2_api_key": "k2",
+                "emby2_public_url": self.emby.hosts[2], "open_reg_emby_scope": "both",
+                "welcome_message": "hi",
+            }),
+            mock.patch.object(em, "query_db", side_effect=self.db.q),
+            mock.patch.object(U, "query_db", side_effect=self.db.q),
+            mock.patch.object(A, "query_db", side_effect=self.db.q),
+            mock.patch.object(A, "check_password", return_value=(True, "")),
+            mock.patch.object(A, "registration_open", return_value=True),
+            mock.patch.object(A, "open_registration_full", return_value=False),
+            mock.patch.object(A, "open_days", return_value=15),
+            mock.patch.object(U, "add_sys_notification"),
+            mock.patch.object(U, "invalidate_users"),
+            mock.patch.object(U, "_check_expired_async"),
+            mock.patch.object(uc, "get_users", side_effect=lambda: (list(self.emby.users[1].values()), None)),
+            mock.patch.object(uc, "get_users2", side_effect=lambda: (list(self.emby.users[2].values()), None)),
+            mock.patch.object(U, "get_users", side_effect=lambda: (list(self.emby.users[1].values()), None)),
+            mock.patch.object(U, "get_users2", side_effect=lambda: (list(self.emby.users[2].values()), None)),
+            mock.patch.object(_rq, "get", side_effect=self.emby.raw_get),
+            mock.patch.object(_rq, "post", side_effect=self.emby.raw_post),
+            mock.patch.object(_rq, "delete", side_effect=self.emby.raw_delete),
+            mock.patch.object(U.media_api, "get", side_effect=g1),
+            mock.patch.object(U.media_api, "post", side_effect=p1),
+            mock.patch.object(U.media_api, "delete", side_effect=d1),
+            mock.patch.object(U.media_api, "session", new=mock.Mock(request=mock.Mock())),
+            mock.patch.object(_MA.media_api2, "get", side_effect=g2),
+            mock.patch.object(_MA.media_api2, "post", side_effect=p2),
+            mock.patch.object(_MA.media_api2, "delete", side_effect=d2),
+        ]
+        return patches
+
+    def _ctx(self):
+        import contextlib
+        stack = contextlib.ExitStack()
+
+        class _Ctx:
+            def __enter__(s):
+                for p in self._patch_all():
+                    stack.enter_context(p)
+                return s
+
+            def __exit__(s, *a):
+                stack.close()
+        return _Ctx()
+
+    # ---------- 工具 ----------
+    def _register(self, username, code="", password="Pulse2026!"):
+        from app.routers import auth as A
+        from app.schemas.models import UserRegisterModel
+        import asyncio
+        with self._ctx():
+            data = UserRegisterModel(code=code, username=username, password=password)
+            resp = asyncio.run(A.api_register(data))
+        return _json.loads(resp.body.decode("utf-8"))
+
+    def _update_user(self, uid, **kw):
+        from app.routers import users as U
+        class Req:
+            session = {"user": {"id": "adm1", "is_admin": True}}
+        with self._ctx():
+            m = U.UserUpdateModelEx(user_id=uid, **kw)
+            return U.api_manage_user_update(m, Req())
+
+    def _manage_users(self):
+        from app.routers import users as U
+        class Req:
+            session = {"user": {"id": "adm1", "is_admin": True}}
+        with self._ctx():
+            return U.api_manage_users(Req())
+
+    # ---------- 验收 1：任意一台已存在用户名注册被拒 ----------
+    def test_register_rejects_name_existing_on_second_emby(self):
+        self.emby.add(1, "alice")
+        self.emby.add(2, "bob")
+        self.db.seed_invite("INVBOB", scope="both")
+        body = self._register("Bob", code="INVBOB")
+        self.assertEqual(body["status"], "error")
+        self.assertEqual(body["message"], "用户名已被使用")
+        self.assertFalse(any("Users/New" in c[1] for c in self.emby.calls))
+
+    def test_register_rejects_name_existing_on_first_emby(self):
+        self.emby.add(1, "alice")
+        self.db.seed_invite("INV1", scope="both")
+        body = self._register("ALICE", code="INV1")
+        self.assertEqual(body["status"], "error")
+        self.assertEqual(body["message"], "用户名已被使用")
+
+    def test_register_rejects_name_existing_in_panel_only(self):
+        self.db.conn.execute(
+            "INSERT INTO users_meta (user_id, expire_date, created_at) VALUES ('panel_u', NULL, '2026-01-01')")
+        self.db.conn.commit()
+        self.db.seed_invite("INVP", scope="both")
+        body = self._register("panel_u", code="INVP")
+        self.assertEqual(body["status"], "error")
+        self.assertEqual(body["message"], "用户名已被使用")
+
+    # ---------- 验收 7：注册码选择 1 台 / 2 台都能按选择建号 ----------
+    def test_invite_scope_both_creates_same_name_on_both_emby(self):
+        self.db.seed_invite("INVBOTH", scope="both")
+        body = self._register("newbie", code="INVBOTH")
+        self.assertEqual(body["status"], "success", body)
+        self.assertEqual(body["emby_scope"], "both")
+        self.assertIsNotNone(self.emby.find(1, "newbie"))
+        self.assertIsNotNone(self.emby.find(2, "newbie"))
+        link = self.db.link("newbie")
+        self.assertTrue(link["emby1_id"] and link["emby2_id"])
+        self.assertEqual(link["primary_id"], link["emby1_id"])
+        # 面板只挂一份 users_meta（主键=第一台 Id）
+        row = self.db.conn.execute("SELECT * FROM users_meta WHERE user_id = ?", (link["primary_id"],)).fetchone()
+        self.assertIsNotNone(row)
+
+    def test_invite_scope_first_only_creates_only_on_first(self):
+        self.db.seed_invite("INV1ONLY", scope="1")
+        body = self._register("solo1", code="INV1ONLY")
+        self.assertEqual(body["status"], "success", body)
+        self.assertEqual(body["emby_scope"], "1")
+        self.assertIsNotNone(self.emby.find(1, "solo1"))
+        self.assertIsNone(self.emby.find(2, "solo1"))
+        link = self.db.link("solo1")
+        self.assertTrue(link["emby1_id"])
+        self.assertFalse(link["emby2_id"])
+
+    def test_invite_scope_second_only_creates_only_on_second(self):
+        self.db.seed_invite("INV2ONLY", scope="2")
+        body = self._register("solo2", code="INV2ONLY")
+        self.assertEqual(body["status"], "success", body)
+        self.assertEqual(body["emby_scope"], "2")
+        self.assertIsNone(self.emby.find(1, "solo2"))
+        self.assertIsNotNone(self.emby.find(2, "solo2"))
+        link = self.db.link("solo2")
+        self.assertFalse(link["emby1_id"])
+        self.assertTrue(link["emby2_id"])
+        self.assertEqual(link["primary_id"], link["emby2_id"])
+
+    # ---------- 验收 2 & 3：管理员列表合并去重 + 所在 Emby 状态 ----------
+    def test_manage_users_merges_same_name_and_reports_status(self):
+        self.emby.add(1, "alice", uid="e1_alice")
+        self.emby.add(2, "alice", uid="e2_alice")
+        self.emby.add(1, "bob", uid="e1_bob")
+        self.emby.add(2, "carol", uid="e2_carol")
+        resp = self._manage_users()
+        self.assertEqual(resp["status"], "success", resp)
+        rows = {u["Name"]: u for u in resp["data"]}
+        self.assertEqual(len(resp["data"]), 3, "两台同名账号应只显示一行")
+        self.assertEqual(rows["alice"]["EmbyStatus"], "两台 Emby 都有")
+        self.assertTrue(rows["alice"]["InEmby1"] and rows["alice"]["InEmby2"])
+        self.assertEqual(rows["alice"]["Id"], "e1_alice", "面板主键优先第一台 Id")
+        self.assertEqual(rows["bob"]["EmbyStatus"], "仅第一台 Emby")
+        self.assertEqual(rows["carol"]["EmbyStatus"], "仅第二台 Emby")
+        # 同名账号被登记为同一用户
+        link = self.db.link("alice")
+        self.assertEqual(link["emby1_id"], "e1_alice")
+        self.assertEqual(link["emby2_id"], "e2_alice")
+        # 列表也带出第二台是否启用与地址，前端据此显示「所在 Emby」列
+        self.assertTrue(resp["emby2_enabled"])
+
+    # ---------- 验收 4：取消勾选并保存 → 自动删除该台同名账号 ----------
+    def test_update_uncheck_emby2_deletes_account_and_status_updates(self):
+        self.emby.add(1, "alice", uid="e1_alice")
+        self.emby.add(2, "alice", uid="e2_alice")
+        self.db.seed_invite("x", scope="both")
+        # 先让映射表登记好
+        resp = self._manage_users()
+        self.assertEqual(resp["status"], "success")
+        d = self._update_user("e1_alice", emby1=True, emby2=False, remark="只留第一台")
+        self.assertEqual(d.get("status"), "success", d)
+        self.assertIsNotNone(self.emby.find(1, "alice"))
+        self.assertIsNone(self.emby.find(2, "alice"), "取消勾选后第二台同名账号应被删除")
+        link = self.db.link("alice")
+        self.assertEqual(link["emby1_id"], "e1_alice")
+        self.assertFalse(link["emby2_id"], "映射表应清空第二台 Id，状态才能立刻更新")
+        resp2 = self._manage_users()
+        row = [u for u in resp2["data"] if u["Name"] == "alice"][0]
+        self.assertEqual(row["EmbyStatus"], "仅第一台 Emby")
+
+    # ---------- 验收 5：重新勾选不存在 → 自动注册；已存在 → 直接关联 ----------
+    def test_update_recheck_emby2_creates_missing_account_with_panel_rights(self):
+        self.emby.add(1, "alice", uid="e1_alice")
+        self.db.conn.execute(
+            "INSERT INTO users_meta (user_id, remark, is_vip, req_quota) VALUES ('e1_alice', '老用户', 0, -1)")
+        self.db.conn.commit()
+        d = self._update_user("e1_alice", emby1=True, emby2=True,
+                              enable_downloading=False, password="Pulse2026!")
+        self.assertEqual(d.get("status"), "success", d)
+        u2 = self.emby.find(2, "alice")
+        self.assertIsNotNone(u2, "勾选且不存在时应自动用同名注册到第二台")
+        self.assertEqual(u2["Policy"].get("EnableContentDownloading"), False,
+                         "新建账号应同步应用面板当前权益")
+        # 关键：新建账号必须带上密码，且与第一台完全一致（Emby 密码不可读，只能两端同值重设）
+        self.assertEqual(self.emby.passwords.get(u2["Id"]), "Pulse2026!",
+                         "第二台新建账号必须设置密码，否则无法登录")
+        self.assertEqual(self.emby.passwords.get(u2["Id"]),
+                         self.emby.passwords.get("e1_alice"),
+                         "两台 Emby 的密码必须完全一致")
+        link = self.db.link("alice")
+        self.assertEqual(link["emby2_id"], u2["Id"])
+        resp = self._manage_users()
+        row = [u for u in resp["data"] if u["Name"] == "alice"][0]
+        self.assertEqual(row["EmbyStatus"], "两台 Emby 都有")
+
+    def test_update_recheck_emby2_without_password_is_rejected(self):
+        """需要新建账号但没给密码时必须报错，不能悄悄建一个无密码账号。"""
+        self.emby.add(1, "alice", uid="e1_alice")
+        before = len(self.emby.users[2])
+        d = self._update_user("e1_alice", emby1=True, emby2=True)
+        self.assertEqual(d.get("status"), "error", d)
+        self.assertIn("密码", str(d.get("message") or ""))
+        self.assertEqual(len(self.emby.users[2]), before,
+                         "报错时不应在第二台留下无密码账号")
+
+    def test_update_check_emby2_links_existing_without_duplicate(self):
+        self.emby.add(1, "alice", uid="e1_alice")
+        self.emby.add(2, "alice", uid="e2_alice")
+        new_calls_before = len([c for c in self.emby.calls if "Users/New" in c[1]])
+        d = self._update_user("e1_alice", emby1=True, emby2=True)
+        self.assertEqual(d.get("status"), "success", d)
+        new_calls_after = len([c for c in self.emby.calls if "Users/New" in c[1]])
+        self.assertEqual(new_calls_after, new_calls_before, "已存在同名账号应直接关联，不重复创建")
+        self.assertEqual(len(self.emby.users[2]), 1)
+        link = self.db.link("alice")
+        self.assertEqual(link["emby2_id"], "e2_alice")
+
+    # ---------- 验收 6：权益同步只作用于当前所在的 Emby ----------
+    def test_policy_update_syncs_only_to_current_instances(self):
+        self.emby.add(1, "alice", uid="e1_alice")
+        self.emby.add(2, "alice", uid="e2_alice")
+        self._manage_users()   # 登记映射
+        # 先取消第二台（删除 + 清映射）
+        self._update_user("e1_alice", emby1=True, emby2=False)
+        self.emby.calls.clear()
+        # 再改权益：只应写第一台
+        d = self._update_user("e1_alice", emby1=True, emby2=False,
+                              enable_media_playback=False, max_parental_rating=16)
+        self.assertEqual(d.get("status"), "success", d)
+        self.assertEqual(self.emby.users[1]["e1_alice"]["Policy"].get("EnableMediaPlayback"), False)
+        self.assertEqual(self.emby.users[1]["e1_alice"]["Policy"].get("MaxParentalRating"), 16)
+
+    def test_policy_update_syncs_to_both_when_on_both(self):
+        self.emby.add(1, "alice", uid="e1_alice")
+        self.emby.add(2, "alice", uid="e2_alice")
+        self._manage_users()
+        self.emby.calls.clear()
+        d = self._update_user("e1_alice", emby1=True, emby2=True,
+                              enable_media_playback=False, simultaneous_stream_limit=2)
+        self.assertEqual(d.get("status"), "success", d)
+        p1 = self.emby.users[1]["e1_alice"]["Policy"]
+        p2 = self.emby.users[2]["e2_alice"]["Policy"]
+        self.assertEqual(p1.get("EnableMediaPlayback"), False)
+        self.assertEqual(p2.get("EnableMediaPlayback"), False, "两台都有时应两台同时更新")
+        self.assertEqual(p2.get("SimultaneousStreamLimit"), 2)
+
+    # ---------- 验收 2 & 5（用户端）：每个用户只显示一个用户名 + 所在 Emby 状态 ----------
+    def test_requests_check_returns_emby_status_for_member(self):
+        from app.routers import media_request as M
+        from app.core import emby_multi as em
+
+        class Req:
+            session = {"req_user": {"Id": "e1_alice", "Name": "alice", "EmbyInstance": 1}}
+        self.emby.add(1, "alice", uid="e1_alice")
+        self.emby.add(2, "alice", uid="e2_alice")
+        self.db.conn.execute(
+            "INSERT INTO users_meta (user_id, expire_date, created_at, points, req_quota) "
+            "VALUES ('e1_alice', '2027-01-01', '2026-01-01T10:00:00', 5, -1)")
+        self.db.conn.commit()
+        with self._ctx(), \
+                mock.patch.object(M, "query_db", side_effect=self.db.q), \
+                mock.patch.object(em, "query_db", side_effect=self.db.q):
+            em._save_link("alice", emby1_id="e1_alice", emby2_id="e2_alice", primary_id="e1_alice")
+            out = M.check_auth(Req())
+        self.assertEqual(out["status"], "success")
+        u = out["user"]
+        self.assertEqual(u["Name"], "alice")
+        self.assertEqual(u["emby_status"], "两台 Emby 都有")
+        self.assertEqual(u["emby_status_short"], "两台都有")
+        self.assertTrue(u["in_emby1"] and u["in_emby2"])
+        self.assertEqual(u["Id"], "e1_alice", "用户端只返回一个用户身份")
+
+    def test_requests_check_second_only_status(self):
+        from app.routers import media_request as M
+        from app.core import emby_multi as em
+
+        class Req:
+            session = {"req_user": {"Id": "e2_solo", "Name": "solo2", "EmbyInstance": 2}}
+        self.emby.add(2, "solo2", uid="e2_solo")
+        self.db.conn.execute(
+            "INSERT INTO users_meta (user_id, expire_date, created_at, points, req_quota) "
+            "VALUES ('e2_solo', '2027-01-01', '2026-01-01T10:00:00', 0, -1)")
+        self.db.conn.commit()
+        with self._ctx(), \
+                mock.patch.object(M, "query_db", side_effect=self.db.q), \
+                mock.patch.object(em, "query_db", side_effect=self.db.q):
+            em.ensure_links_schema()
+            em._save_link("solo2", emby1_id=None, emby2_id="e2_solo", primary_id="e2_solo")
+            out = M.check_auth(Req())
+        u = out["user"]
+        self.assertEqual(u["emby_status_short"], "仅第二台")
+        self.assertFalse(u["in_emby1"])
+        self.assertTrue(u["in_emby2"])
+
+    # ---------- 模板与接口字段：邀请码作用范围 / 注册页提示 ----------
+    def test_invite_gen_validates_and_persists_scope(self):
+        from app.routers import users as U
+        class Req:
+            session = {"user": {"id": "adm1", "is_admin": True}}
+        with self._ctx():
+            out = U.api_gen_invite(U.InviteGenModelLocal(days=30, count=1, emby_scope="both"), Req())
+        self.assertEqual(out["status"], "success")
+        code = out["codes"][0]
+        self.assertEqual(out["emby_scope"], "both")
+        row = self.db.conn.execute("SELECT emby_scope FROM invitations WHERE code = ?", (code,)).fetchone()
+        self.assertEqual(row["emby_scope"], "both")
+
+    def test_invite_check_reports_scope_text(self):
+        from app.routers import auth as A
+        import asyncio
+        self.db.seed_invite("SCOPE2", scope="2")
+        with self._ctx():
+            resp = asyncio.run(A.api_invite_check("SCOPE2"))
+        body = _json.loads(resp.body.decode("utf-8"))
+        self.assertEqual(body["status"], "success")
+        self.assertEqual(body["emby_scope"], "2")
+        self.assertEqual(body["scope_text"], "第二台 Emby")
+
+    def test_second_emby_settings_roundtrip_and_validation(self):
+        from app.routers import system as S
+        from app.schemas.models import SettingsModel
+        class Req:
+            session = {"user": {"id": "adm1", "is_admin": True}}
+        base = dict(emby_host=self.emby.hosts[1], emby_api_key="k1", server_type="emby")
+
+        def _get(url, headers=None, timeout=None, **kw):
+            return _FakeEmby._resp(200, {"Version": "4.8"})
+        with mock.patch.object(S.requests, "get", side_effect=_get), \
+                mock.patch.object(S, "save_config"):
+            ok = S.api_update_settings(SettingsModel(**dict(
+                base, emby2_host=self.emby.hosts[2], emby2_api_key="k2",
+                emby2_public_url="https://pub2.test", open_reg_emby_scope="both")), Req())
+            self.assertEqual(ok["status"], "success", ok)
+            self.assertEqual(self.cfg.get("emby2_host"), self.emby.hosts[2])
+            self.assertEqual(self.cfg.get("emby2_api_key"), "k2")
+            self.assertEqual(self.cfg.get("open_reg_emby_scope"), "both")
+            # 只填 host 不填 key → 报错
+            bad = S.api_update_settings(SettingsModel(**dict(base, emby2_host="http://e2.test")), Req())
+            self.assertEqual(bad["status"], "error")
+            # 停用第二台后开放注册范围自动回落到第一台
+            off = S.api_update_settings(SettingsModel(**dict(base, open_reg_emby_scope="both")), Req())
+            self.assertEqual(off["status"], "success", off)
+            self.assertEqual(self.cfg.get("open_reg_emby_scope"), "1")
+            g = S.api_get_settings(Req())
+            self.assertEqual(g["data"]["emby2_host"], "")
+
+
+class MultiEmbyLoginTest(unittest.TestCase):
+    """第二台 Emby 登录回退与会话主键归一（复用 MultiEmbyMergeTest 的夹具，不继承其用例）。"""
+    setUp = MultiEmbyMergeTest.setUp
+    tearDown = MultiEmbyMergeTest.tearDown
+    _patch_all = MultiEmbyMergeTest._patch_all
+    _ctx = MultiEmbyMergeTest._ctx
+
+    # ---------- 第二台登录：401 回退 + 会话 Id 归一为面板主键 ----------
+    def test_login_falls_back_to_second_emby_and_maps_to_canonical_id(self):
+        from app.routers import auth as A
+        from app.schemas.models import LoginModel
+        from app.core import emby_multi as em
+        import asyncio
+        self.emby.add(1, "alice", uid="e1_alice")
+        self.emby.add(2, "alice", uid="e2_alice")
+        self.db.conn.execute(
+            "INSERT INTO users_meta (user_id, expire_date, created_at, points, req_quota) "
+            "VALUES ('e1_alice', '2027-01-01', '2026-01-01T10:00:00', 8, -1)")
+        self.db.conn.commit()
+
+        class Session(dict):
+            pass
+
+        class Req:
+            session = Session()
+            headers = {}
+            client = None
+        req = Req()
+        with self._ctx(), \
+                mock.patch.object(em, "query_db", side_effect=self.db.q), \
+                mock.patch.object(A.guard, "is_locked", return_value=(False, 0)), \
+                mock.patch.object(A.guard, "record_success"), \
+                mock.patch.object(A.guard, "record_failure"):
+            em._save_link("alice", emby1_id="e1_alice", emby2_id="e2_alice", primary_id="e1_alice")
+            # 第一台 401，第二台 200
+            def _post(url, **kw):
+                if "e1.test" in url:
+                    return _FakeEmby._resp(401, {})
+                return _FakeEmby._resp(200, {"User": {"Id": "e2_alice", "Name": "alice",
+                                                     "Policy": {"IsAdministrator": False}}})
+            with mock.patch.object(A.requests, "post", side_effect=_post):
+                out = asyncio.run(A.api_login(LoginModel(username="alice", password="Pulse2026!"), req))
+        body = _json.loads(out.body.decode("utf-8"))
+        self.assertEqual(body["status"], "success", body)
+        ru = req.session.get("req_user") or {}
+        self.assertEqual(ru.get("EmbyInstance"), 2)
+        self.assertEqual(ru.get("Id"), "e1_alice", "第二台登录应归一到面板规范主键，权益才查得到")
+        self.assertEqual(ru.get("EmbyRawId"), "e2_alice")
+
+    def test_canonical_uid_resolves_by_name_and_raw_id(self):
+        from app.core import emby_multi as em
+        with mock.patch.object(em, "query_db", side_effect=self.db.q):
+            em.ensure_links_schema(self.db.q)
+            em._save_link("alice", emby1_id="e1_alice", emby2_id="e2_alice", primary_id="e1_alice", q=self.db.q)
+            self.assertEqual(em.canonical_uid("e2_alice", "alice", q=self.db.q), "e1_alice")
+            self.assertEqual(em.canonical_uid("e2_alice", "", q=self.db.q), "e1_alice")
+            self.assertEqual(em.canonical_uid("unknown_id", "", q=self.db.q), "unknown_id")
+class MultiEmbyAdminOpsTest(unittest.TestCase):
+    """多 Emby：管理员新建 / 删除 / 批量操作与前端展示字段。"""
+    setUp = MultiEmbyMergeTest.setUp
+    tearDown = MultiEmbyMergeTest.tearDown
+    _patch_all = MultiEmbyMergeTest._patch_all
+    _ctx = MultiEmbyMergeTest._ctx
+
+    def _req(self):
+        class Req:
+            session = {"user": {"id": "adm1", "is_admin": True}}
+        return Req()
+
+    def test_admin_new_rejects_existing_on_second_and_creates_both(self):
+        from app.routers import users as U
+        from app.core import emby_multi as em
+        self.emby.add(2, "taken")
+        with self._ctx(), mock.patch.object(em, "query_db", side_effect=self.db.q):
+            bad = U.api_manage_user_new(U.NewUserModelEx(name="taken", emby1=True, emby2=True), self._req())
+            self.assertEqual(bad["status"], "error")
+            self.assertEqual(bad["message"], "用户名已被使用")
+            ok = U.api_manage_user_new(U.NewUserModelEx(name="fresh", password="Pulse2026!",
+                                                       emby1=True, emby2=True), self._req())
+        self.assertEqual(ok["status"], "success", ok)
+        self.assertTrue(ok["emby1_id"] and ok["emby2_id"])
+        self.assertIsNotNone(self.emby.find(1, "fresh"))
+        self.assertIsNotNone(self.emby.find(2, "fresh"))
+        link = self.db.link("fresh")
+        self.assertEqual(link["primary_id"], ok["emby1_id"])
+
+    def test_admin_new_only_second_creates_only_there(self):
+        from app.routers import users as U
+        from app.core import emby_multi as em
+        with self._ctx(), mock.patch.object(em, "query_db", side_effect=self.db.q):
+            out = U.api_manage_user_new(U.NewUserModelEx(name="solo2", password="Pulse2026!",
+                                                        emby1=False, emby2=True), self._req())
+        self.assertEqual(out["status"], "success", out)
+        self.assertIsNone(self.emby.find(1, "solo2"))
+        self.assertIsNotNone(self.emby.find(2, "solo2"))
+        self.assertEqual(self.db.link("solo2")["primary_id"], out["emby2_id"])
+
+    def test_admin_delete_removes_same_name_on_both_emby(self):
+        from app.routers import users as U
+        from app.core import emby_multi as em
+        self.emby.add(1, "alice", uid="e1_alice")
+        self.emby.add(2, "alice", uid="e2_alice")
+        self.db.conn.execute(
+            "INSERT INTO users_meta (user_id, expire_date, created_at) VALUES ('e1_alice', NULL, '2026-01-01')")
+        self.db.conn.commit()
+        with self._ctx(), mock.patch.object(em, "query_db", side_effect=self.db.q):
+            em._save_link("alice", emby1_id="e1_alice", emby2_id="e2_alice", primary_id="e1_alice", q=self.db.q)
+            out = U.api_manage_user_delete("e1_alice", self._req())
+        self.assertEqual(out["status"], "success", out)
+        self.assertIsNone(self.emby.find(1, "alice"))
+        self.assertIsNone(self.emby.find(2, "alice"), "注销应删除两台同名账号")
+        self.assertIsNone(self.db.link("alice"))
+        self.assertIsNone(self.db.conn.execute(
+            "SELECT * FROM users_meta WHERE user_id='e1_alice'").fetchone())
+
+    def test_admin_batch_disable_enable_hits_both_instances(self):
+        from app.routers import users as U
+        from app.core import emby_multi as em
+        self.emby.add(1, "alice", uid="e1_alice")
+        self.emby.add(2, "alice", uid="e2_alice")
+        with self._ctx(), mock.patch.object(em, "query_db", side_effect=self.db.q):
+            em._save_link("alice", emby1_id="e1_alice", emby2_id="e2_alice", primary_id="e1_alice", q=self.db.q)
+            out = U.api_manage_users_batch(U.BatchActionModelLocal(user_ids=["e1_alice"], action="disable"), self._req())
+            self.assertEqual(out["status"], "success", out)
+            self.assertTrue(self.emby.users[1]["e1_alice"]["Policy"].get("IsDisabled"))
+            self.assertTrue(self.emby.users[2]["e2_alice"]["Policy"].get("IsDisabled"),
+                            "批量禁用应同时作用于两台同名账号")
+            U.api_manage_users_batch(U.BatchActionModelLocal(user_ids=["e1_alice"], action="enable"), self._req())
+            self.assertFalse(self.emby.users[1]["e1_alice"]["Policy"].get("IsDisabled"))
+            self.assertFalse(self.emby.users[2]["e2_alice"]["Policy"].get("IsDisabled"))
+
+    def test_frontend_exposes_emby_status_and_scope_controls(self):
+        users_tpl = open(os.path.join(TEMPLATES_DIR, "users.html"), encoding="utf-8").read()
+        me_tpl = open(os.path.join(TEMPLATES_DIR, "me.html"), encoding="utf-8").read()
+        reg_tpl = open(os.path.join(TEMPLATES_DIR, "register.html"), encoding="utf-8").read()
+        settings_tpl = open(os.path.join(TEMPLATES_DIR, "settings.html"), encoding="utf-8").read()
+        # 管理员用户管理：所在 Emby 列 + 编辑弹窗勾选 + 新建勾选 + 邀请注册范围
+        for k in ("所在 Emby", "embyStatusBadge", "id=\"edit-emby1\"", "id=\"edit-emby2\"",
+                  "id=\"edit-emby-status-badge\"", "id=\"new-emby1\"", "id=\"new-emby2\"",
+                  "id=\"invite-emby-scope\"", "emby_scope:", "emby1: document.getElementById('edit-emby1').checked",
+                  "emby2: document.getElementById('edit-emby2').checked"):
+            self.assertIn(k, users_tpl)
+        # 用户端：用户名后展示所在 Emby 状态
+        self.assertIn("id=\"me-emby-badge\"", me_tpl)
+        self.assertIn("emby_status_short", me_tpl)
+        # 注册页：显示本次注册将创建到哪几台
+        self.assertIn("emby_scope_text", reg_tpl)
+        self.assertIn("id=\"emby-scope-msg\"", reg_tpl)
+        # 设置页：第二台 Emby 配置项
+        for k in ("id=\"emby2_host\"", "id=\"emby2_api_key\"", "id=\"emby2_public_url\"",
+                  "id=\"open_reg_emby_scope\"", "第二台 Emby"):
+            self.assertIn(k, settings_tpl)
 
 class LogoutSessionCookieTest(unittest.TestCase):
     """退出后刷新登录页不应被自动重新登录：
@@ -5513,7 +6285,6 @@ class LogoutSessionCookieTest(unittest.TestCase):
         self.assertNotIn("session=null", out[0])
         # 未登录只读请求：不下发 cookie
         self.assertEqual(asyncio.run(_run("/ping", None)), [])
-
 
 class ConcurrentPlayBanTest(unittest.TestCase):
     """并发超限自动封禁：默认策略、计数去重/暂停排除、ban 踢会话、失败可重试、配置入口。"""
@@ -5731,7 +6502,7 @@ class ClientBanAuditTest(unittest.TestCase):
         """双触发：播放 + 登录后未播放；网页看数据在源头豁免。"""
         ops = self._read("app", "services", "admin_ops.py")
         # 播放会话仍过滤出带 NowPlayingItem 的
-        self.assertIn('if s.get("NowPlayingItem")]', ops)
+        self.assertIn('if not s.get("NowPlayingItem"):', ops)
         seg = ops[ops.index("def enforce_client_bans"):ops.index("def start_enforcer")]
         self.assertIn("playing_sessions() + login_sessions()", seg)
         self.assertNotIn("for s in list_sessions():", seg)
@@ -5741,7 +6512,8 @@ class ClientBanAuditTest(unittest.TestCase):
         self.assertIn("return False", webseg)
         self.assertIn('web_cli = cli in (', webseg)
         refresh = ops[ops.index("def _refresh_login_sessions"):ops.index("def login_sessions")]
-        self.assertIn("if not _is_web_data_session(s)]", refresh)
+        self.assertIn("if _is_web_data_session(s):", refresh)
+        self.assertIn("continue", refresh)
         # 接口注释也明确该语义
         self.assertIn("网页看数据不会产生 NowPlayingItem",
                       self._read("app", "routers", "clients.py"))
@@ -5776,7 +6548,7 @@ class ClientFullDeviceKickTest(unittest.TestCase):
         from app.core import client_rules as CR
 
         kicked, audited = [], []
-        fake_kick = mock.Mock(side_effect=lambda s, reason="": (
+        fake_kick = mock.Mock(side_effect=lambda s, reason="", which=None, persist=True: (
             kicked.append(s.get("Id", "") if isinstance(s, dict) else s), kick_ok)[1])
         fake_audit = mock.Mock(side_effect=lambda c, s, r, source="enforcer": audited.append(r))
         with mock.patch.object(AO, "playing_sessions", return_value=sessions), \
@@ -5805,9 +6577,13 @@ class ClientFullDeviceKickTest(unittest.TestCase):
         self.assertIn("blacklist_cascade", audited)
 
     def test_whitelist_mode_does_not_cascade(self):
-        """白名单模式的“不在白名单”是待确认新客户端，只踢命中那条。"""
+        """白名单模式的“不在白名单”是待确认新客户端，只踢命中那条。
+
+        注意：名字带 emby 的客户端走自动黑名单（黑名单优先于白名单），会按账号连带；
+        这里用普通客户端验证「不在白名单」的分支不连带。
+        """
         sessions = [
-            {"Id": "w1", "UserId": "u1", "UserName": "甲", "Client": "Emby for Android",
+            {"Id": "w1", "UserId": "u1", "UserName": "甲", "Client": "VidHub",
              "DeviceName": "A"},
             {"Id": "w2", "UserId": "u1", "UserName": "甲", "Client": "Infuse",
              "DeviceName": "B"},
@@ -5866,7 +6642,7 @@ class LoginDetectionKickTest(unittest.TestCase):
             {"Id": "L2", "UserId": "u2", "Client": "Infuse", "DeviceId": "d2"},
         ]
         kicked = []
-        def fake_kick(s, reason=""):
+        def fake_kick(s, reason="", which=None, persist=True):
             kicked.append(s.get("Id", ""))
             return True
         with mock.patch.object(AO, "playing_sessions", return_value=[]), \
@@ -5894,7 +6670,7 @@ class LoginDetectionKickTest(unittest.TestCase):
         with mock.patch.object(AO, "playing_sessions", return_value=[]), \
                 mock.patch.object(AO, "login_sessions",
                                   return_value=[s for s in sessions if not AO._is_web_data_session(s)]), \
-                mock.patch.object(AO, "kick_device", side_effect=lambda s, reason="": (kicked.append(s.get("Id")), True)[1]), \
+                mock.patch.object(AO, "kick_device", side_effect=lambda s, reason="", which=None: (kicked.append(s.get("Id")), True)[1]), \
                 mock.patch.object(AO, "audit_client_block"), \
                 mock.patch.object(AO, "_blocked_set", return_value=set()), \
                 mock.patch.object(CR, "get_mode", return_value="blacklist"), \
@@ -5904,21 +6680,27 @@ class LoginDetectionKickTest(unittest.TestCase):
         self.assertEqual(kicked, [], "网页看数据不能被踢")
 
     def test_kick_device_three_steps(self):
-        """kick_device 必须做停播 + 注销会话 + 删设备三步。"""
+        """kick_device 必须做停播 + 注销会话 + 删设备 + 设备级拒绝四步。"""
         from app.services import admin_ops as AO
         s = {"Id": "S1", "UserId": "u1", "DeviceId": "d1"}
+        fake = mock.Mock()
+        fake.post.return_value = mock.Mock(status_code=204)
         with mock.patch.object(AO, "kick_session", return_value=True) as ks, \
-                mock.patch.object(AO.media_api, "post", return_value=mock.Mock(status_code=204)) as post, \
+                mock.patch.object(AO, "_api", return_value=fake), \
+                mock.patch.object(AO, "apply_device_deny",
+                                  return_value={"ok": True}) as deny, \
                 mock.patch.object(AO, "audit"):
             ok = AO.kick_device(s, "test")
         self.assertTrue(ok)
-        ks.assert_called_once_with("S1", "test")
-        paths = [c.args[0] for c in post.call_args_list]
+        ks.assert_called_once_with("S1", "test", which=1)
+        paths = [c.args[0] for c in fake.post.call_args_list]
         self.assertTrue(any("/Sessions/S1/Users/u1/Delete" in p for p in paths), paths)
         self.assertTrue(any(p == "/Devices/Delete" for p in paths), paths)
         # 删设备走 query 传 Id
         self.assertTrue(any(c.kwargs.get("params", {}).get("Id") == "d1"
-                            for c in post.call_args_list))
+                            for c in fake.post.call_args_list))
+        # 第四步：必须落到设备级拒绝，否则客户端重连即复活
+        deny.assert_called_once()
 
     def test_kick_device_partial_failure_still_success(self):
         """Emby 不支持注销会话时，只要删设备成功也算处置成功。"""
@@ -5928,8 +6710,11 @@ class LoginDetectionKickTest(unittest.TestCase):
             if "/Users/" in path:
                 return mock.Mock(status_code=404)
             return mock.Mock(status_code=204)
+        fake = mock.Mock()
+        fake.post.side_effect = post
         with mock.patch.object(AO, "kick_session", return_value=False), \
-                mock.patch.object(AO.media_api, "post", side_effect=post), \
+                mock.patch.object(AO, "_api", return_value=fake), \
+                mock.patch.object(AO, "apply_device_deny", return_value={"ok": False}), \
                 mock.patch.object(AO, "audit"):
             ok = AO.kick_device(s, "test")
         self.assertTrue(ok, "删设备成功即算处置成功")
@@ -6130,3 +6915,804 @@ class SharedAccountEnforceTest(unittest.TestCase):
         self.assertIn('id="rule-shared-devs"', tpl)
         self.assertIn('id="rule-shared-minutes"', tpl)
         self.assertIn("shared_auto_action: document.getElementById('cfg-shared-action').value", tpl)
+
+
+class LibraryNoticeKindAndPosterTest(unittest.TestCase):
+    """入库通知：类型（动漫/电影/剧集/综艺）+ 封面多级回退。
+
+    2026-12-22 用户反馈两件事：
+    1. 有的入库通知又开始缺海报；
+    2. 想在入库信息里看出这部属于什么类（如「仙逆」属于动漫）。
+    """
+
+    @staticmethod
+    def _bot():
+        from app.services.bot_service import NotificationBot
+        return NotificationBot
+
+    def test_kind_by_genres_anime(self):
+        B = self._bot()
+        self.assertEqual(B._lib_kind({"Type": "Episode", "Genres": ["动画", "奇幻"]}), "动漫")
+
+    def test_kind_from_series_genres_for_episode(self):
+        B = self._bot()
+        self.assertEqual(
+            B._lib_kind({"Type": "Episode"}, {"Genres": ["动画", "剧情"]}), "动漫")
+
+    def test_movie_never_becomes_anime(self):
+        B = self._bot()
+        self.assertEqual(B._lib_kind({"Type": "Movie", "Genres": ["动画"]}), "电影")
+
+    def test_kind_by_path_when_genres_missing(self):
+        B = self._bot()
+        self.assertEqual(
+            B._lib_kind({"Type": "Episode", "Path": "/media/动漫/仙逆/S01E01.mkv"}, {}),
+            "动漫")
+
+    def test_kind_fallbacks(self):
+        B = self._bot()
+        self.assertEqual(B._lib_kind({"Type": "Episode"}, {"Genres": ["真人秀"]}), "综艺")
+        self.assertEqual(B._lib_kind({"Type": "Episode"}, {"Genres": ["纪录片"]}), "纪录片")
+        self.assertEqual(B._lib_kind({"Type": "Episode"}, {}), "剧集")
+
+    def test_genres_merged_and_limited(self):
+        B = self._bot()
+        s = B._lib_genres({"Genres": ["冒险"]},
+                          {"Genres": ["动画", "奇幻", "冒险", "喜剧"]})
+        self.assertEqual(s, "动画 / 奇幻 / 冒险")
+
+    def test_caption_has_kind_line(self):
+        B = self._bot()
+        cap = B._lib_caption_single.__doc__ is not None
+        self.assertTrue(cap)
+        src = open("app/services/bot_service.py", encoding="utf-8").read()
+        self.assertIn('🏷️ ', src)
+        self.assertIn("_lib_kind(info, series_info)", src)
+        self.assertIn("_lib_kind(info, detail)", src)   # 多集合成文案也要带类型
+
+    def test_image_url_keeps_api_key_with_tag(self):
+        """取图带 tag 时也必须带 api_key，否则匿名请求 401 → 通知没海报。"""
+        src = open("app/services/bot_service.py", encoding="utf-8").read()
+        seg = src[src.index("def _download_emby_image"):]
+        seg = seg[:seg.index("def _lib_poster_pair")]
+        self.assertIn('"api_key": key', seg)
+        self.assertIn('params["tag"] = image_tag', seg)
+
+    def test_poster_pair_falls_back_to_thumb(self):
+        from app.services.bot_service import NotificationBot
+        B = NotificationBot
+        calls = []
+
+        def fake(xid, typ="Primary", tag=None):
+            calls.append((xid, typ))
+            # 只让 Thumb 成功，验证会往下一级回退
+            return object() if typ == "Thumb" else None
+
+        b = B.__new__(B)
+        b._lib_detail = lambda *a, **k: {}
+        b._download_emby_image = fake
+        prim, back = b._lib_poster_pair({"Type": "Episode", "SeriesId": "S1", "Id": "E1"})
+        self.assertIsNotNone(prim)
+        self.assertIn(("S1", "Thumb"), calls)
+
+    def test_register_success_page_has_no_route_list(self):
+        tpl = open("templates/register.html", encoding="utf-8").read()
+        self.assertNotIn("可访问节点", tpl)
+        self.assertNotIn('id="route-list-display"', tpl)
+        self.assertNotIn("renderDisplayRoutes(", tpl)
+        self.assertIn("进入用户面板", tpl)
+        self.assertIn('id="res-user"', tpl)
+        self.assertIn('id="res-pass"', tpl)
+
+
+class EmbyCountsAndMobileCreatedTest(unittest.TestCase):
+    """2026-12-22 用户反馈：
+    1. 用户列表要按用户所在的 Emby 显示该台的总资源量（两台都有 → 两栏都显示）；
+    2. 手机网页的用户卡片看不到注册时间。
+    """
+
+    def test_backend_emby_counts_helper_exists(self):
+        src = open("app/routers/users.py", encoding="utf-8").read()
+        self.assertIn("def _emby_counts(", src)
+        self.assertIn('"/Items/Counts"', src)
+        self.assertIn('"MovieCount"', src)
+        self.assertIn('"SeriesCount"', src)
+        self.assertIn('"EpisodeCount"', src)
+        self.assertIn('"/api/manage/emby_counts"', src)
+
+    def test_manage_users_returns_emby_counts(self):
+        src = open("app/routers/users.py", encoding="utf-8").read()
+        seg = src[src.index("def api_manage_users("):]
+        seg = seg[:seg.index('@router.post("/api/manage/tg_sync")')]
+        self.assertIn('"emby_counts"', seg)
+        self.assertIn('_emby_counts(1)', seg)
+        self.assertIn('_emby_counts(2)', seg)
+        # 两台都要带上，前端才能按所在 Emby 显示
+        self.assertIn('"1": _emby_counts(1)', seg)
+        self.assertIn('"2": _emby_counts(2)', seg)
+
+    def test_counts_total_and_fail_soft(self):
+        from app.routers import users as _u
+        _u._EMBY_COUNTS_CACHE.clear()
+
+        class _Resp:
+            def __init__(self, data):
+                self.status_code = 200
+                self._data = data
+
+            def json(self):
+                return self._data
+
+        class _Api:
+            def __init__(self, data):
+                self._data = data
+
+            def get(self, path, **kw):
+                return _Resp(self._data)
+
+        class _BadApi:
+            def get(self, path, **kw):
+                r = _Resp({})
+                r.status_code = 500
+                return r
+
+        orig = _u._adapter
+        try:
+            _u._adapter = lambda w: _Api({"MovieCount": 1200, "SeriesCount": 300, "EpisodeCount": 4500})
+            _u._EMBY_COUNTS_CACHE.clear()
+            c = _u._emby_counts(1)
+            self.assertTrue(c["ok"])
+            self.assertEqual(c["movie"], 1200)
+            self.assertEqual(c["series"], 300)
+            self.assertEqual(c["episode"], 4500)
+
+            # 上游挂掉：不抛异常，降级为 ok=False
+            _u._adapter = lambda w: _BadApi()
+            _u._EMBY_COUNTS_CACHE.clear()
+            bad = _u._emby_counts(1)
+            self.assertEqual(bad["ok"], False)
+            self.assertEqual(bad["total"], 0)
+        finally:
+            _u._adapter = orig
+            _u._EMBY_COUNTS_CACHE.clear()
+
+    def test_counts_cache_used(self):
+        from app.routers import users as _u
+        _u._EMBY_COUNTS_CACHE.clear()
+        calls = []
+
+        class _Resp:
+            status_code = 200
+
+            def json(self):
+                calls.append(1)
+                return {"MovieCount": 1, "SeriesCount": 2, "EpisodeCount": 3}
+
+        class _Api:
+            def get(self, path, **kw):
+                return _Resp()
+
+        orig = _u._adapter
+        try:
+            _u._adapter = lambda w: _Api()
+            _u._emby_counts(1)
+            _u._emby_counts(1)
+            self.assertEqual(len(calls), 1)   # 连取两次只打上游一次
+        finally:
+            _u._adapter = orig
+            _u._EMBY_COUNTS_CACHE.clear()
+
+    def test_frontend_shows_counts_by_membership(self):
+        """2026-12-23 改为：总资源量统一在仪表盘显示，用户列表不再逐行渲染。
+
+        用户列表去掉这一列后，列表里不能再出现「总资源量」字样，
+        也不应再有两台资源量的逐行 chip；详情见 DashboardEmbySourceSwitchTest。
+        """
+        tpl = open("templates/users.html", encoding="utf-8").read()
+        self.assertNotIn("总资源量", tpl)
+        self.assertNotIn("function libCountHtml(", tpl)
+        self.assertNotIn("function libCountChip(", tpl)
+        self.assertNotIn("window.EMBY_COUNTS", tpl)
+        self.assertIn('colspan="11"', tpl)
+
+    def test_mobile_card_shows_created_at(self):
+        tpl = open("templates/users.html", encoding="utf-8").read()
+        seg = tpl[tpl.index("mobileHtml += `"):]
+        seg = seg[:seg.index("desktopBody.innerHTML")]
+        self.assertIn("u.CreatedAt", seg)
+        self.assertIn("注册 ${String(u.CreatedAt).slice(0,10)}", seg)
+        # 手机卡片也不再塞资源量 chip
+        self.assertNotIn("libCountHtml(u)", seg)
+
+
+class AutoBanEmbyClientTest(unittest.TestCase):
+    """2026-12-22 需求：名字里带 emby 的播放器自动加黑名单。
+
+    判定必须在 decide() 就生效（页面/手动扫荡/15 秒守护同一套规则），
+    网页端（Emby Web / 浏览器）豁免，否则管理员自己在网页看片也被踢。
+    """
+
+    def _read(self, *parts):
+        with open(os.path.join(*parts), encoding="utf-8") as f:
+            return f.read()
+
+    def test_hit_players_with_emby_in_name(self):
+        from app.core.client_rules import auto_emby_hit
+        for raw in ("Emby for Android", "TVXEmby", "qEmby", "Emby Theater",
+                    "emby android tv", "Emby for iOS", "Scripting Emby"):
+            self.assertTrue(auto_emby_hit(raw), raw)
+
+    def test_web_clients_exempt(self):
+        """网页端豁免：管理员自己在网页看片不能把自己踢下线。"""
+        from app.core.client_rules import auto_emby_hit
+        for raw in ("Emby Web", "Emby Web (Chrome)", "Emby Browser",
+                    "Emby Safari", "emby web osx", "Emby Edge"):
+            self.assertFalse(auto_emby_hit(raw), raw)
+
+    def test_non_emby_clients_untouched(self):
+        from app.core.client_rules import auto_emby_hit
+        for raw in ("Infuse", "VidHub", "Hills Windows", "SenPlayer", "", None,
+                    "Fileball TV", "网易爆米花"):
+            self.assertFalse(auto_emby_hit(raw), repr(raw))
+
+    def test_url_encoded_name_detected(self):
+        from app.core.client_rules import auto_emby_hit
+        self.assertTrue(auto_emby_hit("Emby%20for%20Android"))
+        self.assertFalse(auto_emby_hit("Emby%20Web"))
+
+    def test_decide_blocks_emby_players_without_blacklist_row(self):
+        """名单为空时也要拦 —— 不用等守护线程把它写进表。"""
+        from app.core import client_rules as CR
+        with mock.patch.object(CR, "get_mode", return_value=CR.MODE_BLACKLIST), \
+                mock.patch.object(CR, "blacklist_keys", return_value=set()):
+            d = CR.decide("Emby for Android")
+            self.assertEqual(d["verdict"], "blocked")
+            self.assertEqual(d["reason"], "blacklist")
+            # 网页端仍放行
+            self.assertEqual(CR.decide("Emby Web")["verdict"], "allowed")
+            # 正常客户端不受影响
+            self.assertEqual(CR.decide("Infuse")["verdict"], "allowed")
+
+    def test_blacklist_priority_still_holds_in_whitelist_mode(self):
+        """黑名单永远优先：自动规则也算黑名单命中，白名单模式一样拦。"""
+        from app.core import client_rules as CR
+        with mock.patch.object(CR, "get_mode", return_value=CR.MODE_WHITELIST), \
+                mock.patch.object(CR, "whitelist_keys", return_value={"emby"}), \
+                mock.patch.object(CR, "blacklist_keys", return_value=set()):
+            self.assertEqual(CR.decide("Emby for Android")["verdict"], "blocked")
+            # 名单外普通客户端 → 不在白名单（走待确认队列，不算黑名单连带）
+            d = CR.decide("VidHub")
+            self.assertEqual(d["verdict"], "blocked")
+            self.assertEqual(d["reason"], "not_in_whitelist")
+
+    def test_auto_switch_toggle(self):
+        from app.core import client_rules as CR
+        calls = []
+        with mock.patch.object(CR, "get_flag", side_effect=lambda k, d="": "0"), \
+                mock.patch.object(CR, "_cached", side_effect=lambda n, fn, ttl=0: fn()):
+            self.assertFalse(CR.auto_emby_enabled())
+        with mock.patch.object(CR, "get_flag", side_effect=lambda k, d="": "1"), \
+                mock.patch.object(CR, "_cached", side_effect=lambda n, fn, ttl=0: fn()):
+            self.assertTrue(CR.auto_emby_enabled())
+
+    def test_off_switch_disables_auto_hit(self):
+        """关掉开关后只认手动名单。"""
+        from app.core import client_rules as CR
+        with mock.patch.object(CR, "get_mode", return_value=CR.MODE_BLACKLIST), \
+                mock.patch.object(CR, "blacklist_keys", return_value=set()), \
+                mock.patch.object(CR, "auto_emby_hit", return_value=False):
+            self.assertEqual(CR.decide("Emby for Android")["verdict"], "allowed")
+
+    def test_seed_writes_rows_and_skips_web(self):
+        from app.core import client_rules as CR
+        inserted = []
+        with mock.patch.object(CR, "ensure_schema", return_value=True), \
+                mock.patch.object(CR, "auto_emby_enabled", return_value=True), \
+                mock.patch.object(CR, "blacklist_keys", return_value=set()), \
+                mock.patch.object(CR, "collect_app_names",
+                                  return_value={"Emby for Android": 12, "Emby Web": 30,
+                                                "Infuse": 40, "TVXEmby": 3}), \
+                mock.patch.object(CR, "_rows", return_value=[]), \
+                mock.patch.object(CR, "_exec",
+                                  side_effect=lambda sql, p=(): inserted.append(p) or True), \
+                mock.patch.object(CR, "_bust"):
+            r = CR.auto_seed_blacklist()
+        names = [p[0] for p in inserted]
+        # 「Emby for Android」归一成 emby，写进表会被包含匹配扫到 Emby Web / EmbyPulse，
+        # 所以不落库，只由 decide() 自动规则拦（r["added"] 因此为 0）。
+        self.assertNotIn("Emby for Android", names)
+        self.assertNotIn("Emby Web", names, "网页端不能进黑名单")
+        self.assertNotIn("Infuse", names)
+        # 覆盖性验证：emby 的包含匹配能拦住 TVXEmby，但网页端靠 decide 豁免
+        from app.core.client_rules import auto_emby_hit
+        self.assertTrue(auto_emby_hit("TVXEmby"))
+        self.assertFalse(auto_emby_hit("Emby Web"))
+        self.assertFalse(auto_emby_hit("EmbyPulse"))
+
+    def test_api_and_ui_wired(self):
+        api = self._read("app", "routers", "clients.py")
+        self.assertIn('@router.get("/api/clients/auto-emby")', api)
+        self.assertIn('@router.post("/api/clients/auto-emby")', api)
+        self.assertIn('@router.post("/api/clients/auto-emby/scan")', api)
+        tpl = self._read("templates", "clients.html")
+        self.assertIn('id="auto-emby-switch"', tpl)
+        self.assertIn('id="auto-emby-stat"', tpl)
+        self.assertIn("toggleAutoEmby()", tpl)
+        self.assertIn("scanAutoEmby()", tpl)
+        self.assertIn("自动拦截「名字带 emby 的播放器」", tpl)
+        # 守护线程每分钟补登记，避免新冒出的写法不在名单里
+        ops = self._read("app", "services", "admin_ops.py")
+        self.assertIn("auto_seed_blacklist(extra_names=", ops)
+        self.assertIn("tick % 60 == 0", ops)
+
+    def test_enforce_does_not_early_return_with_auto_rule(self):
+        """黑名单表为空但自动规则开着时，守护线程不能提前 return 0。"""
+        ops = self._read("app", "services", "admin_ops.py")
+        seg = ops[ops.index("def enforce_client_bans"):ops.index("def start_enforcer")]
+        self.assertIn("auto_emby_enabled()", seg)
+
+
+class EmbyCountsDetailTextTest(unittest.TestCase):
+    """总资源量要直接显示明细（电影 X 部 · 剧集 Y 部 · 共 Z 集），不再只给一个总数。
+
+    2026-12-23：展示位置从用户列表迁到仪表盘，明细文案随之搬到 index.html。
+    """
+
+    def test_chip_renders_detail(self):
+        tpl = open("templates/index.html", encoding="utf-8").read()
+        seg = tpl[tpl.index("function renderLibrary("):]
+        seg = seg[:seg.index("async function loadLibrary()")]
+        self.assertIn("电影 <b>${fmtInt(movie)}</b> 部", seg)
+        self.assertIn("剧集 <b>${fmtInt(series)}</b> 部", seg)
+        self.assertIn("共 <b>${fmtInt(episode)}</b> 集", seg)
+        # 明细直接展示，不用 tooltip 藏
+        self.assertNotIn("title=", seg)
+
+
+class AutoEmbyNoWebCollateralTest(unittest.TestCase):
+    """自动拦截不能因为「名单里有 emby 这个 key」就把网页端/后台一起拦掉。
+
+    2026-12-22 线上复现过：把 Emby for Android 以 app_key=emby 写进黑名单后，
+    Emby Web 与 EmbyPulse（后台页面）被包含匹配扫中 → blocked。
+    """
+
+    def test_seed_skips_key_that_would_hit_web(self):
+        from app.core import client_rules as CR
+        inserted = []
+        with mock.patch.object(CR, "ensure_schema", return_value=True), \
+                mock.patch.object(CR, "auto_emby_enabled", return_value=True), \
+                mock.patch.object(CR, "blacklist_keys", return_value=set()), \
+                mock.patch.object(CR, "collect_app_names",
+                                  return_value={"Emby for Android": 9}), \
+                mock.patch.object(CR, "_rows", return_value=[]), \
+                mock.patch.object(CR, "_exec",
+                                  side_effect=lambda sql, p=(): inserted.append(p) or True), \
+                mock.patch.object(CR, "_bust"):
+            CR.auto_seed_blacklist()
+        self.assertEqual(inserted, [], "emby 这个 key 不能落库，否则会误伤网页端")
+
+    def test_blacklist_row_key_emby_does_not_block_embypulse(self):
+        """即使库里残留 app_key=emby，网页端与后台也必须 allowed。"""
+        from app.core import client_rules as CR
+        with mock.patch.object(CR, "get_mode", return_value=CR.MODE_BLACKLIST), \
+                mock.patch.object(CR, "blacklist_keys", return_value={"emby"}), \
+                mock.patch.object(CR, "auto_emby_hit", return_value=False):
+            # 这条会因包含匹配而 blocked —— 说明必须靠 auto_emby_hit 的豁免先行
+            self.assertEqual(CR.decide("TVXEmby")["verdict"], "blocked")
+        # 真实 decide 下网页端靠 auto_emby_hit 返回 False + 无 blacklist 命中而放行；
+        # 库里有 emby 时靠 _key_would_hit_web 保证不写库，这里验证判定函数本身
+        self.assertFalse(CR.auto_emby_hit("Emby Web"))
+        self.assertFalse(CR.auto_emby_hit("EmbyPulse"))
+        self.assertTrue(CR._key_would_hit_web("emby"))
+        self.assertTrue(CR._key_would_hit_web("embypulse"))
+        self.assertFalse(CR._key_would_hit_web("tvxemby"))
+
+
+class DashboardEmbySourceSwitchTest(unittest.TestCase):
+    """2026-12-23 需求：总资源量在仪表盘显示，顶栏加 EMBY1 / EMBY2 切换。
+
+    切换后仪表盘里的总资源量、正在播放、最近入库都要换成对应来源的数据，
+    并且当前选中项要明确可见（active 高亮 + 标题里的来源标识）。
+    """
+
+    def _idx(self):
+        return open("templates/index.html", encoding="utf-8").read()
+
+    def _stats(self):
+        return open("app/routers/stats.py", encoding="utf-8").read()
+
+    def _ana(self):
+        return open("app/routers/analytics.py", encoding="utf-8").read()
+
+    def test_header_has_source_toggle(self):
+        tpl = self._idx()
+        self.assertIn('id="source-seg"', tpl)
+        self.assertIn('data-src="1"', tpl)
+        self.assertIn('data-src="2"', tpl)
+        self.assertIn("EMBY1", tpl)
+        self.assertIn("EMBY2", tpl)
+        # 默认选中第一台
+        seg = tpl[tpl.index('id="source-seg"'):]
+        seg = seg[:seg.index("</div>", seg.index("source-btn-2"))]
+        self.assertIn("active", seg)
+
+    def test_current_source_is_marked(self):
+        tpl = self._idx()
+        # 顶栏按钮 active 高亮 + 卡片上的来源徽标 + 页头描述
+        self.assertIn("function syncSourceUI()", tpl)
+        self.assertIn("aria-pressed", tpl)
+        self.assertIn('id="lib-source-tag"', tpl)
+        self.assertIn('id="source-desc"', tpl)
+        self.assertIn('id="live-source"', tpl)
+
+    def test_dashboard_shows_total_library(self):
+        tpl = self._idx()
+        self.assertIn('id="lib-total"', tpl)
+        self.assertIn("总资源量", tpl)
+        self.assertIn('id="lib-detail"', tpl)
+        # 明细文案：电影 X 部 · 剧集 Y 部 · 共 Z 集
+        self.assertIn("电影 <b>${fmtInt(movie)}</b> 部", tpl)
+        self.assertIn("共 <b>${fmtInt(episode)}</b> 集", tpl)
+
+    def test_total_counts_items_not_episodes(self):
+        """总资源量按「部」算（电影+剧集），不能把集数一起加进来。"""
+        tpl = self._idx()
+        seg = tpl[tpl.index("function renderLibrary("):]
+        seg = seg[:seg.index("async function loadLibrary()")]
+        self.assertIn("const total = movie + series;", seg)
+        self.assertNotIn("movie + series + episode", seg)
+
+    def test_switch_reloads_scoped_data(self):
+        tpl = self._idx()
+        seg = tpl[tpl.index("function setSource("):]
+        seg = seg[:seg.index("/* ---------- 交互 ----------")]
+        self.assertIn("loadLibrary()", seg)
+        self.assertIn("loadLive()", seg)
+        self.assertIn("loadLatest()", seg)
+
+    def test_scoped_endpoints_accept_which(self):
+        s = self._stats()
+        # 仪表盘 / 最近入库 / 来源列表 都要支持按台取数
+        self.assertIn("def api_dashboard(user_id: Optional[str] = None, which: int = 1):", s)
+        self.assertIn("def api_latest_media(limit: int = 10, which: int = 1):", s)
+        self.assertIn("def api_emby_sources()", s)
+        self.assertIn("def _media_api_of(which)", s)
+        a = self._ana()
+        self.assertIn("def api_live_sessions(which: int = 1):", a)
+        self.assertIn("def _fetch_live_sessions(which: int = 1)", a)
+
+    def test_second_instance_really_queried(self):
+        """which=2 必须真的走第二台适配器，不能悄悄退回第一台。"""
+        from app.routers import stats as _s
+        calls = []
+
+        class _Resp:
+            status_code = 200
+
+            def __init__(self, d):
+                self._d = d
+
+            def json(self):
+                return self._d
+
+        class _Api:
+            def __init__(self, tag, data):
+                self.tag = tag
+                self._d = data
+
+            def get(self, path, **kw):
+                calls.append(self.tag)
+                return _Resp(self._d)
+
+        orig = _s._media_api_of
+        orig_q = _s.query_db
+        try:
+            # 播放统计走 query_db，本机测试没有库，直接桩掉（这里只验按台取数）
+            _s.query_db = lambda q, a=(), one=False: [{"c": 0}]
+            _s._media_api_of = lambda w: _Api(int(w), {"MovieCount": 7 if int(w) == 2 else 1,
+                                                      "SeriesCount": 0, "EpisodeCount": 0})
+            r1 = _s._api_dashboard_calc(None, 1)
+            r2 = _s._api_dashboard_calc(None, 2)
+            self.assertEqual(r1["data"]["library"]["movie"], 1)
+            self.assertEqual(r2["data"]["library"]["movie"], 7)
+            self.assertEqual(r2["data"]["which"], 2)
+            self.assertIn(1, calls)
+            self.assertIn(2, calls)
+        finally:
+            _s._media_api_of = orig
+            _s.query_db = orig_q
+
+    def test_cache_key_separates_instances(self):
+        """缓存 key 必须带台号，否则切到 EMBY2 会读到 EMBY1 的旧值。"""
+        s = self._stats()
+        self.assertIn('("dashboard", str(user_id), w)', s)
+        self.assertIn('("latest", lim, w)', s)
+        a = self._ana()
+        self.assertIn('"%s:%d" % (_LIVE_KEY, w)', a)
+
+
+class KickDevicePersistentBanTest(unittest.TestCase):
+    """2026-12-22 用户反馈：Themby 明明加了黑名单，却一直没被踢、还能下资源。
+
+    三条真实根因（线上逐条复现）：
+    1) kick_device 只做「停播 + 注销 + 删设备」。Emby 的 Devices/Delete 只删
+       设备记录，客户端自己存着凭证，1~2 秒就重连 —— 审计日志里每 15 秒
+       刷一条 device_deleted，人却一直在播。真正能拦住的是把设备写进用户
+       策略的设备白名单（EnableAllDevices=False），auth 阶段直接 403，
+       已签发 token 当场失效（实测 401）。
+    2) playing_sessions/login_sessions 只拉第一台 Emby 的 /Sessions，第二台
+       上无论用什么客户端都扫不到 → 「加黑名单也不踢」。
+    3) 名称带 emby 的自动规则之外，多台 Emby 的 userId 不同，连带封禁不能用
+       单一 uid 集合，否则会把第一台的连带规则错扣到第二台同名账号上。
+    """
+
+    def _read(self, *parts):
+        with open(os.path.join(*parts), encoding="utf-8") as f:
+            return f.read()
+
+    def test_kick_device_applies_device_level_deny(self):
+        src = self._read("app", "services", "admin_ops.py")
+        seg = src[src.index("def kick_device("):]
+        seg = seg[:seg.index("def kick_user_sessions(")]
+        self.assertIn("apply_device_deny(", seg,
+                      "踢设备必须落到设备级拒绝，否则客户端重连即复活")
+
+    def test_apply_device_deny_sets_enable_all_devices_false(self):
+        from app.services import admin_ops as A
+        posted = {}
+
+        class _Resp:
+            status_code = 200
+
+            @staticmethod
+            def json():
+                return {"Policy": {"EnableAllDevices": True, "EnabledDevices": []}}
+
+        class _Api:
+            def get(self, path, **kw):
+                return _Resp()
+
+            def post(self, path, **kw):
+                posted["path"] = path
+                posted["policy"] = kw.get("json")
+                return _Resp()
+
+        with mock.patch.object(A, "_api", return_value=_Api()), \
+                mock.patch.object(A, "_devices_of_user",
+                                  return_value=[{"ReportedDeviceId": "keep01", "AppName": "Infuse"},
+                                                {"ReportedDeviceId": "dev_A", "AppName": "Themby"}]), \
+                mock.patch.object(A, "banned_device_ids", return_value=[]), \
+                mock.patch.object(A, "_save_banned_device_ids", return_value=["dev_A"]), \
+                mock.patch.object(A, "audit"):
+            r = A.apply_device_deny("uid1", "dev_A", which=1)
+        self.assertTrue(r["ok"])
+        self.assertEqual(posted["policy"]["EnableAllDevices"], False,
+                         "必须真的关掉「允许所有设备」，否则等于没拦")
+        self.assertNotIn("dev_A", posted["policy"]["EnabledDevices"])
+        self.assertIn("keep01", posted["policy"]["EnabledDevices"],
+                      "同账号其它设备必须留在白名单里，不能整号锁死")
+
+    def test_apply_device_deny_refuses_to_lock_whole_account(self):
+        """算不出一台可放行设备时，宁可跳过持久封禁也不能整号禁连。"""
+        from app.services import admin_ops as A
+        posted = {}
+
+        class _Resp:
+            status_code = 200
+
+            @staticmethod
+            def json():
+                return {"Policy": {"EnableAllDevices": True, "EnabledDevices": []}}
+
+        class _Api:
+            def get(self, path, **kw):
+                return _Resp()
+
+            def post(self, path, **kw):
+                posted["policy"] = kw.get("json")
+                return _Resp()
+
+        with mock.patch.object(A, "_api", return_value=_Api()), \
+                mock.patch.object(A, "_devices_of_user", return_value=[]), \
+                mock.patch.object(A, "playing_sessions", return_value=[]), \
+                mock.patch.object(A, "login_sessions", return_value=[]), \
+                mock.patch.object(A, "banned_device_ids", return_value=[]), \
+                mock.patch.object(A, "_save_banned_device_ids", return_value=["dev_A"]), \
+                mock.patch.object(A, "audit"), \
+                mock.patch.object(A, "logger"):
+            r = A.apply_device_deny("uid1", "dev_A", which=1)
+        self.assertFalse(r["ok"], "没有可放行设备时不能落成整号禁连")
+        self.assertTrue(r["locked_all"])
+        self.assertNotIn("policy", posted, "不该真的写出空名单策略")
+
+    def test_apply_device_deny_keeps_other_devices_allowed(self):
+        """「只封这一台」不能变成「整号禁连」。
+
+        线上真事：EnableAllDevices 原本是 True，所以 policy.EnabledDevices 是
+        空数组。旧实现直接把空的 EnabledDevices 写回去 —— 结果是该账号所有
+        设备一起 403。用户表现就是「封了没用，人家换个端照看」，管理员表现
+        就是「我封了他反而全网都进不来了」。
+        """
+        from app.services import admin_ops as A
+        posted = {}
+
+        class _Resp:
+            status_code = 200
+
+            @staticmethod
+            def json():
+                return {"Policy": {"EnableAllDevices": True, "EnabledDevices": []}}
+
+        class _Api:
+            def get(self, path, **kw):
+                return _Resp()
+
+            def post(self, path, **kw):
+                posted["policy"] = kw.get("json")
+                return _Resp()
+
+        devices = [
+            {"ReportedDeviceId": "phone01", "AppName": "Infuse"},
+            {"ReportedDeviceId": "tv01", "AppName": "SenPlayer"},
+            {"ReportedDeviceId": "bad01", "AppName": "Themby"},
+            {"ReportedDeviceId": "EmbyPulse", "AppName": "EmbyPulse"},
+        ]
+        with mock.patch.object(A, "_api", return_value=_Api()), \
+                mock.patch.object(A, "_devices_of_user", return_value=devices), \
+                mock.patch.object(A, "banned_device_ids", return_value=[]), \
+                mock.patch.object(A, "_save_banned_device_ids", return_value=["bad01"]), \
+                mock.patch.object(A, "audit"):
+            r = A.apply_device_deny("uid1", "bad01", which=1)
+        self.assertTrue(r["ok"])
+        allowed = posted["policy"]["EnabledDevices"]
+        self.assertIn("phone01", allowed, "他自己正常用的手机不能被一起关掉")
+        self.assertIn("tv01", allowed)
+        self.assertNotIn("bad01", allowed, "被踢的那台必须排除")
+        self.assertNotIn("EmbyPulse", allowed, "管理端不该混进设备白名单")
+        self.assertFalse(r["locked_all"])
+
+    def test_apply_device_deny_survives_empty_device_table(self):
+        """设备表 LastUserId 被清空时，不能算出一份空白名单把整号锁死。"""
+        from app.services import admin_ops as A
+        posted = {}
+
+        class _Resp:
+            status_code = 200
+
+            @staticmethod
+            def json():
+                return {"Policy": {"EnableAllDevices": True, "EnabledDevices": []}}
+
+        class _Api:
+            def get(self, path, **kw):
+                return _Resp()
+
+            def post(self, path, **kw):
+                posted["policy"] = kw.get("json")
+                return _Resp()
+
+        with mock.patch.object(A, "_api", return_value=_Api()), \
+                mock.patch.object(A, "_devices_of_user", return_value=[]), \
+                mock.patch.object(A, "playing_sessions", return_value=[]), \
+                mock.patch.object(A, "login_sessions",
+                                  return_value=[{"UserId": "uid1", "DeviceId": "alive01",
+                                                 "Client": "Infuse", "_Which": 1}]), \
+                mock.patch.object(A, "banned_device_ids", return_value=[]), \
+                mock.patch.object(A, "_save_banned_device_ids", return_value=["bad01"]), \
+                mock.patch.object(A, "audit"):
+            r = A.apply_device_deny("uid1", "bad01", which=1)
+        self.assertEqual(posted["policy"]["EnabledDevices"], ["alive01"],
+                         "设备表查不到时要按在线会话兜底，不能写成空名单锁死全号")
+        self.assertFalse(r["locked_all"])
+
+    def test_device_deny_failure_is_audited(self):
+        """设备级拒绝失败必须留痕，否则「名单说已封、人在用」查不出原因。"""
+        from app.services import admin_ops as A
+        logged = []
+
+        class _Resp:
+            status_code = 204
+
+        class _Api:
+            def post(self, path, **kw):
+                return _Resp()
+
+        with mock.patch.object(A, "_api", return_value=_Api()), \
+                mock.patch.object(A, "apply_device_deny",
+                                  return_value={"ok": False, "message": "HTTP 500"}), \
+                mock.patch.object(A, "audit", side_effect=lambda *a, **k: logged.append(a)), \
+                mock.patch.object(A, "logger"):
+            A.kick_device({"Id": "sid", "UserId": "uid", "DeviceId": "did", "_Which": 1})
+        self.assertTrue(any(a and a[0] == "device_deny_failed" for a in logged),
+                        "设备级拒绝失败必须写审计")
+
+    def test_release_device_deny_restores_all_devices(self):
+        from app.services import admin_ops as A
+        posted = {}
+
+        class _Resp:
+            status_code = 200
+
+            @staticmethod
+            def json():
+                return {"Policy": {"EnableAllDevices": False, "EnabledDevices": ["a"]}}
+
+        class _Api:
+            def get(self, path, **kw):
+                return _Resp()
+
+            def post(self, path, **kw):
+                posted.update(kw.get("json") or {})
+                return _Resp()
+
+        with mock.patch.object(A, "_api", return_value=_Api()), \
+                mock.patch.object(A, "banned_device_ids", return_value=["dev_A"]), \
+                mock.patch.object(A, "_save_banned_device_ids", return_value=[]), \
+                mock.patch.object(A, "audit"):
+            r = A.release_device_deny("uid1", "", which=1)
+        self.assertTrue(r["ok"])
+        self.assertEqual(posted.get("EnableAllDevices"), True,
+                         "全部解封要恢复「允许所有设备」，否则用户别端也被关着")
+
+    def test_sessions_scan_both_instances(self):
+        src = self._read("app", "services", "admin_ops.py")
+        for fn in ("_refresh_playing_sessions", "_refresh_login_sessions"):
+            seg = src[src.index(f"def {fn}("):]
+            seg = seg[:seg.index("def ", seg.index("def ") + 5)]
+            self.assertIn("_instances()", seg,
+                          f"{fn} 必须遍历两台 Emby，否则第二台的客户端永远扫不到")
+            self.assertIn("_Which", seg)
+
+    def test_cascade_keyed_by_instance(self):
+        src = self._read("app", "services", "admin_ops.py")
+        seg = src[src.index("def enforce_client_bans("):]
+        seg = seg[:seg.index("def start_enforcer(")]
+        self.assertIn("offenders.add((int(s.get(\"_Which\") or 1), uid))", seg,
+                      "连带封禁的 key 必须带实例，否则两台同名账号互相误伤")
+        self.assertIn("(w, uid) in offenders", seg)
+
+    def test_kick_device_routes_to_session_instance(self):
+        from app.services import admin_ops as A
+        used = []
+
+        class _Resp:
+            status_code = 204
+
+        class _Api:
+            def __init__(self, w):
+                self.w = w
+
+            def post(self, path, **kw):
+                used.append((self.w, path))
+                return _Resp()
+
+        with mock.patch.object(A, "_api", side_effect=lambda w=1: _Api(w)), \
+                mock.patch.object(A, "apply_device_deny", return_value={"ok": True}), \
+                mock.patch.object(A, "audit"), \
+                mock.patch.object(A, "logger"):
+            A.kick_device({"Id": "sid", "UserId": "uid", "DeviceId": "did", "_Which": 2})
+        self.assertTrue(used, "至少要有一次上游调用")
+        self.assertEqual({w for w, _ in used}, {2},
+                         "第二台的会话必须用第二台的 API 去踢，否则 404 静默失败")
+
+    def test_policy_failure_is_not_swallowed(self):
+        """第二台策略写失败不能静默 —— 否则界面显示「已禁止下载」但实际没生效。"""
+        src = self._read("app", "routers", "users.py")
+        seg = src[src.index("def api_manage_user_update("):]
+        seg = seg[:seg.index("def api_manage_user_new(")]
+        self.assertIn("policy_failed", seg)
+        self.assertNotIn("json=p)\n            except Exception:/n                pass", seg)
+
+    def test_policy_drift_endpoints_exist(self):
+        src = self._read("app", "routers", "users.py")
+        self.assertIn('@router.get("/api/manage/policy_drift")', src)
+        self.assertIn('@router.post("/api/manage/policy_drift/fix")', src)
+        self.assertIn("EnableContentDownloading", src)
+        tpl = self._read("templates", "users.html")
+        self.assertIn("checkDownloadDrift(", tpl)
+        self.assertIn("禁下载体检", tpl)
+
+    def test_device_deny_endpoints_exist(self):
+        src = self._read("app", "routers", "clients.py")
+        self.assertIn('@router.get("/api/clients/device_deny")', src)
+        self.assertIn('@router.post("/api/clients/device_deny/release")', src)

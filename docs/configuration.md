@@ -33,6 +33,18 @@
 | `webhook_token` | Webhook 安全校验令牌 | 需与 Emby Webhook 地址中的 token 一致 |
 | `emby_public_url` | 对外公网地址 | `https://emby.example.com` |
 
+### 多 Emby 实例（可选）
+
+| 配置项 | 说明 | 示例 |
+| --- | --- | --- |
+| `emby2_host` | 第二台 Emby 地址（或环境变量 `EMBY2_HOST`） | `http://192.168.1.20:8096` |
+| `emby2_api_key` | 第二台 Emby API Key（或环境变量 `EMBY2_API_KEY`） | `xxxxxxxxxxxxxxxx` |
+| `emby2_public_url` | 第二台 Emby 对外访问地址 | `https://emby2.example.com` |
+| `emby2_label` | 第二台显示名称 | `第二台 Emby` |
+| `open_reg_emby_scope` | 开放注册落点：`1` / `2` / `both` | `both` |
+
+> 第二台留空时自动保持单台行为；两台都配置后启用同名用户合并、按范围注册/邀请码、按台统计与海报。
+
 ---
 
 ## 2. 播放统计配置

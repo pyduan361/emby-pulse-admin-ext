@@ -35,6 +35,16 @@ _NEXT_TRY = 0.0
 _LAST_ERR_LOG = 0.0
 
 
+# ===== 多 Emby：第二台 /Users 独立缓存（单台未配置时不启用）=====
+_DATA2 = None
+_TS2 = 0.0
+_ERR2 = ""
+_REFRESHING2 = False
+_NEXT_TRY2 = 0.0
+_LAST_ERR_LOG2 = 0.0
+_REFRESH_LOCK2 = threading.Lock()
+
+
 def _fetch(timeout=6):
     """真正打一次上游。成功返回 (list, None)，失败返回 (None, err)。"""
     try:
@@ -47,6 +57,103 @@ def _fetch(timeout=6):
         return data, None
     except Exception as e:
         return None, "%s: %s" % (type(e).__name__, str(e)[:120] or "no message")
+
+
+def _fetch2(timeout=6):
+    """第二台 Emby 的 /Users。成功返回 (list, None)，失败返回 (None, err)。"""
+    try:
+        from app.core.config import cfg
+        if not (cfg.get("emby2_host") or "").strip() or not (cfg.get("emby2_api_key") or "").strip():
+            return None, "未配置第二台 Emby"
+        from app.core.media_adapter import media_api2
+        res = media_api2.get("/Users", timeout=timeout)
+        if res.status_code != 200:
+            return None, "HTTP %s" % res.status_code
+        data = res.json()
+        if not isinstance(data, list):
+            return None, "响应格式异常"
+        return data, None
+    except Exception as e:
+        return None, "%s: %s" % (type(e).__name__, str(e)[:120] or "no message")
+
+
+def _log_err2(err):
+    global _LAST_ERR_LOG2
+    now = time.time()
+    with _LOCK:
+        if now - _LAST_ERR_LOG2 < 300:
+            return
+        _LAST_ERR_LOG2 = now
+    logger.warning("[用户缓存] 第二台 Emby /Users 不可用: %s；5 分钟内不再重复记录", err)
+
+
+def _refresh_now2(seen_ts=0.0, timeout=6):
+    global _DATA2, _TS2, _ERR2, _NEXT_TRY2
+    with _REFRESH_LOCK2:
+        with _LOCK:
+            if _DATA2 is not None and _TS2 > seen_ts:
+                return True, ""
+            if time.time() < _NEXT_TRY2:
+                return False, _ERR2 or "上游暂不可用"
+        data, err = _fetch2(timeout)
+        with _LOCK:
+            if data is not None:
+                _DATA2, _TS2, _ERR2 = data, time.time(), ""
+                return True, ""
+            _ERR2 = err or "媒体服务器无法连接"
+            _NEXT_TRY2 = time.time() + MIN_RETRY
+        _log_err2(_ERR2)
+        return False, _ERR2
+
+
+def _refresh_worker2():
+    global _REFRESHING2
+    try:
+        _refresh_now2()
+    except Exception:
+        pass
+    finally:
+        with _LOCK:
+            _REFRESHING2 = False
+
+
+def _kick_refresh2():
+    global _REFRESHING2
+    with _LOCK:
+        if _REFRESHING2 or time.time() < _NEXT_TRY2:
+            return
+        _REFRESHING2 = True
+    threading.Thread(target=_refresh_worker2, daemon=True, name="users-cache2").start()
+
+
+def get_users2():
+    """返回第二台 Emby 的 (users, err)；口径与 get_users 相同（stale-while-revalidate）。"""
+    try:
+        from app.core.config import cfg
+        if not (cfg.get("emby2_host") or "").strip() or not (cfg.get("emby2_api_key") or "").strip():
+            return [], None
+    except Exception:
+        return [], None
+    now = time.time()
+    with _LOCK:
+        data, ts = _DATA2, _TS2
+    if data is not None:
+        age = now - ts
+        if age <= TTL:
+            return data, None
+        if age <= STALE_MAX:
+            _kick_refresh2()
+            return data, None
+        _refresh_now2(seen_ts=ts)
+        with _LOCK:
+            if _DATA2 is not None:
+                return _DATA2, None
+            return None, _ERR2 or "媒体服务器无法连接"
+    _refresh_now2()
+    with _LOCK:
+        if _DATA2 is not None:
+            return _DATA2, None
+        return None, _ERR2 or "媒体服务器无法连接"
 
 
 def _log_err(err):
@@ -174,17 +281,30 @@ def peeking_user(uid):
     return None
 
 
+def _reset2():
+    """测试/重载用：重置第二台缓存状态。"""
+    global _DATA2, _TS2, _ERR2, _NEXT_TRY2, _REFRESHING2
+    with _LOCK:
+        _DATA2, _TS2, _ERR2, _NEXT_TRY2, _REFRESHING2 = None, 0.0, "", 0.0, False
+
+
 def invalidate():
     """用户增删改后调用：让下一次读取拿到新数据。
 
     把时间戳清零（等价于「旧值已过期到不可用」），并立刻在后台预热，
     这样管理员紧接着刷新列表时通常已经是新数据，最坏也只是等一次刷新。
     """
-    global _TS, _NEXT_TRY
+    global _TS, _NEXT_TRY, _TS2, _NEXT_TRY2
     with _LOCK:
         _TS = 0.0
         _NEXT_TRY = 0.0
+        _TS2 = 0.0
+        _NEXT_TRY2 = 0.0
     _kick_refresh()
+    try:
+        _kick_refresh2()
+    except Exception:
+        pass
 
 
 def stats():

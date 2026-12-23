@@ -36,6 +36,8 @@
         html.dark #batch-action-bar { border-color: rgba(255, 255, 255, .12); background: rgba(30, 38, 33, .94); }
         #batch-action-bar.bar-on { display: flex !important; opacity: 1 !important; transform: none !important; }
     }
+    /* 隐藏状态不接收点击：避免透明条挡住底部导航/页面内容 */
+    #batch-action-bar:not(.bar-on) { pointer-events: none; }
     /* 手机端：批量条改为多行换行，不再横向裁掉按钮；位置抬高避开底部导航 */
     @media (max-width: 767px) {
         #batch-action-bar { left: 10px !important; right: 10px !important; bottom: 84px !important;
@@ -95,6 +97,10 @@
             <button onclick="exportUsersCsv()" class="md:flex-none flex items-center justify-center gap-2 whitespace-nowrap bg-brand-50 hover:bg-brand-100 dark:bg-brand-500/10 dark:hover:bg-brand-500/20 text-brand-600 dark:text-brand-400 px-3 py-2 rounded-xl transition-colors shadow-sm font-semibold text-[13px] border border-brand-200/50 dark:border-brand-500/20">
                 <i class="fa-solid fa-file-arrow-down"></i>
                 <span>导出 CSV</span>
+            </button>
+            <button onclick="checkDownloadDrift(this)" class="md:flex-none flex items-center justify-center gap-2 whitespace-nowrap bg-amber-50 hover:bg-amber-100 dark:bg-amber-500/10 dark:hover:bg-amber-500/20 text-amber-600 dark:text-amber-400 px-3 py-2 rounded-xl transition-colors shadow-sm font-semibold text-[13px] border border-amber-200/50 dark:border-amber-500/20" title="检查两台 Emby 上同名账号的「禁止下载」是否一致，并把不一致的按第一台修正">
+                <i class="fa-solid fa-shield-halved"></i>
+                <span>禁下载体检</span>
             </button>
             <div class="flex gap-2 items-center flex-wrap">
                 <button onclick="openInviteManageModal()" class="md:flex-none flex items-center justify-center gap-2 whitespace-nowrap bg-gray-100 hover:bg-gray-200 dark:bg-apple-hoverDark dark:hover:bg-apple-activeDark text-gray-700 dark:text-gray-200 px-3 py-2 rounded-xl transition-colors shadow-sm font-semibold text-[13px]">
@@ -188,6 +194,7 @@
                             <input type="checkbox" id="selectAll-desktop" onchange="toggleSelectAll(this)" class="w-4 h-4 rounded text-brand-500 focus:ring-brand-500 cursor-pointer">
                         </th>
                         <th class="px-2 py-2.5 text-center whitespace-nowrap">用户信息</th>
+                        <th class="px-4 py-2.5 text-center whitespace-nowrap">所在 Emby</th>
                         <th class="px-4 py-2.5 text-center whitespace-nowrap">TG 绑定</th>
                         <th class="px-4 py-2.5 text-center whitespace-nowrap">求片</th>
                         <th class="px-4 py-2.5 text-center whitespace-nowrap">播放策略</th>
@@ -224,6 +231,7 @@
                     <tr>
                         <th class="px-4 py-2.5 w-12 text-center whitespace-nowrap"><input type="checkbox" onchange="toggleSelectAllInvites(this)" class="w-4 h-4 rounded text-brand-500 cursor-pointer"></th>
                         <th class="px-4 py-2.5 text-center whitespace-nowrap">邀请码链接</th>
+                        <th class="px-4 py-2.5 text-center whitespace-nowrap">注册到</th>
                         <th class="px-4 py-2.5 text-center whitespace-nowrap">初始时长</th>
                         <th class="px-4 py-2.5 text-center whitespace-nowrap">使用状态 (包含人)</th>
                         <th class="px-4 py-2.5 text-center whitespace-nowrap">生成时间</th>
@@ -264,6 +272,18 @@
             <div>
                 <label class="block text-xs font-bold text-gray-500 dark:text-gray-400 mb-1.5 uppercase">用户名</label>
                 <input type="text" id="new-username" autocomplete="off" class="w-full px-4 py-3 rounded-xl border border-gray-200/80 dark:border-white/10 bg-gray-50 dark:bg-black/20 focus:ring-2 focus:ring-brand-500 outline-none transition-all text-[13px]">
+            </div>
+            <div class="p-3 rounded-xl border border-brand-200/70 dark:border-brand-500/30 bg-brand-50/50 dark:bg-brand-500/5">
+                <div class="text-[11px] font-bold text-gray-500 dark:text-gray-400 mb-2 uppercase tracking-wider"><i class="fa-solid fa-layer-group mr-1 text-brand-500"></i>创建到哪几台 Emby</div>
+                <div class="flex flex-wrap gap-x-5 gap-y-2">
+                    <label class="flex items-center gap-1.5 text-[12px] font-bold text-gray-700 dark:text-gray-200 cursor-pointer">
+                        <input type="checkbox" id="new-emby1" checked class="w-4 h-4 rounded text-brand-500"> 第一台 Emby
+                    </label>
+                    <label class="flex items-center gap-1.5 text-[12px] font-bold text-gray-700 dark:text-gray-200 cursor-pointer" id="new-emby2-wrap">
+                        <input type="checkbox" id="new-emby2" checked class="w-4 h-4 rounded text-brand-500"> 第二台 Emby
+                    </label>
+                </div>
+                <div class="text-[10px] text-gray-400 mt-1.5">两块都勾选时两台使用相同用户名创建。</div>
             </div>
             <div>
                 <label class="block text-xs font-bold text-gray-500 dark:text-gray-400 mb-1.5 uppercase">用户备注 (可选)</label>
@@ -380,6 +400,23 @@
                             <span>Emby 用户 ID：<code id="edit-emby-id" class="font-mono text-[11px] text-gray-700 dark:text-gray-300">—</code></span>
                         </div>
                         <div class="mt-1.5 text-[10.5px] text-gray-400" style="line-height:1.6">播放 / 访问 / 家长控制 / 主屏幕等 Emby 权限在「Emby 权限」页签配置，保存后写入该用户的 Emby 策略。</div>
+                    </div>
+                    <div class="p-4 rounded-xl border border-brand-200/70 dark:border-brand-500/30 bg-brand-50/50 dark:bg-brand-500/5">
+                        <div class="text-[13px] font-bold text-gray-800 dark:text-gray-100 flex items-center justify-between">
+                            <span><i class="fa-solid fa-layer-group mr-1 text-brand-500"></i>所在 Emby</span>
+                            <span id="edit-emby-status-badge" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-brand-100 text-brand-700 dark:bg-brand-500/20 dark:text-brand-300">—</span>
+                        </div>
+                        <div class="mt-2.5 space-y-2" id="edit-emby-members">
+                            <label class="flex items-center justify-between p-2.5 bg-white dark:bg-black/20 rounded-lg border border-gray-100 dark:border-white/10 cursor-pointer">
+                                <span class="text-[12px] font-bold text-gray-700 dark:text-gray-200"><i class="fa-solid fa-server mr-1 text-brand-500"></i>第一台 Emby</span>
+                                <input type="checkbox" id="edit-emby1" class="w-4 h-4 rounded text-brand-500 cursor-pointer">
+                            </label>
+                            <label class="flex items-center justify-between p-2.5 bg-white dark:bg-black/20 rounded-lg border border-gray-100 dark:border-white/10 cursor-pointer">
+                                <span class="text-[12px] font-bold text-gray-700 dark:text-gray-200"><i class="fa-solid fa-server mr-1 text-emerald-500"></i>第二台 Emby</span>
+                                <input type="checkbox" id="edit-emby2" class="w-4 h-4 rounded text-brand-500 cursor-pointer">
+                            </label>
+                        </div>
+                        <div class="mt-2 text-[10.5px] text-gray-400 leading-relaxed">勾选但不存在会自动用当前用户名在该台 Emby 注册并同步面板权益；已存在则直接关联；取消勾选保存后会删除该台 Emby 中的同名账号。</div>
                     </div>
                     <div>
                         <label class="block text-[11px] font-bold text-gray-500 mb-1.5 uppercase tracking-wider">重置密码</label>
@@ -514,6 +551,14 @@
                 <input type="number" id="invite-count" value="1" min="1" max="50" class="w-full px-4 py-3 rounded-xl border border-gray-200/80 dark:border-white/10 bg-gray-50 dark:bg-black/20 outline-none text-[13px] focus:ring-2 focus:ring-emerald-500 shadow-sm">
             </div>
             <div>
+                <label class="block text-[11px] font-bold text-gray-500 mb-2 uppercase">注册到哪几台 Emby</label>
+                <select id="invite-emby-scope" class="w-full px-4 py-3 rounded-xl border border-gray-200/80 dark:border-white/10 bg-gray-50 dark:bg-black/20 outline-none text-[13px] focus:ring-2 focus:ring-emerald-500 shadow-sm cursor-pointer">
+                    <option value="1">仅第一台 Emby</option>
+                    <option value="2">仅第二台 Emby</option>
+                    <option value="both">两台 Emby（相同用户名）</option>
+                </select>
+            </div>
+            <div>
                 <label class="block text-[11px] font-bold text-gray-500 mb-2 uppercase">权限继承源 (全量克隆)</label>
                 <select id="invite-template" class="w-full px-4 py-3 rounded-xl border border-gray-200/80 dark:border-white/10 bg-gray-50 dark:bg-black/20 outline-none text-[13px] focus:ring-2 focus:ring-emerald-500 shadow-sm cursor-pointer"></select>
             </div>
@@ -627,12 +672,15 @@ let currentAvatarUrl = "";
 let currentAvatarFile = null;
 let currentExcludedSubFolders = [];
 let selectedUsers = new Set();
-let batchBusy = false;
+let batchBusy = false;   // 批量请求进行中标记，防止连点重复提交
 let currentFilter = 'all';
 let invitesList = [];
 let selectedInvites = new Set();
 
 let currentApplyTemplate = null;
+// 编辑弹窗打开时的原始 Emby 归属（用来判断本次哪台是新勾上的，未勾选时需要密码）
+let editOriginIn1 = false;
+let editOriginIn2 = false;
 
 document.addEventListener('DOMContentLoaded', function() {
     renderPolicyTogles();
@@ -668,7 +716,7 @@ async function loadInvites() {
 function renderInvites() {
     const container = document.getElementById('invite-list-tbody');
     if (invitesList.length === 0) {
-        container.innerHTML = '<tr><td colspan="5" class="text-center py-10 text-gray-500">无邀请码记录</td></tr>';
+        container.innerHTML = '<tr><td colspan="6" class="text-center py-10 text-gray-500">无邀请码记录</td></tr>';
         updateInviteBatchBtn();
         return;
     }
@@ -699,6 +747,7 @@ function renderInvites() {
                     ${inv.code}
                     <button onclick="copyToClipboard('${fullLink}')" class="ml-2 px-1.5 py-0.5 text-[10px] text-brand-500 bg-brand-50 dark:bg-brand-500/10 rounded hover:bg-brand-100 transition"><i class="fa-regular fa-copy"></i></button>
                 </td>
+                <td class="px-4 py-3 text-[12px] whitespace-nowrap text-center">${inv.emby_scope === 'both' ? '<span class="px-2 py-0.5 rounded bg-brand-50 text-brand-600 dark:bg-brand-500/15 dark:text-brand-300 text-[10px] font-bold">两台都有</span>' : (inv.emby_scope === '2' ? '<span class="px-2 py-0.5 rounded bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-300 text-[10px] font-bold">仅第二台</span>' : '<span class="px-2 py-0.5 rounded bg-teal-50 text-teal-600 dark:bg-teal-500/15 dark:text-teal-300 text-[10px] font-bold">仅第一台</span>')}</td>
                 <td class="px-4 py-3 text-[12px] whitespace-nowrap text-center">${daysText}</td>
                 <td class="px-4 py-3 whitespace-nowrap text-center">${statusBadge}</td>
                 <td class="px-4 py-3 text-[11px] text-gray-500 font-mono whitespace-nowrap text-center">${dateStr}</td>
@@ -769,6 +818,9 @@ async function loadUsers() {
         const json = await response.json();
         if (json.status === 'success') {
             users = json.data;
+            window.EMBY2_ENABLED = !!json.emby2_enabled;
+            window.EMBY1_URL = json.emby1_url || '';
+            window.EMBY2_URL = json.emby2_url || '';
             const today = new Date();
             today.setHours(0,0,0,0);
             users.forEach(u => {
@@ -813,6 +865,10 @@ function syncChips() {
 function escHtml(v) {
     return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
+
+// 千分位
+// 各台 Emby 的资源量统计改到仪表盘展示（顶栏可切 EMBY1 / EMBY2），
+// 用户列表不再逐行渲染这一列，避免同一信息两处重复。
 
 function renderUsers() {
     const desktopBody = document.getElementById('user-list-body-desktop');
@@ -868,6 +924,10 @@ function renderUsers() {
         return true;
     });
 
+    // 搜索/筛选后，把已经看不到的选中项从已选集合中剔除，避免批量操作作用到屏幕外的用户
+    const visibleIds = new Set(filtered.map(u => u.Id));
+    Array.from(selectedUsers).forEach(id => { if (!visibleIds.has(id)) selectedUsers.delete(id); });
+
     // 🔥 核心排序算法增强
     if (sortOpt === 'default') {
         filtered.sort((a, b) => {
@@ -890,6 +950,18 @@ function renderUsers() {
 
     let desktopHtml = "";
     let mobileHtml = "";
+
+    // 多 Emby：所在 Emby 状态徽标（仅第一台 / 仅第二台 / 两台都有）
+    function embyStatusBadge(u) {
+        const in1 = !!u.InEmby1, in2 = !!u.InEmby2;
+        let label = u.EmbyStatus || '未加入 Emby';
+        let title = label;
+        let cls = 'bg-gray-100 text-gray-500 dark:bg-white/5 dark:text-gray-400';
+        if (in1 && in2) { label = '两台都有'; cls = 'bg-brand-50 text-brand-600 dark:bg-brand-500/15 dark:text-brand-300'; }
+        else if (in1) { label = '仅第一台'; cls = 'bg-teal-50 text-teal-600 dark:bg-teal-500/15 dark:text-teal-300'; }
+        else if (in2) { label = '仅第二台'; cls = 'bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-300'; }
+        return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold whitespace-nowrap ${cls}" title="${escHtml(title)}"><i class="fa-solid fa-layer-group text-[9px]"></i>${escHtml(label)}</span>`;
+    }
 
     filtered.forEach(u => {
         const avatarField = String(u.PrimaryImageTag || '');
@@ -948,6 +1020,7 @@ function renderUsers() {
                         </div>
                     </div>
                 </td>
+                <td class="px-4 py-3 text-center text-[12px] whitespace-nowrap">${embyStatusBadge(u)}</td>
                 <td class="px-4 py-3 text-center text-[12px] whitespace-nowrap">
                     ${u.TgChatId
                         ? `<span class="inline-flex flex-col leading-tight gap-0.5" title="${u.TgSyncedAt ? '资料同步于 ' + escHtml(u.TgSyncedAt) : '尚未同步 TG 资料'}">
@@ -993,6 +1066,8 @@ function renderUsers() {
                             ${avatarTag}
                             <div>
                                 <div class="font-bold text-gray-900 dark:text-white text-[15px] flex items-center max-w-full overflow-hidden">${u.Name} ${vipBadge} ${remarkHtml}</div>
+                                <div class="mt-1 flex items-center gap-1.5 flex-wrap">${embyStatusBadge(u)}</div>
+                                ${u.CreatedAt ? `<div class="text-[10px] text-gray-400 font-mono mt-1">注册 ${String(u.CreatedAt).slice(0,10)}</div>` : ''}
                                 ${u.TgChatId ? `<div class="text-[10px] mt-1 flex items-center gap-1 flex-wrap">
                                     <i class="fa-brands fa-telegram text-brand-500"></i>
                                     <span class="${u.TgUsername ? 'text-brand-600 dark:text-brand-400' : (u.TgSyncedAt ? 'text-gray-600 dark:text-gray-300' : 'text-amber-600 dark:text-amber-400')} font-bold">${u.TgUsername ? '@' + escHtml(u.TgUsername) : escHtml(u.TgFirstName || (u.TgSyncedAt ? '未设用户名' : '已绑定·未同步'))}</span>
@@ -1024,7 +1099,7 @@ function renderUsers() {
         desktopBody.innerHTML = '';
         mobileBody.innerHTML = mobileHtml || '<div class="text-center py-8 text-gray-400 text-[13px]">无符合条件的用户</div>';
     } else {
-        desktopBody.innerHTML = desktopHtml || '<tr><td colspan="7" class="text-center py-8 text-gray-400 text-[13px]">无符合条件的用户</td></tr>';
+        desktopBody.innerHTML = desktopHtml || '<tr><td colspan="11" class="text-center py-8 text-gray-400 text-[13px]">无符合条件的用户</td></tr>';
         mobileBody.innerHTML = '';
     }
 
@@ -1059,11 +1134,12 @@ function updateStickyBar() {
     const countSpan = document.getElementById('batch-count');
     if (selectedUsers.size > 0) {
         countSpan.innerText = selectedUsers.size;
-        bar.classList.remove('translate-y-24', 'opacity-0');
+        bar.classList.remove('translate-y-24', 'translate-y-32', 'opacity-0');
         bar.classList.add('translate-y-0', 'opacity-100', 'bar-on');
     } else {
+        countSpan.innerText = '0';
         bar.classList.remove('translate-y-0', 'opacity-100', 'bar-on');
-        bar.classList.add('translate-y-24', 'opacity-0');
+        bar.classList.add('translate-y-32', 'opacity-0');
     }
 }
 
@@ -1083,7 +1159,7 @@ async function deleteUser(uid) {
 
 const BATCH_ACTION_LABELS = { enable: '启用', disable: '禁用', vip_on: 'VIP 开', vip_off: 'VIP 关', delete: '删除' };
 
-// 批量操作即时反馈：请求可能要等几秒，期间按钮显示加载态，完成后弹提示
+// 批量操作即时反馈：请求可能要等几秒（逐用户同步两台 Emby），期间按钮显示加载态，完成后弹提示
 function showUsersToast(msg, ok = true) {
     let box = document.getElementById('users-toast');
     if (!box) {
@@ -1118,7 +1194,6 @@ async function batchAction(actionName, btn) {
     batchBusy = true;
     const label = BATCH_ACTION_LABELS[actionName] || '处理';
     const restore = lockBatchBtn(btn, actionName === 'delete' ? '' : label + '中…');
-    const count = selectedUsers.size;
     try {
         const res = await fetch('/api/manage/users/batch', {
             method: 'POST',
@@ -1128,13 +1203,13 @@ async function batchAction(actionName, btn) {
         const json = await res.json();
         if (json.status === 'success') {
             if (json.failed) alert(json.message || `部分用户操作失败（${json.failed} 个）`);
-            else showUsersToast(`已${label} ${json.ok ?? count} 个账号`);
+            else showUsersToast(`已${label} ${json.ok ?? selectedUsers.size} 个账号`);
             selectedUsers.clear();
             loadUsers();
         } else {
-            showUsersToast(json.message || '操作失败', false);
+            alert(json.message || '操作失败');
         }
-    } catch(e) { showUsersToast('网络异常，请稍后刷新用户列表确认', false); }
+    } catch(e) { alert('网络异常，请稍后刷新用户列表确认'); }
     finally { batchBusy = false; restore(); }
 }
 
@@ -1159,10 +1234,9 @@ async function batchPoints(btn) {
     const v = prompt(`给选中的 ${selectedUsers.size} 个用户加/减积分，输入正负整数：\n例如 100 或 -50`, '100');
     if (v === null) return;
     const delta = parseInt(v, 10);
-    if (!delta) return showUsersToast('请输入非 0 整数', false);
+    if (!delta) return alert('请输入非 0 整数');
     batchBusy = true;
     const restore = lockBatchBtn(btn, '处理中…');
-    const count = selectedUsers.size;
     try {
         const res = await fetch('/api/manage/users/batch', {
             method: 'POST',
@@ -1172,16 +1246,16 @@ async function batchPoints(btn) {
         const json = await res.json();
         if (json.status === 'success') {
             if (json.failed) alert(json.message || `部分用户操作失败（${json.failed} 个）`);
-            else showUsersToast(`已调整 ${json.ok ?? count} 个账号积分`);
+            else showUsersToast(`已调整 ${json.ok ?? selectedUsers.size} 个账号积分`);
             selectedUsers.clear();
             loadUsers();
-        } else showUsersToast(json.message || '操作失败', false);
-    } catch(e) { showUsersToast('网络异常，请稍后刷新用户列表确认', false); }
+        } else alert(json.message || '操作失败');
+    } catch(e) { alert('网络异常，请稍后刷新用户列表确认'); }
     finally { batchBusy = false; restore(); }
 }
 
 async function batchQuota(btn) {
-    if (selectedUsers.size === 0) return showUsersToast('先勾选用户', false);
+    if (selectedUsers.size === 0) return alert('先勾选用户');
     if (batchBusy) { showUsersToast('正在处理上一个操作，请稍候', false); return; }
     const v = prompt(
         `给选中的 ${selectedUsers.size} 个用户调整求片额度：\n\n` +
@@ -1199,10 +1273,9 @@ async function batchQuota(btn) {
     if (isSet) raw = raw.slice(1).trim();
     const n = parseInt(raw, 10);
     if (isNaN(n)) return alert('请输入整数');
-    if (!isSet && n === 0) return showUsersToast('追加模式下请输入非 0 的整数；要清零请用 =0', false);
+    if (!isSet && n === 0) return alert('追加模式下请输入非 0 的整数；要清零请用 =0');
     batchBusy = true;
     const restore = lockBatchBtn(btn, '处理中…');
-    const count = selectedUsers.size;
     try {
         const res = await fetch('/api/manage/users/batch', {
             method: 'POST',
@@ -1216,11 +1289,11 @@ async function batchQuota(btn) {
         const json = await res.json();
         if (json.status === 'success') {
             if (json.failed) alert(json.message || `部分用户操作失败（${json.failed} 个）`);
-            else showUsersToast(`已调整 ${json.ok ?? count} 个账号求片额度`);
+            else showUsersToast(`已调整 ${json.ok ?? selectedUsers.size} 个账号求片额度`);
             selectedUsers.clear();
             loadUsers();
-        } else showUsersToast(json.message || '操作失败', false);
-    } catch(e) { showUsersToast('网络异常，请稍后刷新用户列表确认', false); }
+        } else alert(json.message || '操作失败');
+    } catch(e) { alert('网络异常，请稍后刷新用户列表确认'); }
     finally { batchBusy = false; restore(); }
 }
 
@@ -1245,7 +1318,7 @@ function exportSelectedCsv() {
     a.href = URL.createObjectURL(blob);
     a.download = `users-selected-${new Date().toISOString().slice(0,10)}.csv`;
     a.click();
-    URL.revokeObjectURL(a.href);
+    setTimeout(() => URL.revokeObjectURL(a.href), 1500);
 }
 
 async function syncTgProfiles(btn) {
@@ -1278,6 +1351,33 @@ async function syncFromEmby(btn) {
     if (btn) { btn.disabled = false; btn.innerHTML = old; }
 }
 
+async function checkDownloadDrift(btn) {
+    const old = btn ? btn.innerHTML : '';
+    if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin"></i> <span>体检中</span>'; }
+    try {
+        const res = await fetch('/api/manage/policy_drift');
+        const json = await res.json();
+        if (json.status !== 'success') { alert(json.message || '体检失败'); }
+        else if (!json.count) { alert('体检通过：两台 Emby 上同名账号的「禁止下载」设置完全一致。'); }
+        else {
+            const lines = json.data.slice(0, 12).map(d =>
+                `· ${d.name}　第一台：${d.emby1 ? '允许下载' : '禁止下载'}　第二台：${d.emby2 ? '允许下载' : '禁止下载'}`);
+            const more = json.count > 12 ? `\n…另有 ${json.count - 12} 个` : '';
+            if (!confirm(`发现 ${json.count} 个账号两台设置不一致（他们可以从「允许下载」那一台下原文件）：\n\n`
+                + lines.join('\n') + more
+                + '\n\n按第一台为准修正第二台？（只改「禁止下载」这一项，不动其它权限）')) {
+                // 不修也把清单刷到页面上，让管理员自己看
+            } else {
+                const r2 = await fetch('/api/manage/policy_drift/fix', { method: 'POST' });
+                const j2 = await r2.json();
+                alert(j2.message || (j2.status === 'success' ? '已修正' : '修正失败'));
+                loadUsers();
+            }
+        }
+    } catch (e) { alert('网络异常'); }
+    if (btn) { btn.disabled = false; btn.innerHTML = old; }
+}
+
 function openBatchRenewModal() {
     document.getElementById('renew-count-text').innerText = selectedUsers.size;
     const modal = document.getElementById('batch-renew-modal');
@@ -1293,23 +1393,37 @@ function closeBatchRenewModal() {
 
 async function submitBatchRenew(val) {
     if (selectedUsers.size === 0) return;
+    if (batchBusy) return;
     let finalValue = val;
     if (val === 'date') {
         finalValue = document.getElementById('batch-date-picker').value;
         if (!finalValue) return alert('选日期');
     }
+    const modal = document.getElementById('batch-renew-modal');
+    const btns = modal.querySelectorAll('button');
+    btns.forEach(b => b.disabled = true);
+    batchBusy = true;
     try {
         const res = await fetch('/api/manage/users/batch', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify({ user_ids: Array.from(selectedUsers), action: 'renew', value: finalValue })
         });
-        if ((await res.json()).status === 'success') {
+        const json = await res.json();
+        if (json.status === 'success') {
             closeBatchRenewModal();
+            if (json.failed) alert(json.message || `部分用户操作失败（${json.failed} 个）`);
             selectedUsers.clear();
             loadUsers();
+        } else {
+            alert(json.message || '续期失败');
         }
-    } catch(e) {}
+    } catch(e) {
+        alert('网络异常，请稍后刷新用户列表确认');
+    } finally {
+        btns.forEach(b => b.disabled = false);
+        batchBusy = false;
+    }
 }
 
 function populateTemplates(selectId, excludeUserId = null) {
@@ -1360,7 +1474,8 @@ async function generateInvite(e) {
         const response = await fetch('/api/manage/invite/gen', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({ days: selectedDuration, count: count, template_user_id: templateId || null })
+            body: JSON.stringify({ days: selectedDuration, count: count, template_user_id: templateId || null,
+                emby_scope: (document.getElementById('invite-emby-scope') || {}).value || '1' })
         });
         const json = await response.json();
         if (json.status === 'success') {
@@ -1437,6 +1552,17 @@ async function openEditUserModal(uid) {
     document.getElementById('edit-points').textContent = String(user.Points || 0);
     document.getElementById('edit-emby-name').textContent = user.Name || '—';
     document.getElementById('edit-emby-id').textContent = user.Id || uid;
+    document.getElementById('edit-emby1').checked = !!user.InEmby1;
+    document.getElementById('edit-emby2').checked = !!user.InEmby2;
+    // 记录打开弹窗时的原始归属，保存时据此判断「哪台是这次新勾上的」
+    editOriginIn1 = !!user.InEmby1;
+    editOriginIn2 = !!user.InEmby2;
+    const _stEl = document.getElementById('edit-emby-status-badge');
+    if (_stEl) _stEl.textContent = user.EmbyStatus || '—';
+    if (!window.EMBY2_ENABLED) {
+        const wrap2 = document.getElementById('edit-emby-members');
+        if (wrap2 && wrap2.children[1]) wrap2.children[1].style.opacity = '.55';
+    }
     document.getElementById('edit-blocked-tags').value = '';
     document.getElementById('edit-stream-limit').value = '';
 
@@ -1477,6 +1603,12 @@ async function openEditUserModal(uid) {
             document.getElementById('edit-req-quota').value = (json.data.ReqQuota == null ? -1 : json.data.ReqQuota);
             document.getElementById('edit-emby-name').textContent = json.data.Name || user.Name || '—';
             document.getElementById('edit-emby-id').textContent = json.data.Id || uid;
+            if (json.data.InEmby1 !== undefined) document.getElementById('edit-emby1').checked = !!json.data.InEmby1;
+            if (json.data.InEmby2 !== undefined) document.getElementById('edit-emby2').checked = !!json.data.InEmby2;
+            // 详情接口回来的是实时归属，以它为准更新「原始归属」
+            if (json.data.InEmby1 !== undefined) editOriginIn1 = !!json.data.InEmby1;
+            if (json.data.InEmby2 !== undefined) editOriginIn2 = !!json.data.InEmby2;
+            if (_stEl) _stEl.textContent = json.data.EmbyStatus || user.EmbyStatus || '—';
         }
     } catch(err) {}
     renderLibraryCheckboxes(user);
@@ -1563,6 +1695,23 @@ async function submitEditUser() {
     const uid = document.getElementById('edit-userid').value;
     const isEnableAll = document.getElementById('edit-enable-all').checked;
 
+    // 勾选了原本不在的那台 Emby → 后端会在该台新建账号。Emby 密码不可读取，
+    // 只能两端同时设成同一个值，所以这里必须先要到密码，否则建出来的号登不了。
+    const _w1 = document.getElementById('edit-emby1').checked;
+    const _w2 = document.getElementById('edit-emby2').checked;
+    const _was1 = !!editOriginIn1, _was2 = !!editOriginIn2;
+    const _pwVal = (document.getElementById('edit-password').value || '').trim();
+    const _newOn = [];
+    if (_w1 && !_was1) _newOn.push('第一台');
+    if (_w2 && !_was2) _newOn.push('第二台');
+    if (_newOn.length && !_pwVal) {
+        alert("该用户在" + _newOn.join('、') + " Emby 里还没有账号，需要在那边新建。\n"
+            + "Emby 密码无法读取，只能两端设成同一个值 —— 请先在「重置密码」里填写密码再保存，"
+            + "否则新建的账号没有密码，无法登录。");
+        document.getElementById('edit-password').focus();
+        return;
+    }
+
     let guids = [];
     if (!isEnableAll) {
         document.querySelectorAll('.lib-checkbox:checked').forEach(b => guids.push(b.value));
@@ -1605,6 +1754,8 @@ async function submitEditUser() {
             simultaneous_stream_limit: streamRaw === '' ? null : parseInt(streamRaw, 10),
             blocked_tags: document.getElementById('edit-blocked-tags').value.trim(),
 
+            emby1: document.getElementById('edit-emby1').checked,
+            emby2: document.getElementById('edit-emby2').checked,
             apply_template_id: currentApplyTemplate ? currentApplyTemplate.id : null,
             copy_library: currentApplyTemplate ? currentApplyTemplate.lib : true,
             copy_policy: currentApplyTemplate ? currentApplyTemplate.pol : true,
@@ -1640,6 +1791,10 @@ function openNewUserModal() {
     document.getElementById('new-max-concurrent').value = "";
     document.getElementById('new-is-vip').checked = false;
     document.getElementById('new-remark').value = "";
+    const _e2wrap = document.getElementById('new-emby2-wrap');
+    if (_e2wrap) _e2wrap.style.display = window.EMBY2_ENABLED ? '' : 'none';
+    const _e2cb = document.getElementById('new-emby2');
+    if (_e2cb) _e2cb.checked = !!window.EMBY2_ENABLED;
     populateTemplates('new-template');
     setTimeout(() => { modal.classList.add('flex'); }, 10);
 }
@@ -1661,6 +1816,8 @@ async function submitNewUser() {
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify({
                 name: name,
+                emby1: document.getElementById('new-emby1').checked,
+                emby2: document.getElementById('new-emby2').checked,
                 password: document.getElementById('new-password').value,
                 expire_date: document.getElementById('new-expire').value || null,
                 template_user_id: document.getElementById('new-template').value || null,
@@ -1672,9 +1829,12 @@ async function submitNewUser() {
                 remark: document.getElementById('new-remark').value.trim()
             })
         });
-        if ((await res.json()).status === 'success') {
+        const json = await res.json();
+        if (json.status === 'success') {
             closeNewUserModal();
             loadUsers();
+        } else {
+            alert(json.message || '创建失败');
         }
     } catch(e) {}
     btn.disabled = false;
@@ -1689,6 +1849,15 @@ function openInviteModal() {
     document.getElementById('custom-duration').value = '';
     selectDuration(30);
     populateTemplates('invite-template');
+    // 多 Emby：第二台未启用时，注册范围固定为第一台，避免生成无效范围
+    const _scopeSel = document.getElementById('invite-emby-scope');
+    if (_scopeSel) {
+        const _e2 = !!window.EMBY2_ENABLED;
+        for (const opt of _scopeSel.options) {
+            if (opt.value !== '1') opt.disabled = !_e2;
+        }
+        if (!_e2) _scopeSel.value = '1';
+    }
     setTimeout(() => { modal.classList.add('flex'); }, 10);
 }
 
@@ -1731,17 +1900,26 @@ function closeEditUserModal() {
     document.getElementById('edit-user-modal').classList.add('hidden');
 }
 
+let batchTplPollSeq = 0;
+
 function openBatchTemplateModal() {
     document.getElementById('batch-template-count').innerText = selectedUsers.size;
     populateTemplates('batch-template-select');
     const sel = document.getElementById('batch-template-select');
     if (sel.options.length > 0 && sel.options[0].value === "") sel.remove(0);
+    if (sel.options.length === 0) {
+        const o = document.createElement('option');
+        o.value = '';
+        o.textContent = '（暂无可选模板用户）';
+        sel.appendChild(o);
+    }
     const modal = document.getElementById('batch-template-modal');
     modal.classList.remove('hidden');
     setTimeout(() => modal.classList.add('flex'), 10);
 }
 
 function closeBatchTemplateModal() {
+    batchTplPollSeq++;   // 取消/关闭后让轮询退出，避免后台任务完成时反过来关弹窗、清空选择
     document.getElementById('batch-template-modal').classList.remove('flex');
     document.getElementById('batch-template-modal').classList.add('hidden');
 }
@@ -1756,8 +1934,10 @@ async function submitBatchTemplate() {
 
     if (!cLib && !cPol && !cPar) return alert('至少勾一项');
     const btn = document.getElementById('batch-template-btn');
+    const total = selectedUsers.size;
+    const seq = ++batchTplPollSeq;
     btn.disabled = true;
-    btn.innerHTML = '执行中...';
+    btn.innerHTML = '提交中...';
 
     try {
         const res = await fetch('/api/manage/users/batch', {
@@ -1773,22 +1953,81 @@ async function submitBatchTemplate() {
             })
         });
         const json = await res.json();
-        if (json.status === 'success') {
-            const processedCount = selectedUsers.size;
+        if (json.status !== 'success') {
+            alert('失败: ' + (json.message || '未知错误'));
+            return;
+        }
+        if (!json.async) {
+            // 旧版同步返回：保持原行为
             closeBatchTemplateModal();
+            if (json.failed) alert(json.message || `部分用户操作失败（${json.failed} 个）`);
+            else alert(`✅ 成功套用给 ${total} 个用户！`);
             selectedUsers.clear();
             loadUsers();
-            alert(`✅ 成功套用给 ${processedCount} 个用户！`);
+            return;
+        }
+        const jobId = json.job_id;
+        btn.innerHTML = `执行中 0/${total}`;
+        let job = null;
+        let lost = 0;
+        for (let i = 0; i < 5000; i++) {
+            await new Promise(r => setTimeout(r, 1200));
+            if (seq !== batchTplPollSeq) return;   // 用户已取消
+            try {
+                const pr = await fetch('/api/manage/users/batch_progress?job_id=' + encodeURIComponent(jobId));
+                const pj = await pr.json();
+                if (pj.status === 'success' && pj.data) {
+                    lost = 0;
+                    job = pj.data;
+                    btn.innerHTML = `执行中 ${job.done}/${job.total}`;
+                    if (job.state !== 'running') break;
+                } else if (++lost >= 3) {
+                    break;   // 任务已过期/服务重启，不再空等
+                }
+            } catch (e) {
+                if (++lost >= 3) break;
+            }
+        }
+        if (seq !== batchTplPollSeq) return;
+        if (job && job.state === 'done') {
+            closeBatchTemplateModal();
+            const failed = job.failed || 0;
+            const okN = job.ok || 0;
+            if (okN > 0 || !failed) selectedUsers.clear();
+            loadUsers();
+            if (failed) alert(`完成：成功 ${okN} 个，失败 ${failed} 个`);
+            else alert(`✅ 成功套用给 ${total} 个用户！`);
+        } else if (job && job.state === 'error') {
+            loadUsers();
+            alert('失败: ' + (job.message || '未知错误'));
         } else {
-            alert('失败: ' + json.message);
+            alert('任务进度查询中断（可能服务已重启），请稍后刷新用户列表查看结果');
         }
     } catch(e) {
-        alert('网络异常');
+        alert('网络异常，请稍后刷新用户列表确认是否已完成');
     } finally {
         btn.disabled = false;
         btn.innerHTML = '执行套用';
     }
 }
+
+// 点遮罩或按 Esc 关闭批量弹窗（与「取消」等效；套用弹窗会同时中止轮询）
+['batch-renew-modal', 'batch-template-modal'].forEach(id => {
+    const m = document.getElementById(id);
+    if (!m) return;
+    m.addEventListener('click', e => {
+        if (e.target !== m) return;
+        if (id === 'batch-renew-modal') closeBatchRenewModal();
+        else closeBatchTemplateModal();
+    });
+});
+document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+    const t = document.getElementById('batch-template-modal');
+    if (t && !t.classList.contains('hidden')) { closeBatchTemplateModal(); return; }
+    const r = document.getElementById('batch-renew-modal');
+    if (r && !r.classList.contains('hidden')) closeBatchRenewModal();
+});
 
 // 视口跨断点（如旋屏 / 窗口缩放）时重新渲染对应的列表
 (function () {

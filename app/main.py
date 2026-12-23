@@ -172,7 +172,6 @@ _MEMBER_PATHS = (
     # 普通只读页面：页面路由无管理写操作，页面所用数据接口仍需接口层独立授权。
     "/myfreq",
     "/playreport",
-    "/content",
     "/api/stats/user_rank",
     "/api/stats/user_report",
     "/api/stats/top_movies",

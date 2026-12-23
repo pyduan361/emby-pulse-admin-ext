@@ -779,6 +779,14 @@
         }
         .download-btn:hover { background: var(--control-hover); border-color: rgba(143, 224, 182, 0.46); transform: translateY(-1px); }
         .download-btn i { font-size: 13px; color: var(--jade-soft); }
+        /* 主行动按钮：注册成功后第一件事是进面板，给它更明确的主色 */
+        .download-btn.primary-enter {
+            background: linear-gradient(135deg, #14663d 0%, #1a7a4a 100%);
+            border-color: transparent;
+            color: #fff;
+        }
+        .download-btn.primary-enter i { color: #fff; }
+        .download-btn.primary-enter:hover { background: linear-gradient(135deg, #11552f 0%, #166b3f 100%); transform: translateY(-1px); }
 
         /* 底部海报状态提示 */
         #bg-status {
@@ -1001,7 +1009,8 @@
                                 oninput="onInviteInput()">
                             <button type="button" id="invite-check-btn" onclick="checkInvite()" class="inline-btn">验证</button>
                         </div>
-                        <p id="invite-msg" class="invite-msg {% if valid %}ok{% else %}mute{% endif %}">{% if valid %}✓ 邀请码有效 · {% if days == -1 %}永久有效{% else %}有效期 {{ days }} 天{% endif %}{% elif open_mode|default(false) %}当前开放自助注册，邀请码可不填{% else %}请输入邀请码，点击「验证」确认可用{% endif %}</p>
+                        <p id="invite-msg" class="invite-msg {% if valid %}ok{% else %}mute{% endif %}">{% if valid %}✓ 邀请码有效 · {% if days == -1 %}永久有效{% else %}有效期 {{ days }} 天{% endif %}{% if emby_scope_text %} · 注册到{{ emby_scope_text }}{% endif %}{% elif open_mode|default(false) %}当前开放自助注册，邀请码可不填{% else %}请输入邀请码，点击「验证」确认可用{% endif %}</p>
+        <p id="emby-scope-msg" class="invite-msg mute" style="margin-top:4px;{% if not emby_scope_text %}display:none;{% endif %}">{% if emby_scope_text %}本注册将创建到：{{ emby_scope_text }}{% endif %}</p>
                     </div>
 
                     <div class="field" id="field-username">
@@ -1077,7 +1086,7 @@
                     <div class="success-head">
                         <div class="success-badge"><i class="fa-solid fa-check" aria-hidden="true"></i></div>
                         <h2 class="success-title">注册成功！</h2>
-                        <p class="success-sub">请截图保存账号，并在下方选择最快节点登录</p>
+                        <p class="success-sub">请截图保存账号密码，随时回来登录</p>
                         <p id="res-invite-note" class="res-note hidden">
                             <i class="fa-solid fa-circle-check" aria-hidden="true"></i> 邀请码已使用，账号已创建
                         </p>
@@ -1101,12 +1110,6 @@
                             </div>
                         </div>
 
-                        <div id="server-routes-section" class="route-section">
-                            <div class="route-head">
-                                <i class="fa-solid fa-satellite-dish" aria-hidden="true"></i> 可访问节点 (自动测速)
-                            </div>
-                            <div id="route-list-display" class="route-list"></div>
-                        </div>
                     </div>
 
                     <div id="welcome-msg-box" class="welcome-box hidden">
@@ -1114,8 +1117,11 @@
                         <div id="res-msg"></div>
                     </div>
 
-                    <a href="{{ client_download_url }}" target="_blank" rel="noopener" class="download-btn">
-                        <i class="fa-solid fa-download" aria-hidden="true"></i> 下载客户端
+                    <a href="/me" class="download-btn primary-enter">
+                        <i class="fa-solid fa-right-to-bracket" aria-hidden="true"></i> 进入用户面板
+                    </a>
+                    <a href="/login" class="download-btn">
+                        <i class="fa-solid fa-right-left" aria-hidden="true"></i> 用新账号登录
                     </a>
                 </div>
 
@@ -1465,8 +1471,14 @@
             _inviteCheckedCode = code;
             _inviteDaysText = d.days_text || '';
             if (inp && d.code) inp.value = d.code;
-            setInviteMsg('✓ 邀请码有效 · ' + (d.days_text ? ('有效期 ' + d.days_text) : '校验通过'), 'ok');
+            setInviteMsg('✓ 邀请码有效 · ' + (d.days_text ? ('有效期 ' + d.days_text) : '校验通过')
+                + (d.scope_text ? (' · 注册到' + d.scope_text) : ''), 'ok');
             setDaysText(d.days_text || '—');
+            const _esm = document.getElementById('emby-scope-msg');
+            if (_esm) {
+                if (d.scope_text) { _esm.textContent = '本注册将创建到：' + d.scope_text; _esm.style.display = ''; }
+                else { _esm.style.display = 'none'; }
+            }
             clearRegError();
             return true;
         }
@@ -1576,16 +1588,8 @@
                         document.getElementById('welcome-msg-box').classList.remove('hidden');
                     }
 
-                    // 渲染多节点测速面板
-                    let rawUrlStr = json.server_url || "";
-                    let pingRoutes = [];
-                    try {
-                        pingRoutes = JSON.parse(rawUrlStr);
-                        if (!Array.isArray(pingRoutes)) throw new Error();
-                    } catch (e) {
-                        pingRoutes = rawUrlStr ? [{name: "默认推荐节点", url: rawUrlStr, is_main: true}] : [];
-                    }
-                    renderDisplayRoutes(pingRoutes);
+                    // 注册即登录：否则点「进入用户面板」会被踢回登录页，等于白注册一遍
+                    autoLoginAfterRegister(u, p);
 
                 } else {
                     const msg = json.message || '注册失败，请稍后再试';
@@ -1600,6 +1604,23 @@
                 showRegError('网络错误，请检查网络后重试');
                 setRegLoading(false, '立即注册');
             }
+        }
+
+        /* 注册成功后台静默登录一次，拿到会话后再点「进入用户面板」才不会被弹回登录页。
+           失败也不打扰用户：按钮仍在，只是届时需要手输密码登录。 */
+        async function autoLoginAfterRegister(u, p) {
+            try {
+                const res = await fetch('/api/login', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'same-origin',
+                    body: JSON.stringify({ username: u, password: p })
+                });
+                const d = await res.json();
+                if (d && d.status === 'success') {
+                    window.__regLoggedIn = true;
+                }
+            } catch (e) { /* 静默失败 */ }
         }
 
         /* 独立页面（不继承 layout），内置与全站一致的剪贴板回退：
@@ -1638,101 +1659,10 @@
             const el = document.getElementById(id);
             if (!el) return;
             const text = (el.textContent || '').trim();
-            const done = () => alert("用户名已复制");
+            const done = () => alert((el.id === 'res-pass' ? '密码' : '用户名') + '已复制');
             if (typeof epCopy === 'function') { epCopy(text, done); return; }
             try { navigator.clipboard.writeText(text).then(done, () => alert('复制失败，请手动复制')); }
             catch (e) { alert('复制失败，请手动复制'); }
-        }
-
-        function copyToBoard(text) {
-            const done = () => alert('节点地址已复制，去播放器粘贴吧！');
-            if (typeof epCopy === 'function') { epCopy(text, done); return; }
-            try { navigator.clipboard.writeText(text).then(done, () => alert('复制失败，请手动复制')); }
-            catch (e) { alert('复制失败，请手动复制'); }
-        }
-
-        function escHtml(s) {
-            return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({
-                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-            }[c]));
-        }
-
-        function renderDisplayRoutes(pingRoutes) {
-            const container = document.getElementById('route-list-display');
-            if (!container) return;
-            if (!pingRoutes.length) {
-                container.innerHTML = '<div class="route-empty">管理员未配置访问节点</div>';
-                return;
-            }
-
-            let html = '';
-            pingRoutes.slice().sort((a, b) => (b.is_main ? 1 : 0) - (a.is_main ? 1 : 0)).forEach((r, idx) => {
-                const badge = r.is_main ? '<span class="route-badge">极速推荐</span>' : '';
-                const url = escHtml(r.url || '');
-                const name = escHtml(r.name || '备用线路');
-                html += `
-                    <div class="route-item">
-                        <div class="route-main">
-                            <span id="ping-status-${idx}" class="route-dot"></span>
-                            <div class="route-info">
-                                <div class="route-name">${name} ${badge}</div>
-                                <div class="route-url">${url}</div>
-                            </div>
-                        </div>
-                        <div class="route-side">
-                            <span id="ping-ms-${idx}" class="route-ms">等待中</span>
-                            <button type="button" onclick="copyToBoard('${url.replace(/'/g, "\\'")}')" class="route-copy" title="复制地址" aria-label="复制节点地址"><i class="fa-regular fa-copy" aria-hidden="true"></i></button>
-                        </div>
-                    </div>
-                `;
-            });
-            container.innerHTML = html;
-            setTimeout(() => startPingTest(pingRoutes), 300);
-        }
-
-        function startPingTest(pingRoutes) {
-            pingRoutes.forEach((r, idx) => {
-                const statusDot = document.getElementById(`ping-status-${idx}`);
-                const msText = document.getElementById(`ping-ms-${idx}`);
-                if (!statusDot || !msText) return;
-                statusDot.className = "route-dot is-wait";
-                msText.className = "route-ms";
-                msText.innerText = "测速中";
-
-                const start = Date.now();
-                const img = new Image();
-                img.src = `${r.url.replace(/\/$/, '')}/web/favicon.ico?t=${Math.random()}`;
-
-                img.onload = () => {
-                    const latency = Date.now() - start;
-                    msText.innerText = `${latency}ms`;
-                    if (latency < 80) {
-                        statusDot.className = "route-dot is-ok";
-                        msText.className = "route-ms is-ok";
-                    } else if (latency < 200) {
-                        statusDot.className = "route-dot is-warn";
-                        msText.className = "route-ms is-warn";
-                    } else {
-                        statusDot.className = "route-dot is-bad";
-                        msText.className = "route-ms is-bad";
-                    }
-                };
-
-                img.onerror = () => {
-                    msText.innerText = "超时";
-                    statusDot.className = "route-dot is-bad";
-                    msText.className = "route-ms is-bad";
-                };
-
-                setTimeout(() => {
-                    if (msText.innerText === "测速中") {
-                        img.src = ""; // 强行阻断
-                        msText.innerText = "超时";
-                        statusDot.className = "route-dot is-bad";
-                        msText.className = "route-ms is-bad";
-                    }
-                }, 3000);
-            });
         }
     </script>
 </body>

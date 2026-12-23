@@ -243,8 +243,18 @@ async def add_blacklist(data: BlacklistModel):
         query_db("INSERT OR REPLACE INTO client_blacklist (app_name, app_key, variants) VALUES (?, ?, ?)",
                  (name, key, payload))
     CR._bust()  # 同上：新增封禁后立即让守护线程看到新名单
+    # 加完立刻扫一遍并做持久拦截。等 15 秒守护的话，用户看到「已封」但人还在播；
+    # 而且光踢一次没用（客户端会重连），所以要落到设备级拒绝。
+    kicked = 0
+    try:
+        from app.services import admin_ops as _aops
+        kicked = _aops.enforce_client_bans()
+    except Exception:
+        pass
     return {"status": "success", "app_name": name, "app_key": key, "variants": variants,
-            "message": f"已封杀 {name}，覆盖 {len(variants)} 种平台写法"}
+            "kicked": kicked,
+            "message": f"已封杀 {name}，覆盖 {len(variants)} 种平台写法"
+                       + (f"，已拦截 {kicked} 个设备" if kicked else "")}
 
 
 @router.delete("/api/clients/blacklist/{app_name}")
@@ -272,6 +282,10 @@ class ModeModel(BaseModel):
 
 class WhitelistModel(BaseModel):
     app_name: str
+
+
+class AutoEmbyModel(BaseModel):
+    enabled: bool = True
 
 
 @router.get("/api/clients/policy")
@@ -363,6 +377,62 @@ async def seed_whitelist(dry_run: bool = False):
     else:
         msg = f"已导入 {r['added']} 款客户端到白名单（跳过 {r['skipped_blacklist']} 条黑名单 key）"
     return {"status": "success", "data": r, "message": msg}
+
+
+@router.get("/api/clients/auto-emby")
+async def get_auto_emby():
+    """「名字带 emby 的播放器自动加黑名单」开关状态 + 已自动登记的条目。"""
+    on = CR.auto_emby_enabled()
+    rows = [r for r in _kv_rows(
+        "SELECT app_name, app_key, variants FROM client_blacklist ORDER BY created_at DESC")
+        if CR.auto_emby_hit(r.get("app_name"))]
+    return {"status": "success", "enabled": on, "count": len(rows),
+            "data": [{"app_name": r.get("app_name"),
+                      "display": display_app(r.get("app_name"), True),
+                      "app_key": r.get("app_key") or canon_app(r.get("app_name"))}
+                     for r in rows]}
+
+
+@router.post("/api/clients/auto-emby")
+async def set_auto_emby(data: AutoEmbyModel):
+    """开关自动拦截。开启时立即把已出现过的 emby 系客户端写进名单。"""
+    on = bool(data.enabled)
+    CR.set_auto_emby(on)
+    added = 0
+    if on:
+        try:
+            added = CR.auto_seed_blacklist().get("added") or 0
+        except Exception:
+            pass
+    return {"status": "success", "enabled": CR.auto_emby_enabled(), "added": added,
+            "message": ("已开启：名字带 emby 的播放器（网页端除外）自动拦截"
+                        + (f"，补登记 {added} 款" if added else ""))
+            if on else "已关闭自动拦截，仅按手动名单"}
+
+
+@router.post("/api/clients/auto-emby/scan")
+async def scan_auto_emby():
+    """手动扫一遍当前设备表，把带 emby 的播放器补进黑名单并立即踢掉。"""
+    names = []
+    try:
+        devices, _err = _fetch_devices()
+        names = [(d.get("AppName") or "").strip() for d in (devices or [])]
+    except Exception:
+        pass
+    CR.auto_seed_blacklist(extra_names=names)
+    hits = CR.auto_emby_names(names)
+    if hits and not CR.auto_emby_enabled():
+        return {"status": "error", "message": "自动拦截已关闭，先把开关打开"}
+    kicked = 0
+    try:
+        from app.services import admin_ops
+        kicked = admin_ops.enforce_client_bans()
+    except Exception:
+        pass
+    return {"status": "success", "found": hits, "kicked": kicked,
+            "message": (f"扫到 {len(hits)} 款 emby 系播放器"
+                        + (f"（{'、'.join(hits[:5])}）" if hits else "")
+                        + f"，已踢出 {kicked} 个会话")}
 
 
 @router.get("/api/clients/pending")
@@ -803,6 +873,66 @@ async def get_clients_data(request: Request):
         "sessions_ok": sess_ok,
         "policy": CR.stats(),
     }
+
+
+@router.get("/api/clients/device_deny")
+async def list_device_deny():
+    """列出设备级拒绝名单（持久拦截的落地形式）。
+
+    Emby 的「删除设备」只删记录，客户端会立刻重连 —— 真正拦住的是把它写进
+    用户策略的设备白名单（EnableAllDevices=False）。这里把这份名单摊开，
+    方便管理员确认「到底拦住没有」以及手动解封。
+
+    两台 Emby 的 UserId 不同，所以先按身份把 uid 归到它所属的实例，再回查
+    用户名（原来只查第一台，第二台的记录永远显示空名字）。
+    """
+    out = []
+    try:
+        from app.services import admin_ops as _aops
+        from app.core.media_adapter import media_api as _m1
+        from app.core.media_adapter import media_api2 as _m2
+        rows = _kv_rows("SELECT key, value FROM client_policy WHERE key LIKE 'devdeny:%'")
+        for r in rows:
+            uid = str(r.get("key") or "").split("devdeny:", 1)[-1]
+            ids = [x for x in (str(r.get("value") or "").split(",")) if x.strip()]
+            if not ids:
+                continue
+            name, which, locked = "", 1, False
+            for w, api in ((1, _m1), (2, _m2)):
+                try:
+                    rr = api.get(f"/Users/{uid}", timeout=(2.0, 5.0))
+                    if rr.status_code == 200:
+                        j = rr.json() or {}
+                        name = j.get("Name") or ""
+                        pol = j.get("Policy") or {}
+                        which = w
+                        # 白名单空了 = 这个账号所有设备都进不来，不只是被踢那一台
+                        locked = (pol.get("EnableAllDevices") is False
+                                  and not (pol.get("EnabledDevices") or []))
+                        break
+                except Exception:
+                    continue
+            out.append({"user_id": uid, "name": name, "devices": ids,
+                        "which": which, "locked_all": locked})
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+    return {"status": "success", "data": out, "count": len(out)}
+
+
+@router.post("/api/clients/device_deny/release")
+async def release_device_deny(payload: dict):
+    """解除设备级拒绝。device_id 留空 = 该用户全部解除。"""
+    uid = str(payload.get("user_id") or "").strip()
+    did = str(payload.get("device_id") or "").strip()
+    which = int(payload.get("which") or 1)
+    if not uid:
+        return {"status": "error", "message": "缺少 user_id"}
+    from app.services import admin_ops as _aops
+    r = _aops.release_device_deny(uid, did, which=which)
+    if not r.get("ok"):
+        return {"status": "error", "message": r.get("message") or "解除失败"}
+    return {"status": "success", "message": "已解除设备拒绝（恢复允许该设备登录）",
+            "denied": r.get("denied")}
 
 
 @router.post("/api/clients/execute_block")

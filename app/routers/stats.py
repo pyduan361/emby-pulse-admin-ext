@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Request, HTTPException
 from typing import Optional
 from app.core.config import cfg
-from app.core.database import query_db, get_base_filter
+from app.core.database import query_db, get_base_filter, playback_source
 # 🔥 引入核心适配器
 from app.core.media_adapter import media_api
 import requests
@@ -9,6 +9,7 @@ import re
 import datetime
 import time
 import threading
+import contextvars
 from collections import defaultdict
 from app.core.users_cache import get_users, get_name_map, get_admin_id
 
@@ -31,9 +32,11 @@ def _stats_cached(key, ttl, fn):
             if key in _STATS_REFRESHING:
                 return hit[1]
             _STATS_REFRESHING.add(key)
+        _ctx = contextvars.copy_context()
+
         def _bg():
             try:
-                val = fn()
+                val = _ctx.run(fn)
                 with _STATS_CACHE_LOCK:
                     if len(_STATS_CACHE) > 96:
                         _STATS_CACHE.clear()
@@ -83,14 +86,15 @@ def get_clean_name(item_name, item_type):
 
     return series_name
 
-def resolve_poster_ids(items_list):
+def resolve_poster_ids(items_list, which: int = 1):
     if not items_list: return
     ids = ",".join(list(set([str(x['ItemId']) for x in items_list if x.get('ItemId')])))
     if not ids: return
-    
+    w = 2 if int(which or 1) == 2 else 1
+    suffix = "&which=2" if w == 2 else ""
     try:
-        # 🚀 替换为 media_api
-        res = media_api.get("/Items", params={"Ids": ids}, timeout=5)
+        # 🚀 按当前来源选适配器
+        res = _media_api_of(w).get("/Items", params={"Ids": ids}, timeout=5)
         if res.status_code == 200:
             emby_items = res.json().get("Items", [])
             id_map = {}
@@ -101,7 +105,7 @@ def resolve_poster_ids(items_list):
                 orig_id = str(x.get('ItemId'))
                 if orig_id in id_map: 
                     x['ItemId'] = id_map[orig_id]
-                    x['smart_poster'] = f"/api/proxy/smart_image?item_id={id_map[orig_id]}&type=Primary"
+                    x['smart_poster'] = f"/api/proxy/smart_image?item_id={id_map[orig_id]}&type=Primary{suffix}"
     except Exception: pass
 
 def get_admin_user_id():
@@ -134,29 +138,88 @@ def get_user_map_local():
         pass
     return user_map
 
-def _api_dashboard_calc(user_id: Optional[str] = None):
+def _media_api_of(which) -> object:
+    """按台号取 Emby 适配器：1 → 第一台，2 → 第二台（未配置时退回第一台）。"""
+    try:
+        from app.core import emby_multi as em
+        if str(which).strip() == "2":
+            return em.adapter_of(2)
+    except Exception:
+        pass
+    return media_api
+
+
+def _api_dashboard_calc(user_id: Optional[str] = None, which: int = 1):
+    try:
+        with playback_source(which):
+            return _api_dashboard_calc_inner(user_id, which)
+    except Exception:
+        return {"status": "error", "data": {"total_plays": 0, "library": {}, "which": int(which)}}
+
+
+def _api_dashboard_calc_inner(user_id: Optional[str], which: int):
     try:
         where, params = get_base_filter(user_id)
-        plays = query_db(f"SELECT COUNT(*) as c FROM PlaybackActivity {where}", params)[0]['c']
+
+        def _scalar(sql):
+            # 第二台没装播放统计插件时 query_db 返回空，这里按 0 处理，别让整个汇总报错
+            rows = query_db(sql, params) or []
+            try:
+                return rows[0]['c'] or 0
+            except Exception:
+                return 0
+
+        plays = _scalar(f"SELECT COUNT(*) as c FROM PlaybackActivity {where}")
         # 🔥 时区修复
-        users = query_db(f"SELECT COUNT(DISTINCT UserId) as c FROM PlaybackActivity {where} AND DateCreated > date('now', 'localtime', '-30 days')", params)[0]['c']
-        dur = query_db(f"SELECT SUM(PlayDuration) as c FROM PlaybackActivity {where}", params)[0]['c'] or 0
+        users = _scalar(f"SELECT COUNT(DISTINCT UserId) as c FROM PlaybackActivity {where} AND DateCreated > date('now', 'localtime', '-30 days')")
+        dur = _scalar(f"SELECT SUM(PlayDuration) as c FROM PlaybackActivity {where}")
         base = {"total_plays": plays, "active_users": users, "total_duration": dur}
-        lib = {"movie": 0, "series": 0, "episode": 0}
-        
+        lib = {"movie": 0, "series": 0, "episode": 0, "total": 0, "ok": False}
+
+        # 媒体库储量按所选那一台取（两台片库不一样，混在一起没有意义）
         try:
-            # 🚀 替换为 media_api
-            res = media_api.get("/Items/Counts", timeout=5)
+            res = _media_api_of(which).get("/Items/Counts", timeout=6)
             if res.status_code == 200:
-                d = res.json()
-                lib = {"movie": d.get("MovieCount", 0), "series": d.get("SeriesCount", 0), "episode": d.get("EpisodeCount", 0)}
-        except: pass
-        return {"status": "success", "data": {**base, "library": lib}}
-    except: return {"status": "error", "data": {"total_plays":0, "library": {}}}
+                d = res.json() or {}
+                movie = int(d.get("MovieCount") or 0)
+                series = int(d.get("SeriesCount") or 0)
+                episode = int(d.get("EpisodeCount") or 0)
+                lib = {"movie": movie, "series": series, "episode": episode,
+                       "total": movie + series + episode, "ok": True}
+        except Exception:
+            pass
+        return {"status": "success", "data": {**base, "library": lib, "which": int(which)}}
+    except Exception:
+        return {"status": "error", "data": {"total_plays": 0, "library": {}, "which": int(which)}}
+
 
 @router.get("/api/stats/dashboard")
-def api_dashboard(user_id: Optional[str] = None):
-    return _stats_cached(("dashboard", str(user_id)), 180, lambda: _api_dashboard_calc(user_id))
+def api_dashboard(user_id: Optional[str] = None, which: int = 1):
+    w = 2 if int(which or 1) == 2 else 1
+    with playback_source(w):
+        return _stats_cached(("dashboard", str(user_id), w), 180,
+                             lambda: _api_dashboard_calc(user_id, w))
+
+
+@router.get("/api/stats/emby_sources")
+def api_emby_sources():
+    """仪表盘顶栏的「来源」信息：两台 Emby 是否可用、各叫什么、地址是什么。
+
+    只暴露展示所需的最小信息，不含 api_key。
+    """
+    try:
+        from app.core import emby_multi as em
+    except Exception:
+        return {"status": "error", "data": []}
+    out = [{"which": 1, "name": "EMBY1", "label": "第一台",
+            "url": em.public_host_of(1), "enabled": True}]
+    try:
+        if em.emby2_configured():
+            out.append({"which": 2, "name": "EMBY2", "label": "第二台",
+                        "url": em.public_host_of(2), "enabled": True})
+    except Exception:
+        pass
+    return {"status": "success", "data": out, "emby2_enabled": len(out) > 1}
 
 
 @router.get("/api/stats/libraries")
@@ -178,7 +241,8 @@ def api_get_libraries():
 
 
 @router.get("/api/stats/recent")
-def api_recent_activity(user_id: Optional[str] = None, limit: int = 24):
+def api_recent_activity(user_id: Optional[str] = None, limit: int = 24, which: int = 1):
+    w = 2 if int(which or 1) == 2 else 1
     """最近播放：同一条内容只保留最近一次。少量行 + 短缓存，避免整表搬运。"""
     def _work():
         try:
@@ -205,16 +269,19 @@ def api_recent_activity(user_id: Optional[str] = None, limit: int = 24):
             return {"status": "success", "data": data}
         except Exception:
             return {"status": "error", "data": []}
-    return _stats_cached(("recent", str(user_id), int(limit or 24)), 180, _work)
+    with playback_source(w):
+        return _stats_cached(("recent", str(user_id), int(limit or 24), w), 180, _work)
 
 
-def _api_latest_media_calc(limit: int = 10):
+def _api_latest_media_calc(limit: int = 10, which: int = 1):
     """最近入库：按「剧」聚合，同一部剧只占一格。
 
     Emby /Items 按 DateCreated 倒序返回的是**单集**，新入库一整季时
     整个网格会被同一部剧的各集占满。这里多取原始条目后按剧名合并：
     一部剧一张卡（标「新增 N 集 / 更新至 SxxExx」），剩下的格子
     用其它剧和电影补满。
+
+    which：取哪一台的入库（两台片库不同，切换来源时要分开取）。
     """
     try:
         limit = max(1, min(int(limit), 40))
@@ -226,7 +293,7 @@ def _api_latest_media_calc(limit: int = 10):
                       "ParentIndexNumber,IndexNumber",
             "MediaTypes": "Video",
         }
-        res = media_api.get("/Items", params=params, timeout=20)
+        res = _media_api_of(which).get("/Items", params=params, timeout=20)
         if res.status_code != 200:
             return {"status": "error", "data": []}
         items = (res.json() or {}).get("Items") or []
@@ -300,29 +367,40 @@ def _api_latest_media_calc(limit: int = 10):
         return {"status": "error", "data": []}
 
 @router.get("/api/stats/latest")
-def api_latest_media(limit: int = 10):
+def api_latest_media(limit: int = 10, which: int = 1):
     try:
         lim = max(1, min(int(limit), 40))
     except Exception:
         lim = 10
-    return _stats_cached(("latest", lim), 180, lambda: _api_latest_media_calc(lim))
+    w = 2 if int(which or 1) == 2 else 1
+    return _stats_cached(("latest", lim, w), 180, lambda: _api_latest_media_calc(lim, w))
+
+
+def _live_sessions_calc():
+    """拉当前在播会话（优先用 ActiveWithinSeconds 过滤，失败退回全量）。"""
+    try:
+        res = media_api.get("/Sessions?ActiveWithinSeconds=3600", timeout=6)
+        if res.status_code != 200:
+            res = media_api.get("/Sessions", timeout=6)
+        if res.status_code == 200:
+            return [s for s in (res.json() or []) if s.get("NowPlayingItem")]
+    except Exception:
+        pass
+    return []
 
 
 @router.get("/api/stats/live")
 def api_live_sessions():
-    try:
-        # 🚀 替换为 media_api
-        res = media_api.get("/Sessions", timeout=5)
-        if res.status_code == 200: return {"status": "success", "data": [s for s in res.json() if s.get("NowPlayingItem")]}
-    except: pass
-    return {"status": "success", "data": []}
+    # 5s TTL + 过期先回旧值后台刷新：顶栏轮询不再每 10s 卡在上游 3~4s
+    return {"status": "success", "data": _stats_cached(("live_raw",), 5, _live_sessions_calc)}
 
 @router.get("/api/live")
 def api_live_sessions_legacy():
     return api_live_sessions()
 
 @router.get("/api/stats/top_movies")
-def api_top_movies(request: Request, user_id: Optional[str] = None, category: str = 'all', sort_by: str = 'count'):
+def api_top_movies(request: Request, user_id: Optional[str] = None, category: str = 'all', sort_by: str = 'count', which: int = 1):
+    w = 2 if int(which or 1) == 2 else 1
     try:
         is_admin = bool((request.session.get('user') or {}).get('is_admin')) if request is not None else False
         if not is_admin:
@@ -353,16 +431,18 @@ def api_top_movies(request: Request, user_id: Optional[str] = None, category: st
             res = list(aggregated.values())
             res.sort(key=lambda x: x['TotalTime'] if sort_by == 'time' else x['PlayCount'], reverse=True)
             top_50 = res[:50]
-            resolve_poster_ids(top_50)
+            resolve_poster_ids(top_50, w)
             return {"status": "success", "data": top_50}
 
-        return _stats_cached(("top_movies", str(user_id), category, sort_by), 300, _work)
+        with playback_source(w):
+            return _stats_cached(("top_movies", str(user_id), category, sort_by, w), 300, _work)
     except Exception:
         return {"status": "error", "data": []}
 
 
 @router.get("/api/stats/user_details")
-def api_user_details(user_id: Optional[str] = None):
+def api_user_details(user_id: Optional[str] = None, which: int = 1):
+    w = 2 if int(which or 1) == 2 else 1
     def _work():
         try:
             where, params = get_base_filter(user_id)
@@ -420,9 +500,10 @@ def api_user_details(user_id: Optional[str] = None):
                 for r in l_res:
                     l = dict(r)
                     l['UserName'] = u_map.get(l['UserId'], "User")
-                    l['smart_poster'] = f"/api/proxy/smart_image?item_id={l['ItemId']}&type=Primary"
+                    l['smart_poster'] = "/api/proxy/smart_image?item_id=%s&type=Primary%s" % (
+                        l['ItemId'], "&which=2" if w == 2 else "")
                     logs.append(l)
-                resolve_poster_ids(logs)
+                resolve_poster_ids(logs, w)
 
             overview = {
                 "total_plays": total_plays,
@@ -483,7 +564,7 @@ def api_user_details(user_id: Optional[str] = None):
                     agg_fav[clean]["d"] += int(row_dict.get("d") or 0)
                 top_fav = max(agg_fav.values(), key=lambda x: x['d']) if agg_fav else None
                 if top_fav:
-                    resolve_poster_ids([top_fav])
+                    resolve_poster_ids([top_fav], w)
             except Exception:
                 pass
 
@@ -498,12 +579,22 @@ def api_user_details(user_id: Optional[str] = None):
             }}
         except Exception:
             return {"status": "error", "data": {"hourly": {}, "devices": [], "clients": [], "logs": []}}
-    return _stats_cached(("user_details", str(user_id)), 300, _work)
+    with playback_source(w):
+        return _stats_cached(("user_details", str(user_id), w), 300, _work)
 
 
 @router.get("/api/stats/chart")
 @router.get("/api/stats/trend")
-def api_chart_stats(user_id: Optional[str] = None, dimension: str = 'day'):
+def api_chart_stats(user_id: Optional[str] = None, dimension: str = 'day', which: int = 1):
+    w = 2 if int(which or 1) == 2 else 1
+    try:
+        with playback_source(w):
+            return _api_chart_stats_inner(user_id, dimension)
+    except Exception:
+        return {"status": "error", "data": {}}
+
+
+def _api_chart_stats_inner(user_id: Optional[str], dimension: str):
     try:
         where, params = get_base_filter(user_id)
         # 🔥 时区修复
@@ -522,7 +613,8 @@ def api_chart_stats(user_id: Optional[str] = None, dimension: str = 'day'):
     except: return {"status": "error", "data": {}}
 
 @router.get("/api/stats/poster_data")
-def api_poster_data(user_id: Optional[str] = None, period: str = 'all'):
+def api_poster_data(user_id: Optional[str] = None, period: str = 'all', which: int = 1):
+    w = 2 if int(which or 1) == 2 else 1
     def _work():
         try:
             where_base, params = get_base_filter(user_id)
@@ -634,13 +726,23 @@ def api_poster_data(user_id: Optional[str] = None, period: str = 'all'):
             }
         except Exception:
             return {"status": "error", "data": {"plays": 0, "hours": 0}}
-    return _stats_cached(("poster", str(user_id), period), 300, _work)
+    with playback_source(w):
+        return _stats_cached(("poster", str(user_id), period, w), 300, _work)
 
 
 @router.get("/api/stats/top_users_list")
-def api_top_users_list(period: str = 'all'):
+def api_top_users_list(period: str = 'all', which: int = 1):
+    w = 2 if int(which or 1) == 2 else 1
     try:
-        where_base, params = get_base_filter('all')
+        with playback_source(w):
+            where_base, params = get_base_filter('all')
+            return _api_top_users_list_inner(period, where_base, params)
+    except Exception:
+        return {"status": "error", "data": []}
+
+
+def _api_top_users_list_inner(period: str, where_base: str, params: list):
+    try:
         date_filter = ""
         # 🔥 时区修复
         if period == 'day': date_filter = " AND DateCreated >= date('now', 'localtime', 'start of day')"
@@ -662,7 +764,8 @@ def api_top_users_list(period: str = 'all'):
     except: return {"status": "error", "data": []}
 
 @router.get("/api/stats/badges")
-def api_badges(user_id: Optional[str] = None):
+def api_badges(user_id: Optional[str] = None, which: int = 1):
+    w = 2 if int(which or 1) == 2 else 1
     def _work():
         try:
             where, params = get_base_filter(user_id)
@@ -719,11 +822,21 @@ def api_badges(user_id: Optional[str] = None):
             return {"status": "success", "data": badges}
         except Exception:
             return {"status": "success", "data": []}
-    return _stats_cached(("badges", str(user_id)), 300, _work)
+    with playback_source(w):
+        return _stats_cached(("badges", str(user_id), w), 300, _work)
 
 
 @router.get("/api/stats/monthly_stats")
-def api_monthly_stats(user_id: Optional[str] = None):
+def api_monthly_stats(user_id: Optional[str] = None, which: int = 1):
+    w = 2 if int(which or 1) == 2 else 1
+    try:
+        with playback_source(w):
+            return _api_monthly_stats_inner(user_id)
+    except Exception:
+        return {"status": "error", "data": {}}
+
+
+def _api_monthly_stats_inner(user_id: Optional[str]):
     try:
         where_base, params = get_base_filter(user_id)
         # 🔥 时区修复

@@ -1,6 +1,7 @@
 import sqlite3
 import requests
 import datetime
+import json
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from app.core.config import cfg
@@ -66,9 +67,13 @@ def lookup_invite(code):
     if not raw:
         return None, "请输入邀请码"
     invite = query_db("SELECT * FROM invitations WHERE code = ?", (raw,), one=True)
-    if not invite and raw.upper() != raw:
-        # 用户输入小写也能匹配大写邀请码
-        invite = query_db("SELECT * FROM invitations WHERE code = ?", (raw.upper(),), one=True)
+    if not invite:
+        # 邀请码统一按小写 hex 存储；用户大小写混输/全大写也要能匹配
+        for variant in (raw.lower(), raw.upper()):
+            if variant != raw:
+                invite = query_db("SELECT * FROM invitations WHERE code = ?", (variant,), one=True)
+                if invite:
+                    break
     if not invite:
         return None, "无效的邀请码"
     try:
@@ -101,12 +106,90 @@ async def api_invite_check(code: str = ""):
     except (TypeError, ValueError):
         days = 0
     norm_code = str(_inv_get(invite, "code", "") or (code or "").strip())
+    scope = str(_inv_get(invite, "emby_scope", "1") or "1").strip() or "1"
+    try:
+        from app.core.emby_multi import emby2_configured
+        has_second = emby2_configured()
+    except Exception:
+        has_second = False
     return JSONResponse(content={
         "status": "success",
         "code": norm_code,
         "days": days,
         "days_text": "永久" if days == -1 else f"{days} 天",
+        "emby_scope": scope,
+        "scope_text": _scope_label(scope, has_second),
     })
+
+
+def _scope_label(scope: str, has_second: bool = True) -> str:
+    s = str(scope or "1").strip().lower()
+    if s == "both":
+        return "两台 Emby" if has_second else "第一台 Emby"
+    if s == "2":
+        return "第二台 Emby"
+    return "第一台 Emby"
+
+
+def _public_routes_json(fallback_host: str = "") -> str:
+    """注册成功后回给前端的「可访问节点」JSON 串。
+
+    历史坑：后台节点列表里会留一条 url 为空的占位行（比如
+    `[{"name":"极速主线路","url":"","is_main":true}]`），原样透出去后前端
+    会把它渲染成一行「名字有、地址空」的条目，用户看到的注册成功页就像
+    「不显示地址」。这里把没有 url 的节点全部丢掉，实在一个都没有才回退
+    到 emby_host，保证前端拿到的每一条都能真的连上。
+    """
+    raw = cfg.get("emby_public_url") or ""
+    out = []
+    try:
+        routes = json.loads(raw)
+        if isinstance(routes, list):
+            for r in routes:
+                if not isinstance(r, dict):
+                    continue
+                url = str(r.get("url") or "").strip().rstrip("/")
+                if not url:
+                    continue
+                out.append({
+                    "name": str(r.get("name") or "").strip() or "访问节点",
+                    "url": url,
+                    "is_main": bool(r.get("is_main")),
+                })
+    except Exception:
+        single = str(raw or "").strip().rstrip("/")
+        if single.startswith("http"):
+            out = [{"name": "默认推荐节点", "url": single, "is_main": True}]
+    if not out:
+        fb = str(fallback_host or "").strip().rstrip("/")
+        if fb:
+            out = [{"name": "默认推荐节点", "url": fb, "is_main": True}]
+    # 保证只有一条「极速推荐」标记
+    seen_main = False
+    for r in out:
+        if r["is_main"] and not seen_main:
+            seen_main = True
+        else:
+            r["is_main"] = False
+    if out and not seen_main:
+        out[0]["is_main"] = True
+    return json.dumps(out, ensure_ascii=False)
+
+
+def _avatars_of(host: str, key: str, uid: str):
+    """取某台 Emby 用户头像字节，失败返回 (None, '')。"""
+    try:
+        r = requests.get(
+            f"{host}/emby/Users/{uid}/Images/Primary",
+            params={"quality": 82, "maxHeight": 160, "maxWidth": 160, "api_key": key},
+            timeout=6,
+        )
+        if r.status_code == 200 and r.content:
+            ct = r.headers.get("Content-Type", "image/jpeg") or "image/jpeg"
+            return r.content, ct
+    except Exception:
+        pass
+    return None, ""
 
 
 @router.post("/api/register")
@@ -136,78 +219,93 @@ async def api_register(data: UserRegisterModel):
         if not host or not key:
             return JSONResponse(content={"status": "error", "message": "系统未配置 Emby 连接"})
 
-        res = requests.post(f"{host}/emby/Users/New?api_key={key}", json={"Name": data.username})
-        if res.status_code != 200:
-            return JSONResponse(content={"status": "error", "message": f"用户名可能已存在"})
-        
-        new_id = res.json()['Id']
+        # ===== 多 Emby：注册到哪几台（邀请码指定；无邀请码走开放注册默认值）=====
+        from app.core import emby_multi as _em
+        if invite is not None:
+            scope = str(_inv_get(invite, "emby_scope", "1") or "1").strip().lower()
+        else:
+            scope = str(cfg.get("open_reg_emby_scope", "both") or "both").strip().lower()
+        if scope not in ("1", "2", "both"):
+            scope = "1"
+        has_emby2 = _em.emby2_configured()
+        if scope in ("2", "both") and not has_emby2:
+            # 第二台未配置：降级为第一台，不因配置缺失阻断注册
+            scope = "1"
+        targets = [1, 2] if scope == "both" else ([2] if scope == "2" else [1])
 
-        pwd_res = requests.post(f"{host}/emby/Users/{new_id}/Password?api_key={key}", json={"Id": new_id, "NewPw": data.password})
-        if pwd_res.status_code not in [200, 204]:
-            requests.delete(f"{host}/emby/Users/{new_id}?api_key={key}")
-            return JSONResponse(content={"status": "error", "message": "密码设置失败"})
+        # ===== 用户名查重：不能与任意一台 Emby 或面板已有用户重复 =====
+        taken = _em.lookup_name_exists(data.username, check_emby2=has_emby2, q=query_db)
+        if taken.get("exists"):
+            return JSONResponse(content={"status": "error", "message": "用户名已被使用"})
 
-        p_res = requests.get(f"{host}/emby/Users/{new_id}?api_key={key}")
-        policy = p_res.json().get('Policy', {}) if p_res.status_code == 200 else {}
-        
-        policy['IsDisabled'] = False
-        policy['LoginAttemptsBeforeLockout'] = -1
-        
-        template_id = (invite['template_user_id'] if 'template_user_id' in invite.keys() else None) if invite is not None else None
-        
-        if template_id:
+        template_id = _inv_get(invite, "template_user_id", None) if invite is not None else None
+
+        # ===== 按范围逐台建号（两台时同名创建）；任一台失败则回滚已建账号 =====
+        created = []   # [(which, uid)]
+        for which in targets:
+            tpl_policy = None
             try:
-                src_res = requests.get(f"{host}/emby/Users/{template_id}?api_key={key}", timeout=5)
-                if src_res.status_code == 200:
-                    src_policy = src_res.json().get('Policy', {})
-                    
-                    policy['EnableAllFolders'] = src_policy.get('EnableAllFolders', True)
-                    policy['EnabledFolders'] = src_policy.get('EnabledFolders', [])
-                    policy['ExcludedSubFolders'] = src_policy.get('ExcludedSubFolders', [])
-                    
-                    # 🔥 同步所有连带的子权限
-                    policy['EnableContentDownloading'] = src_policy.get('EnableContentDownloading', True)
-                    policy['EnableSyncTranscoding'] = src_policy.get('EnableSyncTranscoding', True) 
-                    
-                    policy['EnableVideoPlaybackTranscoding'] = src_policy.get('EnableVideoPlaybackTranscoding', True)
-                    policy['EnablePlaybackRemuxing'] = src_policy.get('EnablePlaybackRemuxing', True)
-                    
-                    policy['EnableAudioPlaybackTranscoding'] = src_policy.get('EnableAudioPlaybackTranscoding', True)
-                    
-                    if 'MaxParentalRating' in src_policy:
-                        policy['MaxParentalRating'] = src_policy['MaxParentalRating']
-            except: pass
-            
-        requests.post(f"{host}/emby/Users/{new_id}/Policy?api_key={key}", json=policy)
+                if template_id:
+                    tpl_policy = _em.fetch_template_policy(which, template_id)
+            except Exception:
+                tpl_policy = None
+            policy = _em.build_register_policy(tpl_policy)
+            ok, res_id, code_status = _em._create_user_on(which, data.username, password=data.password, policy=policy)
+            if not ok:
+                # 建号失败：回滚此前已创建的账号
+                for w_done, u_done in created:
+                    _em._delete_user_on(w_done, u_done)
+                if str(res_id) == "exists":
+                    return JSONResponse(content={"status": "error", "message": "用户名已被使用"})
+                return JSONResponse(content={"status": "error", "message": f"用户名可能已存在" if code_status == 400 else str(res_id)})
+            created.append((which, res_id))
 
+        # ===== 记录同名映射：第一台 Id 为面板主键；只有第二台时也以该 Id 为主键 =====
+        e1_id = next((u for w, u in created if w == 1), "")
+        e2_id = next((u for w, u in created if w == 2), "")
+        primary_id = e1_id or e2_id
+        _em._save_link(data.username, emby1_id=e1_id or None, emby2_id=e2_id or None, primary_id=primary_id, q=query_db)
+
+        # ===== 写面板权益（users_meta 只存一份，以主键挂靠）=====
         expire_date = None
         inv_days = int(invite['days'] or 0) if invite is not None else open_days()
         if inv_days > 0:
             expire_dt = datetime.datetime.now() + datetime.timedelta(days=inv_days)
             expire_date = expire_dt.strftime("%Y-%m-%d")
-            query_db("INSERT INTO users_meta (user_id, expire_date, created_at) VALUES (?, ?, ?)", 
-                     (new_id, expire_date, datetime.datetime.now().isoformat()))
+            query_db("INSERT INTO users_meta (user_id, expire_date, created_at) VALUES (?, ?, ?)",
+                     (primary_id, expire_date, datetime.datetime.now().isoformat()))
         else:
             # 永久邀请码（白名单卡）：不设到期日，并直接标记为 VIP / 白名单账号
             query_db(
                 "INSERT INTO users_meta (user_id, expire_date, is_vip, created_at) VALUES (?, NULL, 1, ?)",
-                (new_id, datetime.datetime.now().isoformat()),
+                (primary_id, datetime.datetime.now().isoformat()),
             )
 
         if invite is not None:
             used_at = datetime.datetime.now().isoformat()
             query_db(
-                "UPDATE invitations SET used_count = COALESCE(used_count, 0) + 1, used_by = ?, used_at = ?, status = 1 WHERE code = ?", 
+                "UPDATE invitations SET used_count = COALESCE(used_count, 0) + 1, used_by = ?, used_at = ?, status = 1 WHERE code = ?",
                 (data.username, used_at, code)
             )
 
-        public_url = cfg.get("emby_public_url") or host 
+        # 两台都创建时，把头像从第一台同步到第二台（保持同名账号资料一致）
+        if e1_id and e2_id:
+            try:
+                h1, k1 = _em.raw_host_key(1)
+                img, ct = _avatars_of(h1, k1, e1_id)
+                if img:
+                    _em._copy_avatar_on(2, e2_id, img, ct)
+            except Exception:
+                pass
+
+        public_url = _public_routes_json(host)
         welcome_msg = cfg.get("welcome_message") or "请妥善保管您的账号密码。"
 
         return JSONResponse(content={
             "status": "success",
             "server_url": public_url,
-            "welcome_message": welcome_msg
+            "welcome_message": welcome_msg,
+            "emby_scope": scope,
         })
 
     except Exception as e:
@@ -222,59 +320,88 @@ async def api_login(data: LoginModel, request: Request):
             return JSONResponse(content={"status": "error", "message": f"尝试次数过多，请 {guard.describe(remain)}后再试"})
 
         host = cfg.get("emby_host")
-        if not host: 
+        if not host:
             return JSONResponse(content={"status": "error", "message": "请先在 config.yaml 配置 EMBY_HOST"})
-            
-        url = f"{host}/emby/Users/AuthenticateByName"
-        payload = {"Username": data.username, "Pw": data.password}
+
+        # ===== 多 Emby 登录：先第一台，401 再尝试第二台（已配置时）=====
+        from app.core import emby_multi as _em
         headers = {"X-Emby-Authorization": 'MediaBrowser Client="EmbyPulse", Device="Web", DeviceId="EmbyPulse", Version="1.0.0"'}
-        
-        res = requests.post(url, json=payload, headers=headers, timeout=10)
-        
-        if res.status_code == 200:
-            j = res.json()
-            user_info = j.get("User", {})
-            uid = user_info.get("Id")
-            uname = user_info.get("Name")
-            img_tag = user_info.get("PrimaryImageTag") or ""
-            is_admin = bool(user_info.get("Policy", {}).get("IsAdministrator", False))
+        login_targets = [1]
+        if _em.emby2_configured():
+            login_targets.append(2)
 
-            # 同一个入口：管理员进后台，普通会员进主面板的个人中心。
-            # 管理员顺手把 req_user 也写进去，用自己的身份看个人中心时不用再登。
-            if is_admin:
-                request.session["user"] = {
-                    "id": uid,
-                    "name": uname,
-                    "is_admin": True,
-                    "server_id": j.get("ServerId"),
-                    "PrimaryImageTag": img_tag,
-                }
-                request.session["req_user"] = {"Id": uid, "Name": uname, "PrimaryImageTag": img_tag}
+        last_status = 0
+        for which in login_targets:
+            if which == 1:
+                url = f"{host}/emby/Users/AuthenticateByName"
+                res = requests.post(url, json={"Username": data.username, "Pw": data.password}, headers=headers, timeout=10)
             else:
-                request.session.pop("user", None)
-                request.session["req_user"] = {"Id": uid, "Name": uname, "PrimaryImageTag": img_tag}
+                res = None
+                try:
+                    from app.core.media_adapter import media_api2
+                    res = media_api2.post("/Users/AuthenticateByName",
+                                          json={"Username": data.username, "Pw": data.password},
+                                          headers=headers, timeout=10)
+                except Exception:
+                    res = None
+                if res is None:
+                    continue
+            if res.status_code == 200:
+                j = res.json()
+                user_info = j.get("User", {})
+                uid = user_info.get("Id")
+                uname = user_info.get("Name")
+                img_tag = user_info.get("PrimaryImageTag") or ""
+                is_admin = bool(user_info.get("Policy", {}).get("IsAdministrator", False))
 
-            guard.record_success(request, data.username)
-            # 登录拿到的是明文密码：若已是强密码，顺手清掉弱密码宽限记录（例如在别处改过了）
-            try:
-                ok_pw, _why = check_password(data.password, uname)
-                if ok_pw:
-                    from app.services import weak_pw_guard as _wpg
-                    _wpg.clear_weak(uid, "web_login_strong")
-            except Exception:
-                pass
-            return JSONResponse(content={
-                "status": "success",
-                "role": "admin" if is_admin else "member",
-                "redirect": "/" if is_admin else "/me",
-                "name": uname,
-            })
-        
-        elif res.status_code == 401:
+                # 同一个入口：管理员进后台，普通会员进主面板的个人中心。
+                # 管理员顺手把 req_user 也写进去，用自己的身份看个人中心时不用再登。
+                # 多 Emby：第二台登录拿到的 Id 归一到面板规范主键（第一台同名 Id），
+                # 这样 users_meta 权益 / 积分 / 求片额度只存一份也能对上。
+                canon_uid = uid
+                try:
+                    canon_uid = _em.canonical_uid(uid, uname, q=query_db) or uid
+                except Exception:
+                    canon_uid = uid
+                if is_admin:
+                    request.session["user"] = {
+                        "id": canon_uid,
+                        "name": uname,
+                        "is_admin": True,
+                        "server_id": j.get("ServerId"),
+                        "PrimaryImageTag": img_tag,
+                    }
+                    request.session["req_user"] = {"Id": canon_uid, "Name": uname, "PrimaryImageTag": img_tag,
+                                                   "EmbyInstance": which, "EmbyRawId": uid}
+                else:
+                    request.session.pop("user", None)
+                    request.session["req_user"] = {"Id": canon_uid, "Name": uname, "PrimaryImageTag": img_tag,
+                                                   "EmbyInstance": which, "EmbyRawId": uid}
+
+                guard.record_success(request, data.username)
+                # 登录拿到的是明文密码：若已是强密码，顺手清掉弱密码宽限记录（例如在别处改过了）
+                try:
+                    ok_pw, _why = check_password(data.password, uname)
+                    if ok_pw:
+                        from app.services import weak_pw_guard as _wpg
+                        _wpg.clear_weak(uid, "web_login_strong")
+                except Exception:
+                    pass
+                return JSONResponse(content={
+                    "status": "success",
+                    "role": "admin" if is_admin else "member",
+                    "redirect": "/" if is_admin else "/me",
+                    "name": uname,
+                })
+            last_status = res.status_code
+            if res.status_code != 401:
+                return JSONResponse(content={"status": "error", "message": f"Emby 连接失败: {res.status_code}"})
+
+        if last_status == 401:
             guard.record_failure(request, data.username)
             return JSONResponse(content={"status": "error", "message": "账号或密码错误"})
-        else: return JSONResponse(content={"status": "error", "message": f"Emby 连接失败: {res.status_code}"})
-            
+        return JSONResponse(content={"status": "error", "message": f"Emby 连接失败: {last_status}"})
+
     except Exception as e: return JSONResponse(content={"status": "error", "message": f"登录异常: {str(e)}"})
 
 

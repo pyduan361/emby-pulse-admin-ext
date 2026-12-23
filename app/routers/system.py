@@ -29,7 +29,13 @@ def api_get_settings(request: Request):
             "notify_user_login": cfg.get("notify_user_login", False),
             "notify_item_deleted": cfg.get("notify_item_deleted", False),
             "reg_limit": cfg.get("reg_limit", 0),
-            "open_reg": 1 if open_reg_enabled() else 0
+            "open_reg": 1 if open_reg_enabled() else 0,
+            # 多 Emby：第二台配置
+            "emby2_host": cfg.get("emby2_host", ""),
+            "emby2_api_key": cfg.get("emby2_api_key", ""),
+            "emby2_public_url": cfg.get("emby2_public_url", ""),
+            "emby2_label": cfg.get("emby2_label", "第二台 Emby"),
+            "open_reg_emby_scope": cfg.get("open_reg_emby_scope", "both"),
         }
     }
 
@@ -66,9 +72,43 @@ def api_update_settings(data: SettingsModel, request: Request):
     cfg["notify_item_deleted"] = getattr(data, "notify_item_deleted", False)
     cfg["reg_limit"] = getattr(data, "reg_limit", 0) or 0
     cfg["open_reg"] = 1 if getattr(data, "open_reg", 0) else 0
-    
+
+    # ===== 多 Emby：第二台 Emby 配置（非必填；填了就校验连通性，留空表示停用第二台）=====
+    e2_host = (getattr(data, "emby2_host", "") or "").strip().rstrip('/')
+    e2_key = (getattr(data, "emby2_api_key", "") or "").strip()
+    if e2_host and e2_key:
+        try:
+            from app.core import emby_multi as _em
+            r2 = requests.get(
+                f"{e2_host}/emby/System/Info",
+                headers={"X-Emby-Token": e2_key},
+                timeout=5,
+            )
+            if r2.status_code != 200:
+                return {"status": "error", "message": "第二台 Emby 无法连接，请检查地址或 API Key"}
+        except Exception:
+            return {"status": "error", "message": "第二台 Emby 服务器地址无法访问"}
+    elif e2_host or e2_key:
+        return {"status": "error", "message": "第二台 Emby 需同时填写 Host 与 API Key（或两项都留空停用）"}
+    cfg["emby2_host"] = e2_host
+    cfg["emby2_api_key"] = e2_key
+    cfg["emby2_public_url"] = (getattr(data, "emby2_public_url", "") or "").strip().rstrip('/')
+    cfg["emby2_label"] = (getattr(data, "emby2_label", "") or "第二台 Emby").strip() or "第二台 Emby"
+    _sc = str(getattr(data, "open_reg_emby_scope", "both") or "both").strip().lower()
+    if _sc not in ("1", "2", "both"):
+        _sc = "both"
+    if _sc in ("2", "both") and not (e2_host and e2_key):
+        _sc = "1"
+    cfg["open_reg_emby_scope"] = _sc
+
     save_config()
-    
+    # 第二台连接信息变化后清掉用户缓存，保证后续列表 / 状态立即按新配置生效
+    try:
+        from app.core import users_cache as _uc
+        _uc.invalidate()
+    except Exception:
+        pass
+
     return {"status": "success", "message": "配置已保存"}
 
 @router.post("/api/settings/test_tmdb")

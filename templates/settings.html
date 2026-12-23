@@ -124,6 +124,60 @@
             </div>
         </div>
 
+        <div class="apple-card flex flex-col h-full p-5 md:p-6 lg:col-span-2 xl:col-span-2">
+            <h3 class="text-[15px] font-bold text-gray-800 dark:text-gray-200 mb-6 flex items-center shrink-0">
+                <div class="w-8 h-8 rounded-lg bg-brand-50 dark:bg-brand-500/10 text-brand-500 flex items-center justify-center mr-3 shadow-sm"><i class="fa-solid fa-layer-group text-sm"></i></div>
+                第二台 Emby（同名用户合并管理）
+            </h3>
+            <div class="flex-1 grid grid-cols-1 md:grid-cols-3 gap-5">
+                <div>
+                    <label class="block text-[11px] font-bold text-gray-500 dark:text-gray-400 mb-2 uppercase tracking-wider pl-1">第二台 Emby 内网地址 (Host)</label>
+                    <input type="text" id="emby2_host" class="w-full px-4 py-3 rounded-xl border border-transparent bg-gray-100 hover:bg-gray-200 dark:bg-apple-hoverDark dark:hover:bg-apple-activeDark text-[13px] font-mono text-gray-800 dark:text-gray-100 focus:bg-white dark:focus:bg-black/30 focus:ring-2 focus:ring-brand-500/50 outline-none transition-all placeholder-gray-400" placeholder="http://172.17.0.1:8097（留空 = 不启用第二台）">
+                </div>
+                <div>
+                    <label class="block text-[11px] font-bold text-gray-500 dark:text-gray-400 mb-2 uppercase tracking-wider pl-1">第二台系统 API Key</label>
+                    <div class="relative">
+                        <input type="password" id="emby2_api_key" class="w-full px-4 pr-10 py-3 rounded-xl border border-transparent bg-gray-100 hover:bg-gray-200 dark:bg-apple-hoverDark dark:hover:bg-apple-activeDark text-[13px] font-mono text-gray-800 dark:text-gray-100 focus:bg-white dark:focus:bg-black/30 focus:ring-2 focus:ring-brand-500/50 outline-none transition-all">
+                        <button type="button" onclick="toggleShow('emby2_api_key')" class="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 text-gray-400 hover:text-brand-500 transition-colors flex items-center justify-center">
+                            <i id="icon-emby2_api_key" class="fa-solid fa-eye text-sm"></i>
+                        </button>
+                    </div>
+                </div>
+                <div>
+                    <label class="block text-[11px] font-bold text-gray-500 dark:text-gray-400 mb-2 uppercase tracking-wider pl-1">第二台对外访问地址 (可选)</label>
+                    <input type="text" id="emby2_public_url" class="w-full px-4 py-3 rounded-xl border border-transparent bg-gray-100 hover:bg-gray-200 dark:bg-apple-hoverDark dark:hover:bg-apple-activeDark text-[13px] font-mono text-gray-800 dark:text-gray-100 focus:bg-white dark:focus:bg-black/30 focus:ring-2 focus:ring-brand-500/50 outline-none transition-all placeholder-gray-400" placeholder="https://emby2.example.com">
+                </div>
+            </div>
+            <div class="mt-4 text-[10.5px] text-gray-500 dark:text-gray-400 leading-relaxed pl-1">
+                填写后自动启用「两台 Emby 同名用户合并管理」：两台同名账号在面板中合并为同一用户；注册、删除、权益修改会按该用户所在的 Emby 同步执行。两项都留空即保持单台模式。
+            </div>
+        </div>
+
+        <div class="apple-card flex flex-col h-full p-5 md:p-6">
+            <h3 class="text-[15px] font-bold text-gray-800 dark:text-gray-200 mb-6 flex items-center shrink-0">
+                <div class="w-8 h-8 rounded-lg bg-brand-50 dark:bg-brand-500/10 text-brand-500 flex items-center justify-center mr-3 shadow-sm"><i class="fa-solid fa-user-plus text-sm"></i></div>
+                开放注册落点
+            </h3>
+            <div class="flex-1 flex flex-col justify-between space-y-5">
+                <div>
+                    <label class="block text-[11px] font-bold text-gray-500 dark:text-gray-400 mb-2 uppercase tracking-wider pl-1">免邀请码注册默认创建到</label>
+                    <select id="open_reg_emby_scope" class="w-full px-4 py-3 rounded-xl border border-transparent bg-gray-100 hover:bg-gray-200 dark:bg-apple-hoverDark dark:hover:bg-apple-activeDark text-[13px] text-gray-800 dark:text-gray-100 focus:bg-white dark:focus:bg-black/30 focus:ring-2 focus:ring-brand-500/50 outline-none transition-all cursor-pointer">
+                        <option value="both">两台 Emby 都有（同名创建）</option>
+                        <option value="1">仅第一台 Emby</option>
+                        <option value="2">仅第二台 Emby</option>
+                    </select>
+                    <p class="text-[10.5px] text-gray-500 dark:text-gray-400 leading-relaxed mt-2.5 pl-1">
+                        仅作用于<strong class="text-gray-700 dark:text-gray-300">未使用邀请码</strong>的开放注册；带邀请码注册时，以邀请码自身指定的范围为准。
+                    </p>
+                </div>
+                <div class="bg-amber-50/80 dark:bg-amber-500/10 p-3.5 rounded-xl border border-amber-100 dark:border-amber-500/20 shadow-sm">
+                    <p class="text-[11px] text-amber-800 dark:text-amber-300 leading-relaxed font-medium">
+                        <i class="fa-solid fa-triangle-exclamation mr-1"></i> 第二台 Emby 未配置时，选「两台」或「仅第二台」会自动回落到第一台建号。
+                    </p>
+                </div>
+            </div>
+        </div>
+
         <div class="apple-card flex flex-col h-full lg:col-span-2 p-5 md:p-6">
             <h3 class="text-[15px] font-bold text-gray-800 dark:text-gray-200 mb-6 flex items-center shrink-0">
                 <div class="w-8 h-8 rounded-lg bg-emerald-50 dark:bg-emerald-500/10 text-emerald-500 flex items-center justify-center mr-3 shadow-sm"><i class="fa-solid fa-globe text-sm"></i></div> 
@@ -379,6 +433,10 @@ async function loadSettings() {
         const d = json.data;
         document.getElementById('emby_host').value = d.emby_host || '';
         document.getElementById('emby_api_key').value = d.emby_api_key || '';
+        document.getElementById('emby2_host').value = d.emby2_host || '';
+        document.getElementById('emby2_api_key').value = d.emby2_api_key || '';
+        document.getElementById('emby2_public_url').value = d.emby2_public_url || '';
+        document.getElementById('open_reg_emby_scope').value = d.open_reg_emby_scope || 'both';
         document.getElementById('tmdb_api_key').value = d.tmdb_api_key || '';
         document.getElementById('proxy_url').value = d.proxy_url || '';
         document.getElementById('webhook_token').value = d.webhook_token || '';
@@ -604,6 +662,10 @@ async function saveSettings() {
         server_type: document.querySelector('input[name="server_type"]:checked')?.value || 'emby',
         emby_host: document.getElementById('emby_host').value,
         emby_api_key: document.getElementById('emby_api_key').value,
+        emby2_host: document.getElementById('emby2_host').value,
+        emby2_api_key: document.getElementById('emby2_api_key').value,
+        emby2_public_url: document.getElementById('emby2_public_url').value,
+        open_reg_emby_scope: document.getElementById('open_reg_emby_scope').value,
         tmdb_api_key: document.getElementById('tmdb_api_key').value,
         proxy_url: document.getElementById('proxy_url').value,
         webhook_token: document.getElementById('webhook_token').value,

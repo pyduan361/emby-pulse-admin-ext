@@ -16,10 +16,11 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import PlainTextResponse
 from typing import Optional, List, Dict, Any
 from app.core.config import cfg
-from app.core.database import query_db, get_base_filter
+from app.core.database import query_db, get_base_filter, playback_source
 from app.core.media_adapter import media_api
 from app.core import users_cache
 
+import contextvars
 import datetime
 import logging
 import re
@@ -100,9 +101,11 @@ def _rebuild_async(key: str, build):
             return
         _REBUILDING.add(key)
 
+    _ctx = contextvars.copy_context()
+
     def _run():
         try:
-            build()
+            _ctx.run(build)
         except Exception as e:
             logger.warning("[报表] 后台重建 %s 失败: %s | %s",
                            key, type(e).__name__, str(e)[:100])
@@ -197,6 +200,12 @@ def _ov_warm_start():
             return
         _OV_WARM_ON = True
     threading.Thread(target=_ov_warm_loop, daemon=True, name="ov-warm").start()
+
+
+def _ctx_submit(pool, fn, *args, **kwargs):
+    """提交线程池任务时带上当前 contextvars（否则 which=2 的播放来源会丢）。"""
+    ctx = contextvars.copy_context()
+    return pool.submit(ctx.run, fn, *args, **kwargs)
 
 
 # --------------------------------------------------------------------------
@@ -316,25 +325,32 @@ def _kpis(where, params):
 def api_overview(range: str = "7d",
                  start: Optional[str] = None,
                  end: Optional[str] = None,
-                 user_id: Optional[str] = None):
-    """区间 KPI + 环比 + 趋势序列。"""
+                 user_id: Optional[str] = None,
+                 which: int = 1):
+    """区间 KPI + 环比 + 趋势序列。which：读哪一台 Emby 的播放统计。"""
+    w_src = 2 if int(which or 1) == 2 else 1
     # 只记「真人请求」的活跃时间，预热线程自己刷新不算，否则永远退不出预热。
     if threading.current_thread().name != "ov-warm":
         _OV_LAST_HIT[0] = time.time()
-    ck = "ov:%s:%s:%s:%s" % (range, start, end, user_id)
+    ck = "ov:%s:%s:%s:%s:%d" % (range, start, end, user_id, w_src)
     cached = _cache_get(ck)
     if cached:
         _ov_warm_start()
         return {"status": "success", "data": cached}
 
+    with playback_source(w_src):
+        return _build_overview_data(ck, range, start, end, user_id, w_src)
+
+
+def _build_overview_data(ck, range, start, end, user_id, w_src):
     s, e, ps, label, bucket = resolve_range(range, start, end)
     w, p = _where(user_id, s, e)
     pw, pp = _where(user_id, ps, s)
 
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(max_workers=2) as ex:
-        f_cur = ex.submit(_kpis, w, p)
-        f_prev = ex.submit(_kpis, pw, pp)
+        f_cur = _ctx_submit(ex, _kpis, w, p)
+        f_prev = _ctx_submit(ex, _kpis, pw, pp)
         cur, prev = f_cur.result(), f_prev.result()
 
     # 趋势序列
@@ -372,6 +388,7 @@ def api_overview(range: str = "7d",
         },
         "avg_minutes_per_user": avg,
         "series": series,
+        "which": w_src,
     }
     _cache_set(ck, data)
     _ov_warm_start()
@@ -505,14 +522,17 @@ def _device_dist(where, params, limit: int = 8, total: Optional[int] = None,
 def api_distribution(range: str = "7d",
                      start: Optional[str] = None,
                      end: Optional[str] = None,
-                     user_id: Optional[str] = None):
+                     user_id: Optional[str] = None,
+                     which: int = 1):
     """客户端 / 播放方式 / 设备 / 内容类型 分布。"""
-    ck = "dist:%s:%s:%s:%s" % (range, start, end, user_id)
-    data = _swr(ck, lambda: _build_distribution(ck, range, start, end, user_id))
+    w_src = 2 if int(which or 1) == 2 else 1
+    ck = "dist:%s:%s:%s:%s:%d" % (range, start, end, user_id, w_src)
+    with playback_source(w_src):
+        data = _swr(ck, lambda: _build_distribution(ck, range, start, end, user_id, w_src))
     return {"status": "success", "data": data}
 
 
-def _build_distribution(ck, range, start, end, user_id):
+def _build_distribution(ck, range, start, end, user_id, w_src=1):
     s, e, _ps, label, _b = resolve_range(range, start, end)
     w, p = _where(user_id, s, e)
 
@@ -559,13 +579,19 @@ def _build_distribution(ck, range, start, end, user_id):
 def api_heatmap(range: str = "30d",
                 start: Optional[str] = None,
                 end: Optional[str] = None,
-                user_id: Optional[str] = None):
+                user_id: Optional[str] = None,
+                which: int = 1):
     """24 小时活跃分布（按开始播放次数）。"""
-    ck = "heat:%s:%s:%s:%s" % (range, start, end, user_id)
+    w_src = 2 if int(which or 1) == 2 else 1
+    ck = "heat:%s:%s:%s:%s:%d" % (range, start, end, user_id, w_src)
     cached = _cache_get(ck)
     if cached:
         return {"status": "success", "data": cached}
+    with playback_source(w_src):
+        return _build_heatmap_data(ck, range, start, end, user_id)
 
+
+def _build_heatmap_data(ck, range, start, end, user_id):
     s, e, _ps, label, _b = resolve_range(range, start, end)
     w, p = _where(user_id, s, e)
     rows = _rows(
@@ -627,38 +653,70 @@ def _title_key(name: str) -> str:
     return s or _series_of(name)
 
 
-def _admin_id():
+def _api_of(which=1):
+    """按台号取 Emby 适配器（海报/详情要跟着仪表盘来源走）。"""
+    try:
+        if int(which or 1) == 2:
+            from app.core import emby_multi as _em
+            if _em.emby2_configured():
+                return _em.adapter_of(2)
+    except Exception:
+        pass
+    return media_api
+
+
+def _poster_url(item_id, which=1):
+    base = "/api/proxy/smart_image?item_id=%s&type=Primary" % item_id
+    return base + ("&which=2" if int(which or 1) == 2 else "")
+
+
+def _admin_id(which=1):
     """管理员用户 ID。/Items/{id} 在 Emby 上会 404，必须走 /Users/{uid}/Items/{id}。
 
     以前这里单独打一次 /Users（1.7MB / 1.9s），和用户页、用户名映射各拉一遍。
     现在统一走 app.core.users_cache，同一份数据全站共用一次上游往返。
+    which=2 时取第二台的管理员 ID（第二台用户少，单独查一次并缓存）。
     """
-    cached = _cache_get("admin:id")
+    w = 2 if int(which or 1) == 2 else 1
+    ck = "admin:id" if w == 1 else "admin:id:2"
+    cached = _cache_get(ck)
     if cached is not None:
         return cached or None
+    out = ""
     try:
-        out = users_cache.get_admin_id()
+        if w == 1:
+            out = users_cache.get_admin_id()
+        else:
+            from app.core import emby_multi as _em
+            users = _em._fetch_users(2) or []
+            for u in users:
+                if (u.get("Policy") or {}).get("IsAdministrator"):
+                    out = str(u.get("Id") or "")
+                    break
+            if not out and users:
+                out = str(users[0].get("Id") or "")
     except Exception as e:
         logger.warning("[报表] 取管理员 ID 失败: %s", type(e).__name__)
         out = ""
-    _cache_set("admin:id", out)
+    _cache_set(ck, out)
     return out or None
 
 
-def _item_detail(item_id: str):
+def _item_detail(item_id: str, which=1):
     """按 id 取条目详情（带缓存）。"""
     iid = str(item_id or "")
     if not iid:
         return {}
-    ck = "item:%s" % iid
+    w = 2 if int(which or 1) == 2 else 1
+    ck = ("item:%s" % iid) if w == 1 else ("item:2:%s" % iid)
     cached = _cache_get(ck)
     if cached is not None:
         return cached
     out = {}
-    admin = _admin_id()
+    admin = _admin_id(w)
     if admin:
         try:
-            res = media_api.get("/Users/%s/Items/%s" % (admin, iid), timeout=6)
+            res = _api_of(w).get("/Users/%s/Items/%s" % (admin, iid), timeout=6)
             if res.status_code == 200:
                 out = res.json() or {}
         except Exception as e:
@@ -667,29 +725,31 @@ def _item_detail(item_id: str):
     return out
 
 
-def _poster_for(item_id: str, item_type: str):
+def _poster_for(item_id: str, item_type: str, which=1):
     """剧集取所属剧集主图，电影取自身。整数 ItemId 也能直接查。"""
     try:
         iid = str(item_id or "")
         if not iid:
             return None
+        w = 2 if int(which or 1) == 2 else 1
         if str(item_type) == "Episode":
-            det = _item_detail(iid)
+            det = _item_detail(iid, w)
             sid = det.get("SeriesId")
             if sid:
-                return "/api/proxy/smart_image?item_id=%s&type=Primary" % sid
-        return "/api/proxy/smart_image?item_id=%s&type=Primary" % iid
+                return _poster_url(sid, w)
+        return _poster_url(iid, w)
     except Exception:
         return None
 
 
-def _poster_map(items):
+def _poster_map(items, which=1):
     """批量取「剧集 ItemId → 所属剧 SeriesId」。
 
     原来 Top10 里每个 Episode 都单开一次 ``/Users/{admin}/Items/{id}``，
     即使 6 路并发也要 1s 以上；Emby 支持 ``/Items?Ids=a,b,c`` 一次拿一批，
     同样的数据一次往返就够。失败时返回空 dict，调用方回退到单片查询。
     """
+    w = 2 if int(which or 1) == 2 else 1
     ids = []
     for it in items or []:
         iid = str(it.get("item_id") or "")
@@ -697,12 +757,12 @@ def _poster_map(items):
             ids.append(iid)
     if not ids:
         return {}
-    admin = _admin_id()
+    admin = _admin_id(w)
     if not admin:
         return {}
     out = {}
     try:
-        res = media_api.get(
+        res = _api_of(w).get(
             "/Users/%s/Items?Ids=%s&Fields=SeriesId" % (admin, ",".join(ids[:50])),
             timeout=8)
         if res.status_code != 200:
@@ -717,13 +777,14 @@ def _poster_map(items):
     return out
 
 
-def _fill_posters(items):
+def _fill_posters(items, which=1):
     """给榜单条目补海报：先批量解析 SeriesId，剩下少量再并发单片补。"""
-    sid_map = _poster_map(items)
+    w = 2 if int(which or 1) == 2 else 1
+    sid_map = _poster_map(items, w)
     for it in items:
         sid = sid_map.get(str(it.get("item_id") or ""))
         if sid:
-            it["poster"] = "/api/proxy/smart_image?item_id=%s&type=Primary" % sid
+            it["poster"] = _poster_url(sid, w)
 
     rest = [it for it in items if "poster" not in it]
     if not rest:
@@ -731,13 +792,13 @@ def _fill_posters(items):
     from concurrent.futures import ThreadPoolExecutor
     try:
         with ThreadPoolExecutor(max_workers=6) as ex:
-            posters = list(ex.map(lambda it: _poster_for(it["item_id"], it["item_type"]), rest))
+            posters = list(ex.map(lambda it: _poster_for(it["item_id"], it["item_type"], w), rest))
         for it, url in zip(rest, posters):
             it["poster"] = url
     except Exception as ex_:
         logger.warning("[报表] 海报并发失败: %s", type(ex_).__name__)
         for it in rest:
-            it["poster"] = "/api/proxy/smart_image?item_id=%s&type=Primary" % it["item_id"]
+            it["poster"] = _poster_url(it["item_id"], w)
 
 
 @router.get("/api/stats/top_content")
@@ -746,14 +807,17 @@ def api_top_content(range: str = "7d",
                     end: Optional[str] = None,
                     user_id: Optional[str] = None,
                     limit: int = 10,
-                    category: str = "all"):
+                    category: str = "all",
+                    which: int = 1):
     """热门内容榜：按剧名聚合（电影/剧集分开），带海报与平均时长。"""
-    ck = "top:%s:%s:%s:%s:%s:%s" % (range, start, end, user_id, limit, category)
-    data = _swr(ck, lambda: _build_top_content(ck, range, start, end, user_id, limit, category))
+    w_src = 2 if int(which or 1) == 2 else 1
+    ck = "top:%s:%s:%s:%s:%s:%s:%d" % (range, start, end, user_id, limit, category, w_src)
+    with playback_source(w_src):
+        data = _swr(ck, lambda: _build_top_content(ck, range, start, end, user_id, limit, category, w_src))
     return {"status": "success", "data": data}
 
 
-def _build_top_content(ck, range, start, end, user_id, limit, category):
+def _build_top_content(ck, range, start, end, user_id, limit, category, w_src=1):
     s, e, _ps, label, _b = resolve_range(range, start, end)
     w, p = _where(user_id, s, e)
     if category in ("Movie", "Episode"):
@@ -792,7 +856,7 @@ def _build_top_content(ck, range, start, end, user_id, limit, category):
 
     items = sorted(agg.values(), key=lambda x: (-x["plays"], -x["secs"]))[:max(1, min(int(limit), 50))]
 
-    _fill_posters(items)
+    _fill_posters(items, w_src)
 
     for it in items:
         it["avg_secs"] = int(it["secs"] / it["plays"]) if it["plays"] else 0
@@ -1218,25 +1282,33 @@ _LIVE_STALE = 45.0
 _LIVE_KEY = "live:sessions"
 
 
-def _fetch_live_sessions():
+def _fetch_live_sessions(which: int = 1):
     """抓一次上游会话并转成面板结构；上游不可用时返回 None。
 
     ``/Sessions`` 会把这台服历史上连过的所有客户端全吐出来（实测 586 条 /
     470KB / 2.4~3.8s），而面板只用其中正在播放的几条。按活跃时间过滤后
     同样 4 条、25KB、0.4s；过滤请求失败再退回全量，宁可慢不丢数据。
+
+    which：取哪一台 Emby 的会话（仪表盘按来源切换时要分开取）。
     """
+    api = media_api
+    try:
+        from app.core import emby_multi as _em
+        api = _em.adapter_of(2) if int(which) == 2 else media_api
+    except Exception:
+        api = media_api
     out = []
     try:
         res = None
         try:
-            res = media_api.get("/Sessions?ActiveWithinSeconds=3600", timeout=6)
+            res = api.get("/Sessions?ActiveWithinSeconds=3600", timeout=6)
             if res.status_code != 200:
                 res = None
         except Exception as e:
             logger.warning("[报表] 实时会话过滤查询失败，改全量: %s", type(e).__name__)
             res = None
         if res is None:
-            res = media_api.get("/Sessions", timeout=6)
+            res = api.get("/Sessions", timeout=6)
         if res.status_code != 200:
             return None
         for s in (res.json() or []):
@@ -1248,7 +1320,11 @@ def _fetch_live_sessions():
 
             # 剧集取剧集主图，别用单集截图
             img_id = item.get("SeriesId") or item.get("ParentId") or item.get("Id")
-            poster = "/api/proxy/smart_image?item_id=%s&type=Primary" % img_id if img_id else None
+            poster = None
+            if img_id:
+                poster = "/api/proxy/smart_image?item_id=%s&type=Primary" % img_id
+                if int(which) == 2:
+                    poster += "&which=2"
 
             total = _ticks_to_sec(item.get("RunTimeTicks"))
             pos = _ticks_to_sec(ps.get("PositionTicks"))
@@ -1305,21 +1381,27 @@ def _fetch_live_sessions():
     return out
 
 
-def _build_live_sessions():
-    data = _fetch_live_sessions()
+def _build_live_sessions(which: int = 1):
+    key = _LIVE_KEY if int(which) == 1 else "%s:%d" % (_LIVE_KEY, int(which))
+    data = _fetch_live_sessions(which)
     if data is not None:
-        _cache_set(_LIVE_KEY, data)
+        _cache_set(key, data)
         return data
     # 上游这一轮挂了：给旧值，别让卡片突然变空
-    old, _age = _cache_peek(_LIVE_KEY)
+    old, _age = _cache_peek(key)
     return old or []
 
 
 @router.get("/api/stats/live_sessions")
-def api_live_sessions():
-    """精简版实时会话：谁在看什么、进度、分辨率、码率、播放方式。"""
-    data = _swr(_LIVE_KEY, _build_live_sessions, ttl=_LIVE_TTL, stale=_LIVE_STALE)
-    return {"status": "success", "data": data, "count": len(data)}
+def api_live_sessions(which: int = 1):
+    """精简版实时会话：谁在看什么、进度、分辨率、码率、播放方式。
+
+    which：按台取（1=第一台，2=第二台），仪表盘切换来源时用。
+    """
+    w = 2 if int(which or 1) == 2 else 1
+    key = _LIVE_KEY if w == 1 else "%s:%d" % (_LIVE_KEY, w)
+    data = _swr(key, lambda: _build_live_sessions(w), ttl=_LIVE_TTL, stale=_LIVE_STALE)
+    return {"status": "success", "data": data, "count": len(data), "which": w}
 
 
 # --------------------------------------------------------------------------

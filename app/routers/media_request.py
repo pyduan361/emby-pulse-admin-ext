@@ -203,19 +203,51 @@ def request_system_login(data: RequestLoginModel, request: Request):
     if not host: return {"status": "error", "message": "未配置 Emby 服务器"}
     headers = {"X-Emby-Authorization": 'MediaBrowser Client="EmbyPulse", Device="Web", DeviceId="PulseRequestApp", Version="2.0"'}
     try:
-        res = requests.post(f"{host}/emby/Users/AuthenticateByName", json={"Username": data.username, "Pw": data.password}, headers=headers, timeout=8)
-        if res.status_code == 200:
+        # ===== 多 Emby：先第一台，401 再尝试第二台（已配置时）=====
+        from app.core import emby_multi as _em
+        targets = [1]
+        if _em.emby2_configured():
+            targets.append(2)
+        res = None
+        which_ok = 1
+        for which in targets:
+            if which == 1:
+                rr = requests.post(f"{host}/emby/Users/AuthenticateByName", json={"Username": data.username, "Pw": data.password}, headers=headers, timeout=8)
+            else:
+                try:
+                    from app.core.media_adapter import media_api2
+                    rr = media_api2.post("/Users/AuthenticateByName",
+                                         json={"Username": data.username, "Pw": data.password},
+                                         headers=headers, timeout=8)
+                except Exception:
+                    rr = None
+                if rr is None:
+                    continue
+            res = rr
+            if rr.status_code == 200:
+                which_ok = which
+                break
+        if res is not None and res.status_code == 200:
             user_info = res.json().get("User", {})
+            raw_uid = user_info.get("Id")
+            # 多 Emby：第二台登录的 Id 归一到面板规范主键（第一台同名 Id），权益只存一份
+            canon_uid = raw_uid
+            try:
+                canon_uid = _em.canonical_uid(raw_uid, user_info.get("Name") or "") or raw_uid
+            except Exception:
+                canon_uid = raw_uid
             request.session["req_user"] = {
-                "Id": user_info.get("Id"),
+                "Id": canon_uid,
                 "Name": user_info.get("Name"),
                 "date_created": user_info.get("DateCreated") or "",
                 "PrimaryImageTag": user_info.get("PrimaryImageTag") or "",
+                "EmbyInstance": which_ok,
+                "EmbyRawId": raw_uid,
             }
             # 同一个入口：管理员从用户中心登录，也直接拿到后台权限
             if user_info.get("Policy", {}).get("IsAdministrator"):
                 request.session["user"] = {
-                    "id": user_info.get("Id"),
+                    "id": canon_uid,
                     "name": user_info.get("Name"),
                     "is_admin": True,
                     "server_id": res.json().get("ServerId"),
@@ -260,11 +292,19 @@ def check_auth(request: Request):
             created_at = str(user.get("date_created") or "")
         if not created_at and user_id:
             try:
+                # 多 Emby：第二台会话按原始 Id 回查所在实例的创建时间
                 host = str(cfg.get("emby_host") or "").rstrip("/")
                 key = cfg.get("emby_api_key")
+                _raw_uid = str(user.get("EmbyRawId") or user_id)
+                if int(user.get("EmbyInstance") or 1) == 2:
+                    try:
+                        host = str(cfg.get("emby2_host") or "").rstrip("/")
+                        key = cfg.get("emby2_api_key")
+                    except Exception:
+                        pass
                 if host and key:
                     resp = requests.get(
-                        f"{host}/emby/Users/{user_id}",
+                        f"{host}/emby/Users/{_raw_uid}",
                         params={"api_key": key}, timeout=4,
                     )
                     if resp.status_code == 200:
@@ -307,11 +347,49 @@ def check_auth(request: Request):
             except Exception:
                 pass
         emby_url = cfg.get("emby_public_url") or cfg.get("emby_external_url") or cfg.get("emby_host") or ""
+        # ===== 多 Emby：所在 Emby 状态（仅第一台 / 仅第二台 / 两台都有）=====
+        emby_status = ""
+        emby_status_short = ""
+        in1, in2 = False, False
+        try:
+            from app.core import emby_multi as _em
+            uname = str(user.get("Name") or "")
+            # 先查同名映射表，再以两台 Emby 实际存在的账号为准（兼容没有映射的老数据）
+            link = _em.link_row(uname) if uname else None
+            e1 = str((link or {}).get("emby1_id") or "").strip()
+            e2 = str((link or {}).get("emby2_id") or "").strip()
+            if not e1 and user_id and int(user.get("EmbyInstance") or 1) == 1:
+                e1 = str(user_id)
+            if _em.emby2_configured():
+                try:
+                    from app.core.users_cache import get_users as _gu, get_users2 as _gu2
+                    u1, _e1 = _gu()
+                    u2, _e2 = _gu2()
+                    lk = (uname or "").strip().lower()
+                    in1 = any(str((x.get("Name") or "")).strip().lower() == lk for x in (u1 or []))
+                    in2 = any(str((x.get("Name") or "")).strip().lower() == lk for x in (u2 or []))
+                    # 缓存可能还没热起来：以映射兜底
+                    if not in1 and e1:
+                        in1 = True
+                    if not in2 and e2:
+                        in2 = True
+                except Exception:
+                    in1 = bool(e1) or int(user.get("EmbyInstance") or 1) == 1
+                    in2 = bool(e2)
+            else:
+                in1 = True
+                in2 = False
+            emby_status = _em.status_text(bool(in1), bool(in2))
+            emby_status_short = _em.status_short(bool(in1), bool(in2))
+        except Exception:
+            pass
         return {
             "status": "success",
             "user": {**user, "expire_date": expire_date, "created_at": created_at,
                      "PrimaryImageTag": img_tag,
-                     "account_age_days": age_days, "points": points, "req_quota": req_quota},
+                     "account_age_days": age_days, "points": points, "req_quota": req_quota,
+                     "emby_status": emby_status, "emby_status_short": emby_status_short,
+                     "in_emby1": bool(in1), "in_emby2": bool(in2)},
             "server_url": emby_url.rstrip('/')
         }
     return {"status": "error"}

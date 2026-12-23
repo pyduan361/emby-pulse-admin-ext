@@ -8,6 +8,8 @@
     body { background: #f4f7f4; }
     .menu-page { max-width: 412px; margin: 0 auto; padding: 0 16px 116px; color: #1c2b21; }
     .menu-hero { position: relative; overflow: hidden; margin: 0 -16px; padding: 22px 18px 24px; background: linear-gradient(135deg, #0e4d2e 0%, #1a7a4a 100%); color: #fff; border-bottom-left-radius: 24px; border-bottom-right-radius: 24px; }
+    .menu-back { position: absolute; left: 12px; top: 16px; width: 34px; height: 34px; border: none; border-radius: 50%; background: rgba(255, 255, 255, .16); color: #fff; font-size: 13px; cursor: pointer; display: flex; align-items: center; justify-content: center; z-index: 2; }
+    .menu-back:active { transform: scale(.94); }
     .menu-hero h1 { margin: 0; font-size: 30px; font-weight: 700; line-height: 1.1; }
     .menu-hero p { margin: 8px 0 0; font-size: 13px; color: rgba(255, 255, 255, .8); }
     .menu-label { margin: 16px 2px 6px; font-size: 12px; font-weight: 700; color: #7c8a80; }
@@ -74,6 +76,9 @@
 {% block content %}
 <div class="p-page menu-page">
     <header class="menu-hero">
+        <button type="button" class="menu-back" onclick="menuGoBack()" aria-label="返回上一页">
+            <i class="fa-solid fa-chevron-left" aria-hidden="true"></i>
+        </button>
         <h1>菜单</h1>
         <p>账号与偏好设置</p>
     </header>
@@ -131,6 +136,20 @@
 {% block scripts %}
 <script>
 let M_UID = '';
+/* 菜单页在手机上曾经没有任何出口：底部导航四项里的「菜单」就是当前页，
+   点它只会停在原地，用户只能靠浏览器返回。这里给一个明确的返回按钮：
+   有上一页（站内跳进来）就回上一页，直接打开的（无历史）就回个人中心。 */
+function menuGoBack() {
+    let sameOriginRef = false;
+    try {
+        sameOriginRef = !!(document.referrer && new URL(document.referrer).origin === location.origin);
+    } catch (e) { sameOriginRef = false; }
+    if (window.history.length > 1 && sameOriginRef) {
+        window.history.back();
+        return;
+    }
+    location.href = '/me';
+}
 let _mtoastTimer = null;
 function mtoast(msg) {
     const el = document.getElementById('toast');

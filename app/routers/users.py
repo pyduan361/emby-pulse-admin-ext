@@ -5,7 +5,8 @@ from app.core.config import cfg
 from app.core.database import query_db, DB_PATH, add_sys_notification
 import os
 from app.core.media_adapter import media_api
-from app.core.users_cache import get_users, invalidate as invalidate_users
+from app.core.users_cache import get_users, get_users2, invalidate as invalidate_users
+from app.core import emby_multi as em
 import requests
 import re
 import datetime
@@ -14,12 +15,26 @@ import base64
 import logging
 import threading
 import time
+import uuid
 
 router = APIRouter()
 
 # /api/users 合并结果短缓存（30s）：历史页筛选下拉用
 _USERS_LIST_CACHE = {"at": 0.0, "data": None}
+
+# 批量套模板这类「几百个账号逐个改写」的任务可能跑几分钟，
+# 同步等会把浏览器/反代拖到超时（前台显示「网络异常」但服务端还在跑）。
+# 改成后台任务 + 进度轮询，同一时间只允许一个批量克隆在跑。
+_BATCH_JOBS = {}
+_BATCH_JOBS_LOCK = threading.Lock()
+_BATCH_JOB_KEEP = 1800
 logger = logging.getLogger("uvicorn")
+
+# 启动即确保多 Emby 映射表存在（跨模块共用同一张表）
+try:
+    em.ensure_links_schema()
+except Exception:
+    pass
 
 # 🔥 自动无损升级数据库，确保有 remark 字段
 try:
@@ -78,6 +93,9 @@ class UserUpdateModelEx(BaseModel):
     is_hidden_remotely: Optional[bool] = None
     enable_all_devices: Optional[bool] = None
     blocked_tags: Optional[str] = None
+    # ===== 多 Emby：用户所在的 Emby 勾选（不传=保持现状，仅面板用户/单台兼容）=====
+    emby1: Optional[bool] = None
+    emby2: Optional[bool] = None
 
 class NewUserModelEx(BaseModel):
     name: str
@@ -90,11 +108,16 @@ class NewUserModelEx(BaseModel):
     max_concurrent: Optional[int] = None
     is_vip: bool = False
     remark: Optional[str] = ""
+    # 多 Emby：创建到哪台/哪几台（不传时按 Emby 默认：第一台，配了第二台则两台）
+    emby1: Optional[bool] = None
+    emby2: Optional[bool] = None
 
 class InviteGenModelLocal(BaseModel):
     days: int
     count: Optional[int] = 1
     template_user_id: Optional[str] = None
+    # 多 Emby：注册到哪几台（1=仅第一台 / 2=仅第二台 / both=两台）
+    emby_scope: Optional[str] = "1"
 
 class BatchActionModelLocal(BaseModel):
     user_ids: List[str]
@@ -152,15 +175,23 @@ def check_expired_users(force: bool = False):
         for row in rows:
             if row['expire_date'] < now_str: 
                 uid = row['user_id']
+                # 多 Emby：到期停用该用户名所在的所有实例
                 try:
-                    u_res = media_api.get(f"/Users/{uid}", timeout=5)
-                    if u_res.status_code == 200:
-                        user = u_res.json()
-                        policy = user.get('Policy', {})
-                        if not policy.get('IsDisabled', False):
-                            policy['IsDisabled'] = True
-                            media_api.post(f"/Users/{uid}/Policy", json=policy)
-                except Exception as e: pass
+                    members = _member_ids(uid)
+                except Exception:
+                    members = [(1, uid)]
+                for w, mu in members:
+                    try:
+                        api = _adapter(w)
+                        u_res = api.get(f"/Users/{mu}", timeout=5)
+                        if u_res.status_code == 200:
+                            user = u_res.json()
+                            policy = user.get('Policy', {})
+                            if not policy.get('IsDisabled', False):
+                                policy['IsDisabled'] = True
+                                api.post(f"/Users/{mu}/Policy", json=policy)
+                    except Exception:
+                        pass
     except Exception as e: pass
     finally:
         with _EXPIRED_LOCK:
@@ -178,6 +209,208 @@ def _load_users():
     """返回 (用户列表, 错误信息)；命中缓存时不产生上游请求。"""
     return get_users()
 
+
+# ==========================================
+# 多 Emby：同名用户合并辅助
+# ==========================================
+def _norm_name(name):
+    return em._norm(name)
+
+
+def _emby_born_str(u):
+    """把 Emby 的 DateCreated 转成面板惯用的北京时间 ISO 串。
+
+    Emby 返回的是 UTC（结尾带 Z，小数位可能是 7 位 .NET tick），
+    面板里 created_at 一直存的是本地北京时间，这里统一成同一口径，
+    否则「注册时间」会差 8 小时，甚至被截成前一天。
+    """
+    raw = str((u or {}).get("DateCreated") or "").strip()
+    if not raw:
+        return ""
+    try:
+        s = raw[:-1] if raw.endswith("Z") else raw
+        if "." in s:
+            head, frac = s.split(".", 1)
+            frac = "".join(ch for ch in frac if ch.isdigit())[:6].ljust(6, "0")
+            s = head + "." + frac
+        dt = datetime.datetime.fromisoformat(s)
+        if dt.tzinfo is not None:
+            dt = dt.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+            raw_is_utc = True
+        else:
+            raw_is_utc = raw.endswith("Z")
+        if raw_is_utc:
+            dt = dt + datetime.timedelta(hours=8)
+        return dt.isoformat()
+    except Exception:
+        return raw
+
+
+def _created_at_of(u, meta=None):
+    """注册时间：以 Emby 的 DateCreated 为准，面板 users_meta 只作兜底。
+
+    历史上「从 Emby 导入」那条路曾经用 datetime.now() 顶掉真实建号时间，
+    一次批量导入就能把几百个老用户全刷成导入当天，列表里看起来全是同一天。
+    Emby 自己记的建号时间才是真的，所以这里永远优先它。
+    """
+    return _emby_born_str(u) or str((meta or {}).get("created_at") or "")
+
+
+def _find_link_by_uid(uid):
+    """按面板主键 / 任一 Emby 的 user_id 查同名映射行，返回 dict 或 None。"""
+    uid = str(uid or "").strip()
+    if not uid:
+        return None
+    try:
+        row = query_db(
+            "SELECT * FROM emby_user_links WHERE primary_id = ? OR emby1_id = ? OR emby2_id = ?",
+            (uid, uid, uid), one=True)
+        return dict(row) if row is not None else None
+    except Exception:
+        return None
+
+
+def _all_links():
+    """一次取全部映射行：{name_key: dict}。"""
+    try:
+        rows = query_db("SELECT * FROM emby_user_links") or []
+        out = {}
+        for r in rows:
+            d = dict(r) if not isinstance(r, dict) else r
+            k = str(d.get("name_key") or em._norm(d.get("name")) or "").strip().lower()
+            if k:
+                out[k] = d
+        return out
+    except Exception:
+        return {}
+
+
+def _real_ids_by_name(name):
+    """按用户名在两台 Emby 的**真实用户列表**里查 Id，返回 (e1_id, e2_id)。
+
+    映射表（emby_user_links）会因为「删号后用户重新注册」「手工改库」而滞后：
+    Id 变了但表里还是旧 Id，后续按 Id 删号就会删错台甚至删错人。
+    所以凡是要落笔（删/改/建）的地方，都以名字在真实列表里查到的 Id 为准。
+    走 users_cache（60s TTL，过期先给旧值），不会每次都打全量上游。
+    """
+    key = _norm_name(name)
+    if not key:
+        return "", ""
+    e1 = ""
+    try:
+        users1, _e1 = _load_users()
+        for u in users1 or []:
+            if _norm_name(u.get("Name")) == key:
+                e1 = str(u.get("Id") or "")
+                break
+    except Exception:
+        e1 = ""
+    e2 = ""
+    if em.emby2_configured():
+        try:
+            users2, _e2 = get_users2()
+            for u in users2 or []:
+                if _norm_name(u.get("Name")) == key:
+                    e2 = str(u.get("Id") or "")
+                    break
+        except Exception:
+            e2 = ""
+    return e1, e2
+
+
+def _member_ids(uid):
+    """返回该面板用户**当前真实**所在的 Emby：[(which, emby_user_id), ...]。
+
+    优先用「名字 → 真实 Id」解析；只有解析不到（如上游暂时不可用）才退回映射表，
+    最后才按单台旧行为 [(1, uid)]。这样映射表滞后也不会把操作打到错的账号上。
+    """
+    uid = str(uid or "").strip()
+    link = _find_link_by_uid(uid)
+    nm = str((link or {}).get("name") or "").strip()
+    if nm:
+        e1, e2 = _real_ids_by_name(nm)
+        if e1 or e2:
+            out = []
+            if e1:
+                out.append((1, e1))
+            if e2 and em.emby2_configured():
+                out.append((2, e2))
+            return out
+    if link is not None:
+        out = []
+        e1 = str(link.get("emby1_id") or "").strip()
+        e2 = str(link.get("emby2_id") or "").strip()
+        if e1:
+            out.append((1, e1))
+        if e2 and em.emby2_configured():
+            out.append((2, e2))
+        if out:
+            return out
+    return [(1, uid)]
+
+
+def _adapter(which):
+    return em.adapter_of(which)
+
+
+def _emby_status_fields(e1_id, e2_id):
+    in1 = bool(str(e1_id or "").strip())
+    in2 = bool(str(e2_id or "").strip())
+    return {
+        "InEmby1": in1,
+        "InEmby2": in2,
+        "Emby1Id": str(e1_id or ""),
+        "Emby2Id": str(e2_id or ""),
+        "EmbyStatus": em.status_text(in1, in2),
+        "EmbyStatusShort": em.status_short(in1, in2),
+    }
+
+
+# 各台 Emby 的「总资源量」（/Items/Counts）：带短缓存，列表接口每次刷新不必都打上游
+_EMBY_COUNTS_CACHE = {}
+
+
+def _emby_counts(which=1):
+    """取某台 Emby 的总资源量。返回 {"movie","series","episode","total","ok"}。
+
+    失败/未配置时返回 0 值并标 ok=False（失败只缓存 30 秒，成功缓存 300 秒）。
+    """
+    now = time.time()
+    hit = _EMBY_COUNTS_CACHE.get(which)
+    if hit is not None and now - hit[0] < (300 if hit[1].get("ok") else 30):
+        return hit[1]
+    out = {"movie": 0, "series": 0, "episode": 0, "total": 0, "ok": False}
+    try:
+        if which == 2 and not em.emby2_configured():
+            _EMBY_COUNTS_CACHE[which] = (now, out)
+            return out
+        res = _adapter(which).get("/Items/Counts", timeout=5)
+        if res.status_code == 200:
+            d = res.json() or {}
+            movie = int(d.get("MovieCount") or 0)
+            series = int(d.get("SeriesCount") or 0)
+            episode = int(d.get("EpisodeCount") or 0)
+            out = {"movie": movie, "series": series, "episode": episode,
+                   "total": movie + series + episode, "ok": True}
+    except Exception:
+        pass
+    _EMBY_COUNTS_CACHE[which] = (now, out)
+    return out
+
+
+@router.get("/api/manage/emby_counts")
+def api_emby_counts(request: Request):
+    """左/右两台 Emby 的总资源量（用户列表里按用户所在 Emby 显示）。"""
+    if not request.session.get("user"): return {"status": "error"}
+    try:
+        return {"status": "success",
+                "emby1": _emby_counts(1),
+                "emby2": _emby_counts(2) if em.emby2_configured() else None,
+                "emby2_enabled": em.emby2_configured()}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
+
 @router.get("/api/manage/libraries")
 def api_get_libraries(request: Request):
     if not request.session.get("user"): return {"status": "error"}
@@ -189,6 +422,184 @@ def api_get_libraries(request: Request):
         return {"status": "error", "message": "媒体服务器 API 返回异常"}
     except Exception as e: return {"status": "error", "message": str(e)}
 
+
+@router.get("/api/manage/policy_drift")
+def api_policy_drift(request: Request):
+    """体检：两台 Emby 上同名账号的「禁止下载」是否一致。
+
+    线上真实踩过：面板里把某用户「允许下载」关掉，界面显示已生效，
+    但那台账号在第二台 Emby 上仍是 True —— 于是他能从第二台直接拉原文件。
+    """
+    if not request.session.get("user"): return {"status": "error"}
+    try:
+        merged, err = _merged_users()
+        if merged is None:
+            return {"status": "error", "message": err or "Emby 无法连接"}
+        drift = []
+        for rec in merged:
+            e1, e2 = rec.get("e1"), rec.get("e2")
+            if not e1 or not e2:
+                continue
+            p1 = (e1.get("Policy") or {}).get("EnableContentDownloading", True)
+            p2 = (e2.get("Policy") or {}).get("EnableContentDownloading", True)
+            if bool(p1) != bool(p2):
+                drift.append({"user_id": rec["primary_id"], "name": rec["name"],
+                              "emby1": bool(p1), "emby2": bool(p2),
+                              "emby1_id": rec.get("e1_id"), "emby2_id": rec.get("e2_id")})
+        return {"status": "success", "data": drift, "count": len(drift)}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
+
+@router.post("/api/manage/policy_drift/fix")
+def api_policy_drift_fix(request: Request):
+    """把「禁止下载」按第一台为准刷到第二台（只改这一个字段，不动其它权限）。"""
+    if not request.session.get("user"): return {"status": "error"}
+    try:
+        merged, err = _merged_users()
+        if merged is None:
+            return {"status": "error", "message": err or "Emby 无法连接"}
+        fixed, failed = [], []
+        for rec in merged:
+            e1, e2 = rec.get("e1"), rec.get("e2")
+            if not e1 or not e2:
+                continue
+            want = bool((e1.get("Policy") or {}).get("EnableContentDownloading", True))
+            cur = bool((e2.get("Policy") or {}).get("EnableContentDownloading", True))
+            if want == cur:
+                continue
+            e2_id = str(rec.get("e2_id") or (e2 or {}).get("Id") or "").strip()
+            if not e2_id:
+                continue
+            try:
+                r = _adapter(2).get(f"/Users/{e2_id}", timeout=8)
+                if r.status_code != 200:
+                    failed.append(rec["name"])
+                    continue
+                p = r.json().get("Policy", {}) or {}
+                p["EnableContentDownloading"] = want
+                # 「禁止下载」要连同步转码一起关，否则 Sync 通道仍可离线保存
+                if not want:
+                    p["EnableSyncTranscoding"] = False
+                w = _adapter(2).post(f"/Users/{e2_id}/Policy", json=p, timeout=8)
+                if w.status_code in (200, 204):
+                    fixed.append({"name": rec["name"], "downloading": want})
+                else:
+                    failed.append(rec["name"])
+            except Exception:
+                failed.append(rec["name"])
+        invalidate_users()
+        msg = f"已修正 {len(fixed)} 个账号"
+        if failed:
+            msg += f"；失败 {len(failed)} 个（{'、'.join(failed[:5])}）"
+        return {"status": "success", "message": msg, "fixed": fixed, "failed": failed}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+def _merged_users():
+    """拉取两台 Emby 的用户并按用户名（忽略大小写）合并。
+
+    返回 (merged, err)：
+    merged = [{
+        "name", "name_key", "primary_id", "e1": user|None, "e2": user|None,
+        "link": dict|None
+    }]
+    同名账号合并为一条；第一台 Id 优先作为面板主键（旧数据兼容）。
+    """
+    emby_users, err = _load_users()
+    if emby_users is None:
+        return None, err or "媒体服务器无法连接"
+    emby2_users = []
+    if em.emby2_configured():
+        try:
+            u2, err2 = get_users2()
+            if u2:
+                emby2_users = u2
+        except Exception:
+            emby2_users = []
+
+    links = _all_links()
+    order = []
+    by_key = {}
+
+    def _ensure(name):
+        k = _norm_name(name)
+        if not k:
+            return None
+        rec = by_key.get(k)
+        if rec is None:
+            rec = {"name": str(name or "").strip(), "name_key": k, "e1": None, "e2": None,
+                   "primary_id": "", "link": links.get(k)}
+            by_key[k] = rec
+            order.append(rec)
+        return rec
+
+    for u in emby_users:
+        rec = _ensure(u.get("Name"))
+        if rec is not None and rec["e1"] is None:
+            rec["e1"] = u
+    for u in emby2_users:
+        rec = _ensure(u.get("Name"))
+        if rec is not None and rec["e2"] is None:
+            rec["e2"] = u
+
+    for rec in order:
+        e1_id = str((rec["e1"] or {}).get("Id") or "")
+        e2_id = str((rec["e2"] or {}).get("Id") or "")
+        link = rec["link"] or {}
+        pid = str(link.get("primary_id") or "").strip()
+        # 面板主键：以**两台实时列表里的真实 Id** 为准（第一台优先），
+        # 只有在两台都查不到该账号时才沿用映射里的旧主键。
+        # 以前是「旧主键优先」，一旦映射被写坏（例如删号重注册后 Id 变了），
+        # 坏主键就会固化下来，用户列表认不到人、权益也挂在一个不存在的 Id 上。
+        real_pid = e1_id or e2_id
+        old_pid = pid
+        pid = real_pid or pid
+        rec["primary_id"] = pid
+        rec["e1_id"] = e1_id
+        rec["e2_id"] = e2_id
+        rec["e1_name"] = str((rec["e1"] or {}).get("Name") or "")
+        rec["e2_name"] = str((rec["e2"] or {}).get("Name") or "")
+        rec["name"] = rec["e1_name"] or rec["e2_name"] or rec["name"]
+        # 主键迁移：真实 Id 与旧主键不同时，把 users_meta 里的权益记录搬过去，
+        # 否则用户会突然「到期日/VIP/积分」全丢。
+        if real_pid and old_pid and real_pid != old_pid:
+            try:
+                if not query_db("SELECT 1 FROM users_meta WHERE user_id = ?", (real_pid,), one=True):
+                    if query_db("SELECT 1 FROM users_meta WHERE user_id = ?", (old_pid,), one=True):
+                        query_db("UPDATE users_meta SET user_id = ? WHERE user_id = ?", (real_pid, old_pid))
+            except Exception:
+                pass
+        # 同步映射表：发现同名账号/缺失主键时补登记，保证后续按名字操作能对上
+        try:
+            changed = (not link) or str(link.get("emby1_id") or "") != e1_id or \
+                str(link.get("emby2_id") or "") != e2_id or str(link.get("primary_id") or "") != pid
+            if changed and (e1_id or e2_id):
+                em._save_link(rec["name"], emby1_id=e1_id or None, emby2_id=e2_id or None, primary_id=pid, q=query_db)
+        except Exception:
+            pass
+        rec["link"] = link
+
+    return order, ""
+
+
+def _status_of_uid(uid):
+    """返回某面板用户（父账号）的所在 Emby 状态：InEmby1/InEmby2/... 字段。"""
+    rec = None
+    try:
+        for r in _merged_users()[0] or []:
+            if r["primary_id"] == str(uid) or (r["e1"] or {}).get("Id") == str(uid) or (r["e2"] or {}).get("Id") == str(uid):
+                rec = r
+                break
+    except Exception:
+        rec = None
+    if rec is not None:
+        return _emby_status_fields(rec.get("e1_id"), rec.get("e2_id"))
+    link = _find_link_by_uid(uid)
+    if link is not None:
+        return _emby_status_fields(link.get("emby1_id"), link.get("emby2_id"))
+    return _emby_status_fields(str(uid), "")
+
+
 @router.get("/api/manage/users")
 def api_manage_users(request: Request):
     if not request.session.get("user"): return {"status": "error"}
@@ -197,10 +608,10 @@ def api_manage_users(request: Request):
     if public_host.endswith('/'): public_host = public_host[:-1]
     
     try:
-        emby_users, err = _load_users()
-        if emby_users is None:
+        merged, err = _merged_users()
+        if merged is None:
             return {"status": "error", "message": err or "媒体服务器无法连接"}
-        
+
         meta_rows = query_db("SELECT * FROM users_meta")
         meta_map = {r['user_id']: dict(r) for r in meta_rows} if meta_rows else {}
 
@@ -219,14 +630,39 @@ def api_manage_users(request: Request):
             pass
 
         final_list = []
-        for u in emby_users:
-            uid = u['Id']
-            meta = meta_map.get(uid, {})
+        for rec in merged:
+            e1 = rec["e1"] or {}
+            e2 = rec["e2"] or {}
+            # 主记录：第一台优先，其次第二台
+            u = rec["e1"] if rec["e1"] is not None else rec["e2"]
+            uid = rec["primary_id"]
+            e1_id = rec["e1_id"]
+            e2_id = rec["e2_id"]
+
+            def _pick_meta():
+                for key in (uid, e1_id, e2_id):
+                    if key and key in meta_map:
+                        return meta_map[key]
+                return {}
+
+            def _pick_map(m):
+                for key in (uid, e1_id, e2_id):
+                    if key and key in m:
+                        return m[key]
+                return {}
+
+            meta = _pick_meta()
             policy = u.get('Policy', {})
-            tg = tg_map.get(uid, {})
+            tg = _pick_map(tg_map)
+            req_count = 0
+            for key in (uid, e1_id, e2_id):
+                if key and key in req_map:
+                    req_count = req_map[key]
+                    break
+            status_fields = _emby_status_fields(e1_id, e2_id)
 
             final_list.append({
-                "Id": uid, "Name": u['Name'], "LastLoginDate": u.get('LastLoginDate'),
+                "Id": uid, "Name": rec["name"], "LastLoginDate": u.get('LastLoginDate'),
                 "IsDisabled": policy.get('IsDisabled', False), "IsAdmin": policy.get('IsAdministrator', False),
                 "ExpireDate": meta.get('expire_date'), "Note": meta.get('note'), "PrimaryImageTag": u.get('PrimaryImageTag'),
                 "EnableAllFolders": policy.get('EnableAllFolders', True),
@@ -245,12 +681,40 @@ def api_manage_users(request: Request):
                 "TgFirstName": tg.get('tg_first_name'),
                 "TgSyncedAt": tg.get('tg_synced_at'),
                 "TgBoundAt": tg.get('bound_at'),
-                "RequestCount": req_map.get(uid, 0),
+                "RequestCount": req_count,
                 "ReqQuota": -1 if meta.get('req_quota') is None else int(meta.get('req_quota')),
-                "CreatedAt": meta.get('created_at') or u.get('DateCreated'),
+                "CreatedAt": _created_at_of(u, meta),
                 "Points": meta.get('points', 0) or 0,
+                # ===== 多 Emby：所在 Emby 状态 =====
+                **status_fields,
+                "Emby1Disabled": bool(((e1.get('Policy') or {}).get('IsDisabled', False)) if rec["e1"] is not None else False),
+                "Emby2Disabled": bool(((e2.get('Policy') or {}).get('IsDisabled', False)) if rec["e2"] is not None else False),
             })
-        return {"status": "success", "data": final_list, "emby_url": public_host}
+            # 顺手自愈：面板里的注册时间与 Emby 真实建号日期不一致就改回来。
+            # 一次批量导入曾把几百个老用户刷成同一天，不修的话「注册时间」永远是假的。
+            try:
+                real_born = _emby_born_str(u)
+                uid_keys = [k for k in (uid, e1_id, e2_id) if k]
+                if real_born and str(real_born)[:10] != str(meta.get('created_at') or '')[:10]:
+                    for k in uid_keys:
+                        hit = meta_map.get(k)
+                        if hit is not None and str(hit.get('created_at') or '')[:10] != str(real_born)[:10]:
+                            query_db("UPDATE users_meta SET created_at = ? WHERE user_id = ?", (real_born, k))
+                            meta["created_at"] = real_born
+                            break
+            except Exception:
+                pass
+        return {
+            "status": "success", "data": final_list, "emby_url": public_host,
+            "emby2_enabled": em.emby2_configured(),
+            "emby2_url": em.public_host_of(2) if em.emby2_configured() else "",
+            "emby1_url": em.public_host_of(1),
+            # 各台的总资源量：前端按每个用户所在 Emby 决定显示哪一台
+            "emby_counts": {
+                "1": _emby_counts(1),
+                "2": _emby_counts(2) if em.emby2_configured() else None,
+            },
+        }
     except Exception as e: return {"status": "error", "message": str(e)}
 
 @router.post("/api/manage/tg_sync")
@@ -272,56 +736,84 @@ def api_sync_tg_profiles(request: Request, force: bool = False):
 def api_get_single_user(user_id: str, request: Request):
     if not request.session.get("user"): return {"status": "error"}
     try:
-        res = media_api.get(f"/Users/{user_id}", timeout=5)
-        if res.status_code == 200:
-            user_data = res.json()
-            policy = user_data.get('Policy', {})
-            meta_row = query_db("SELECT * FROM users_meta WHERE user_id = ?", (user_id,), one=True)
-            
-            def _pb(key, default=True):
-                v = policy.get(key, default)
-                return bool(v) if v is not None else bool(default)
-            tags = policy.get('BlockedTags') or policy.get('AllowedTags') or []
-            if isinstance(tags, str):
-                tags = [x.strip() for x in re.split(r"[,，\s]+", tags) if x.strip()]
-            return {
-                "status": "success",
-                "data": {
-                    "Id": user_data['Id'], "Name": user_data['Name'],
-                    "EnableAllFolders": policy.get('EnableAllFolders', True), "EnabledFolders": policy.get('EnabledFolders', []),
-                    "ExcludedSubFolders": policy.get('ExcludedSubFolders', []),
-                    "EnableDownloading": _pb('EnableContentDownloading', True),
-                    "EnableVideoTranscoding": _pb('EnableVideoPlaybackTranscoding', True),
-                    "EnableAudioTranscoding": _pb('EnableAudioPlaybackTranscoding', True),
-                    "MaxParentalRating": policy.get('MaxParentalRating'),
-                    "MaxConcurrent": meta_row['max_concurrent'] if meta_row else None,
-                    "IsVIP": bool(meta_row['is_vip']) if meta_row and meta_row['is_vip'] else False,
-                    "Remark": meta_row['remark'] if meta_row and 'remark' in meta_row.keys() else "",
-                    "Points": int(meta_row['points'] or 0) if meta_row and 'points' in meta_row.keys() else 0,
-                    "ReqQuota": (-1 if meta_row['req_quota'] is None else int(meta_row['req_quota'])) if meta_row and 'req_quota' in meta_row.keys() else -1,
-                    # FlixPilot 对标的 Emby 细项权限
-                    "EnableMediaPlayback": _pb('EnableMediaPlayback', True),
-                    "EnablePlaybackRemuxing": _pb('EnablePlaybackRemuxing', False),
-                    "SimultaneousStreamLimit": policy.get('SimultaneousStreamLimit'),
-                    "EnableSubtitleDownloading": _pb('EnableSubtitleDownloading', False),
-                    "EnableSubtitleManagement": _pb('EnableSubtitleManagement', False),
-                    "EnableContentDeletion": _pb('EnableContentDeletion', False),
-                    "EnableMediaConversion": _pb('EnableMediaConversion', False),
-                    "EnableLiveTvAccess": _pb('EnableLiveTvAccess', True),
-                    "EnableLiveTvManagement": _pb('EnableLiveTvManagement', False),
-                    "EnableRemoteAccess": _pb('EnableRemoteAccess', True),
-                    "EnableRemoteControlOfOtherUsers": _pb('EnableRemoteControlOfOtherUsers', False),
-                    "EnableSharedDeviceControl": _pb('EnableSharedDeviceControl', False),
-                    "AllowCameraUpload": _pb('AllowCameraUpload', False),
-                    "EnableSyncTranscoding": _pb('EnableSyncTranscoding', False),
-                    "IsHidden": _pb('IsHidden', False),
-                    "IsHiddenRemotely": _pb('IsHiddenRemotely', False),
-                    "EnableAllDevices": _pb('EnableAllDevices', True),
-                    "BlockedTags": tags,
-                }
+        # ===== 多 Emby：按映射找到该用户所在的 Emby 实例并取策略 =====
+        members = _member_ids(user_id)   # [(which, emby_uid)]；无映射默认 [(1, user_id)]
+        # 主显示实例：优先第一台（若存在），否则第二台
+        members_sorted = sorted(members, key=lambda x: 0 if x[0] == 1 else 1)
+        user_data = None
+        fetched_which = members_sorted[0][0] if members_sorted else 1
+        for which, muid in members_sorted:
+            try:
+                r = _adapter(which).get(f"/Users/{muid}", timeout=5)
+            except Exception:
+                r = None
+            if r is not None and r.status_code == 200:
+                user_data = r.json()
+                fetched_which = which
+                break
+        if user_data is None:
+            return {"status": "error"}
+        # 映射可能滞后（例如第二台新勾选/已删除）：以实际存在状态为准
+        e1_id = next((mu for w, mu in members if w == 1), "")
+        e2_id = next((mu for w, mu in members if w == 2), "")
+        if fetched_which == 1:
+            e1_id = e1_id or str(user_data.get("Id") or "")
+        else:
+            e2_id = e2_id or str(user_data.get("Id") or "")
+        if fetched_which == 1:
+            e1_id = str(user_data.get("Id") or e1_id)
+        else:
+            e2_id = str(user_data.get("Id") or e2_id)
+        policy = user_data.get('Policy', {})
+        meta_row = query_db("SELECT * FROM users_meta WHERE user_id = ?", (user_id,), one=True)
+
+        def _pb(key, default=True):
+            v = policy.get(key, default)
+            return bool(v) if v is not None else bool(default)
+        tags = policy.get('BlockedTags') or policy.get('AllowedTags') or []
+        if isinstance(tags, str):
+            tags = [x.strip() for x in re.split(r"[,，\s]+", tags) if x.strip()]
+        return {
+            "status": "success",
+            "data": {
+                "Id": user_data['Id'], "Name": user_data['Name'],
+                "EnableAllFolders": policy.get('EnableAllFolders', True), "EnabledFolders": policy.get('EnabledFolders', []),
+                "ExcludedSubFolders": policy.get('ExcludedSubFolders', []),
+                "EnableDownloading": _pb('EnableContentDownloading', True),
+                "EnableVideoTranscoding": _pb('EnableVideoPlaybackTranscoding', True),
+                "EnableAudioTranscoding": _pb('EnableAudioPlaybackTranscoding', True),
+                "MaxParentalRating": policy.get('MaxParentalRating'),
+                "MaxConcurrent": meta_row['max_concurrent'] if meta_row else None,
+                "IsVIP": bool(meta_row['is_vip']) if meta_row and meta_row['is_vip'] else False,
+                "Remark": meta_row['remark'] if meta_row and 'remark' in meta_row.keys() else "",
+                "Points": int(meta_row['points'] or 0) if meta_row and 'points' in meta_row.keys() else 0,
+                "ReqQuota": (-1 if meta_row['req_quota'] is None else int(meta_row['req_quota'])) if meta_row and 'req_quota' in meta_row.keys() else -1,
+                # FlixPilot 对标的 Emby 细项权限
+                "EnableMediaPlayback": _pb('EnableMediaPlayback', True),
+                "EnablePlaybackRemuxing": _pb('EnablePlaybackRemuxing', False),
+                "SimultaneousStreamLimit": policy.get('SimultaneousStreamLimit'),
+                "EnableSubtitleDownloading": _pb('EnableSubtitleDownloading', False),
+                "EnableSubtitleManagement": _pb('EnableSubtitleManagement', False),
+                "EnableContentDeletion": _pb('EnableContentDeletion', False),
+                "EnableMediaConversion": _pb('EnableMediaConversion', False),
+                "EnableLiveTvAccess": _pb('EnableLiveTvAccess', True),
+                "EnableLiveTvManagement": _pb('EnableLiveTvManagement', False),
+                "EnableRemoteAccess": _pb('EnableRemoteAccess', True),
+                "EnableRemoteControlOfOtherUsers": _pb('EnableRemoteControlOfOtherUsers', False),
+                "EnableSharedDeviceControl": _pb('EnableSharedDeviceControl', False),
+                "AllowCameraUpload": _pb('AllowCameraUpload', False),
+                "EnableSyncTranscoding": _pb('EnableSyncTranscoding', False),
+                "IsHidden": _pb('IsHidden', False),
+                "IsHiddenRemotely": _pb('IsHiddenRemotely', False),
+                "EnableAllDevices": _pb('EnableAllDevices', True),
+                "BlockedTags": tags,
+                # ===== 多 Emby：所在 Emby 状态（供编辑弹窗勾选）=====
+                **_emby_status_fields(e1_id, e2_id),
+                "Emby2Enabled": em.emby2_configured(),
             }
+        }
+    except Exception:
         return {"status": "error"}
-    except: return {"status": "error"}
 
 def _avatar_media_type(data: bytes) -> str:
     try:
@@ -334,7 +826,7 @@ def _avatar_media_type(data: bytes) -> str:
 
 
 @router.get("/api/user/image/{user_id}")
-def get_user_avatar(user_id: str, v: str = None):
+def get_user_avatar(user_id: str, v: str = None, which: int = 1):
     # 头像列表/个人中心最大只显示 64px：向 Emby 申请 160px 缩略图，并把结果按
     # PrimaryImageTag(v) 缓存到 data/avatar_cache，避免大动图/原图拖慢甚至超时导致空白。
     cache_dir = os.path.join(os.path.dirname(DB_PATH), "avatar_cache")
@@ -349,15 +841,27 @@ def get_user_avatar(user_id: str, v: str = None):
         except Exception:
             pass
     try:
-        host = str(cfg.get("emby_host") or "").rstrip("/")
-        key = cfg.get("emby_api_key")
+        if which == 2:
+            host, key = em.raw_host_key(2)
+        else:
+            host = str(cfg.get("emby_host") or "").rstrip("/")
+            key = cfg.get("emby_api_key")
         if not host or not key:
             return Response(status_code=404)
-        res = requests.get(
-            f"{host}/emby/Users/{user_id}/Images/Primary",
-            params={"quality": 82, "maxHeight": 160, "maxWidth": 160, "api_key": key},
-            timeout=8,
-        )
+        if which == 2:
+            try:
+                from app.core.media_adapter import media_api2
+                r2 = media_api2.get(f"/Users/{user_id}/Images/Primary",
+                                    params={"quality": 82, "maxHeight": 160, "maxWidth": 160}, timeout=8)
+                res = r2
+            except Exception:
+                return Response(status_code=404)
+        else:
+            res = requests.get(
+                f"{host}/emby/Users/{user_id}/Images/Primary",
+                params={"quality": 82, "maxHeight": 160, "maxWidth": 160, "api_key": key},
+                timeout=8,
+            )
         if res.status_code == 200:
             data = res.content or b""
             if data:
@@ -389,8 +893,22 @@ async def api_update_user_image(request: Request, user_id: str = Form(...), url:
             c_type = file.content_type or "image/jpeg"
         if not img_data: return {"status": "error", "message": "无图片数据"}
         b64 = base64.b64encode(img_data)
-        media_api.delete(f"/Users/{user_id}/Images/Primary")
-        media_api.post(f"/Users/{user_id}/Images/Primary", data=b64, headers={"Content-Type": c_type})
+        # 多 Emby：头像写入该用户所在的全部 Emby 实例（主实例失败才报错）
+        members = _member_ids(user_id)
+        ok_any = False
+        for which, muid in members:
+            try:
+                api = _adapter(which)
+                api.delete(f"/Users/{muid}/Images/Primary")
+                r = api.post(f"/Users/{muid}/Images/Primary", data=b64, headers={"Content-Type": c_type})
+                if r.status_code in (200, 201, 204):
+                    ok_any = True
+            except Exception:
+                pass
+        if not ok_any and not em.emby2_configured():
+            # 单台兼容：无映射时旧逻辑是直接按 user_id 写第一台
+            media_api.delete(f"/Users/{user_id}/Images/Primary")
+            media_api.post(f"/Users/{user_id}/Images/Primary", data=b64, headers={"Content-Type": c_type})
         return {"status": "success"}
     except Exception as e: return {"status": "error", "message": str(e)}
 
@@ -398,14 +916,26 @@ async def api_update_user_image(request: Request, user_id: str = Form(...), url:
 def api_gen_invite(data: InviteGenModelLocal, request: Request):
     if not request.session.get("user"): return {"status": "error"}
     try:
-        count = data.count if data.count and data.count > 0 else 1
+        try:
+            count = int(data.count) if data.count and int(data.count) > 0 else 1
+        except (TypeError, ValueError):
+            count = 1
+        count = min(count, 50)
+        scope = str(data.emby_scope or "1").strip().lower()
+        if scope not in ("1", "2", "both"):
+            scope = "1"
+        # 第二台未配置时，「第二台 / 两台」邀请码降级为第一台
+        if scope in ("2", "both") and not em.emby2_configured():
+            scope = "1"
         codes = []
         created_at = datetime.datetime.now().isoformat()
         for _ in range(count):
             code = secrets.token_hex(3)
-            query_db("INSERT INTO invitations (code, days, created_at, template_user_id) VALUES (?, ?, ?, ?)", (code, data.days, created_at, data.template_user_id))
+            query_db(
+                "INSERT INTO invitations (code, days, created_at, template_user_id, emby_scope) VALUES (?, ?, ?, ?, ?)",
+                (code, data.days, created_at, data.template_user_id, scope))
             codes.append(code)
-        return {"status": "success", "codes": codes}
+        return {"status": "success", "codes": codes, "emby_scope": scope}
     except Exception as e: return {"status": "error", "message": str(e)}
 
 @router.get("/api/manage/invites")
@@ -414,7 +944,7 @@ def api_get_invites(request: Request):
     try:
         rows = query_db("SELECT * FROM invitations ORDER BY created_at DESC")
         data = [dict(r) for r in rows] if rows else []
-        return {"status": "success", "data": data}
+        return {"status": "success", "data": data, "emby2_enabled": em.emby2_configured()}
     except Exception as e: return {"status": "error", "message": str(e)}
 
 @router.post("/api/manage/invites/batch")
@@ -423,8 +953,185 @@ def api_manage_invites_batch(data: InviteBatchModelLocal, request: Request):
     try:
         if data.action == "delete":
             for code in data.codes: query_db("DELETE FROM invitations WHERE code = ?", (code,))
-        return {"status": "success", "message": "删除成功"}
+            return {"status": "success", "message": "删除成功"}
+        return {"status": "error", "message": "不支持的批量操作"}
     except Exception as e: return {"status": "error", "message": str(e)}
+
+def _fetch_name_for_uid(uid):
+    """从任一 Emby 实例取该用户的名字（优先映射里的各成员）。"""
+    for which, muid in _member_ids(uid):
+        try:
+            r = _adapter(which).get(f"/Users/{muid}", timeout=5)
+            if r.status_code == 200:
+                nm = str((r.json() or {}).get("Name") or "").strip()
+                if nm:
+                    return nm
+        except Exception:
+            continue
+    link = _find_link_by_uid(uid)
+    if link:
+        return str(link.get("name") or "")
+    return ""
+
+
+def _instance_users(which):
+    """拉某台 Emby 的用户列表；失败返回 None（与「空列表」严格区分）。"""
+    try:
+        return em._fetch_users(which)
+    except Exception:
+        return None
+
+
+def _pick_id(users, key):
+    """在用户列表里按归一化用户名精确匹配，返回 Id（找不到空串）。"""
+    for u in users or []:
+        if _norm_name(u.get("Name")) == key:
+            return str(u.get("Id") or "")
+    return ""
+
+
+def _apply_emby_membership(name, want1, want2, password=None, uid_hint=""):
+    """按管理员勾选结果同步该用户名在两台 Emby 中的存在状态。
+
+    - 勾选但不存在 → 用当前用户名在该台创建（并同步同一份密码）；
+    - 勾选且已存在 → 直接关联，不重复创建；
+    - 取消勾选 → 删除该台中的同名账号（不存在则跳过）。
+    返回 (ok, message, link_row)。
+
+    三条线上踩过的坑，这里都是硬约束：
+    1) 一律用「用户名在**实时用户列表**里的精确匹配」定位账号，不用映射表里的 Id。
+       映射表会滞后（删号重注册后 Id 变了、表里还是旧的），按旧 Id 删会打空，
+       状态还会显示成「另一台」。
+    2) 拉不到某台用户列表时**绝不删除、也不清空该台映射**，只告警。
+       以前上游抖动被当成「这台没有该账号」，结果既没删掉该删的号，
+       又把映射清空，列表就显示成删了另一台。
+    3) 需要新建账号但没给密码时直接报错。Emby 密码不可读，只能两端同时重设成
+       同一个值，否则新账号没有密码根本登录不了。
+    """
+    nm = str(name or "").strip()
+    if not nm:
+        return False, "无法识别用户名", None
+    key = _norm_name(nm)
+    old_link = em.link_row(nm, query_db) or {}
+
+    e1_users = _instance_users(1)
+    e2_users = _instance_users(2) if em.emby2_configured() else []
+    e1_known = e1_users is not None
+    e2_known = e2_users is not None
+
+    e1_real = _pick_id(e1_users, key) if e1_known else ""
+    e2_real = _pick_id(e2_users, key) if (e2_known and em.emby2_configured()) else ""
+
+    warnings = []
+    # 勾选的一台拿不到用户列表 → 无法确认账号在不在，直接中止（绝不当成「不存在」去乱建/乱清映射）
+    if want1 and not e1_known:
+        return False, "第一台 Emby 暂时无法连接，本次勾选未做任何改动，请稍后重试", None
+    if want2 and em.emby2_configured() and not e2_known:
+        return False, "第二台 Emby 暂时无法连接，本次勾选未做任何改动，请稍后重试", None
+
+    need_create = []
+    if want1 and not e1_real:
+        need_create.append(1)
+    if want2 and em.emby2_configured() and not e2_real:
+        need_create.append(2)
+    if need_create and not password:
+        which_txt = "、".join("第一台" if w == 1 else "第二台" for w in need_create)
+        return False, (f"该用户在{which_txt} Emby 里还没有账号，请先在「重置密码」里填写密码再保存："
+                       "Emby 密码无法读取，只能两端同时设成同一个值，否则新建的账号没有密码登录不了"), None
+
+    # ---- 取消勾选：只删「实时列表里按名字精确命中的那个账号」----
+    if not want1:
+        if e1_known and e1_real:
+            em._delete_user_on(1, e1_real)
+            e1_real = ""
+        elif not e1_known:
+            warnings.append("第一台 Emby 暂时连不上，未做删除")
+            e1_real = str(old_link.get("emby1_id") or "").strip()   # 保留原映射
+    if not want2 and em.emby2_configured():
+        if e2_known and e2_real:
+            em._delete_user_on(2, e2_real)
+            e2_real = ""
+        elif not e2_known:
+            warnings.append("第二台 Emby 暂时连不上，未做删除")
+            e2_real = str(old_link.get("emby2_id") or "").strip()
+
+    # ---- 勾选：不存在则创建（带同一份密码），已存在直接关联 ----
+    for which in need_create:
+        ok, rid, st = em._create_user_on(which, nm, password=password)
+        if not ok:
+            if str(rid) == "exists":
+                # 并发下别人刚好建好了：回读一次按名字认领
+                users = _instance_users(which)
+                rid2 = _pick_id(users, key) if users is not None else ""
+                if rid2:
+                    if which == 1:
+                        e1_real = rid2
+                    else:
+                        e2_real = rid2
+                    continue
+                return False, "该用户名在目标 Emby 中已存在，请刷新列表后重试", None
+            return False, f"在{'第一台' if which == 1 else '第二台'} Emby 创建账号失败：{rid}", None
+        if which == 1:
+            e1_real = str(rid)
+        else:
+            e2_real = str(rid)
+
+    # ---- 需要建号但拿不到列表的那一台：不能当成「已建好」，明确报错 ----
+    if want1 and not e1_real:
+        return False, "该用户在面板所在的第一台 Emby 中已找不到账号，请刷新列表后重试", None
+
+    primary_id = str(uid_hint or "").strip() or e1_real or e2_real or str(old_link.get("primary_id") or "").strip()
+    em._save_link(nm, emby1_id=e1_real or None, emby2_id=e2_real or None, primary_id=primary_id, q=query_db)
+    return True, "；".join(warnings), {"name": nm, "emby1_id": e1_real, "emby2_id": e2_real, "primary_id": primary_id}
+
+
+
+def _apply_policy_overrides(p, data):
+    """把前端显式修改的权限字段覆盖到策略对象 p 上（原样返回）。"""
+    if data.is_disabled is not None:
+        p['IsDisabled'] = data.is_disabled
+        if not data.is_disabled: p['LoginAttemptsBeforeLockout'] = -1
+    if data.enable_all_folders is not None:
+        p['EnableAllFolders'] = bool(data.enable_all_folders)
+        p['EnabledFolders'] = [str(x) for x in data.enabled_folders] if not p['EnableAllFolders'] and data.enabled_folders is not None else []
+    if data.excluded_sub_folders is not None: p['ExcludedSubFolders'] = data.excluded_sub_folders
+    if data.enable_downloading is not None: p['EnableContentDownloading'] = data.enable_downloading; p['EnableSyncTranscoding'] = data.enable_downloading
+    if data.enable_video_transcoding is not None: p['EnableVideoPlaybackTranscoding'] = data.enable_video_transcoding; p['EnablePlaybackRemuxing'] = data.enable_video_transcoding
+    if data.enable_audio_transcoding is not None: p['EnableAudioPlaybackTranscoding'] = data.enable_audio_transcoding
+    if data.max_parental_rating is not None:
+        if data.max_parental_rating == -1: p.pop('MaxParentalRating', None)
+        else: p['MaxParentalRating'] = data.max_parental_rating
+
+    # ===== FlixPilot 对标：Emby 细项权限字段（只在显式传入时覆盖，未传保持原策略） =====
+    _extra = (
+        ('enable_media_playback', 'EnableMediaPlayback'),
+        ('enable_playback_remuxing', 'EnablePlaybackRemuxing'),
+        ('enable_subtitle_downloading', 'EnableSubtitleDownloading'),
+        ('enable_subtitle_management', 'EnableSubtitleManagement'),
+        ('enable_content_deletion', 'EnableContentDeletion'),
+        ('enable_media_conversion', 'EnableMediaConversion'),
+        ('enable_live_tv', 'EnableLiveTvAccess'),
+        ('enable_live_tv_management', 'EnableLiveTvManagement'),
+        ('enable_remote_access', 'EnableRemoteAccess'),
+        ('enable_remote_control_of_other_users', 'EnableRemoteControlOfOtherUsers'),
+        ('enable_shared_device_control', 'EnableSharedDeviceControl'),
+        ('allow_camera_upload', 'AllowCameraUpload'),
+        ('enable_sync_transcoding', 'EnableSyncTranscoding'),
+        ('is_hidden', 'IsHidden'),
+        ('is_hidden_remotely', 'IsHiddenRemotely'),
+        ('enable_all_devices', 'EnableAllDevices'),
+    )
+    for _attr, _pkey in _extra:
+        _val = getattr(data, _attr, None)
+        if _val is not None:
+            p[_pkey] = bool(_val)
+    if data.simultaneous_stream_limit is not None:
+        _lim = int(data.simultaneous_stream_limit)
+        if _lim >= 0: p['SimultaneousStreamLimit'] = _lim
+    if data.blocked_tags is not None:
+        p['BlockedTags'] = [x.strip() for x in re.split(r"[,，\s]+", str(data.blocked_tags)) if x.strip()]
+    return p
+
 
 @router.post("/api/manage/user/update")
 def api_manage_user_update(data: UserUpdateModelEx, request: Request):
@@ -435,6 +1142,42 @@ def api_manage_user_update(data: UserUpdateModelEx, request: Request):
             ok_pw, why_pw = check_password(data.password)
             if not ok_pw:
                 return {"status": "error", "message": "密码强度不足：" + why_pw}
+
+        # ===== 多 Emby：先按勾选结果同步该用户名在两台 Emby 中的存在状态 =====
+        uname = ""
+        member_override = None
+        member_warn = ""
+        if data.emby1 is not None or data.emby2 is not None:
+            uname = _fetch_name_for_uid(data.user_id)
+            cur_members = _member_ids(data.user_id)
+            cur1 = any(w == 1 for w, _ in cur_members)
+            cur2 = any(w == 2 for w, _ in cur_members)
+            want1 = data.emby1 if data.emby1 is not None else cur1
+            want2 = data.emby2 if data.emby2 is not None else cur2
+            if want2 and not em.emby2_configured():
+                want2 = False
+            if not uname:
+                # 无法从 Emby 取到用户名：只要勾选状态没变化就跳过（单台 / 上游临时不可用时不至于整单失败）
+                if bool(want1) == cur1 and bool(want2) == cur2:
+                    pass
+                else:
+                    return {"status": "error", "message": "无法识别该用户的用户名"}
+            else:
+                okm, msgm, linkm = _apply_emby_membership(
+                    uname, bool(want1), bool(want2), password=data.password, uid_hint=data.user_id)
+                if not okm:
+                    return {"status": "error", "message": msgm}
+                if linkm:
+                    # 直接用刚写回的映射拼成员列表：新建账号的 Id 还没进缓存，
+                    # 再查 _member_ids 可能拿到旧值，导致密码/策略写不到新账号上。
+                    members_now = []
+                    if str(linkm.get("emby1_id") or "").strip():
+                        members_now.append((1, str(linkm.get("emby1_id"))))
+                    if str(linkm.get("emby2_id") or "").strip() and em.emby2_configured():
+                        members_now.append((2, str(linkm.get("emby2_id"))))
+                    member_override = members_now
+                    member_warn = msgm
+
         exist = query_db("SELECT * FROM users_meta WHERE user_id = ?", (data.user_id,), one=True)
         v_exp = data.expire_date if data.expire_date else None
         v_max = data.max_concurrent
@@ -449,74 +1192,62 @@ def api_manage_user_update(data: UserUpdateModelEx, request: Request):
         else: 
             query_db("INSERT INTO users_meta (user_id, expire_date, max_concurrent, is_vip, remark, req_quota, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)", (data.user_id, v_exp, v_max, v_vip, v_remark, queta_val, datetime.datetime.now().isoformat()))
         
+        # ===== 多 Emby：密码 / 策略写入该用户所在的每一台 Emby（两台都有则两台同时更新） =====
+        members = member_override if member_override is not None else _member_ids(data.user_id)
+        members_sorted = sorted(members, key=lambda x: 0 if x[0] == 1 else 1)
+        # 下载/播放权限这类「用户以为自己已经禁掉了」的开关，顺手在本地记一份。
+        # 后面若某台写入失败，列表页能据此提示「其实没生效」，而不是静默骗人。
+        _policy_fail = []
         if data.password:
-            media_api.post(f"/Users/{data.user_id}/Password", json={"Id": data.user_id, "NewPw": data.password})
+            for which, muid in members:
+                if not muid:
+                    continue
+                try:
+                    _adapter(which).post(f"/Users/{muid}/Password", json={"Id": muid, "NewPw": data.password})
+                except Exception:
+                    pass
             try:
                 from app.services import weak_pw_guard as _wpg
                 _wpg.clear_weak(data.user_id, "admin_legacy_update")
             except Exception:
                 pass
 
-        p_res = media_api.get(f"/Users/{data.user_id}")
+        # 取主实例（第一台优先）用于获取用户名与模板策略
         uname = str(data.user_id)
-        if p_res.status_code == 200:
+        src_policy = None
+        if data.apply_template_id:
+            for which, muid in members_sorted:
+                try:
+                    src_res = _adapter(which).get(f"/Users/{data.apply_template_id}", timeout=5)
+                    if src_res.status_code == 200:
+                        src_policy = src_res.json().get('Policy', {})
+                        break
+                except Exception:
+                    continue
+
+        for which, muid in members_sorted:
+            try:
+                p_res = _adapter(which).get(f"/Users/{muid}")
+            except Exception:
+                p_res = None
+            if p_res is None or p_res.status_code != 200:
+                continue
             pj = p_res.json()
-            uname = str(pj.get('Name') or data.user_id)
+            uname = str(pj.get('Name') or uname)
             p = pj.get('Policy', {})
-            
             # 🔥 如果前端执行了“获取预设”，优先使用全量克隆覆盖一次底层属性
-            if data.apply_template_id:
-                src_res = media_api.get(f"/Users/{data.apply_template_id}", timeout=5)
-                if src_res.status_code == 200:
-                    src_policy = src_res.json().get('Policy', {})
-                    p = clone_policy(p, src_policy, data.copy_library, data.copy_policy, data.copy_parental)
-
-            # 再用前端手动修改的显性字段进行覆盖
-            if data.is_disabled is not None:
-                p['IsDisabled'] = data.is_disabled
-                if not data.is_disabled: p['LoginAttemptsBeforeLockout'] = -1
-            if data.enable_all_folders is not None:
-                p['EnableAllFolders'] = bool(data.enable_all_folders)
-                p['EnabledFolders'] = [str(x) for x in data.enabled_folders] if not p['EnableAllFolders'] and data.enabled_folders is not None else []
-            if data.excluded_sub_folders is not None: p['ExcludedSubFolders'] = data.excluded_sub_folders
-            if data.enable_downloading is not None: p['EnableContentDownloading'] = data.enable_downloading; p['EnableSyncTranscoding'] = data.enable_downloading 
-            if data.enable_video_transcoding is not None: p['EnableVideoPlaybackTranscoding'] = data.enable_video_transcoding; p['EnablePlaybackRemuxing'] = data.enable_video_transcoding 
-            if data.enable_audio_transcoding is not None: p['EnableAudioPlaybackTranscoding'] = data.enable_audio_transcoding
-            if data.max_parental_rating is not None:
-                if data.max_parental_rating == -1: p.pop('MaxParentalRating', None)
-                else: p['MaxParentalRating'] = data.max_parental_rating
-
-            # ===== FlixPilot 对标：Emby 细项权限字段（只在显式传入时覆盖，未传保持原策略） =====
-            _extra = (
-                ('enable_media_playback', 'EnableMediaPlayback'),
-                ('enable_playback_remuxing', 'EnablePlaybackRemuxing'),
-                ('enable_subtitle_downloading', 'EnableSubtitleDownloading'),
-                ('enable_subtitle_management', 'EnableSubtitleManagement'),
-                ('enable_content_deletion', 'EnableContentDeletion'),
-                ('enable_media_conversion', 'EnableMediaConversion'),
-                ('enable_live_tv', 'EnableLiveTvAccess'),
-                ('enable_live_tv_management', 'EnableLiveTvManagement'),
-                ('enable_remote_access', 'EnableRemoteAccess'),
-                ('enable_remote_control_of_other_users', 'EnableRemoteControlOfOtherUsers'),
-                ('enable_shared_device_control', 'EnableSharedDeviceControl'),
-                ('allow_camera_upload', 'AllowCameraUpload'),
-                ('enable_sync_transcoding', 'EnableSyncTranscoding'),
-                ('is_hidden', 'IsHidden'),
-                ('is_hidden_remotely', 'IsHiddenRemotely'),
-                ('enable_all_devices', 'EnableAllDevices'),
-            )
-            for _attr, _pkey in _extra:
-                _val = getattr(data, _attr, None)
-                if _val is not None:
-                    p[_pkey] = bool(_val)
-            if data.simultaneous_stream_limit is not None:
-                _lim = int(data.simultaneous_stream_limit)
-                if _lim >= 0: p['SimultaneousStreamLimit'] = _lim
-            if data.blocked_tags is not None:
-                p['BlockedTags'] = [x.strip() for x in re.split(r"[,，\s]+", str(data.blocked_tags)) if x.strip()]
-
+            if src_policy is not None:
+                p = clone_policy(p, src_policy, data.copy_library, data.copy_policy, data.copy_parental)
+            p = _apply_policy_overrides(p, data)
             # 🔥 修复3: 移除了所有 p.pop() 清理代码，确保已克隆的 BlockedTags 等属性不会被破坏删除！
-            media_api.post(f"/Users/{data.user_id}/Policy", json=p)
+            try:
+                w_res = _adapter(which).post(f"/Users/{muid}/Policy", json=p)
+                if w_res.status_code not in (200, 204):
+                    # 原来这里是 except: pass —— 第二台写失败时界面照样显示「已禁止下载」，
+                    # 用户以为设好了，实际那台还是能下。必须留痕。
+                    _policy_fail.append(f"{'第一台' if which == 1 else '第二台'} HTTP {w_res.status_code}")
+            except Exception as e:
+                _policy_fail.append(f"{'第一台' if which == 1 else '第二台'} {e}")
 
         # ===== 保留会员赠送茉莉币（对标 FlixPilot 的“赠送爆米花（本次）”） =====
         if data.gift_points:
@@ -544,7 +1275,12 @@ def api_manage_user_update(data: UserUpdateModelEx, request: Request):
                     pass
 
         invalidate_users()   # 策略/备注改完，用户列表与报表里的名字不能还是旧的
-        return {"status": "success", "message": "用户信息已更新"}
+        msg = "用户信息已更新"
+        if _policy_fail:
+            msg += "（注意：策略未写入 " + "、".join(_policy_fail) + "，请重试）"
+        if member_warn:
+            msg += "（" + member_warn + "）"
+        return {"status": "success", "message": msg, "policy_failed": _policy_fail}
     except Exception as e: return {"status": "error", "message": str(e)}
 
 @router.post("/api/manage/user/new")
@@ -556,197 +1292,403 @@ def api_manage_user_new(data: NewUserModelEx, request: Request):
             ok_pw, why_pw = check_password(data.password, data.name)
             if not ok_pw:
                 return {"status": "error", "message": "密码强度不足：" + why_pw}
-        res = media_api.post("/Users/New", json={"Name": data.name})
-        if res.status_code != 200: return {"status": "error", "message": f"创建失败: {res.text}"}
-        new_id = res.json()['Id']
-        
-        if data.password: media_api.post(f"/Users/{new_id}/Password", json={"Id": new_id, "NewPw": data.password})
-        
-        p = media_api.get(f"/Users/{new_id}").json().get('Policy', {})
-        
-        # 🔥 全量克隆继承
-        if data.template_user_id:
-            src = media_api.get(f"/Users/{data.template_user_id}").json().get('Policy', {})
-            p = clone_policy(p, src, data.copy_library, data.copy_policy, data.copy_parental)
+
+        # ===== 多 Emby：用户名查重（两台 + 面板都不能重）=====
+        nm = str(data.name or "").strip()
+        if not nm:
+            return {"status": "error", "message": "用户名不能为空"}
+        taken = em.lookup_name_exists(nm, check_emby2=em.emby2_configured(), q=query_db)
+        if taken.get("exists"):
+            return {"status": "error", "message": "用户名已被使用"}
+
+        # 目标实例：前端显式传入优先；未传时第一台必建，配了第二台则两台同名创建
+        if data.emby1 is None and data.emby2 is None:
+            want1, want2 = True, em.emby2_configured()
         else:
-            # 清理默认脏属性
-            for k in ['BlockedMediaFolders','BlockedChannels','EnableAllChannels','EnabledChannels']: p.pop(k, None)
-            
-        media_api.post(f"/Users/{new_id}/Policy", json=p)
-        
+            want1 = True if data.emby1 is None else bool(data.emby1)
+            want2 = bool(data.emby2) if em.emby2_configured() else False
+        if not want1 and not want2:
+            return {"status": "error", "message": "请至少选择一台 Emby"}
+
+        # 模板在各台 Emby 中的对应 Id（同名账号 Id 不同）
+        tpl_ids = {}
+        if data.template_user_id:
+            tpl_ids = {w: mu for w, mu in _member_ids(data.template_user_id)}
+
+        created = []   # [(which, uid)]
+        for which in ([1] if want1 else []) + ([2] if want2 else []):
+            src_policy = None
+            if data.template_user_id:
+                tid = tpl_ids.get(which) or (data.template_user_id if which == 1 else None)
+                if not tid and which == 2:
+                    # 模板只存在于第一台时，用第一台策略克隆到第二台
+                    try:
+                        r1 = media_api.get(f"/Users/{tpl_ids.get(1, data.template_user_id)}", timeout=5)
+                        if r1.status_code == 200:
+                            src_policy = r1.json().get('Policy', {})
+                    except Exception:
+                        src_policy = None
+                elif tid:
+                    src_policy = em.fetch_template_policy(which, tid)
+            ok, rid, st = em._create_user_on(
+                which, nm, password=data.password, template_policy=src_policy,
+                enable_all_folders=data.copy_library, enabled_folders=None, excluded_sub_folders=None,
+                timeout=8,
+            )
+            if not ok:
+                for w_done, u_done in created:
+                    em._delete_user_on(w_done, u_done)
+                if str(rid) == "exists":
+                    return {"status": "error", "message": "用户名已被使用"}
+                return {"status": "error", "message": f"创建失败: {rid}"}
+            created.append((which, rid))
+
+        e1_id = next((u for w, u in created if w == 1), "")
+        e2_id = next((u for w, u in created if w == 2), "")
+        new_id = e1_id or e2_id
+        em._save_link(nm, emby1_id=e1_id or None, emby2_id=e2_id or None, primary_id=new_id, q=query_db)
+
         v_exp = data.expire_date if data.expire_date else None
         v_max = data.max_concurrent
         v_vip = 1 if data.is_vip else 0
         v_remark = data.remark if data.remark else ""
         query_db("INSERT INTO users_meta (user_id, expire_date, max_concurrent, is_vip, remark, created_at) VALUES (?, ?, ?, ?, ?, ?)", (new_id, v_exp, v_max, v_vip, v_remark, datetime.datetime.now().isoformat()))
-        
+
         invalidate_users()   # 新建用户后列表要立刻能看到
-        return {"status": "success", "message": "用户创建成功"}
+        return {"status": "success", "message": "用户创建成功",
+                "emby1_id": e1_id, "emby2_id": e2_id}
     except Exception as e: return {"status": "error", "message": str(e)}
 
 @router.delete("/api/manage/user/{user_id}")
 def api_manage_user_delete(user_id: str, request: Request):
     if not request.session.get("user"): return {"status": "error"}
-    if media_api.delete(f"/Users/{user_id}").status_code in [200, 204]:
+    # 多 Emby：注销 = 删除该用户名所在的全部 Emby 账号，并清理面板数据与映射
+    name = _fetch_name_for_uid(user_id)
+    members = _member_ids(user_id)
+    ok_any = False
+    for which, muid in members:
+        try:
+            r = _adapter(which).delete(f"/Users/{muid}")
+            if r.status_code in (200, 204, 404):
+                ok_any = True
+        except Exception:
+            pass
+    if ok_any:
         query_db("DELETE FROM users_meta WHERE user_id = ?", (user_id,))
+        if name:
+            em._forget_link(name, query_db)
         invalidate_users()   # 删号后列表/报表不能还挂着这个名字
         return {"status": "success"}
     return {"status": "error"}
 
+@router.get("/api/manage/users/batch_progress")
+def api_manage_users_batch_progress(job_id: str, request: Request):
+    """批量任务进度：前端按 job_id 轮询，不再靠一个长连接死等。"""
+    if not request.session.get("user"): return {"status": "error"}
+    job = _BATCH_JOBS.get(str(job_id or ""))
+    if not job:
+        return {"status": "error", "message": "任务不存在或已过期"}
+    return {"status": "success", "data": dict(job)}
+
+
 @router.post("/api/manage/users/batch")
 def api_manage_users_batch(data: BatchActionModelLocal, request: Request):
     if not request.session.get("user"): return {"status": "error"}
+    if data.action == "apply_template":
+        # 全量克隆：改成后台任务，立刻返回 job_id，前端轮询进度
+        with _BATCH_JOBS_LOCK:
+            now = time.time()
+            for k in list(_BATCH_JOBS.keys()):
+                if now - float(_BATCH_JOBS[k].get("finished_at") or now) > _BATCH_JOB_KEEP:
+                    _BATCH_JOBS.pop(k, None)
+            for j in _BATCH_JOBS.values():
+                if j.get("state") == "running":
+                    return {"status": "error",
+                            "message": "已有批量任务在执行（%d/%d），请等它跑完" % (j.get("done", 0), j.get("total", 0)),
+                            "job_id": j.get("id")}
+            jid = uuid.uuid4().hex[:12]
+            job = {"id": jid, "action": data.action, "total": len(data.user_ids),
+                   "done": 0, "ok": 0, "failed": 0, "state": "running",
+                   "message": "", "started_at": time.time(), "finished_at": None}
+            _BATCH_JOBS[jid] = job
+        threading.Thread(target=_run_batch_job, args=(jid, data), daemon=True, name="batch-template").start()
+        return {"status": "success", "job_id": jid, "async": True, "total": job["total"],
+                "message": "批量任务已启动"}
+    return _run_batch_sync(data, None)
+
+
+def _run_batch_job(job_id, data):
+    job = _BATCH_JOBS.get(job_id)
+    prog = {"done": 0, "ok": 0, "failed": 0}
+    try:
+        res = _run_batch_sync(data, prog)
+        with _BATCH_JOBS_LOCK:
+            if job is not None:
+                job.update(prog)
+                job["state"] = "done" if res.get("status") == "success" else "error"
+                job["message"] = res.get("message", "")
+    except Exception as e:
+        with _BATCH_JOBS_LOCK:
+            if job is not None:
+                job.update(prog)
+                job["state"] = "error"
+                job["message"] = str(e)
+    finally:
+        with _BATCH_JOBS_LOCK:
+            if job is not None:
+                job["finished_at"] = time.time()
+
+
+def _run_batch_sync(data: BatchActionModelLocal, progress=None):
     try:
         src_policy = {}; src_max_concurrent = None; src_is_vip = 0
+        src_policy_by_which = {}
         if data.action == "apply_template" and data.value:
-            src_res = media_api.get(f"/Users/{data.value}", timeout=5)
-            if src_res.status_code == 200:
-                src_policy = src_res.json().get('Policy', {})
-                t_meta = query_db("SELECT max_concurrent, is_vip FROM users_meta WHERE user_id = ?", (data.value,), one=True)
-                src_max_concurrent = t_meta['max_concurrent'] if t_meta else None
-                src_is_vip = t_meta['is_vip'] if t_meta and t_meta['is_vip'] else 0
-            else:
-                return {"status": "error", "message": "无法获取模板配置"}
-
-        for uid in data.user_ids:
-            if data.action == "delete":
-                media_api.delete(f"/Users/{uid}")
-                query_db("DELETE FROM users_meta WHERE user_id = ?", (uid,))
-            elif data.action in ["enable", "disable"]:
-                p_res = media_api.get(f"/Users/{uid}", timeout=5)
-                if p_res.status_code == 200:
-                    p = p_res.json().get('Policy', {})
-                    p['IsDisabled'] = (data.action == "disable")
-                    if data.action == "enable": p['LoginAttemptsBeforeLockout'] = -1
-                    media_api.post(f"/Users/{uid}/Policy", json=p)
-            elif data.action == "renew":
-                new_date = None
-                if data.value and data.value.startswith('+'):
-                    days_to_add = int(data.value[1:])
-                    row = query_db("SELECT expire_date FROM users_meta WHERE user_id = ?", (uid,), one=True)
-                    current_expire = row['expire_date'] if row and row['expire_date'] else None
-                    if current_expire:
-                        try:
-                            base_date = datetime.datetime.strptime(current_expire, "%Y-%m-%d")
-                            if base_date < datetime.datetime.now(): base_date = datetime.datetime.now()
-                        except: base_date = datetime.datetime.now()
-                    else: base_date = datetime.datetime.now()
-                    new_date = (base_date + datetime.timedelta(days=days_to_add)).strftime("%Y-%m-%d")
-                else: new_date = data.value if data.value else None
-                
-                exist = query_db("SELECT 1 FROM users_meta WHERE user_id = ?", (uid,), one=True)
-                if exist: query_db("UPDATE users_meta SET expire_date = ? WHERE user_id = ?", (new_date, uid))
-                else: query_db("INSERT INTO users_meta (user_id, expire_date, created_at) VALUES (?, ?, ?)", (uid, new_date, datetime.datetime.now().isoformat()))
-            elif data.action in ("vip_on", "vip_off"):
-                v = 1 if data.action == "vip_on" else 0
-                exist = query_db("SELECT 1 FROM users_meta WHERE user_id = ?", (uid,), one=True)
-                if exist:
-                    query_db("UPDATE users_meta SET is_vip = ? WHERE user_id = ?", (v, uid))
-                else:
-                    query_db(
-                        "INSERT INTO users_meta (user_id, is_vip, created_at) VALUES (?, ?, ?)",
-                        (uid, v, datetime.datetime.now().isoformat()),
-                    )
-            elif data.action == "points_add":
+            # 多 Emby：模板可能只在第二台存在，按模板用户在各台的真实 Id 分别取策略
+            t_meta = query_db("SELECT max_concurrent, is_vip FROM users_meta WHERE user_id = ?", (data.value,), one=True)
+            src_max_concurrent = t_meta['max_concurrent'] if t_meta else None
+            src_is_vip = t_meta['is_vip'] if t_meta and t_meta['is_vip'] else 0
+            for w, mu in _member_ids(data.value):
                 try:
-                    delta = int(str(data.value or "0").strip())
-                except ValueError:
-                    delta = 0
-                if delta:
+                    r = _adapter(w).get(f"/Users/{mu}", timeout=5)
+                    if r.status_code == 200:
+                        src_policy_by_which[w] = r.json().get('Policy', {})
+                except Exception:
+                    pass
+            if not src_policy_by_which:
+                return {"status": "error", "message": "无法获取模板配置"}
+            src_policy = src_policy_by_which.get(1) or next(iter(src_policy_by_which.values()))
+
+        ok_n = 0
+        fail_n = 0
+        for uid in data.user_ids:
+            uid_ok = False
+            try:
+                members = _member_ids(uid)
+                if data.action == "delete":
+                    name = _fetch_name_for_uid(uid)
+                    any_ok = False
+                    for w, mu in members:
+                        try:
+                            r = _adapter(w).delete(f"/Users/{mu}")
+                            if r is None or getattr(r, "status_code", 200) < 400:
+                                any_ok = True
+                        except Exception:
+                            pass
+                    if any_ok:
+                        query_db("DELETE FROM users_meta WHERE user_id = ?", (uid,))
+                        if name:
+                            em._forget_link(name, query_db)
+                    uid_ok = any_ok
+                elif data.action in ["enable", "disable"]:
+                    for w, mu in members:
+                        try:
+                            p_res = _adapter(w).get(f"/Users/{mu}", timeout=5)
+                            if p_res.status_code == 200:
+                                p = p_res.json().get('Policy', {})
+                                p['IsDisabled'] = (data.action == "disable")
+                                if data.action == "enable": p['LoginAttemptsBeforeLockout'] = -1
+                                pr = _adapter(w).post(f"/Users/{mu}/Policy", json=p)
+                                if pr is None or getattr(pr, "status_code", 200) < 400:
+                                    uid_ok = True
+                        except Exception:
+                            pass
+                elif data.action == "renew":
+                    new_date = None
+                    if data.value and data.value.startswith('+'):
+                        days_to_add = int(data.value[1:])
+                        row = query_db("SELECT expire_date FROM users_meta WHERE user_id = ?", (uid,), one=True)
+                        current_expire = row['expire_date'] if row and row['expire_date'] else None
+                        if current_expire:
+                            try:
+                                base_date = datetime.datetime.strptime(current_expire, "%Y-%m-%d")
+                                if base_date < datetime.datetime.now(): base_date = datetime.datetime.now()
+                            except: base_date = datetime.datetime.now()
+                        else: base_date = datetime.datetime.now()
+                        new_date = (base_date + datetime.timedelta(days=days_to_add)).strftime("%Y-%m-%d")
+                    else: new_date = data.value if data.value else None
+
+                    exist = query_db("SELECT 1 FROM users_meta WHERE user_id = ?", (uid,), one=True)
+                    if exist: query_db("UPDATE users_meta SET expire_date = ? WHERE user_id = ?", (new_date, uid))
+                    else: query_db("INSERT INTO users_meta (user_id, expire_date, created_at) VALUES (?, ?, ?)", (uid, new_date, datetime.datetime.now().isoformat()))
+                    uid_ok = True
+                elif data.action in ("vip_on", "vip_off"):
+                    v = 1 if data.action == "vip_on" else 0
                     exist = query_db("SELECT 1 FROM users_meta WHERE user_id = ?", (uid,), one=True)
                     if exist:
-                        query_db(
-                            "UPDATE users_meta SET points = COALESCE(points, 0) + ? WHERE user_id = ?",
-                            (delta, uid),
-                        )
+                        query_db("UPDATE users_meta SET is_vip = ? WHERE user_id = ?", (v, uid))
                     else:
                         query_db(
-                            "INSERT INTO users_meta (user_id, points, created_at) VALUES (?, ?, ?)",
-                            (uid, max(0, delta), datetime.datetime.now().isoformat()),
+                            "INSERT INTO users_meta (user_id, is_vip, created_at) VALUES (?, ?, ?)",
+                            (uid, v, datetime.datetime.now().isoformat()),
                         )
-            elif data.action in ("req_quota_add", "req_quota_set"):
-                # 求片额度：-1 = 不限；>=0 = 剩余次数
-                try:
-                    n = int(str(data.value if data.value is not None else "0").strip())
-                except ValueError:
-                    n = 0
-                row = query_db("SELECT req_quota FROM users_meta WHERE user_id = ?", (uid,), one=True)
-                cur = -1
-                try:
-                    if row and row["req_quota"] is not None:
-                        cur = int(row["req_quota"])
-                except Exception:
+                    uid_ok = True
+                elif data.action == "points_add":
+                    try:
+                        delta = int(str(data.value or "0").strip())
+                    except ValueError:
+                        delta = 0
+                    if delta:
+                        exist = query_db("SELECT 1 FROM users_meta WHERE user_id = ?", (uid,), one=True)
+                        if exist:
+                            query_db(
+                                "UPDATE users_meta SET points = COALESCE(points, 0) + ? WHERE user_id = ?",
+                                (delta, uid),
+                            )
+                        else:
+                            query_db(
+                                "INSERT INTO users_meta (user_id, points, created_at) VALUES (?, ?, ?)",
+                                (uid, max(0, delta), datetime.datetime.now().isoformat()),
+                            )
+                    uid_ok = True
+                elif data.action in ("req_quota_add", "req_quota_set"):
+                    # 求片额度：-1 = 不限；>=0 = 剩余次数
+                    try:
+                        n = int(str(data.value if data.value is not None else "0").strip())
+                    except ValueError:
+                        n = 0
+                    row = query_db("SELECT req_quota FROM users_meta WHERE user_id = ?", (uid,), one=True)
                     cur = -1
-                if data.action == "req_quota_set":
-                    newq = n
-                else:
-                    # 不限(-1) 的用户追加 N 次 → 直接设为 N 次
-                    newq = n if cur < 0 else cur + n
-                newq = max(-1, newq)
-                exist = query_db("SELECT 1 FROM users_meta WHERE user_id = ?", (uid,), one=True)
-                if exist:
-                    query_db("UPDATE users_meta SET req_quota = ? WHERE user_id = ?", (newq, uid))
-                else:
-                    query_db(
-                        "INSERT INTO users_meta (user_id, req_quota, created_at) VALUES (?, ?, ?)",
-                        (uid, newq, datetime.datetime.now().isoformat()),
-                    )
-            elif data.action == "apply_template":
-                p_res = media_api.get(f"/Users/{uid}", timeout=5)
-                if p_res.status_code == 200:
-                    p = p_res.json().get('Policy', {})
-                    
-                    # 🔥 核心：执行全量克隆覆盖，不会丢失包括 IsHidden 在内的任何权限！
-                    p = clone_policy(p, src_policy, data.copy_library, data.copy_policy, data.copy_parental)
-                    
-                    # 其他本地专属属性(VIP,并发)独立同步
+                    try:
+                        if row and row["req_quota"] is not None:
+                            cur = int(row["req_quota"])
+                    except Exception:
+                        cur = -1
+                    if data.action == "req_quota_set":
+                        newq = n
+                    else:
+                        # 不限(-1) 的用户追加 N 次 → 直接设为 N 次
+                        newq = n if cur < 0 else cur + n
+                    newq = max(-1, newq)
+                    exist = query_db("SELECT 1 FROM users_meta WHERE user_id = ?", (uid,), one=True)
+                    if exist:
+                        query_db("UPDATE users_meta SET req_quota = ? WHERE user_id = ?", (newq, uid))
+                    else:
+                        query_db(
+                            "INSERT INTO users_meta (user_id, req_quota, created_at) VALUES (?, ?, ?)",
+                            (uid, newq, datetime.datetime.now().isoformat()),
+                        )
+                    uid_ok = True
+                elif data.action == "apply_template":
+                    # 多 Emby：模板策略按实例对应（两台都有同名账号则两台同时套用）
+                    for w, mu in members:
+                        try:
+                            p_res = _adapter(w).get(f"/Users/{mu}", timeout=5)
+                        except Exception:
+                            p_res = None
+                        if p_res is None or p_res.status_code != 200:
+                            continue
+                        p = p_res.json().get('Policy', {})
+                        w_src = src_policy_by_which.get(w, src_policy)
+                        # 🔥 核心：执行全量克隆覆盖，不会丢失包括 IsHidden 在内的任何权限！
+                        p = clone_policy(p, w_src, data.copy_library, data.copy_policy, data.copy_parental)
+                        try:
+                            pr = _adapter(w).post(f"/Users/{mu}/Policy", json=p)
+                            if pr is None or getattr(pr, "status_code", 200) < 400:
+                                uid_ok = True
+                        except Exception:
+                            pass
+                    # 其他本地专属属性(VIP,并发)独立同步（面板只存一份）
                     if data.copy_policy:
                         exist = query_db("SELECT 1 FROM users_meta WHERE user_id = ?", (uid,), one=True)
                         if exist: query_db("UPDATE users_meta SET max_concurrent = ?, is_vip = ? WHERE user_id = ?", (src_max_concurrent, src_is_vip, uid))
                         else: query_db("INSERT INTO users_meta (user_id, max_concurrent, is_vip, created_at) VALUES (?, ?, ?, ?)", (uid, src_max_concurrent, src_is_vip, datetime.datetime.now().isoformat()))
-
-                    # 🔥 修复3: 这里也去掉了 p.pop() 破坏代码
-                    media_api.post(f"/Users/{uid}/Policy", json=p)
-
+            except Exception:
+                uid_ok = False
+            finally:
+                if uid_ok:
+                    ok_n += 1
+                else:
+                    fail_n += 1
+                if progress is not None:
+                    progress["done"] = int(progress.get("done", 0)) + 1
+                    progress["ok"] = ok_n
+                    progress["failed"] = fail_n
         invalidate_users()   # 批量改策略/续期/额度后，列表里的字段要跟着变
-        return {"status": "success", "message": f"成功操作了 {len(data.user_ids)} 个用户"}
+        msg = f"成功 {ok_n} 个"
+        if fail_n:
+            msg += f"，失败 {fail_n} 个（Emby 无响应或账号不存在）"
+        if progress is not None:
+            progress["done"] = len(data.user_ids)
+            progress["ok"] = ok_n
+            progress["failed"] = fail_n
+        if ok_n == 0 and fail_n > 0:
+            return {"status": "error", "message": msg, "ok": ok_n, "failed": fail_n}
+        return {"status": "success", "message": msg, "ok": ok_n, "failed": fail_n}
     except Exception as e: return {"status": "error", "message": str(e)}
 
 @router.post("/api/manage/users/sync")
 def api_manage_users_sync(request: Request):
-    """从 Emby 导入：把 Emby 里有、本地 users_meta 里没有的账号补登记一遍。"""
+    """从 Emby 导入：把两台 Emby 里有、本地 users_meta/映射表里没有的账号补登记一遍（同名合并）。"""
     if not request.session.get("user"): return {"status": "error"}
     try:
         res = media_api.get("/Users", timeout=8)
         if res.status_code != 200:
             return {"status": "error", "message": "Emby 无法连接"}
         emby_users = res.json() or []
+        emby2_users = []
+        if em.emby2_configured():
+            try:
+                r2 = _adapter(2).get("/Users", timeout=8)
+                if r2.status_code == 200:
+                    emby2_users = r2.json() or []
+            except Exception:
+                emby2_users = []
         existing = {r["user_id"] for r in (query_db("SELECT user_id FROM users_meta") or [])}
         now = datetime.datetime.now().isoformat()
         added = 0
-        for u in emby_users:
+
+        def _register(u, which, e1_id=None, e2_id=None):
+            nonlocal added
             uid = u.get("Id")
-            if not uid or uid in existing:
-                continue
-            # 用 Emby 的建号时间当注册时间，导入后不至于全是今天
-            born = u.get("DateCreated") or now
+            if not uid:
+                return
+            nm = str(u.get("Name") or "").strip()
+            link = em.link_row(nm, query_db) if nm else None
+            # 映射已有主键 → 已登记，跳过
+            if link and str(link.get("primary_id") or "").strip():
+                return
+            if uid in existing:
+                return
+            born = _emby_born_str(u) or now
             query_db(
                 "INSERT OR IGNORE INTO users_meta (user_id, expire_date, created_at) VALUES (?, NULL, ?)",
                 (uid, born),
             )
+            if nm:
+                em._save_link(nm, emby1_id=e1_id if e1_id is not None else (uid if which == 1 else None),
+                              emby2_id=e2_id if e2_id is not None else (uid if which == 2 else None),
+                              primary_id=(e1_id or uid) if which == 1 else (e1_id or uid), q=query_db)
             added += 1
-        return {"status": "success", "added": added, "total": len(emby_users)}
+
+        # 先按同名合并：第一台优先作为主键
+        by_name = {}
+        for u in emby_users:
+            by_name[_norm_name(u.get("Name"))] = {"e1": u, "e2": None}
+        for u in emby2_users:
+            k = _norm_name(u.get("Name"))
+            rec = by_name.setdefault(k, {"e1": None, "e2": None})
+            rec["e2"] = u
+        for rec in by_name.values():
+            u1, u2 = rec.get("e1"), rec.get("e2")
+            if u1 is not None:
+                _register(u1, 1, e1_id=u1.get("Id"), e2_id=(u2 or {}).get("Id"))
+            elif u2 is not None:
+                _register(u2, 2, e1_id=None, e2_id=u2.get("Id"))
+
+        return {"status": "success", "added": added, "total": len(emby_users) + len(emby2_users)}
     except Exception as e:
         return {"status": "error", "message": str(e)}
 
 
 @router.get("/api/manage/users/export")
 def api_manage_users_export(request: Request):
-    """导出全部用户为 CSV（带 BOM，Excel 直接打开不乱码）。"""
+    """导出全部用户为 CSV（带 BOM，Excel 直接打开不乱码）；同名账号合并为一行。"""
     if not request.session.get("user"): return {"status": "error"}
     try:
-        res = media_api.get("/Users", timeout=8)
-        emby_users = res.json() if res.status_code == 200 else []
+        merged, _err = _merged_users()
+        if merged is None:
+            return {"status": "error", "message": "Emby 无法连接"}
         meta_map = {r["user_id"]: dict(r) for r in (query_db("SELECT * FROM users_meta") or [])}
         tg_map = {r["user_id"]: dict(r) for r in (query_db("SELECT chat_id, user_id, username, tg_username, tg_first_name FROM tg_bindings") or [])}
         req_map = {r["user_id"]: int(r["n"] or 0)
@@ -756,11 +1698,19 @@ def api_manage_users_export(request: Request):
         import io as _io
         buf = _io.StringIO()
         w = _csv.writer(buf)
-        w.writerow(["用户名", "EmbyID", "到期日", "VIP", "并发", "状态", "TG绑定", "TG用户名", "TG昵称", "求片数", "积分", "备注", "注册时间", "最后登录"])
-        for u in emby_users:
-            uid = u.get("Id")
-            m = meta_map.get(uid, {})
-            t = tg_map.get(uid, {})
+        w.writerow(["用户名", "所在 Emby", "EmbyID", "到期日", "VIP", "并发", "状态", "TG绑定", "TG用户名", "TG昵称", "求片数", "积分", "备注", "注册时间", "最后登录"])
+        for rec in merged:
+            u = rec["e1"] if rec["e1"] is not None else rec["e2"]
+            if u is None:
+                continue
+            uid = rec["primary_id"]
+            m = {}
+            for key in (uid, rec["e1_id"], rec["e2_id"]):
+                if key and key in meta_map:
+                    m = meta_map[key]
+                    break
+            t = tg_map.get(uid) or tg_map.get(rec["e1_id"]) or tg_map.get(rec["e2_id"]) or {}
+            req_n = req_map.get(uid) or req_map.get(rec["e1_id"]) or req_map.get(rec["e2_id"]) or 0
             policy = u.get("Policy", {}) or {}
             if policy.get("IsDisabled"):
                 state = "已禁用"
@@ -769,13 +1719,14 @@ def api_manage_users_export(request: Request):
             else:
                 state = "正常"
             w.writerow([
-                u.get("Name", ""), uid, m.get("expire_date") or "永久",
+                rec["name"], em.status_text(bool(rec["e1_id"]), bool(rec["e2_id"])),
+                uid, m.get("expire_date") or "永久",
                 "是" if m.get("is_vip") else "否",
                 m.get("max_concurrent") if m.get("max_concurrent") is not None else "",
                 state, "是" if t.get("chat_id") else "否",
                 (t.get("tg_username") or "") or (t.get("username") or ""), t.get("tg_first_name") or "",
-                req_map.get(uid, 0), m.get("points") or 0, m.get("remark") or "",
-                str(m.get("created_at") or "")[:19], str(u.get("LastLoginDate") or "")[:19],
+                req_n, m.get("points") or 0, m.get("remark") or "",
+                str(_created_at_of(u, m) or "")[:19], str(u.get("LastLoginDate") or "")[:19],
             ])
 
         body = "\ufeff" + buf.getvalue()
@@ -796,7 +1747,7 @@ def api_get_users(request: Request):
         raise HTTPException(status_code=403, detail="管理员权限不足")
     try:
         # 下拉选项用的轻列表：复用全局 users_cache（/Users 1.7MB 的 stale-while-revalidate 缓存），
-        # 再把结果缓存 30s，避免每次打开历史页都同步打一遍 /Users。
+        # 再把合并结果缓存 30s，避免每次打开历史页都同步打一遍两台 Emby。
         now = time.time()
         hit = _USERS_LIST_CACHE.get("data")
         if hit is not None and now - _USERS_LIST_CACHE.get("at", 0.0) < 30.0:
@@ -805,9 +1756,35 @@ def api_get_users(request: Request):
         if not first_users:
             return {"status": "success", "data": []}
         hidden = cfg.get("hidden_users") or []
-        data = [{"UserId": u['Id'], "UserName": u['Name'], "IsHidden": u['Id'] in hidden} for u in first_users]
+        # 多 Emby：与第二台同名合并，只列一个用户名（第一台 Id 优先；仅第二台有的也列出来）
+        emby2_users = []
+        if em.emby2_configured():
+            try:
+                emby2_users, _e2 = get_users2()
+                emby2_users = emby2_users or []
+            except Exception:
+                emby2_users = []
+        emby2_by_key = {}
+        for x in emby2_users:
+            emby2_by_key.setdefault(_norm_name(x.get('Name')), x)
+        seen_keys = set()
+        data = []
+        for u in first_users:
+            key = _norm_name(u.get('Name'))
+            seen_keys.add(key)
+            e2u = emby2_by_key.get(key)
+            data.append({"UserId": u['Id'], "UserName": u['Name'], "IsHidden": u['Id'] in hidden,
+                         "InEmby1": True, "InEmby2": e2u is not None,
+                         "Emby2Id": str((e2u or {}).get("Id") or "")})
+        for key, x in emby2_by_key.items():
+            if key in seen_keys:
+                continue
+            data.append({"UserId": x.get("Id"), "UserName": x.get("Name"),
+                         "IsHidden": x.get("Id") in hidden,
+                         "InEmby1": False, "InEmby2": True,
+                         "Emby2Id": str(x.get("Id") or "")})
         data.sort(key=lambda x: x['UserName'])
-        payload = {"status": "success", "data": data}
+        payload = {"status": "success", "data": data, "emby2_enabled": em.emby2_configured()}
         _USERS_LIST_CACHE["data"] = payload
         _USERS_LIST_CACHE["at"] = now
         return payload
@@ -844,10 +1821,26 @@ async def api_user_change_avatar(request: Request, url: str = Form(None), file: 
         if len(img_data) > 6 * 1024 * 1024:
             return {"status": "error", "message": "图片太大了（最大 6MB）"}
         b64 = base64.b64encode(img_data)
-        media_api.delete(f"/Users/{uid}/Images/Primary")
-        r = media_api.post(f"/Users/{uid}/Images/Primary", data=b64, headers={"Content-Type": c_type})
-        if r.status_code not in (200, 201, 204):
-            return {"status": "error", "message": f"保存头像失败（HTTP {r.status_code}）"}
+        # 多 Emby：头像同步写入该用户名所在的所有实例（会话里记录的实例 + 同名映射）
+        try:
+            members = _member_ids(uid)
+        except Exception:
+            members = [(1, uid)]
+        r = None
+        ok_any = False
+        for w, mu in members:
+            try:
+                api = _adapter(w)
+                api.delete(f"/Users/{mu}/Images/Primary")
+                rr = api.post(f"/Users/{mu}/Images/Primary", data=b64, headers={"Content-Type": c_type})
+                if w == 1:
+                    r = rr
+                if rr.status_code in (200, 201, 204):
+                    ok_any = True
+            except Exception:
+                pass
+        if not ok_any:
+            return {"status": "error", "message": f"保存头像失败（HTTP {r.status_code if r is not None else 500}）"}
         new_tag = ""
         try:
             from app.core import users_cache as _uc
@@ -899,17 +1892,50 @@ async def api_user_change_password(data: UserPasswordModel, request: Request):
         if not host:
             return {"status": "error", "message": "系统未配置 Emby 连接"}
         headers = {"X-Emby-Authorization": 'MediaBrowser Client="EmbyPulse", Device="Web", DeviceId="EmbyPulse", Version="1.0.0"'}
-        v_res = requests.post(f"{host.rstrip('/')}/emby/Users/AuthenticateByName",
-                              json={"Username": uname, "Pw": old_pw}, headers=headers, timeout=10)
-        if v_res.status_code != 200:
+        # 多 Emby：在会话所在实例校验旧密码（失败再试另一台），再写入该用户名所在的全部实例
+        which = int(ru.get("EmbyInstance") or 1)
+        v_ok = False
+        if which == 2:
+            # 会话来自第二台：必须真正校验旧密码，不能跳过
+            if em.emby2_configured() and em.authenticate_which(uname, old_pw, 2):
+                v_ok = True
+        else:
+            v_res = requests.post(f"{host.rstrip('/')}/emby/Users/AuthenticateByName",
+                                  json={"Username": uname, "Pw": old_pw}, headers=headers, timeout=10)
+            v_ok = v_res.status_code == 200
+        if not v_ok:
+            # 所在实例校验失败时再试另一台（两台密码应一致；防止只在另一台注册过的老会话）
+            try:
+                if which == 2:
+                    v_res = requests.post(f"{host.rstrip('/')}/emby/Users/AuthenticateByName",
+                                          json={"Username": uname, "Pw": old_pw}, headers=headers, timeout=10)
+                    v_ok = v_res.status_code == 200
+                elif em.emby2_configured() and em.authenticate_which(uname, old_pw, 2):
+                    v_ok = True
+            except Exception:
+                v_ok = False
+        if not v_ok:
             return {"status": "error", "message": "旧密码不正确"}
         last = ""
-        for body in ({"Id": uid, "NewPw": new_pw},
-                     {"Id": uid, "CurrentPw": old_pw, "NewPw": new_pw}):
-            r = media_api.post(f"/Users/{uid}/Password", json=body, timeout=10)
-            if r.status_code in (200, 204):
-                return {"status": "success", "message": "密码已修改，下次登录请用新密码"}
-            last = f"HTTP {r.status_code}"
+        ok_any = False
+        try:
+            members = _member_ids(uid)
+        except Exception:
+            members = [(1, uid)]
+        for w, mu in members:
+            ok_one = False
+            for body in ({"Id": mu, "NewPw": new_pw},
+                         {"Id": mu, "CurrentPw": old_pw, "NewPw": new_pw}):
+                r = _adapter(w).post(f"/Users/{mu}/Password", json=body, timeout=10)
+                if r.status_code in (200, 204):
+                    ok_one = True
+                    ok_any = True
+                    break
+                last = f"HTTP {r.status_code}"
+            if not ok_one:
+                pass
+        if ok_any:
+            return {"status": "success", "message": "密码已修改，下次登录请用新密码"}
         return {"status": "error", "message": f"密码修改失败：{last}"}
     except Exception as e:
         return {"status": "error", "message": str(e)}

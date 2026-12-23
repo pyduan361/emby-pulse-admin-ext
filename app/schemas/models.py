@@ -28,6 +28,13 @@ class SettingsModel(BaseModel):
     default_max_concurrent: Optional[int] = 2           # 全局默认允许并发数
     reg_limit: Optional[int] = 0                        # 开放注册名额，0 = 不限
     open_reg: Optional[int] = 0                         # 后台开放注册入口开关：1=开启，0=关闭（关闭仍可用邀请码注册）
+    # ===== 单面板多 Emby：第二台 Emby 配置 =====
+    emby2_host: Optional[str] = ""
+    emby2_api_key: Optional[str] = ""
+    emby2_public_url: Optional[str] = ""
+    emby2_label: Optional[str] = "第二台 Emby"
+    # 普通（免邀请码）注册默认创建到哪几台：1=仅第一台 / 2=仅第二台 / both=两台都有
+    open_reg_emby_scope: Optional[str] = "both"
 
 class BotSettingsModel(BaseModel):
     tg_bot_token: str

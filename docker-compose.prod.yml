@@ -22,6 +22,9 @@ services:
       # 下面三行由 .env 提供，缺 EMBY_HOST 会直接报错，避免起来个空壳
       EMBY_HOST: ${EMBY_HOST:?请先在 .env 里填写 EMBY_HOST}
       EMBY_API_KEY: ${EMBY_API_KEY:-}
+      # 第二台 Emby（可选）：留空保持单台行为；也可在系统设置页配置
+      EMBY2_HOST: ${EMBY2_HOST:-}
+      EMBY2_API_KEY: ${EMBY2_API_KEY:-}
       DB_PATH: ${DB_PATH:-/app/data/emby_pulse.db}
     healthcheck:
       test:

@@ -294,6 +294,68 @@ def whitelist_keys() -> set:
 
 # ---------------------------------------------------------------- 判定
 
+# 自动规则：名字里带 emby 的播放器一律拦（TVXEmby / qEmby / Emby for Android …）
+# 网页端（Emby Web / 浏览器）豁免，否则管理员自己在网页看片也会被踢。
+# 开关存在 client_policy 的 auto_ban_emby 里，默认开启。
+FLAG_AUTO_EMBY = "auto_ban_emby"
+# 豁免词：网页端 + 本面板自身的网页客户端（EmbyPulse 是管理员后台，不是第三方播放器）
+_AUTO_EMBY_WEB_HINTS = ("web", "browser", "chrome", "safari", "edge", "firefox",
+                        "pulse", "新面板", "旧面板")
+
+
+def auto_emby_enabled() -> bool:
+    """自动拦「名字带 emby」的播放器，默认开。
+
+    /api/clients/data 要对 2000+ 台设备逐台 decide，每次都读库会白吃几秒，
+    所以跟 mode 一样走 2 秒缓存；改开关时 _bust() 立即失效。
+    """
+    ensure_schema()
+
+    def _load():
+        v = (get_flag(FLAG_AUTO_EMBY, "1") or "1").strip().lower()
+        return v not in ("0", "off", "false", "no", "disabled")
+
+    return _cached("auto_emby", _load, ttl=2.0)
+
+
+def set_auto_emby(on: bool):
+    set_flag(FLAG_AUTO_EMBY, "1" if on else "0")
+    _bust()
+
+
+def auto_emby_hit(name) -> bool:
+    """原始客户端名里含 emby 即命中（网页端放行）。
+
+    用原始名而不是归一 key 判断，因为 canon_app 会把 web 当平台词剥掉，
+    剥完就分不出「Emby Web」和「Emby for Android」了。
+    """
+    if not name:
+        return False
+    s = str(name).strip().lower()
+    if "%" in s:
+        try:
+            s = urllib.parse.unquote_plus(s)
+        except Exception:
+            pass
+    if "emby" not in s:
+        return False
+    return not any(w in s for w in _AUTO_EMBY_WEB_HINTS)
+
+
+def auto_emby_names(names: Iterable[str]) -> List[str]:
+    """从一批客户端名里挑出命中自动规则的真实写法（保留原样，去重）。"""
+    if not auto_emby_enabled():
+        return []
+    out: List[str] = []
+    for n in names or ():
+        n = str(n or "").strip()
+        if not n or n in out:
+            continue
+        if auto_emby_hit(n):
+            out.append(n)
+    return out
+
+
 def decide(name) -> dict:
     """返回 {verdict, reason, key, display}。
 
@@ -305,11 +367,13 @@ def decide(name) -> dict:
         # 空名字不拦，否则 /Sessions 里缺字段的会话会被误杀
         return {"verdict": "allowed", "reason": "empty_name", "key": "", "display": disp}
 
-    # 黑名单用包含匹配，追杀「TVXEmby / qEmby」这类把 emby 藏在词中的魔改客户端；
-    # 白名单仍用保守的前缀匹配，避免放行范围意外扩散。
-    if key_hit(key, blacklist_keys(), mode="contains"):
+    # 自动规则：名字带 emby 的播放器视同黑名单命中（网页端豁免）。
+    # 名单里没有它时也算命中 —— 不用等下一轮守护把它写进表。
+    # 黑名单永远优先于白名单：命中就拦，白名单模式也一样。
+    if auto_emby_hit(name) or key_hit(key, blacklist_keys(), mode="contains"):
         return {"verdict": "blocked", "reason": "blacklist", "key": key, "display": disp}
 
+    # 白名单模式：只放行名单内的，名单外一律拦（归「不在白名单」进待确认队列）
     if get_mode() == MODE_WHITELIST:
         if key_hit(key, whitelist_keys()):
             return {"verdict": "allowed", "reason": "whitelist", "key": key, "display": disp}
@@ -484,6 +548,60 @@ def seed_whitelist(dry_run: bool = False) -> dict:
         _bust()
     added.sort(key=lambda x: -x["count"])
     return {"added": len(added), "skipped_blacklist": len(bl), "items": added}
+
+
+# 网页端/后台客户端：这些的归一 key 绝不能被自动规则写进黑名单（包含匹配会误伤）
+_WEB_PROBE_KEYS = ("Emby Web", "EmbyPulse")
+
+
+def _key_would_hit_web(key: str) -> bool:
+    for w in _WEB_PROBE_KEYS:
+        wk = canon_app(w)
+        # 只担心「key 是网页客户端 key 的子串」——那才真的会把网页端扫进去
+        if wk and key in wk:
+            return True
+    return False
+
+
+def auto_seed_blacklist(dry_run: bool = False, extra_names=()) -> dict:
+    """把「名字带 emby」的真实客户端写法写进黑名单表。
+
+    判定本身已在 decide() 里生效（不用等写表），这里只是让它出现在
+    「当前已封杀名单」里可查、可删，避免页面看着空却照样拦人。
+    """
+    ensure_schema()
+    if not auto_emby_enabled():
+        return {"added": 0, "items": []}
+    bl = blacklist_keys()
+    names = auto_emby_names(list(collect_app_names().keys()) + list(extra_names or ()))
+    # 已见过的客户端名（含已记录的裁决）也一起扫
+    for r in _rows("SELECT app_name FROM client_seen WHERE app_name IS NOT NULL"):
+        n = (r.get("app_name") or "").strip()
+        if n and n not in names and auto_emby_hit(n):
+            names.append(n)
+    added = []
+    for n in names:
+        key = canon_app(n)
+        if not key or key in bl:
+            continue
+        if key_hit(key, bl, mode="contains"):
+            continue
+        if _key_would_hit_web(key):
+            # 例如「Emby for Android」归一成 emby：写进表会被包含匹配扫到
+            # 「Emby Web / EmbyPulse」，破坏网页端豁免。这类只靠 decide 自动规则拦，
+            # 不上名单表（页面「已自动拦截」里仍看得到）。
+            continue
+        label = display_app(n, True) or n
+        vari = list({n, label})
+        if not dry_run:
+            _exec("INSERT OR REPLACE INTO client_blacklist (app_name, app_key, variants) "
+                  "VALUES (?, ?, ?)",
+                  (n, key, json.dumps([display_app(v) for v in vari], ensure_ascii=False)))
+        bl.add(key)
+        added.append({"app_name": n, "app_key": key})
+    if added and not dry_run:
+        _bust()
+    return {"added": len(added), "items": added}
 
 
 def resolve_pending(key: str, action: str) -> dict:

@@ -3,6 +3,7 @@ from app.core.config import cfg, DB_PATH
 import os
 from app.core.media_adapter import media_api  # 🔥 引入核心适配器
 import requests
+import time
 import urllib.parse
 import logging
 from requests.adapters import HTTPAdapter
@@ -68,27 +69,43 @@ def extract_season_number(name: str):
     if m2: return int(m2.group(1))
     return None
 
-def get_real_image_id_robust(item_id: str):
+def _api_of(which=1):
+    """按台号取 Emby 适配器：仪表盘/入库卡片切到 EMBY2 时海报也要从第二台取。"""
+    try:
+        if int(which or 1) == 2:
+            from app.core import emby_multi as _em
+            if _em.emby2_configured():
+                return _em.adapter_of(2)
+    except Exception:
+        pass
+    return media_api
+
+
+def get_real_image_id_robust(item_id: str, which: int = 1):
     """智能 ID 转换（解决剧集封面变单集截图的问题）"""
+    api = _api_of(which)
     try:
         # 🚀 替换为 media_api
-        res_a = media_api.get(f"/Items/{item_id}", params={"Fields": "SeriesId,ParentId,SeasonId"}, timeout=3)
+        res_a = api.get(f"/Items/{item_id}", params={"Fields": "SeriesId,ParentId,SeasonId"}, timeout=3)
         if res_a.status_code == 200:
             data = res_a.json()
             if data.get("Type") == "Episode":
                 if data.get("SeasonId"): 
                     season_id = data["SeasonId"]
-                    s_res = media_api.get(f"/Items/{season_id}", timeout=2)
+                    s_res = api.get(f"/Items/{season_id}", timeout=2)
                     if s_res.status_code == 200 and s_res.json().get("ImageTags", {}).get("Primary"):
                         return season_id
                 if data.get("SeriesId"): return data['SeriesId']
                 
             if data.get("SeriesId"): return data['SeriesId']
             if data.get("Type") == "Episode" and data.get("ParentId"): return data['ParentId']
+            # 电影/剧集本身/季：直接用自己的图，别再白跑 Ancestors 和 /Items 两次查询
+            if data.get("Type") != "Episode":
+                return item_id
     except: pass
 
     try:
-        res_b = media_api.get(f"/Items/{item_id}/Ancestors", timeout=3)
+        res_b = api.get(f"/Items/{item_id}/Ancestors", timeout=3)
         if res_b.status_code == 200:
             for ancestor in res_b.json():
                 if ancestor.get("Type") == "Series": return ancestor['Id']
@@ -96,7 +113,7 @@ def get_real_image_id_robust(item_id: str):
     except: pass
 
     try:
-        res_c = media_api.get("/Items", params={"Ids": item_id, "Fields": "SeriesId", "Recursive": "true"}, timeout=3)
+        res_c = api.get("/Items", params={"Ids": item_id, "Fields": "SeriesId", "Recursive": "true"}, timeout=3)
         if res_c.status_code == 200:
             items = res_c.json().get("Items", [])
             if items and items[0].get("SeriesId"): return items[0]['SeriesId']
@@ -123,18 +140,35 @@ def proxy_image(item_id: str, img_type: str):
     except Exception: pass
     return Response(status_code=404)
 
+# 失败短负缓存：记录 (key -> 过期时间戳)，避免同一张取不到的海报被反复打上游
+_smart_neg_cache = {}
+_SMART_NEG_TTL = 60.0
+
+
 @router.get("/api/proxy/smart_image")
-def proxy_smart_image(item_id: str, name: str = "", year: str = "", type: str = "Primary"):
+def proxy_smart_image(item_id: str, name: str = "", year: str = "", type: str = "Primary", which: int = 1):
     """带磁盘缓存的智能封面代理：常看的封面取一次后不再反复打上游。"""
-    key = "sm_%s_%s" % (item_id, str(type or "Primary").lower())
+    w = 2 if int(which or 1) == 2 else 1
+    key = "sm_%s_%s_%s" % ("" if w == 1 else "2_", item_id, str(type or "Primary").lower())
     hit = _poster_cache_get(key)
     if hit:
         return Response(content=hit, media_type=_img_media_type(hit),
                         headers={"Cache-Control": "public, max-age=604800"})
-    resp = _proxy_smart_image_inner(item_id, name, year, type)
+    now = time.time()
+    neg_until = _smart_neg_cache.get(key)
+    if neg_until and neg_until > now:
+        return Response(status_code=404)
+    if neg_until and neg_until <= now:
+        _smart_neg_cache.pop(key, None)
+    resp = _proxy_smart_image_inner(item_id, name, year, type, w)
     try:
-        if resp.status_code == 200 and resp.content:
-            _poster_cache_put(key, resp.content)
+        body = getattr(resp, "body", None)
+        if resp.status_code == 200 and body:
+            _poster_cache_put(key, body)
+        elif resp.status_code == 404:
+            if len(_smart_neg_cache) > 256:
+                _smart_neg_cache.clear()
+            _smart_neg_cache[key] = time.time() + _SMART_NEG_TTL
     except Exception:
         pass
     return resp
@@ -170,9 +204,11 @@ def proxy_tmdb_image(u: str = "", w: int = 200):
     return Response(status_code=404)
 
 
-def _proxy_smart_image_inner(item_id: str, name: str = "", year: str = "", type: str = "Primary"):
+def _proxy_smart_image_inner(item_id: str, name: str = "", year: str = "", type: str = "Primary", which: int = 1):
+    api = _api_of(which)
+    ikey = item_id if int(which or 1) == 1 else "2:%s" % item_id
     # 1. 缓存拦截 (外部链接仍使用 ext_session)
-    cached_result = smart_image_cache.get(item_id)
+    cached_result = smart_image_cache.get(ikey)
     if cached_result and str(cached_result).startswith('http'):
         try:
             proxy = cfg.get("proxy_url")
@@ -189,11 +225,11 @@ def _proxy_smart_image_inner(item_id: str, name: str = "", year: str = "", type:
     params = {"maxWidth": 1920, "quality": 80} if img_type.lower() == 'backdrop' else {"maxHeight": 800, "maxWidth": 600, "quality": 90}
     
     if img_type.lower() == 'primary' and target_id == item_id:
-        target_id = get_real_image_id_robust(target_id)
+        target_id = get_real_image_id_robust(target_id, which)
         
     # 2. 第 1 级防御：正常请求媒体库 (使用 media_api)
     try:
-        resp = media_api.get(f"/Items/{target_id}/Images/{img_type}", params=params, timeout=5, stream=True)
+        resp = api.get(f"/Items/{target_id}/Images/{img_type}", params=params, timeout=5, stream=True)
         if resp.status_code == 200:
             return Response(content=resp.content, media_type=resp.headers.get("Content-Type", "image/jpeg"), headers={"Cache-Control": "public, max-age=86400"})
     except requests.exceptions.RequestException as e: 
@@ -203,16 +239,16 @@ def _proxy_smart_image_inner(item_id: str, name: str = "", year: str = "", type:
     clean_name = name.split(' - ')[0].strip() if name else ""
     if clean_name:
         try:
-            s_resp = media_api.get("/Items", params={"SearchTerm": clean_name, "IncludeItemTypes": "Movie,Series,Episode", "Recursive": "true"}, timeout=5)
+            s_resp = api.get("/Items", params={"SearchTerm": clean_name, "IncludeItemTypes": "Movie,Series,Episode", "Recursive": "true"}, timeout=5)
             if s_resp.status_code == 200:
                 items = s_resp.json().get("Items", [])
                 if items:
                     new_id = items[0]["Id"]
                     if items[0]["Type"] in ["Episode", "Season", "Series"]:
-                        new_id = get_real_image_id_robust(new_id)
-                    smart_image_cache[item_id] = new_id 
+                        new_id = get_real_image_id_robust(new_id, which)
+                    smart_image_cache[ikey] = new_id 
                     
-                    n_resp = media_api.get(f"/Items/{new_id}/Images/{img_type}", params=params, timeout=5, stream=True)
+                    n_resp = api.get(f"/Items/{new_id}/Images/{img_type}", params=params, timeout=5, stream=True)
                     if n_resp.status_code == 200:
                         return Response(content=n_resp.content, media_type=n_resp.headers.get("Content-Type", "image/jpeg"), headers={"Cache-Control": "public, max-age=86400"})
         except requests.exceptions.RequestException: pass
@@ -240,7 +276,7 @@ def _proxy_smart_image_inner(item_id: str, name: str = "", year: str = "", type:
                             s_data = s_resp.json()
                             if s_data.get("poster_path"):
                                 final_url = f"https://image.tmdb.org/t/p/w500{s_data['poster_path']}"
-                                smart_image_cache[item_id] = final_url
+                                smart_image_cache[ikey] = final_url
                                 final_resp = ext_session.get(final_url, proxies=proxies, timeout=8, stream=True)
                                 if final_resp.status_code == 200:
                                     return Response(content=final_resp.content, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=86400"})
@@ -249,7 +285,7 @@ def _proxy_smart_image_inner(item_id: str, name: str = "", year: str = "", type:
                         img_path = res.get("backdrop_path") if img_type.lower() == 'backdrop' else res.get("poster_path")
                         if img_path:
                             tmdb_img_url = f"https://image.tmdb.org/t/p/w500{img_path}"
-                            smart_image_cache[item_id] = tmdb_img_url 
+                            smart_image_cache[ikey] = tmdb_img_url 
                             
                             final_resp = ext_session.get(tmdb_img_url, proxies=proxies, timeout=8, stream=True)
                             if final_resp.status_code == 200:

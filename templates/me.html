@@ -34,6 +34,7 @@
     .me-name-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
     .me-name { font-size: 16.5px; font-weight: 700; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 150px; }
     .me-badge-gold { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; background: linear-gradient(135deg, #f7d774, #eeb84a); color: var(--gold-ink); font-size: 10.5px; font-weight: 700; white-space: nowrap; }
+    .me-badge-emby { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; background: var(--green-50); border: 1px solid #9fc7ab; color: var(--green-700); font-size: 10.5px; font-weight: 700; white-space: nowrap; }
     .me-medal-mini { width: 22px; height: 22px; flex: 0 0 auto; border: none; background: transparent; padding: 0; cursor: pointer; display: flex; align-items: center; justify-content: center; }
     .me-medal-mini svg { width: 22px; height: 24px; display: block; }
     .me-title-badge { display: inline-flex; align-items: center; padding: 2px 9px; border: 1px solid #9fc7ab; border-radius: 999px; background: var(--green-50); color: var(--green-700); font-size: 10.5px; font-weight: 700; white-space: nowrap; cursor: pointer; }
@@ -343,6 +344,7 @@
             <div class="me-pr-main">
                 <div class="me-name-row">
                     <span class="me-name" id="me-name">—</span>
+                    <span class="me-badge-emby" id="me-emby-badge" style="display:none">—</span>
                     <span class="me-badge-gold" id="me-exp">永久有效</span>
                     <button type="button" class="me-medal-mini" id="me-medal-mini" onclick="medalMiniTap()" aria-label="最高荣誉勋章"></button>
                     <button type="button" class="me-title-badge hidden" id="me-title-badge" onclick="openSheet('sheetTitles')">—</button>
@@ -704,6 +706,12 @@ async function loadProfile() {
     const u = d.user;
     _meUid = String(u.Id || '');
     document.getElementById('me-name').textContent = u.Name || '—';
+    const _eb = document.getElementById('me-emby-badge');
+    if (_eb) {
+        const _st = String(u.emby_status_short || '');
+        if (_st) { _eb.textContent = _st; _eb.title = String(u.emby_status || _st); _eb.style.display = ''; }
+        else { _eb.style.display = 'none'; }
+    }
     const exp = String(u.expire_date || '');
     const per = exp.includes('2099') || exp.includes('3000') || exp.includes('永久') || !exp;
     document.getElementById('me-exp').textContent = per ? '永久有效' : exp;

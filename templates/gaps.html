@@ -122,7 +122,7 @@
             <i class="fa-solid fa-circle-info text-gray-400 mt-0.5"></i>
             <div class="min-w-0">
                 <div class="text-[13px] font-bold text-gray-700 dark:text-gray-300">扫描正常，只是不能一键下载</div>
-                <template x-for="w in diag.warnings" :key="w">
+                <template x-for="w in (diag && diag.warnings) || []" :key="w">
                     <p class="text-[12px] text-gray-500 dark:text-gray-400 mt-0.5" x-text="'· ' + w"></p>
                 </template>
                 <a href="/settings" class="inline-flex items-center gap-1.5 mt-2 text-[12px] font-bold text-brand-600 dark:text-brand-400 hover:underline">

@@ -287,11 +287,17 @@ async def register_page(request: Request, invite: str = ""):
     `?invite=CODE` 预填指定邀请码。"""
     client_url = cfg.get("client_download_url") or "https://emby.media/download.html"
     inv_q = (invite or "").strip()
+    try:
+        from app.core.emby_multi import emby2_configured
+        has2 = emby2_configured()
+    except Exception:
+        has2 = False
     if inv_q:
         prefill = "" if inv_q.lower() in ("1", "true", "yes", "open") else inv_q
         return templates.TemplateResponse("register.html", {
             "request": request, "code": prefill, "valid": False, "closed": False,
             "open_mode": False, "invite_entry": True, "days": 0,
+            "emby_scope": "", "emby_scope_text": "",
             "client_download_url": client_url, "version": APP_VERSION,
         })
     if not registration_open():
@@ -307,11 +313,42 @@ async def register_page(request: Request, invite: str = ""):
             "closed_msg": REGISTER_QUOTA_FULL_MSG, "days": 0,
             "client_download_url": client_url, "version": APP_VERSION,
         })
+    # 开放注册：默认作用范围由后台 open_reg_emby_scope 决定
+    try:
+        _sc = str(cfg.get("open_reg_emby_scope", "both") or "both").strip().lower()
+    except Exception:
+        _sc = "both"
+    if not has2 or _sc not in ("1", "2", "both"):
+        _sc = "1"
+    _sc_text = "两台 Emby（同名账号）" if _sc == "both" else ("第二台 Emby" if _sc == "2" else "第一台 Emby")
     return templates.TemplateResponse("register.html", {
         "request": request, "code": "", "valid": True, "closed": False,
         "open_mode": True, "days": open_days(),
+        "emby_scope": _sc, "emby_scope_text": _sc_text,
         "client_download_url": client_url, "version": APP_VERSION,
     })
+
+
+def _invite_scope_of(invite):
+    """多 Emby：邀请码作用范围（1=仅第一台 / 2=仅第二台 / both=两台都有）。"""
+    from app.routers.auth import _inv_get
+    scope = "1"
+    try:
+        scope = str(_inv_get(invite, "emby_scope", "1") or "1").strip().lower() or "1"
+    except Exception:
+        scope = "1"
+    try:
+        from app.core.emby_multi import emby2_configured
+        has2 = emby2_configured()
+    except Exception:
+        has2 = False
+    if scope == "both":
+        text = "两台 Emby（同名账号）" if has2 else "第一台 Emby"
+    elif scope == "2":
+        text = "第二台 Emby" if has2 else "第一台 Emby"
+    else:
+        scope, text = "1", "第一台 Emby"
+    return scope, text
 
 
 @router.get("/invite/{code}", response_class=HTMLResponse)
@@ -326,11 +363,13 @@ async def invite_page(code: str, request: Request):
         except (TypeError, ValueError):
             days = 0
     client_url = cfg.get("client_download_url") or "https://emby.media/download.html"
+    emby_scope, scope_text = _invite_scope_of(invite) if valid else ("1", "第一台 Emby")
     # 邀请码注册不受普通注册开关影响：未开放注册时有效邀请码仍可完成注册
     return templates.TemplateResponse("register.html", {
         "request": request, "code": (code or "").strip(), "valid": valid, "closed": False,
         "open_mode": False, "days": days, "invite_entry": False,
         "invite_error": inv_err,
+        "emby_scope": emby_scope, "emby_scope_text": scope_text,
         "client_download_url": client_url, "version": APP_VERSION,
     })
 

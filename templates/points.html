@@ -201,13 +201,13 @@
         users.forEach(u => {
             html += `<tr class="border-b border-gray-100 dark:border-white/5 hover:bg-gray-50/50 dark:hover:bg-white/5 transition-colors">
                 <td class="py-3 px-4 text-center"><input type="checkbox" class="ep-checkbox-custom user-cb" value="${u.id}"></td>
-                <td class="py-3 px-4 font-bold text-gray-800 dark:text-gray-200">${u.name}</td>
+                <td class="py-3 px-4 font-bold text-gray-800 dark:text-gray-200">${_epHtmlEsc(u.name)}</td>
                 <td class="py-3 px-4"><span class="px-2.5 py-1 bg-amber-50 text-amber-600 dark:bg-amber-500/10 rounded-lg font-mono font-bold text-[13px] border border-amber-200/50 dark:border-amber-500/20"><i class="fa-solid fa-coins"></i> ${u.points}</span></td>
                 <td class="py-3 px-4 text-xs text-gray-500 font-mono hidden sm:table-cell">${u.last_active.substring(0, 16).replace('T',' ')}</td>
                 <td class="py-3 px-4 text-right">
                 <div class="flex items-center justify-end gap-2">
-                    <button onclick="openLogsModal('${u.id}', '${u.name}')" title="查看流水账单" class="w-8 h-8 rounded-full bg-brand-50 text-brand-500 hover:bg-brand-500 hover:text-white dark:bg-brand-500/10 dark:text-brand-400 dark:hover:bg-brand-500 dark:hover:text-white transition-colors shadow-sm"><i class="fa-solid fa-list-ul text-xs"></i></button>
-                    <button onclick="openSingleBatchModal('${u.id}', '${u.name}')" title="发钱/扣款" class="w-8 h-8 rounded-full bg-gray-100 dark:bg-apple-hoverDark text-gray-500 hover:text-brand-500 shadow-sm transition-colors"><i class="fa-solid fa-pen text-xs"></i></button>
+                    <button onclick="openLogsModal('${_epJsArg(u.id)}', '${_epJsArg(u.name)}')" title="查看流水账单" class="w-8 h-8 rounded-full bg-brand-50 text-brand-500 hover:bg-brand-500 hover:text-white dark:bg-brand-500/10 dark:text-brand-400 dark:hover:bg-brand-500 dark:hover:text-white transition-colors shadow-sm"><i class="fa-solid fa-list-ul text-xs"></i></button>
+                    <button onclick="openSingleBatchModal('${_epJsArg(u.id)}', '${_epJsArg(u.name)}')" title="发钱/扣款" class="w-8 h-8 rounded-full bg-gray-100 dark:bg-apple-hoverDark text-gray-500 hover:text-brand-500 shadow-sm transition-colors"><i class="fa-solid fa-pen text-xs"></i></button>
                 </div>
             </td></tr>`;
         });
