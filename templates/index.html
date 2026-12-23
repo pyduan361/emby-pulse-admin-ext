@@ -9,7 +9,7 @@
     .p-head-index .p-head-refresh { position: absolute; top: 15px; right: 15px; z-index: 2; }
     .p-head-index #range-seg { flex-basis: 100%; width: 100%; margin-top: 2px; }
     /* 顶栏的来源切换：宽度按内容自适应，不再占满整行（移动端避免右侧大片留白） */
-    .p-head-index #source-seg { flex-basis: auto; width: auto; align-self: flex-start; margin-top: 6px; }
+    .p-head-index #source-seg { flex-basis: auto; width: auto; align-self: flex-start; margin-top: 6px; margin-right: 46px; flex-shrink: 0; }
     .p-head-index #source-seg .p-seg-item { gap: 6px; }
     .p-head-index #source-seg .p-src-dot {
         width: 6px; height: 6px; border-radius: 999px; background: currentColor; opacity: .5; flex-shrink: 0;
@@ -21,11 +21,11 @@
         .p-head-index #range-seg { margin-top: 8px; }
         .p-head-index #source-seg { margin-top: 8px; }
     }
-    @media (min-width: 768px) {
+    @media (min-width: 1366px) {
         .p-head-index { flex-wrap: nowrap; }
         .p-head-index .p-head-main { padding-right: 0; }
-        .p-head-index #source-seg { flex-basis: auto; width: auto; margin-top: 0; order: 2; }
-        .p-head-index #range-seg { flex-basis: auto; width: auto; margin-top: 0; order: 3; }
+        .p-head-index #source-seg { flex-basis: auto; width: auto; margin-top: 0; margin-right: 0; order: 2; align-self: center; }
+        .p-head-index #range-seg { flex-basis: auto; width: auto; margin-top: 0; order: 3; flex-shrink: 0; }
         .p-head-index .p-head-refresh { position: static; order: 4; }
     }
     /* 媒体库储量卡片：不显示总数，只显示明细一行（电影 X 部 · 剧集 Y 部 · 共 Z 集） */

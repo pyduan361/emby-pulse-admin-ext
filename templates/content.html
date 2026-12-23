@@ -27,23 +27,19 @@
 <p class="text-[12px] text-gray-500 dark:text-gray-400 mt-1 font-medium">全服播放热度与时长综合排行</p>
 </div></div>
         
-        <div class="flex flex-wrap justify-center items-center gap-2 bg-white dark:bg-gray-800 p-1.5 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700">
-            <div class="flex">
-                <button onclick="setCategory('all')" class="cat-btn px-3 py-1.5 rounded-lg text-xs font-bold transition bg-gray-100 dark:bg-gray-700 text-gray-900 dark:text-white" data-cat="all">全局</button>
-                <button onclick="setCategory('Movie')" class="cat-btn px-3 py-1.5 rounded-lg text-xs font-bold transition text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-600" data-cat="Movie">电影</button>
-                <button onclick="setCategory('Episode')" class="cat-btn px-3 py-1.5 rounded-lg text-xs font-bold transition text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-600" data-cat="Episode">剧集</button>
+        <div class="flex flex-wrap justify-center items-center gap-2">
+            <div class="p-seg" id="cat-seg">
+                <button onclick="setCategory('all')" class="p-seg-item active cat-btn" data-cat="all">全局</button>
+                <button onclick="setCategory('Movie')" class="p-seg-item cat-btn" data-cat="Movie">电影</button>
+                <button onclick="setCategory('Episode')" class="p-seg-item cat-btn" data-cat="Episode">剧集</button>
             </div>
-            
-            <div class="h-4 w-px bg-gray-200 dark:bg-gray-700 mx-1"></div>
-            
-            <div class="flex bg-gray-50 dark:bg-gray-900 rounded-lg p-0.5 border border-gray-100 dark:border-gray-700 shadow-inner">
-                <button onclick="setSort('count')" class="sort-btn px-2.5 py-1 rounded text-[11px] font-bold transition bg-white dark:bg-gray-700 text-brand-600 dark:text-brand-400 shadow-sm" data-sort="count"><i class="fa-solid fa-fire mr-1"></i>播放量</button>
-                <button onclick="setSort('time')" class="sort-btn px-2.5 py-1 rounded text-[11px] font-bold transition text-gray-400 hover:text-gray-700 dark:hover:text-gray-300" data-sort="time"><i class="fa-regular fa-clock mr-1"></i>总时长</button>
+
+            <div class="p-seg" id="sort-seg">
+                <button onclick="setSort('count')" class="p-seg-item active sort-btn" data-sort="count"><i class="fa-solid fa-fire mr-1"></i>播放量</button>
+                <button onclick="setSort('time')" class="p-seg-item sort-btn" data-sort="time"><i class="fa-regular fa-clock mr-1"></i>总时长</button>
             </div>
-            
-            <div class="h-4 w-px bg-gray-200 dark:bg-gray-700 mx-1 hidden sm:block"></div>
-            
-            {% if is_admin %}<select id="user-select" onchange="changeUser()" class="bg-transparent text-xs font-bold text-gray-600 dark:text-gray-300 focus:outline-none cursor-pointer max-w-[100px] truncate px-1">
+
+            {% if is_admin %}<select id="user-select" onchange="changeUser()" class="text-xs font-bold focus:outline-none cursor-pointer max-w-[120px] truncate rounded-full px-3 py-1.5">
                 <option value="all">🌏 全服</option>
             </select>{% endif %}
         </div>
@@ -84,11 +80,7 @@
     function setCategory(cat) {
         state.category = cat;
         document.querySelectorAll('.cat-btn').forEach(btn => {
-            if(btn.dataset.cat === cat) {
-                btn.className = "cat-btn px-3 py-1.5 rounded-lg text-xs font-bold transition bg-gray-100 dark:bg-gray-700 text-gray-900 dark:text-white";
-            } else {
-                btn.className = "cat-btn px-3 py-1.5 rounded-lg text-xs font-bold transition text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-600";
-            }
+            btn.classList.toggle('active', btn.dataset.cat === cat);
         });
         loadContent();
     }
@@ -96,11 +88,7 @@
     function setSort(sortType) {
         state.sortBy = sortType;
         document.querySelectorAll('.sort-btn').forEach(btn => {
-            if(btn.dataset.sort === sortType) {
-                btn.className = "sort-btn px-2.5 py-1 rounded text-[11px] font-bold transition bg-white dark:bg-gray-700 text-brand-600 dark:text-brand-400 shadow-sm";
-            } else {
-                btn.className = "sort-btn px-2.5 py-1 rounded text-[11px] font-bold transition text-gray-400 hover:text-gray-700 dark:hover:text-gray-300";
-            }
+            btn.classList.toggle('active', btn.dataset.sort === sortType);
         });
         loadContent();
     }
