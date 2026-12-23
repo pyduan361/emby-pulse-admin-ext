@@ -8,6 +8,7 @@ import logging
 from urllib.parse import quote
 from fastapi import APIRouter, Request
 from app.core.media_adapter import media_api
+from app.core import emby_multi as em
 
 logger = logging.getLogger("uvicorn")
 router = APIRouter()
@@ -29,12 +30,29 @@ def _session_uid(request: Request) -> str:
         return ""
 
 
-def _poster_url(item_id: str, name: str) -> str:
-    return "/api/proxy/smart_image?item_id=%s&type=Primary&name=%s" % (
+def _source(request: Request):
+    """当前会员选中的 Emby 来源：(which, 该台 Emby 用户 ID)。"""
+    from app.core import member_scope as ms
+    src = ms.active(request)
+    return int(src.get("which") or 1), str(src.get("uid") or "")
+
+
+def _api_for(which: int):
+    try:
+        return em.adapter_of(int(which or 1))
+    except Exception:
+        return media_api
+
+
+def _poster_url(item_id: str, name: str, which: int = 1) -> str:
+    u = "/api/proxy/smart_image?item_id=%s&type=Primary&name=%s" % (
         quote(str(item_id), safe=""), quote(str(name or ""), safe=""))
+    if int(which or 1) == 2:
+        u += "&which=2"
+    return u
 
 
-def _norm_item(it: dict) -> dict:
+def _norm_item(it: dict, which: int = 1) -> dict:
     iid = str(it.get("Id") or "")
     name = str(it.get("Name") or "")
     ud = it.get("UserData") or {}
@@ -44,7 +62,7 @@ def _norm_item(it: dict) -> dict:
         "name": name,
         "type": str(it.get("Type") or ""),
         "year": year if year else "",
-        "poster": _poster_url(iid, name) if iid else "",
+        "poster": _poster_url(iid, name, which) if iid else "",
         "is_favorite": bool(ud.get("IsFavorite")),
     }
 
@@ -60,7 +78,9 @@ def _items_params(extra: dict) -> dict:
 
 
 def _uid_or_error(request: Request):
-    uid = _session_uid(request)
+    if not _session_uid(request):
+        return "", {"status": "error", "message": "未登录"}
+    which, uid = _source(request)
     if not uid:
         return "", {"status": "error", "message": "未登录"}
     return uid, None
@@ -73,7 +93,8 @@ def list_user_favorites(request: Request):
     if err:
         return err
     try:
-        res = media_api.get(
+        which, _uid2 = _source(request)
+        res = _api_for(which).get(
             "/Users/%s/Items" % uid,
             params=_items_params({"IsFavorite": "true", "Limit": 200}),
             timeout=10,
@@ -85,7 +106,7 @@ def list_user_favorites(request: Request):
         for x in (data.get("Items") or []):
             if not isinstance(x, dict) or not x.get("Id"):
                 continue
-            row = _norm_item(x)
+            row = _norm_item(x, which)
             # 已用 IsFavorite=true 过滤，即使上游没回 UserData 也按已收藏处理
             row["is_favorite"] = True
             items.append(row)
@@ -109,7 +130,8 @@ def search_user_favorites(request: Request, q: str = "", limit: str = "20"):
     except Exception:
         lim = 20
     try:
-        res = media_api.get(
+        which, _uid2 = _source(request)
+        res = _api_for(which).get(
             "/Users/%s/Items" % uid,
             params=_items_params({"SearchTerm": kw, "Limit": lim}),
             timeout=10,
@@ -117,7 +139,7 @@ def search_user_favorites(request: Request, q: str = "", limit: str = "20"):
         if res.status_code != 200:
             return {"status": "error", "message": "搜索失败（上游 %s）" % res.status_code}
         data = res.json() or {}
-        items = [_norm_item(x) for x in (data.get("Items") or [])
+        items = [_norm_item(x, which) for x in (data.get("Items") or [])
                  if isinstance(x, dict) and x.get("Id")]
         return {"status": "success", "data": items, "total": len(items)}
     except Exception as e:
@@ -139,7 +161,8 @@ async def add_user_favorite(request: Request):
     if not _ITEM_ID_RE.match(item_id):
         return {"status": "error", "message": "无效的内容 ID"}
     try:
-        res = media_api.post("/Users/%s/FavoriteItems/%s" % (uid, item_id), timeout=8)
+        which, _uid2 = _source(request)
+        res = _api_for(which).post("/Users/%s/FavoriteItems/%s" % (uid, item_id), timeout=8)
         if res.status_code not in (200, 204):
             return {"status": "error", "message": "收藏失败（上游 %s）" % res.status_code}
         return {"status": "success", "item_id": item_id, "is_favorite": True, "message": "已收藏"}
@@ -158,7 +181,8 @@ def remove_user_favorite(item_id: str, request: Request):
     if not _ITEM_ID_RE.match(iid):
         return {"status": "error", "message": "无效的内容 ID"}
     try:
-        res = media_api.delete("/Users/%s/FavoriteItems/%s" % (uid, iid), timeout=8)
+        which, _uid2 = _source(request)
+        res = _api_for(which).delete("/Users/%s/FavoriteItems/%s" % (uid, iid), timeout=8)
         if res.status_code not in (200, 204):
             return {"status": "error", "message": "取消收藏失败（上游 %s）" % res.status_code}
         return {"status": "success", "item_id": iid, "is_favorite": False, "message": "已取消收藏"}

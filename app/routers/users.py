@@ -826,9 +826,22 @@ def _avatar_media_type(data: bytes) -> str:
 
 
 @router.get("/api/user/image/{user_id}")
-def get_user_avatar(user_id: str, v: str = None, which: int = 1):
+def get_user_avatar(user_id: str, request: Request, v: str = None, which: int = 0):
     # 头像列表/个人中心最大只显示 64px：向 Emby 申请 160px 缩略图，并把结果按
     # PrimaryImageTag(v) 缓存到 data/avatar_cache，避免大动图/原图拖慢甚至超时导致空白。
+    # 多 Emby：未指定 which 且 user_id 是当前登录用户时，按个人中心当前选中的来源取；
+    # 其他调用（用户列表等传各家原始 Id）仍默认第一台，保持原行为。
+    try:
+        if which not in (1, 2):
+            from app.core import member_scope as _ms
+            _s = _ms.active(request)
+            if _s and (str(user_id) == _s.get("canonical") or str(user_id) == _s.get("uid")):
+                which = int(_s.get("which") or 1)
+                user_id = str(_s.get("uid") or user_id)
+            else:
+                which = 1
+    except Exception:
+        which = 1
     cache_dir = os.path.join(os.path.dirname(DB_PATH), "avatar_cache")
     safe_v = re.sub(r"[^a-zA-Z0-9_-]", "", str(v or ""))[:80]
     cache_path = os.path.join(cache_dir, f"av_{user_id}_{safe_v}.bin") if safe_v else None
@@ -1848,10 +1861,17 @@ async def api_user_change_avatar(request: Request, url: str = Form(None), file: 
         except Exception:
             pass
         try:
-            host = str(cfg.get("emby_host") or "").rstrip("/")
-            key = cfg.get("emby_api_key")
+            from app.core import member_scope as _ms
+            _s = _ms.active(request)
+            _w = int(_s.get("which") or 1)
+            _raw = str(_s.get("uid") or uid)
+            if _w == 2:
+                host, key = em.raw_host_key(2)
+            else:
+                host = str(cfg.get("emby_host") or "").rstrip("/")
+                key = cfg.get("emby_api_key")
             if host and key:
-                u_res = requests.get(f"{host}/emby/Users/{uid}", params={"api_key": key}, timeout=5)
+                u_res = requests.get(f"{host}/emby/Users/{_raw}", params={"api_key": key}, timeout=5)
                 if u_res.status_code == 200:
                     new_tag = str((u_res.json() or {}).get("PrimaryImageTag") or "")
         except Exception:
@@ -1892,8 +1912,12 @@ async def api_user_change_password(data: UserPasswordModel, request: Request):
         if not host:
             return {"status": "error", "message": "系统未配置 Emby 连接"}
         headers = {"X-Emby-Authorization": 'MediaBrowser Client="EmbyPulse", Device="Web", DeviceId="EmbyPulse", Version="1.0.0"'}
-        # 多 Emby：在会话所在实例校验旧密码（失败再试另一台），再写入该用户名所在的全部实例
-        which = int(ru.get("EmbyInstance") or 1)
+        # 多 Emby：在个人中心当前选中的那台校验旧密码（失败再试另一台），再写入该用户名所在的全部实例
+        try:
+            from app.core import member_scope as _ms
+            which = int(_ms.active(request).get("which") or ru.get("EmbyInstance") or 1)
+        except Exception:
+            which = int(ru.get("EmbyInstance") or 1)
         v_ok = False
         if which == 2:
             # 会话来自第二台：必须真正校验旧密码，不能跳过

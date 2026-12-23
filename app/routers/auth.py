@@ -363,6 +363,9 @@ async def api_login(data: LoginModel, request: Request):
                     canon_uid = _em.canonical_uid(uid, uname, q=query_db) or uid
                 except Exception:
                     canon_uid = uid
+                # 重新登录：个人中心默认回到登录所在那台 Emby
+                try: request.session.pop("member_src", None)
+                except Exception: pass
                 if is_admin:
                     request.session["user"] = {
                         "id": canon_uid,

@@ -881,22 +881,32 @@ def api_user_report(request: Request, user_id: str,
     管理员 scope=all 可看任意用户，scope=mine 只看本人。
     """
     is_admin, uid, _uname = _viewer(request)
-    if (not is_admin) or str(scope or "").lower() == "mine":
-        if not uid:
+    src = _member_src(request)
+    which = int(src.get("which") or 1)
+    self_mode = (not is_admin) or str(scope or "").lower() == "mine"
+    if self_mode:
+        if not uid and not src.get("uid"):
             from fastapi import HTTPException
             raise HTTPException(status_code=401, detail="请先登录")
-        user_id = uid
+        # 普通会员 / 管理员看自己：按当前选中的 Emby 来源取该台的原始用户 ID
+        user_id = src.get("uid") or uid
     elif not user_id:
-        user_id = uid
+        user_id = src.get("uid") or uid
     if not user_id:
         from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="缺少用户参数")
-    ck = "ur:%s:%s:%s:%s" % (user_id, range, start, end)
-    data = _swr(ck, lambda: _build_user_report(ck, user_id, range, start, end))
+    ck = "ur:%s:%s:%s:%s:%s" % (user_id, which, range, start, end)
+    data = _swr(ck, lambda: _build_user_report(ck, user_id, range, start, end, which))
     return {"status": "success", "data": data}
 
 
-def _build_user_report(ck, user_id, range, start, end):
+def _build_user_report(ck, user_id, range, start, end, which=1):
+    from app.core.database import playback_source
+    with playback_source(which):
+        return _build_user_report_inner(ck, user_id, range, start, end, which)
+
+
+def _build_user_report_inner(ck, user_id, range, start, end, which=1):
     s, e, _ps, label, bucket = resolve_range(range, start, end)
     w, p = _where(user_id, s, e)
 
@@ -988,7 +998,7 @@ def _build_user_report(ck, user_id, range, start, end):
     favorites = sorted(agg.values(), key=lambda x: (-x["plays"], -x["secs"]))[:12]
 
     # 海报：12 个剧集原来各开一次上游请求，改成批量解析 SeriesId
-    _fill_posters(favorites)
+    _fill_posters(favorites, which)
 
     data = {
         "user_id": user_id,
@@ -1122,17 +1132,27 @@ def api_user_rank(request: Request, range: str = "7d",
     管理员 scope=all（默认）看全站，scope=mine 只看本人。
     """
     is_admin, uid, _uname = _viewer(request)
+    src = _member_src(request)
+    which = int(src.get("which") or 1)
     view_all = is_admin and str(scope or "").lower() != "mine"
-    if (not view_all) and not uid:
+    if (not view_all) and not uid and not src.get("uid"):
         from fastapi import HTTPException
         raise HTTPException(status_code=401, detail="请先登录")
     limit = max(1, min(200, int(limit or 30)))
-    ck = "urank:%s:%s:%s:%s:%s" % (range, start, end, limit, "all" if view_all else uid)
-    data = _swr(ck, lambda: _build_user_rank(ck, range, start, end, limit, None if view_all else uid, _uname))
+    self_uid = src.get("uid") or uid
+    ck = "urank:%s:%s:%s:%s:%s:%s" % (range, start, end, limit, "all" if view_all else self_uid, which)
+    data = _swr(ck, lambda: _build_user_rank(ck, range, start, end, limit,
+                                             None if view_all else self_uid, _uname, which))
     return {"status": "success", "data": data}
 
 
-def _build_user_rank(ck, range, start, end, limit, user_id=None, user_name=""):
+def _build_user_rank(ck, range, start, end, limit, user_id=None, user_name="", which=1):
+    from app.core.database import playback_source
+    with playback_source(which):
+        return _build_user_rank_inner(ck, range, start, end, limit, user_id, user_name)
+
+
+def _build_user_rank_inner(ck, range, start, end, limit, user_id=None, user_name=""):
     s, e, _ps, label, bucket = resolve_range(range, start, end)
     w, p = _where(user_id, s, e)
     params = tuple(p)
@@ -1220,19 +1240,23 @@ def api_export_csv(request: Request,
     管理员 scope=all 可按 user_id 导出或导出全站，scope=mine 只导出本人。
     """
     is_admin, uid, _uname = _viewer(request)
+    src = _member_src(request)
+    which = int(src.get("which") or 1)
     if (not is_admin) or str(scope or "").lower() == "mine":
-        if not uid:
+        if not uid and not src.get("uid"):
             from fastapi import HTTPException
             raise HTTPException(status_code=401, detail="请先登录")
-        user_id = uid
+        user_id = src.get("uid") or uid
     s, e, _ps, label, _b = resolve_range(range, start, end)
     w, p = _where(user_id, s, e)
-    rows = _rows(
-        f"SELECT DateCreated, UserId, ItemName, ItemType, PlayDuration, "
-        f"ClientName, DeviceName, PlaybackMethod FROM PlaybackActivity {w} "
-        f"ORDER BY DateCreated DESC LIMIT {max(1, min(int(limit), 20000))}", p)
+    from app.core.database import playback_source
+    with playback_source(which):
+        rows = _rows(
+            f"SELECT DateCreated, UserId, ItemName, ItemType, PlayDuration, "
+            f"ClientName, DeviceName, PlaybackMethod FROM PlaybackActivity {w} "
+            f"ORDER BY DateCreated DESC LIMIT {max(1, min(int(limit), 20000))}", p)
 
-    names = _user_name_map()
+    names = _member_name_map(which)
 
     def cell(v):
         txt = "" if v is None else str(v)
@@ -2156,6 +2180,25 @@ def _viewer(request: Request):
     except Exception:
         pass
     return False, "", ""
+
+
+def _member_src(request):
+    """会员端当前选中的 Emby 来源（失败时按第一台兜底）。"""
+    try:
+        from app.core import member_scope as ms
+        return ms.active(request)
+    except Exception:
+        return {"which": 1, "uid": "", "canonical": "", "instances": []}
+
+
+def _member_name_map(which):
+    if int(which or 1) == 1:
+        return _user_name_map()
+    try:
+        from app.core import member_scope as ms
+        return ms.name_map(int(which))
+    except Exception:
+        return {}
 
 
 def _req2_window(range: str, frm: str, to: str):

@@ -753,13 +753,28 @@ def _lines_ok(request: Request) -> bool:
     return bool(request.session.get("user") or request.session.get("req_user"))
 
 
+def _member_routes(request: Request):
+    """当前会员选中来源对应的访问线路列表：第一台走后台线路表，第二台走它自己的对外地址。"""
+    try:
+        from app.core import member_scope as _ms
+        src = _ms.active(request)
+        which = int(src.get("which") or 1)
+    except Exception:
+        which = 1
+    if which == 2:
+        from app.core.config import cfg as _cfg
+        url = str(_cfg.get("emby2_public_url") or _cfg.get("emby2_host") or "").strip().rstrip("/")
+        return [{"name": _cfg.get("emby2_label") or "EMBY2", "url": url, "main": True}] if url else []
+    from app.services import bot_user as _bot_user
+    return _bot_user._emby_routes()
+
+
 @router.get("/api/user/lines")
 def api_user_lines(request: Request):
     try:
         if not _lines_ok(request):
             return JSONResponse({"status": "error", "message": "未登录"}, status_code=401)
-        from app.services import bot_user as _bot_user
-        routes = _bot_user._emby_routes()
+        routes = _member_routes(request)
         out = []
         for i, r in enumerate(routes):
             url = str(r.get("url") or "").strip()
@@ -782,10 +797,10 @@ async def api_user_line_test(request: Request):
             return JSONResponse({"status": "error", "message": "未登录"}, status_code=401)
         data = await request.json()
         idx = int((data or {}).get("index") or 0)
-        from app.services import bot_user as _bot_user
-        routes = _bot_user._emby_routes()
+        routes = _member_routes(request)
         if idx < 0 or idx >= len(routes):
             return JSONResponse({"status": "error", "message": "线路不存在"})
+        from app.services import bot_user as _bot_user
         ms = _bot_user._route_ping(routes[idx].get("url") or "")
         return JSONResponse({"status": "success", "index": idx, "ok": ms is not None, "ms": ms})
     except Exception as e:

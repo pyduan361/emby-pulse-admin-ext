@@ -35,6 +35,14 @@
     .me-name { font-size: 16.5px; font-weight: 700; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 150px; }
     .me-badge-gold { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; background: linear-gradient(135deg, #f7d774, #eeb84a); color: var(--gold-ink); font-size: 10.5px; font-weight: 700; white-space: nowrap; }
     .me-badge-emby { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; background: var(--green-50); border: 1px solid #9fc7ab; color: var(--green-700); font-size: 10.5px; font-weight: 700; white-space: nowrap; }
+    /* Emby 来源切换条（仅当账号在 EMBY1 / EMBY2 两台都有时显示；单台用户整条隐藏） */
+    .me-src-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; padding: 6px 6px 6px 12px; border-radius: 14px; background: var(--green-50); }
+    .me-src-row.hidden { display: none !important; }
+    .me-src-lbl { font-size: 12.5px; color: var(--muted); white-space: nowrap; }
+    .me-src-seg { display: flex; gap: 2px; padding: 3px; border-radius: 999px; background: #fff; border: 1px solid var(--green-line); }
+    .me-src-btn { border: none; background: transparent; padding: 5px 14px; border-radius: 999px; font-size: 12.5px; font-weight: 700; color: var(--muted); cursor: pointer; white-space: nowrap; transition: background .2s ease, color .2s ease, transform .2s cubic-bezier(.34, 1.56, .64, 1); }
+    .me-src-btn.active { background: var(--green-700); color: #fff; }
+    .me-src-btn:active { transform: scale(.95); }
     .me-medal-mini { width: 22px; height: 22px; flex: 0 0 auto; border: none; background: transparent; padding: 0; cursor: pointer; display: flex; align-items: center; justify-content: center; }
     .me-medal-mini svg { width: 22px; height: 24px; display: block; }
     .me-title-badge { display: inline-flex; align-items: center; padding: 2px 9px; border: 1px solid #9fc7ab; border-radius: 999px; background: var(--green-50); color: var(--green-700); font-size: 10.5px; font-weight: 700; white-space: nowrap; cursor: pointer; }
@@ -307,6 +315,8 @@
         --shadow: 0 6px 24px rgba(0, 0, 0, .35);
     }
     html.dark .me-bell .dot { border-color: #161f1a; }
+    html.dark .me-src-seg { background: #1a2620; }
+    html.dark .me-src-btn.active { background: var(--green-600); color: #fff; }
     html.dark .me-ava-edit { background: #1c2a22; border-color: #2c3e33; }
     html.dark .me-title-badge { border-color: #355a44; }
     html.dark .me-flower-bar, html.dark .me-bar, html.dark .md-bar { background: #23342a; }
@@ -362,6 +372,11 @@
                 </button>
             </div>
             <input type="file" id="me-avatar-file" accept="image/*" class="hidden" onchange="onAvatarPicked()">
+        </div>
+        <!-- 两台 Emby 都有账号时才显示；只有一台则整条隐藏，只展示那一台的信息 -->
+        <div class="me-src-row hidden" id="me-src-row">
+            <span class="me-src-lbl"><i class="fa-solid fa-server" style="margin-right:4px"></i>当前 Emby</span>
+            <div class="me-src-seg" id="me-src-seg"></div>
         </div>
         <div class="me-stats">
             <a class="me-stat me-coin-cell" id="coinBtn" href="/me/coins">
@@ -700,16 +715,56 @@ function rollNumber(el, to, dur) {
 }
 
 /* ---------- 资料 ---------- */
+let _meSource = 1;
+let _srcBusy = false;
+
+/* Emby 来源切换：只有账号在 EMBY1 / EMBY2 两台都有时才显示，单台整条隐藏 */
+function renderSourceSwitch(d) {
+    const src = (d && d.source) || {};
+    let list = (d && d.sources) || src.instances || [];
+    if (!Array.isArray(list)) list = [];
+    _meSource = Number(src.which || 1);
+    const row = document.getElementById('me-src-row');
+    const seg = document.getElementById('me-src-seg');
+    if (!row || !seg) return;
+    if (list.length > 1) {
+        seg.innerHTML = list.map(x => {
+            const w = Number(x.which || 1);
+            const lb = String(x.label || ('EMBY' + w));
+            return '<button type="button" class="me-src-btn' + (w === _meSource ? ' active' : '') + '" data-which="' + w + '" onclick="switchSource(' + w + ')">' + esc(lb) + '</button>';
+        }).join('');
+        row.classList.remove('hidden');
+    } else {
+        seg.innerHTML = '';
+        row.classList.add('hidden');
+    }
+}
+async function switchSource(which) {
+    which = Number(which || 1);
+    if (_srcBusy || which === _meSource) return;
+    _srcBusy = true;
+    const d = await postJSON('/api/user/source', { which: which });
+    _srcBusy = false;
+    if (!d || d.status !== 'success') { toast((d && d.message) || '切换失败'); return; }
+    const lb = (d.data && d.data.label) || ('EMBY' + which);
+    toast('已切换到 ' + lb);
+    await Promise.all([loadProfile(), loadIdentity(), loadReqs()]);
+    try { if (typeof refreshTopbarAvatar === 'function' && _meUid) refreshTopbarAvatar(_meUid, ''); } catch (e) {}
+}
+
 async function loadProfile() {
     const d = await getJSON('/api/requests/check');
     if (!d || d.status != 'success' || !d.user) { document.getElementById('me-name').textContent = '未登录或会话已过期'; return; }
     const u = d.user;
     _meUid = String(u.Id || '');
     document.getElementById('me-name').textContent = u.Name || '—';
+    renderSourceSwitch(d);
     const _eb = document.getElementById('me-emby-badge');
     if (_eb) {
+        const _lb = String((d.source && d.source.label) || '');
         const _st = String(u.emby_status_short || '');
-        if (_st) { _eb.textContent = _st; _eb.title = String(u.emby_status || _st); _eb.style.display = ''; }
+        const _txt = _lb || _st;
+        if (_txt) { _eb.textContent = _txt; _eb.title = String(u.emby_status || _st || _txt); _eb.style.display = ''; }
         else { _eb.style.display = 'none'; }
     }
     const exp = String(u.expire_date || '');

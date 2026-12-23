@@ -198,6 +198,8 @@ _MEMBER_PATHS = (
     "/api/user/avatar",
     "/api/user/password",
     "/api/user/lines",
+    # 个人中心：EMBY1 / EMBY2 来源切换（接口层只允许切到本人真实存在的实例）
+    "/api/user/source",
     "/api/user/image",
     "/register",
     "/api/register",

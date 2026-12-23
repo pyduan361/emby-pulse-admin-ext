@@ -327,10 +327,12 @@ def _is_pretty_no(v):
     return False
 
 
-def _watch_stats(uid):
+def _watch_stats(uid, which=1):
+    """观影时长 / 部数：按当前选中的 Emby 来源读该台的播放数据。"""
     try:
-        from app.core.database import query_db
-        rows = query_db("SELECT SUM(PlayDuration) AS s, COUNT(DISTINCT ItemId) AS c FROM PlaybackActivity WHERE UserId = ?", (uid,))
+        from app.core.database import query_db, playback_source
+        with playback_source(int(which or 1)):
+            rows = query_db("SELECT SUM(PlayDuration) AS s, COUNT(DISTINCT ItemId) AS c FROM PlaybackActivity WHERE UserId = ?", (uid,))
         if rows:
             s = int(float(rows[0].get("s") or 0)); cnt = int(rows[0].get("c") or 0)
             return round(s / 3600.0, 1), cnt
@@ -339,9 +341,27 @@ def _watch_stats(uid):
     return 0.0, 0
 
 
-def _identity_payload(uid, use_cache=True):
+def _days_since(ts) -> int:
+    """把日期字符串（YYYY-MM-DD[THH:MM:SS...]）换算成距今天数，解析失败返回 0。"""
+    try:
+        y, m, d = [int(x) for x in str(ts or "")[:10].split("-")]
+        return max(0, int((time.time() - time.mktime((y, m, d, 0, 0, 0, 0, 0, 0))) // 86400))
+    except Exception:
+        return 0
+
+
+def _identity_payload(uid, use_cache=True, which=1, raw_uid="", name=""):
+    """数字身份数据。
+
+    · 积分 / 勋章 / 称号 / 茉莉号是面板账号共用的（只存一份，挂在规范主键 uid 上）；
+    · 观影时长、观影部数、入驻天数按当前选中的 Emby 来源（which / 该台原始用户 ID）取，
+      这样个人中心切到 EMBY1 / EMBY2 时数字跟所选那台对应。
+    """
+    which = 2 if int(which or 1) == 2 else 1
+    raw_uid = str(raw_uid or "").strip()
+    ckey = (str(uid), which, raw_uid)
     if use_cache:
-        hit = _IDENT_CACHE.get(uid)
+        hit = _IDENT_CACHE.get(ckey)
         if hit and hit[0] + 180 > time.time():
             return hit[1]
     conn = sqlite3.connect(DB_PATH); conn.row_factory = sqlite3.Row; c = conn.cursor()
@@ -353,12 +373,20 @@ def _identity_payload(uid, use_cache=True):
     worn = (row["worn_title_id"] if row else "") or ""
     strek = int((row["sign_streak"] if row else 0) or 0)
     created = (row["created_at"] if row else "") or ""
-    join_days = 0
+    meta_days = _days_since(created)
+    # 入驻天数：优先取当前选中那台 Emby 上该账号的创建时间（切换 EMBY1/EMBY2 后随来源变化），
+    # 取不到再退回面板侧记录的时间
+    src_days = None
     try:
-        y, m, d = [int(x) for x in str(created)[:10].split("-")]
-        join_days = max(0, int((time.time() - time.mktime((y, m, d, 0, 0, 0, 0, 0, 0))) // 86400))
+        from app.core import member_scope as _ms
+        su = _ms.source_user(which, raw_uid, name)
+        src_created = str((su or {}).get("DateCreated") or "")
+        if src_created:
+            src_days = _days_since(src_created)
     except Exception:
-        join_days = 0
+        src_days = None
+    join_days = src_days if src_days is not None else meta_days
+    acct_days = meta_days if meta_days > 0 else join_days
     c.execute("SELECT COUNT(*) AS c FROM request_users WHERE user_id = ?", (uid,))
     r = c.fetchone(); requests_total = int((r["c"] if r else 0) or 0)
     c.execute("SELECT COUNT(DISTINCT r.tmdb_id) AS c FROM request_users r JOIN media_requests m ON r.tmdb_id = m.tmdb_id AND r.season = m.season WHERE r.user_id = ? AND m.status = 2", (uid,))
@@ -374,11 +402,11 @@ def _identity_payload(uid, use_cache=True):
     coins = int((row["points"] if row and row["points"] is not None else 0) or 0)
     conn.commit(); conn.close()
 
-    hours, count = _watch_stats(uid)
+    hours, count = _watch_stats(raw_uid or uid, which)
     unlocked = {
         "req-master": done_cnt >= 1,
         "sign-full": strek >= 7,
-        "old-friend": join_days >= 20,
+        "old-friend": acct_days >= 20,
         "flower-king": growth >= 800,
         "watch-1000": count >= 1000,
         "help-50": help_cnt >= 50,
@@ -390,6 +418,7 @@ def _identity_payload(uid, use_cache=True):
     payload = {
         "coins": coins, "signed": signed,
         "jasmine_no": no, "join_seq": int(no), "join_days": join_days,
+        "source": {"which": which, "label": ("EMBY2" if which == 2 else "EMBY1")},
         "growth": growth, "worn_title_id": worn, "sign_streak": strek,
         "stats": {"hours": hours, "count": count, "streak": strek,
                   "requests": requests_total, "help": help_cnt, "done": done_cnt},
@@ -397,9 +426,27 @@ def _identity_payload(uid, use_cache=True):
         "honor": {"first": (hours >= 50 or done_cnt >= 5), "request": False, "help": help_cnt >= 50},
         "got_medals": got_medals, "got_ids": got_ids,
     }
-    try: _IDENT_CACHE[uid] = (time.time(), payload)
+    try: _IDENT_CACHE[ckey] = (time.time(), payload)
     except Exception: pass
     return payload
+
+
+def _identity_source(request, user):
+    """当前会员选中的 Emby 来源（失败时按登录所在那台兜底）。"""
+    which = 1
+    raw_uid = ""
+    try:
+        from app.core import member_scope as _ms
+        src = _ms.active(request)
+        which = int(src.get("which") or 1)
+        raw_uid = str(src.get("uid") or "")
+    except Exception:
+        which, raw_uid = 1, ""
+    if which not in (1, 2):
+        which = 1
+    if not raw_uid:
+        raw_uid = str((user or {}).get("EmbyRawId") or (user or {}).get("Id") or "")
+    return which, raw_uid, str((user or {}).get("Name") or "")
 
 
 @router.get("/api/user/points/identity")
@@ -407,7 +454,9 @@ def get_user_identity(request: Request):
     user = request.session.get("req_user")
     if not user: return {"status": "error", "message": "未登录"}
     try:
-        return {"status": "success", "data": _identity_payload(str(user.get("Id")))}
+        which, raw_uid, uname = _identity_source(request, user)
+        return {"status": "success", "data": _identity_payload(
+            str(user.get("Id")), which=which, raw_uid=raw_uid, name=uname)}
     except Exception as e:
         return {"status": "error", "message": str(e)}
 
@@ -486,7 +535,8 @@ async def wear_title(request: Request):
         data = await request.json()
         tid = str(data.get("title_id") or "").strip()
         uid = str(user.get("Id"))
-        ident = _identity_payload(uid, use_cache=False)
+        which, raw_uid, uname = _identity_source(request, user)
+        ident = _identity_payload(uid, use_cache=False, which=which, raw_uid=raw_uid, name=uname)
         if tid:
             found = [t for t in ident["titles"] if t["id"] == tid and t["unlocked"]]
             if not found:

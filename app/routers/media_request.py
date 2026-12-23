@@ -143,8 +143,11 @@ def get_emby_admin(host, key):
         return users[0]['Id'] if users else None
     except: return None
 
-def check_emby_exists(tmdb_id, media_type, season=0):
-    host = cfg.get("emby_host"); key = cfg.get("emby_api_key")
+def check_emby_exists(tmdb_id, media_type, season=0, which=1):
+    if int(which or 1) == 2:
+        host, key = em.raw_host_key(2)
+    else:
+        host = cfg.get("emby_host"); key = cfg.get("emby_api_key")
     if not host or not key: return False
     try:
         admin_id = get_emby_admin(host, key)
@@ -244,6 +247,9 @@ def request_system_login(data: RequestLoginModel, request: Request):
                 "EmbyInstance": which_ok,
                 "EmbyRawId": raw_uid,
             }
+            # 重新登录：个人中心默认回到登录所在那台 Emby
+            try: request.session.pop("member_src", None)
+            except Exception: pass
             # 同一个入口：管理员从用户中心登录，也直接拿到后台权限
             if user_info.get("Policy", {}).get("IsAdministrator"):
                 request.session["user"] = {
@@ -259,10 +265,66 @@ def request_system_login(data: RequestLoginModel, request: Request):
         return {"status": "error", "message": "账号或密码错误"}
     except Exception as e: return {"status": "error", "message": f"连接失败: {str(e)}"}
 
+def _source_payload(s):
+    return {
+        "which": int(s.get("which") or 1),
+        "label": s.get("label") or "EMBY1",
+        "raw_uid": str(s.get("uid") or ""),
+        "instances": [{"which": x.get("which"), "label": x.get("label"), "raw_uid": x.get("uid")}
+                      for x in (s.get("instances") or [])],
+    }
+
+
+def _active_host_key(request, which=None):
+    """当前来源的 Emby 地址 / API Key / 该台用户 ID 与实例编号。"""
+    from app.core import member_scope as _ms
+    s = _ms.active(request)
+    w = int(which or s.get("which") or 1)
+    raw = str(s.get("uid") or "")
+    if w == 2:
+        host, key = em.raw_host_key(2)
+    else:
+        host = str(cfg.get("emby_host") or "").rstrip("/")
+        key = cfg.get("emby_api_key")
+    return w, raw, host, key
+
+
+@router.get("/api/user/source")
+def get_user_source(request: Request):
+    """当前会话选中的 Emby 来源，以及该账号可切换的来源列表。"""
+    if not (request.session.get("req_user") or request.session.get("user")):
+        return {"status": "error", "message": "未登录"}
+    from app.core import member_scope as _ms
+    return {"status": "success", "data": _source_payload(_ms.active(request))}
+
+
+@router.post("/api/user/source")
+async def set_user_source(request: Request):
+    """切换个人中心的 Emby 来源（只有该账号在两台 Emby 都有时才允许）。"""
+    if not (request.session.get("req_user") or request.session.get("user")):
+        return {"status": "error", "message": "未登录"}
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    which = (body or {}).get("which")
+    from app.core import member_scope as _ms
+    if not _ms.set_active(request, which):
+        return {"status": "error", "message": "该账号不在此 Emby 上，无法切换"}
+    return {"status": "success", "data": _source_payload(_ms.active(request))}
+
+
 @router.get("/api/requests/check")
 def check_auth(request: Request):
     user = request.session.get("req_user")
     if user:
+        from app.core import member_scope as _ms
+        try:
+            _src = _ms.active(request)
+        except Exception:
+            _src = {}
+        _which = int(_src.get("which") or user.get("EmbyInstance") or 1)
+        _raw_uid = str(_src.get("uid") or user.get("EmbyRawId") or user.get("Id") or "")
         user_id = user.get("Id")
         expire_date = "永久有效"
         created_at = ""
@@ -292,11 +354,10 @@ def check_auth(request: Request):
             created_at = str(user.get("date_created") or "")
         if not created_at and user_id:
             try:
-                # 多 Emby：第二台会话按原始 Id 回查所在实例的创建时间
+                # 多 Emby：按当前选中来源的原始 Id 回查该实例的创建时间
                 host = str(cfg.get("emby_host") or "").rstrip("/")
                 key = cfg.get("emby_api_key")
-                _raw_uid = str(user.get("EmbyRawId") or user_id)
-                if int(user.get("EmbyInstance") or 1) == 2:
+                if _which == 2:
                     try:
                         host = str(cfg.get("emby2_host") or "").rstrip("/")
                         key = cfg.get("emby2_api_key")
@@ -332,7 +393,15 @@ def check_auth(request: Request):
                     age_days = 0
             except Exception:
                 age_days = None
-        img_tag = str(user.get("PrimaryImageTag") or "")
+        img_tag = ""
+        try:
+            su = _ms.source_user(_which, _raw_uid, user.get("Name") or "")
+            if su:
+                img_tag = str(su.get("PrimaryImageTag") or "")
+        except Exception:
+            img_tag = ""
+        if not img_tag and _which == int(user.get("EmbyInstance") or 1):
+            img_tag = str(user.get("PrimaryImageTag") or "")
         if not img_tag and user_id:
             try:
                 from app.core.users_cache import peeking_user
@@ -346,7 +415,8 @@ def check_auth(request: Request):
                 request.session["req_user"]["PrimaryImageTag"] = img_tag
             except Exception:
                 pass
-        emby_url = cfg.get("emby_public_url") or cfg.get("emby_external_url") or cfg.get("emby_host") or ""
+        emby_url = _ms.public_url(_which) if _which == 2 else (
+            cfg.get("emby_public_url") or cfg.get("emby_external_url") or cfg.get("emby_host") or "")
         # ===== 多 Emby：所在 Emby 状态（仅第一台 / 仅第二台 / 两台都有）=====
         emby_status = ""
         emby_status_short = ""
@@ -390,6 +460,8 @@ def check_auth(request: Request):
                      "account_age_days": age_days, "points": points, "req_quota": req_quota,
                      "emby_status": emby_status, "emby_status_short": emby_status_short,
                      "in_emby1": bool(in1), "in_emby2": bool(in2)},
+            "source": _source_payload(_src if _src else {"which": _which, "label": "EMBY%d" % _which, "uid": _raw_uid}),
+            "sources": _source_payload(_src if _src else {}).get("instances") or [],
             "server_url": emby_url.rstrip('/')
         }
     return {"status": "error"}
@@ -399,12 +471,14 @@ def request_system_logout(request: Request):
     # 单入口之后会员和管理员共用一份 session，退出就一起退干净
     request.session.pop("req_user", None)
     request.session.pop("user", None)
+    try: request.session.pop("member_src", None)
+    except Exception: pass
     return {"status": "success"}
 
 @router.get("/api/requests/item_info")
 def get_item_info(item_id: str, request: Request):
-    key = cfg.get("emby_api_key")
-    host = (cfg.get("emby_host") or "").rstrip('/') 
+    _w, _raw, host, key = _active_host_key(request)
+    host = (host or "").rstrip('/')
     try:
         admin_id = get_emby_admin(host, key)
         if not admin_id: return {"status": "error"}
@@ -430,8 +504,9 @@ def get_item_info(item_id: str, request: Request):
 def get_hub_data(request: Request):
     user = request.session.get("req_user")
     if not user: return {"status": "error"}
-    key = cfg.get("emby_api_key"); host = cfg.get("emby_host")
-    uid = user['Id']
+    _w, _raw, host, key = _active_host_key(request)
+    host = (host or "").rstrip('/')
+    uid = _raw or user.get("Id")
 
     def _work():
         top_rated = []; genres_data = []
@@ -470,7 +545,7 @@ def get_hub_data(request: Request):
             pass
         return {"status": "success", "data": {"top_rated": top_rated, "genres": genres_data}}
 
-    return _cached_call(("hub", str(uid)), 120, _work)
+    return _cached_call(("hub", _w, str(uid)), 120, _work)
 
 
 @router.get("/api/requests/search")
@@ -524,11 +599,12 @@ def get_tmdb_trending(request: Request):
         return {"status": "error", "message": str(e)}
 
 @router.get("/api/requests/tv/{tmdb_id}")
-def get_tv_details(tmdb_id: int):
+def get_tv_details(tmdb_id: int, request: Request):
     tmdb_key = cfg.get("tmdb_api_key")
     proxy = cfg.get("proxy_url"); proxies = {"https": proxy} if proxy else None
     try:
-        emby_host = cfg.get("emby_host"); emby_key = cfg.get("emby_api_key")
+        _w, _raw, emby_host, emby_key = _active_host_key(request)
+        emby_host = (emby_host or "").rstrip("/")
         local_seasons_map = {} 
         
         admin_id = get_emby_admin(emby_host, emby_key)
@@ -559,8 +635,9 @@ def get_tv_details(tmdb_id: int):
         return {"status": "error", "message": str(e)}
 
 @router.get("/api/requests/check/{media_type}/{tmdb_id}")
-def check_local_status(media_type: str, tmdb_id: int):
-    exists = check_emby_exists(tmdb_id, media_type)
+def check_local_status(media_type: str, tmdb_id: int, request: Request):
+    _w, _raw, _host, _key = _active_host_key(request)
+    exists = check_emby_exists(tmdb_id, media_type, which=_w)
     return {"status": "success", "exists": exists}
 
 @router.post("/api/requests/submit")

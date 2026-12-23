@@ -3720,14 +3720,15 @@ class MemberFavoritesTest(unittest.TestCase):
         for k in ('"/me/favs"', '"/api/user/favorites"', '"/api/user/notify_prefs"',
                   '"/api/notifications"', '"/api/stats/top_content"',
                   '"/api/stats/export.csv"', '"/api/library/search"',
-                  '"/api/library/image"', "favorites.router"):
+                  '"/api/library/image"', '"/api/user/source"', "favorites.router"):
             self.assertIn(k, main)
         # 播放报表导出：会员强制使用会话 uid，不能导出他人明细
         ana = self._read("app", "routers", "analytics.py")
         i = ana.index("def api_export_csv")
-        seg = ana[i:i + 900]
+        seg = ana[i:i + 1200]
         self.assertIn("_viewer(request)", seg)
-        self.assertIn("user_id = uid", seg)
+        # 会员强制用会话身份（多 Emby 下取当前来源那台的原始 uid，缺省回退会话 uid）
+        self.assertIn('user_id = src.get("uid") or uid', seg)
         # 顶栏搜索接受会员会话
         srch = self._read("app", "routers", "search.py")
         i = srch.index("def global_library_search")
@@ -7720,3 +7721,194 @@ class KickDevicePersistentBanTest(unittest.TestCase):
         src = self._read("app", "routers", "clients.py")
         self.assertIn('@router.get("/api/clients/device_deny")', src)
         self.assertIn('@router.post("/api/clients/device_deny/release")', src)
+
+
+class MemberSourceSwitchTest(unittest.TestCase):
+    """个人中心按 EMBY1 / EMBY2 区分：两台都有才给切换按钮，单台只展示那一台。"""
+    setUp = MultiEmbyMergeTest.setUp
+    tearDown = MultiEmbyMergeTest.tearDown
+    _patch_all = MultiEmbyMergeTest._patch_all
+    _ctx = MultiEmbyMergeTest._ctx
+
+    class _Req:
+        def __init__(self, ru, body=None):
+            self.session = {"req_user": dict(ru)}
+            self._body = body or {}
+
+        async def json(self):
+            return self._body
+
+    def _both(self):
+        from app.core import emby_multi as em
+        self.emby.add(1, "alice", uid="e1_alice")
+        self.emby.add(2, "alice", uid="e2_alice")
+        em.ensure_links_schema(self.db.q)
+        em._save_link("alice", emby1_id="e1_alice", emby2_id="e2_alice",
+                      primary_id="e1_alice", q=self.db.q)
+
+    def _patch_scope(self):
+        from app.core import member_scope as ms
+        return mock.patch.object(ms, "query_db", side_effect=self.db.q)
+
+    # ---------- member_scope：两台都有 / 只有一台 ----------
+    def test_two_instances_can_switch_and_default_to_login_instance(self):
+        from app.core import member_scope as ms
+        self._both()
+        req = self._Req({"Id": "e1_alice", "Name": "alice", "EmbyInstance": 1, "EmbyRawId": "e1_alice"})
+        with self._ctx(), self._patch_scope():
+            a = ms.active(req)
+            self.assertEqual(a["which"], 1)
+            self.assertEqual(a["uid"], "e1_alice")
+            self.assertEqual(a["label"], "EMBY1")
+            self.assertFalse(a["single"])
+            self.assertEqual([x["which"] for x in a["instances"]], [1, 2])
+            self.assertEqual([x["label"] for x in a["instances"]], ["EMBY1", "EMBY2"])
+            self.assertTrue(ms.set_active(req, 2))
+            self.assertEqual(req.session.get("member_src"), 2)
+            b = ms.active(req)
+            self.assertEqual(b["which"], 2)
+            self.assertEqual(b["uid"], "e2_alice")
+            self.assertEqual(b["label"], "EMBY2")
+            # 第二台登录的账号默认看第二台
+            req2 = self._Req({"Id": "e1_alice", "Name": "alice", "EmbyInstance": 2, "EmbyRawId": "e2_alice"})
+            self.assertEqual(ms.active(req2)["which"], 2)
+
+    def test_single_instance_user_cannot_switch(self):
+        from app.core import member_scope as ms
+        self.emby.add(1, "solo", uid="e1_solo")
+        req = self._Req({"Id": "e1_solo", "Name": "solo", "EmbyInstance": 1, "EmbyRawId": "e1_solo"})
+        with self._ctx(), self._patch_scope():
+            a = ms.active(req)
+            self.assertTrue(a["single"])
+            self.assertEqual([x["which"] for x in a["instances"]], [1])
+            self.assertFalse(ms.set_active(req, 2), "不在第二台就不允许切过去")
+            self.assertNotIn("member_src", req.session)
+
+    # ---------- 接口：GET/POST /api/user/source ----------
+    def test_source_api_and_check_payload_follow_selection(self):
+        import asyncio
+        from app.core import member_scope as ms
+        from app.routers import media_request as M
+        from app.core import emby_multi as em
+        self._both()
+        req = self._Req({"Id": "e1_alice", "Name": "alice", "EmbyInstance": 1, "EmbyRawId": "e1_alice"})
+        with self._ctx(), self._patch_scope(), \
+                mock.patch.object(M, "query_db", side_effect=self.db.q), \
+                mock.patch.object(em, "query_db", side_effect=self.db.q):
+            g = M.get_user_source(req)
+            self.assertEqual(g["status"], "success")
+            self.assertEqual(g["data"]["which"], 1)
+            self.assertEqual(len(g["data"]["instances"]), 2)
+            out = asyncio.run(M.set_user_source(self._Req(
+                {"Id": "e1_alice", "Name": "alice", "EmbyInstance": 1, "EmbyRawId": "e1_alice"},
+                {"which": 2})))
+            self.assertEqual(out["status"], "success")
+            self.assertEqual(out["data"]["which"], 2)
+            self.assertEqual(out["data"]["label"], "EMBY2")
+            self.assertEqual(out["data"]["raw_uid"], "e2_alice")
+            chk = M.check_auth(req)
+            self.assertEqual(chk["source"]["which"], 1)
+            self.assertEqual(len(chk["sources"]), 2)
+            req.session["member_src"] = 2
+            chk2 = M.check_auth(req)
+            self.assertEqual(chk2["source"]["which"], 2)
+            self.assertEqual(chk2["source"]["label"], "EMBY2")
+            self.assertEqual(chk2["source"]["raw_uid"], "e2_alice")
+
+    def test_source_api_rejects_unavailable_instance(self):
+        import asyncio
+        from app.routers import media_request as M
+        self.emby.add(1, "solo", uid="e1_solo")
+        with self._ctx(), self._patch_scope():
+            out = asyncio.run(M.set_user_source(self._Req(
+                {"Id": "e1_solo", "Name": "solo", "EmbyInstance": 1, "EmbyRawId": "e1_solo"},
+                {"which": 2})))
+        self.assertEqual(out["status"], "error")
+
+    # ---------- 数字身份：积分勋章共用，入驻天数/观影按来源 ----------
+    def test_identity_payload_join_days_follow_source(self):
+        import sqlite3 as _s, tempfile, datetime as _dt
+        from app.routers import points as P
+        from app.core import member_scope as ms
+        tmp = os.path.join(tempfile.gettempdir(), "ep_ident_src_%d.db" % os.getpid())
+        try: os.remove(tmp)
+        except Exception: pass
+        old_path = P.DB_PATH
+        P.DB_PATH = tmp
+        P._IDENT_CACHE.clear()
+        try:
+            conn = _s.connect(tmp)
+            conn.executescript("""
+            CREATE TABLE users_meta (user_id TEXT PRIMARY KEY, expire_date TEXT, note TEXT,
+                created_at TEXT, points INTEGER DEFAULT 0, growth INTEGER DEFAULT 0,
+                worn_title_id TEXT, sign_streak INTEGER DEFAULT 0, last_checkin_date TEXT,
+                jasmine_no TEXT, req_quota INTEGER DEFAULT -1);
+            CREATE TABLE request_users (id INTEGER PRIMARY KEY AUTOINCREMENT, tmdb_id INTEGER,
+                user_id TEXT, username TEXT, season INTEGER DEFAULT 0,
+                requested_at DATETIME DEFAULT CURRENT_TIMESTAMP);
+            CREATE TABLE req_wants (user_id TEXT, tmdb_id INTEGER);
+            CREATE TABLE media_requests (tmdb_id INTEGER, media_type TEXT, title TEXT,
+                season INTEGER DEFAULT 0, status INTEGER DEFAULT 0);
+            CREATE TABLE user_medals (user_id TEXT, medal_id TEXT);
+            CREATE TABLE point_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT,
+                username TEXT, action TEXT, amount INTEGER, balance INTEGER,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP);
+            """)
+            old_day = (_dt.date.today() - _dt.timedelta(days=30)).isoformat()
+            new_day = (_dt.date.today() - _dt.timedelta(days=5)).isoformat()
+            conn.execute("INSERT INTO users_meta (user_id, created_at, points) VALUES (?, ?, ?)",
+                         ("e1_alice", old_day + "T10:00:00", 742))
+            conn.commit()
+            conn.close()
+            src_dates = {1: old_day + "T10:00:00.0000000Z", 2: new_day + "T10:00:00.0000000Z"}
+
+            def _src_user(which, raw_uid="", name=""):
+                return {"Id": raw_uid, "Name": name, "DateCreated": src_dates.get(int(which), "")}
+
+            with mock.patch.object(P, "_watch_stats", return_value=(12.0, 3)) as ws, \
+                    mock.patch.object(ms, "source_user", side_effect=_src_user):
+                d1 = P._identity_payload("e1_alice", which=1, raw_uid="e1_alice", name="alice")
+                d2 = P._identity_payload("e1_alice", which=2, raw_uid="e2_alice", name="alice")
+            self.assertEqual(d1["coins"], 742)
+            self.assertEqual(d2["coins"], 742, "积分是面板账号共用的一份")
+            self.assertEqual(d1["jasmine_no"], d2["jasmine_no"])
+            self.assertEqual(d1["source"]["label"], "EMBY1")
+            self.assertEqual(d2["source"]["label"], "EMBY2")
+            self.assertGreaterEqual(d1["join_days"], 29)
+            self.assertLessEqual(d2["join_days"], 6, "切到 EMBY2 后入驻天数应跟着第二台的创建时间")
+            self.assertEqual([c.args[0] for c in ws.call_args_list], ["e1_alice", "e2_alice"])
+            self.assertEqual([c.args[1] for c in ws.call_args_list], [1, 2])
+        finally:
+            P.DB_PATH = old_path
+            P._IDENT_CACHE.clear()
+            try: os.remove(tmp)
+            except Exception: pass
+
+    def test_watch_stats_reads_selected_source_playback(self):
+        from app.routers import points as P
+        from app.core import database as D
+        seen = {}
+
+        def fake_q(sql, args=(), one=False):
+            seen["which"] = D.playback_which_default()
+            seen["uid"] = args[0]
+            return [{"s": 7200, "c": 2}]
+
+        with mock.patch.object(D, "query_db", side_effect=fake_q):
+            h, c = P._watch_stats("e2_alice", 2)
+        self.assertEqual(seen, {"which": 2, "uid": "e2_alice"})
+        self.assertEqual((h, c), (2.0, 2))
+
+    # ---------- 模板：两台才有切换按钮 ----------
+    def test_me_template_switch_only_when_both_sources(self):
+        tpl = open(os.path.join(TEMPLATES_DIR, "me.html"), encoding="utf-8").read()
+        for k in ('id="me-src-row"', 'id="me-src-seg"', "renderSourceSwitch(d)",
+                  "async function switchSource(", "/api/user/source",
+                  "if (list.length > 1)", "row.classList.add('hidden')",
+                  "me-src-btn"):
+            self.assertIn(k, tpl)
+        # 切换后要重新拉资料/身份/求片，让整页信息跟所选那台对齐
+        seg = tpl[tpl.index("async function switchSource("):]
+        seg = seg[:seg.index("async function loadProfile(")]
+        for k in ("loadProfile()", "loadIdentity()", "loadReqs()"):
+            self.assertIn(k, seg)
