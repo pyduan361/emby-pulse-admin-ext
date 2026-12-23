@@ -127,8 +127,25 @@ def _scope_label(scope: str, has_second: bool = True) -> str:
     if s == "both":
         return "常规、追新" if has_second else "常规"
     if s == "2":
-        return "追新"
+        # 仅追新的范围在追新未配置时不能悄悄改写成常规，文案直接标明未启用
+        return "追新" if has_second else "追新（未启用）"
     return "常规"
+
+
+def _register_targets(scope: str, has_second: bool):
+    """把注册范围换算成实际要建号的 Emby 列表，返回 (targets, err)。
+
+    - both 且追新未配置：等价于单台，只在常规建号（合理降级）
+    - 2（仅追新）且追新未配置：拒绝，不能把用户悄悄建到常规上
+    """
+    s = str(scope or "1").strip().lower()
+    if s not in ("1", "2", "both"):
+        s = "1"
+    if s == "2" and not has_second:
+        return [], "追新 Emby 当前未启用，无法按「仅追新」的范围注册，请联系管理员"
+    if s == "both":
+        return ([1, 2] if has_second else [1]), ""
+    return ([2] if s == "2" else [1]), ""
 
 
 def _public_routes_json(fallback_host: str = "") -> str:
@@ -225,13 +242,11 @@ async def api_register(data: UserRegisterModel):
             scope = str(_inv_get(invite, "emby_scope", "1") or "1").strip().lower()
         else:
             scope = str(cfg.get("open_reg_emby_scope", "both") or "both").strip().lower()
-        if scope not in ("1", "2", "both"):
-            scope = "1"
         has_emby2 = _em.emby2_configured()
-        if scope in ("2", "both") and not has_emby2:
-            # 第二台未配置：降级为第一台，不因配置缺失阻断注册
-            scope = "1"
-        targets = [1, 2] if scope == "both" else ([2] if scope == "2" else [1])
+        # both 在追新未配置时降级为常规；仅追新（2）未配置时明确报错，不暗中改落到常规
+        targets, scope_err = _register_targets(scope, has_emby2)
+        if scope_err:
+            return JSONResponse(content={"status": "error", "message": scope_err})
 
         # ===== 用户名查重：不能与任意一台 Emby 或面板已有用户重复 =====
         taken = _em.lookup_name_exists(data.username, check_emby2=has_emby2, q=query_db)
@@ -260,7 +275,7 @@ async def api_register(data: UserRegisterModel):
                 return JSONResponse(content={"status": "error", "message": f"用户名可能已存在" if code_status == 400 else str(res_id)})
             created.append((which, res_id))
 
-        # ===== 记录同名映射：第一台 Id 为面板主键；只有第二台时也以该 Id 为主键 =====
+        # ===== 记录同名映射：常规 Id 为面板主键；只有追新时也以该 Id 为主键 =====
         e1_id = next((u for w, u in created if w == 1), "")
         e2_id = next((u for w, u in created if w == 2), "")
         primary_id = e1_id or e2_id
@@ -288,7 +303,7 @@ async def api_register(data: UserRegisterModel):
                 (data.username, used_at, code)
             )
 
-        # 两台都创建时，把头像从第一台同步到第二台（保持同名账号资料一致）
+        # 两台都创建时，把头像从常规同步到追新（保持同名账号资料一致）
         if e1_id and e2_id:
             try:
                 h1, k1 = _em.raw_host_key(1)
@@ -323,7 +338,7 @@ async def api_login(data: LoginModel, request: Request):
         if not host:
             return JSONResponse(content={"status": "error", "message": "请先在 config.yaml 配置 EMBY_HOST"})
 
-        # ===== 多 Emby 登录：先第一台，401 再尝试第二台（已配置时）=====
+        # ===== 多 Emby 登录：先常规，401 再尝试追新（已配置时）=====
         from app.core import emby_multi as _em
         headers = {"X-Emby-Authorization": 'MediaBrowser Client="EmbyPulse", Device="Web", DeviceId="EmbyPulse", Version="1.0.0"'}
         login_targets = [1]
@@ -356,7 +371,7 @@ async def api_login(data: LoginModel, request: Request):
 
                 # 同一个入口：管理员进后台，普通会员进主面板的个人中心。
                 # 管理员顺手把 req_user 也写进去，用自己的身份看个人中心时不用再登。
-                # 多 Emby：第二台登录拿到的 Id 归一到面板规范主键（第一台同名 Id），
+                # 多 Emby：追新登录拿到的 Id 归一到面板规范主键（常规同名 Id），
                 # 这样 users_meta 权益 / 积分 / 求片额度只存一份也能对上。
                 canon_uid = uid
                 try:

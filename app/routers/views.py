@@ -318,9 +318,15 @@ async def register_page(request: Request, invite: str = ""):
         _sc = str(cfg.get("open_reg_emby_scope", "both") or "both").strip().lower()
     except Exception:
         _sc = "both"
-    if not has2 or _sc not in ("1", "2", "both"):
+    if _sc not in ("1", "2", "both"):
         _sc = "1"
-    _sc_text = "常规、追新（同名账号）" if _sc == "both" else ("追新" if _sc == "2" else "常规")
+    if _sc == "both":
+        _sc_text = "常规、追新（同名账号）" if has2 else "常规"
+    elif _sc == "2":
+        _sc_text = "追新" if has2 else "追新（未启用）"
+    else:
+        _sc = "1"
+        _sc_text = "常规"
     return templates.TemplateResponse("register.html", {
         "request": request, "code": "", "valid": True, "closed": False,
         "open_mode": True, "days": open_days(),
@@ -330,7 +336,7 @@ async def register_page(request: Request, invite: str = ""):
 
 
 def _invite_scope_of(invite):
-    """多 Emby：邀请码作用范围（1=仅第一台 / 2=仅第二台 / both=两台都有）。"""
+    """多 Emby：邀请码作用范围（1=仅常规 / 2=仅追新 / both=两台都有）。"""
     from app.routers.auth import _inv_get
     scope = "1"
     try:
@@ -345,7 +351,8 @@ def _invite_scope_of(invite):
     if scope == "both":
         text = "常规、追新（同名账号）" if has2 else "常规"
     elif scope == "2":
-        text = "追新" if has2 else "常规"
+        # 追新未配置时保留原范围并标注未启用，不显示成「常规」误导用户
+        text = "追新" if has2 else "追新（未启用）"
     else:
         scope, text = "1", "常规"
     return scope, text
@@ -754,7 +761,7 @@ def _lines_ok(request: Request) -> bool:
 
 
 def _member_routes(request: Request):
-    """当前会员选中来源对应的访问线路列表：第一台走后台线路表，第二台走它自己的对外地址。"""
+    """当前会员选中来源对应的访问线路列表：常规走后台线路表，追新走它自己的对外地址。"""
     try:
         from app.core import member_scope as _ms
         src = _ms.active(request)
@@ -765,6 +772,7 @@ def _member_routes(request: Request):
         from app.core.config import cfg as _cfg
         url = str(_cfg.get("emby2_public_url") or _cfg.get("emby2_host") or "").strip().rstrip("/")
         nm = str(_cfg.get("emby2_label") or "").strip()
+        # 兼容旧配置值：旧默认名「第二台 Emby」显示为「追新」
         if not nm or nm in ("第二台 Emby", "第二台"):
             nm = "追新"
         return [{"name": nm, "url": url, "main": True}] if url else []

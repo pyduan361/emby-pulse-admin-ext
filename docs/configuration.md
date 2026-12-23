@@ -37,13 +37,14 @@
 
 | 配置项 | 说明 | 示例 |
 | --- | --- | --- |
-| `emby2_host` | 第二台 Emby 地址（或环境变量 `EMBY2_HOST`） | `http://192.168.1.20:8096` |
-| `emby2_api_key` | 第二台 Emby API Key（或环境变量 `EMBY2_API_KEY`） | `xxxxxxxxxxxxxxxx` |
-| `emby2_public_url` | 第二台 Emby 对外访问地址 | `https://emby2.example.com` |
-| `emby2_label` | 第二台显示名称 | `第二台 Emby` |
-| `open_reg_emby_scope` | 开放注册落点：`1` / `2` / `both` | `both` |
+| `emby2_host` | 追新 Emby 地址（或环境变量 `EMBY2_HOST`） | `http://192.168.1.20:8096` |
+| `emby2_api_key` | 追新 Emby API Key（或环境变量 `EMBY2_API_KEY`） | `xxxxxxxxxxxxxxxx` |
+| `emby2_public_url` | 追新 Emby 对外访问地址 | `https://emby2.example.com` |
+| `emby2_label` | 追新显示名称（旧值「第二台 Emby」自动识别为「追新」） | `追新` |
+| `open_reg_emby_scope` | 开放注册落点：`1`=仅常规 / `2`=仅追新 / `both`=常规、追新 | `both` |
 
-> 第二台留空时自动保持单台行为；两台都配置后启用同名用户合并、按范围注册/邀请码、按台统计与海报。
+> 追新留空时自动保持单台行为；两台都配置后启用同名用户合并、按范围注册/邀请码、按台统计与海报。
+> 追新未配置时：`both` 自动降级为仅常规；`2`（仅追新）会在注册/生成邀请码时明确报错，不会把用户改落到常规。
 
 ---
 

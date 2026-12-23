@@ -675,7 +675,7 @@ def _admin_id(which=1):
 
     以前这里单独打一次 /Users（1.7MB / 1.9s），和用户页、用户名映射各拉一遍。
     现在统一走 app.core.users_cache，同一份数据全站共用一次上游往返。
-    which=2 时取第二台的管理员 ID（第二台用户少，单独查一次并缓存）。
+    which=2 时取追新的管理员 ID（追新用户少，单独查一次并缓存）。
     """
     w = 2 if int(which or 1) == 2 else 1
     ck = "admin:id" if w == 1 else "admin:id:2"
@@ -1420,7 +1420,7 @@ def _build_live_sessions(which: int = 1):
 def api_live_sessions(which: int = 1):
     """精简版实时会话：谁在看什么、进度、分辨率、码率、播放方式。
 
-    which：按台取（1=第一台，2=第二台），仪表盘切换来源时用。
+    which：按台取（1=常规，2=追新），仪表盘切换来源时用。
     """
     w = 2 if int(which or 1) == 2 else 1
     key = _LIVE_KEY if w == 1 else "%s:%d" % (_LIVE_KEY, w)
@@ -2183,7 +2183,7 @@ def _viewer(request: Request):
 
 
 def _member_src(request):
-    """会员端当前选中的 Emby 来源（失败时按第一台兜底）。"""
+    """会员端当前选中的 Emby 来源（失败时按常规兜底）。"""
     try:
         from app.core import member_scope as ms
         return ms.active(request)

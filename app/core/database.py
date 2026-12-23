@@ -11,9 +11,9 @@ from app.core.config import cfg, DB_PATH
 
 logger = logging.getLogger("uvicorn")
 
-# 当前请求要读哪一台 Emby 的播放统计（1 = 第一台，2 = 第二台）。
+# 当前请求要读哪一台 Emby 的播放统计（1 = 常规，2 = 追新）。
 # 播放数据走 user_usage_stats 插件时，host/token 必须跟着仪表盘的「来源」切换，
-# 否则不管选哪台都只会拿到第一台的数据。
+# 否则不管选哪台都只会拿到常规的数据。
 _PLAYBACK_WHICH = contextvars.ContextVar("playback_which", default=1)
 
 
@@ -63,7 +63,7 @@ def init_db():
         c.execute('''CREATE TABLE IF NOT EXISTS invitations (code TEXT PRIMARY KEY, days INTEGER, used_count INTEGER DEFAULT 0, max_uses INTEGER DEFAULT 1, created_at TEXT, used_at DATETIME, used_by TEXT, status INTEGER DEFAULT 0, template_user_id TEXT, emby_scope TEXT DEFAULT '1')''')
         try: c.execute("ALTER TABLE invitations ADD COLUMN template_user_id TEXT")
         except: pass
-        # 多 Emby：邀请码注册作用范围（1=仅第一台 / 2=仅第二台 / both=两台都有）
+        # 多 Emby：邀请码注册作用范围（1=仅常规 / 2=仅追新 / both=两台都有）
         try: c.execute("ALTER TABLE invitations ADD COLUMN emby_scope TEXT DEFAULT '1'")
         except: pass
 
@@ -225,7 +225,7 @@ def query_db(query, args=(), one=False):
     if mode == "api" and is_playback_query:
         host = cfg.get("emby_host")
         token = cfg.get("emby_api_key")
-        # 按当前数据来源切到第二台；未配置时退回第一台
+        # 按当前数据来源切到追新；未配置时退回常规
         if playback_which_default() == 2:
             h2 = cfg.get("emby2_host")
             t2 = cfg.get("emby2_api_key")
@@ -290,7 +290,7 @@ def query_db(query, args=(), one=False):
                     return True
                 else:
                     print(f"[API 引擎] ❌ 接口拒绝请求! 响应: {res.text[:200]}")
-                    # 远端插件不可用（例如第二台没装 Playback Reporting）时直接返回空，
+                    # 远端插件不可用（例如追新没装 Playback Reporting）时直接返回空，
                     # 不能掉回本地 SQLite —— 那里是另一台的数据/空表，口径会串台。
                     return None if one else []
             except Exception as e:

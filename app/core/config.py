@@ -41,13 +41,13 @@ DEFAULT_CONFIG = {
     "emby_host": os.getenv("EMBY_HOST", "http://127.0.0.1:8096").rstrip('/'),
     "emby_api_key": os.getenv("EMBY_API_KEY", "").strip(),
     "emby_public_host": "",
-    # ===== 单面板多 Emby：第二台 Emby（两台同名用户合并管理）=====
+    # ===== 单面板多 Emby：追新 Emby（两台同名用户合并管理）=====
     # 配好 emby2_host 与 emby2_api_key 后自动启用；留空则保持单台行为
     "emby2_host": os.getenv("EMBY2_HOST", "").strip().rstrip('/'),
     "emby2_api_key": os.getenv("EMBY2_API_KEY", "").strip(),
     "emby2_public_url": "",
     "emby2_label": "追新",
-    # 普通（免邀请码）注册默认创建到哪几台：both=两台都有 / 1=仅第一台 / 2=仅第二台
+    # 普通（免邀请码）注册默认创建到哪几台：both=两台都有 / 1=仅常规 / 2=仅追新
     "open_reg_emby_scope": "both",
     "tmdb_api_key": os.getenv("TMDB_API_KEY", "").strip(),
     "proxy_url": "",

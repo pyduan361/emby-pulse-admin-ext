@@ -84,7 +84,7 @@ def _require_media_server():
         raise OpError("媒体服务器未配置完整（emby_host / emby_api_key）")
 
 def _api(which: int = 1):
-    """取指定 Emby 实例的适配器（1=第一台，2=第二台）。"""
+    """取指定 Emby 实例的适配器（1=常规，2=追新）。"""
     return media_api2 if int(which or 1) == 2 else media_api
 
 def _instances() -> list:
@@ -523,9 +523,9 @@ _PLAY_LOCK = threading.Lock()
 def _refresh_playing_sessions():
     """抓「正在播放」会话，两台 Emby 都扫，并给每条会话打上 _Which 标记。
 
-    多 Emby 下这里原来只看第一台 —— 第二台上用被封客户端的会话永远扫不到，
+    多 Emby 下这里原来只看常规 —— 追新上用被封客户端的会话永远扫不到，
     等于「加进黑名单也不踢」。_Which 同时给 kick_device 用：踢设备必须打到
-    会话真正所在的那一台，否则拿着第一台的 key 去踢第二台的会话只会 404。
+    会话真正所在的那一台，否则拿着常规的 key 去踢追新的会话只会 404。
     """
     global _PLAY_CACHE
     data = []
@@ -884,7 +884,7 @@ def kick_device(s: dict, reason: str = "客户端命中管控规则", which: int
     但他一直在播）。所以真正落地的处置是第 4 步：把设备写进用户策略的
     设备白名单（EnableAllDevices=False），auth 阶段直接 403，token 当场失效。
 
-    which：会话所在的 Emby 实例。不给就用会话自带的 _Which，最后退回第一台。
+    which：会话所在的 Emby 实例。不给就用会话自带的 _Which，最后退回常规。
     persist：是否做「持久封禁」。连带踢（同账号其它端）时必须传 False ——
              那是「打断共享号」而不是「封掉这个人所有设备」。以前连带也持久
              封，结果他用一次 Themby，自己手机/电视上的 Infuse 也一起永久进
@@ -1094,8 +1094,8 @@ def enforce_client_bans() -> int:
     即可，否则一个新客户端会误伤该账号所有端。
 
     双触发：playing_sessions()（正在播放）+ login_sessions()（已登录未播放）。
-    这两个来源都会扫**两台** Emby，并给会话打 _Which 标记，因此第二台上用
-    被封客户端的会话也会被拦（原来只看第一台，第二台等于没管控）。
+    这两个来源都会扫**两台** Emby，并给会话打 _Which 标记，因此追新上用
+    被封客户端的会话也会被拦（原来只看常规，追新等于没管控）。
     网页看数据（网页客户端 + 无 NowPlayingItem）在 login_sessions 源头被排除，
     因此「看数据不封」成立；网页一旦播放（有 NowPlayingItem）仍照常拦截。
     处置走 kick_device：停播 + 注销会话 + 删设备授权 + 设备级拒绝（持久）。
@@ -1118,7 +1118,7 @@ def enforce_client_bans() -> int:
         # 第一遍：判定每条会话，收集「用了黑名单客户端的账号」。
         # 命中粒度是账号（UserId + 实例）而不是单条会话 —— 这是杀全端的关键。
         # 两台 Emby 的 UserId 是不同的值，所以 key 用 (which, uid)，否则会把
-        # 第一台的账号连带规则错用到第二台的同名账号上。
+        # 常规的账号连带规则错用到追新的同名账号上。
         rows = []
         offenders: set = set()
         # 双触发：正在播放 + 已登录未播放。同一个会话可能同时出现在两边的

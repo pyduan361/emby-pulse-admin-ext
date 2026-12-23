@@ -867,7 +867,7 @@ function escHtml(v) {
 }
 
 // 千分位
-// 各台 Emby 的资源量统计改到仪表盘展示（顶栏可切 EMBY1 / EMBY2），
+// 各台 Emby 的资源量统计改到仪表盘展示（顶栏可切「常规 / 追新」），
 // 用户列表不再逐行渲染这一列，避免同一信息两处重复。
 
 function renderUsers() {
@@ -1498,6 +1498,8 @@ async function generateInvite(e) {
             });
             document.getElementById('invite-form-step').classList.add('hidden');
             document.getElementById('invite-result-step').classList.remove('hidden');
+        } else {
+            alert(json.message || '生成失败，请稍后重试');
         }
     } catch (e) {} finally {
         submitBtn.disabled = false;

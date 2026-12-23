@@ -206,7 +206,7 @@ def request_system_login(data: RequestLoginModel, request: Request):
     if not host: return {"status": "error", "message": "未配置 Emby 服务器"}
     headers = {"X-Emby-Authorization": 'MediaBrowser Client="EmbyPulse", Device="Web", DeviceId="PulseRequestApp", Version="2.0"'}
     try:
-        # ===== 多 Emby：先第一台，401 再尝试第二台（已配置时）=====
+        # ===== 多 Emby：先常规，401 再尝试追新（已配置时）=====
         from app.core import emby_multi as _em
         targets = [1]
         if _em.emby2_configured():
@@ -233,7 +233,7 @@ def request_system_login(data: RequestLoginModel, request: Request):
         if res is not None and res.status_code == 200:
             user_info = res.json().get("User", {})
             raw_uid = user_info.get("Id")
-            # 多 Emby：第二台登录的 Id 归一到面板规范主键（第一台同名 Id），权益只存一份
+            # 多 Emby：追新登录的 Id 归一到面板规范主键（常规同名 Id），权益只存一份
             canon_uid = raw_uid
             try:
                 canon_uid = _em.canonical_uid(raw_uid, user_info.get("Name") or "") or raw_uid
@@ -417,7 +417,7 @@ def check_auth(request: Request):
                 pass
         emby_url = _ms.public_url(_which) if _which == 2 else (
             cfg.get("emby_public_url") or cfg.get("emby_external_url") or cfg.get("emby_host") or "")
-        # ===== 多 Emby：所在 Emby 状态（仅第一台 / 仅第二台 / 两台都有）=====
+        # ===== 多 Emby：所在 Emby 状态（仅常规 / 仅追新 / 两台都有）=====
         emby_status = ""
         emby_status_short = ""
         in1, in2 = False, False

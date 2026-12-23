@@ -108,7 +108,7 @@ class NewUserModelEx(BaseModel):
     max_concurrent: Optional[int] = None
     is_vip: bool = False
     remark: Optional[str] = ""
-    # 多 Emby：创建到哪台/哪几台（不传时按 Emby 默认：第一台，配了第二台则两台）
+    # 多 Emby：创建到哪台/哪几台（不传时按 Emby 默认：常规，配了追新则两台）
     emby1: Optional[bool] = None
     emby2: Optional[bool] = None
 
@@ -116,7 +116,7 @@ class InviteGenModelLocal(BaseModel):
     days: int
     count: Optional[int] = 1
     template_user_id: Optional[str] = None
-    # 多 Emby：注册到哪几台（1=仅第一台 / 2=仅第二台 / both=两台）
+    # 多 Emby：注册到哪几台（1=仅常规 / 2=仅追新 / both=两台）
     emby_scope: Optional[str] = "1"
 
 class BatchActionModelLocal(BaseModel):
@@ -428,7 +428,7 @@ def api_policy_drift(request: Request):
     """体检：两台 Emby 上同名账号的「禁止下载」是否一致。
 
     线上真实踩过：面板里把某用户「允许下载」关掉，界面显示已生效，
-    但那台账号在第二台 Emby 上仍是 True —— 于是他能从第二台直接拉原文件。
+    但那台账号在追新 Emby 上仍是 True —— 于是他能从追新直接拉原文件。
     """
     if not request.session.get("user"): return {"status": "error"}
     try:
@@ -453,7 +453,7 @@ def api_policy_drift(request: Request):
 
 @router.post("/api/manage/policy_drift/fix")
 def api_policy_drift_fix(request: Request):
-    """把「禁止下载」按第一台为准刷到第二台（只改这一个字段，不动其它权限）。"""
+    """把「禁止下载」按常规为准刷到追新（只改这一个字段，不动其它权限）。"""
     if not request.session.get("user"): return {"status": "error"}
     try:
         merged, err = _merged_users()
@@ -503,7 +503,7 @@ def _merged_users():
         "name", "name_key", "primary_id", "e1": user|None, "e2": user|None,
         "link": dict|None
     }]
-    同名账号合并为一条；第一台 Id 优先作为面板主键（旧数据兼容）。
+    同名账号合并为一条；常规 Id 优先作为面板主键（旧数据兼容）。
     """
     emby_users, err = _load_users()
     if emby_users is None:
@@ -547,7 +547,7 @@ def _merged_users():
         e2_id = str((rec["e2"] or {}).get("Id") or "")
         link = rec["link"] or {}
         pid = str(link.get("primary_id") or "").strip()
-        # 面板主键：以**两台实时列表里的真实 Id** 为准（第一台优先），
+        # 面板主键：以**两台实时列表里的真实 Id** 为准（常规优先），
         # 只有在两台都查不到该账号时才沿用映射里的旧主键。
         # 以前是「旧主键优先」，一旦映射被写坏（例如删号重注册后 Id 变了），
         # 坏主键就会固化下来，用户列表认不到人、权益也挂在一个不存在的 Id 上。
@@ -633,7 +633,7 @@ def api_manage_users(request: Request):
         for rec in merged:
             e1 = rec["e1"] or {}
             e2 = rec["e2"] or {}
-            # 主记录：第一台优先，其次第二台
+            # 主记录：常规优先，其次追新
             u = rec["e1"] if rec["e1"] is not None else rec["e2"]
             uid = rec["primary_id"]
             e1_id = rec["e1_id"]
@@ -738,7 +738,7 @@ def api_get_single_user(user_id: str, request: Request):
     try:
         # ===== 多 Emby：按映射找到该用户所在的 Emby 实例并取策略 =====
         members = _member_ids(user_id)   # [(which, emby_uid)]；无映射默认 [(1, user_id)]
-        # 主显示实例：优先第一台（若存在），否则第二台
+        # 主显示实例：优先常规（若存在），否则追新
         members_sorted = sorted(members, key=lambda x: 0 if x[0] == 1 else 1)
         user_data = None
         fetched_which = members_sorted[0][0] if members_sorted else 1
@@ -753,7 +753,7 @@ def api_get_single_user(user_id: str, request: Request):
                 break
         if user_data is None:
             return {"status": "error"}
-        # 映射可能滞后（例如第二台新勾选/已删除）：以实际存在状态为准
+        # 映射可能滞后（例如追新新勾选/已删除）：以实际存在状态为准
         e1_id = next((mu for w, mu in members if w == 1), "")
         e2_id = next((mu for w, mu in members if w == 2), "")
         if fetched_which == 1:
@@ -830,7 +830,7 @@ def get_user_avatar(user_id: str, request: Request, v: str = None, which: int = 
     # 头像列表/个人中心最大只显示 64px：向 Emby 申请 160px 缩略图，并把结果按
     # PrimaryImageTag(v) 缓存到 data/avatar_cache，避免大动图/原图拖慢甚至超时导致空白。
     # 多 Emby：未指定 which 且 user_id 是当前登录用户时，按个人中心当前选中的来源取；
-    # 其他调用（用户列表等传各家原始 Id）仍默认第一台，保持原行为。
+    # 其他调用（用户列表等传各家原始 Id）仍默认常规，保持原行为。
     try:
         if which not in (1, 2):
             from app.core import member_scope as _ms
@@ -919,7 +919,7 @@ async def api_update_user_image(request: Request, user_id: str = Form(...), url:
             except Exception:
                 pass
         if not ok_any and not em.emby2_configured():
-            # 单台兼容：无映射时旧逻辑是直接按 user_id 写第一台
+            # 单台兼容：无映射时旧逻辑是直接按 user_id 写常规
             media_api.delete(f"/Users/{user_id}/Images/Primary")
             media_api.post(f"/Users/{user_id}/Images/Primary", data=b64, headers={"Content-Type": c_type})
         return {"status": "success"}
@@ -937,8 +937,10 @@ def api_gen_invite(data: InviteGenModelLocal, request: Request):
         scope = str(data.emby_scope or "1").strip().lower()
         if scope not in ("1", "2", "both"):
             scope = "1"
-        # 第二台未配置时，「第二台 / 两台」邀请码降级为第一台
+        # 追新未配置时：「常规、追新」降级为仅常规；「仅追新」明确拒绝，避免生成语义不符的邀请码
         if scope in ("2", "both") and not em.emby2_configured():
+            if scope == "2":
+                return {"status": "error", "message": "追新 Emby 当前未启用，无法生成「仅追新」邀请码"}
             scope = "1"
         codes = []
         created_at = datetime.datetime.now().isoformat()
@@ -1225,7 +1227,7 @@ def api_manage_user_update(data: UserUpdateModelEx, request: Request):
             except Exception:
                 pass
 
-        # 取主实例（第一台优先）用于获取用户名与模板策略
+        # 取主实例（常规优先）用于获取用户名与模板策略
         uname = str(data.user_id)
         src_policy = None
         if data.apply_template_id:
@@ -1256,7 +1258,7 @@ def api_manage_user_update(data: UserUpdateModelEx, request: Request):
             try:
                 w_res = _adapter(which).post(f"/Users/{muid}/Policy", json=p)
                 if w_res.status_code not in (200, 204):
-                    # 原来这里是 except: pass —— 第二台写失败时界面照样显示「已禁止下载」，
+                    # 原来这里是 except: pass —— 追新写失败时界面照样显示「已禁止下载」，
                     # 用户以为设好了，实际那台还是能下。必须留痕。
                     _policy_fail.append(f"{'常规' if which == 1 else '追新'} HTTP {w_res.status_code}")
             except Exception as e:
@@ -1314,7 +1316,7 @@ def api_manage_user_new(data: NewUserModelEx, request: Request):
         if taken.get("exists"):
             return {"status": "error", "message": "用户名已被使用"}
 
-        # 目标实例：前端显式传入优先；未传时第一台必建，配了第二台则两台同名创建
+        # 目标实例：前端显式传入优先；未传时常规必建，配了追新则两台同名创建
         if data.emby1 is None and data.emby2 is None:
             want1, want2 = True, em.emby2_configured()
         else:
@@ -1334,7 +1336,7 @@ def api_manage_user_new(data: NewUserModelEx, request: Request):
             if data.template_user_id:
                 tid = tpl_ids.get(which) or (data.template_user_id if which == 1 else None)
                 if not tid and which == 2:
-                    # 模板只存在于第一台时，用第一台策略克隆到第二台
+                    # 模板只存在于常规时，用常规策略克隆到追新
                     try:
                         r1 = media_api.get(f"/Users/{tpl_ids.get(1, data.template_user_id)}", timeout=5)
                         if r1.status_code == 200:
@@ -1457,7 +1459,7 @@ def _run_batch_sync(data: BatchActionModelLocal, progress=None):
         src_policy = {}; src_max_concurrent = None; src_is_vip = 0
         src_policy_by_which = {}
         if data.action == "apply_template" and data.value:
-            # 多 Emby：模板可能只在第二台存在，按模板用户在各台的真实 Id 分别取策略
+            # 多 Emby：模板可能只在追新存在，按模板用户在各台的真实 Id 分别取策略
             t_meta = query_db("SELECT max_concurrent, is_vip FROM users_meta WHERE user_id = ?", (data.value,), one=True)
             src_max_concurrent = t_meta['max_concurrent'] if t_meta else None
             src_is_vip = t_meta['is_vip'] if t_meta and t_meta['is_vip'] else 0
@@ -1674,7 +1676,7 @@ def api_manage_users_sync(request: Request):
                               primary_id=(e1_id or uid) if which == 1 else (e1_id or uid), q=query_db)
             added += 1
 
-        # 先按同名合并：第一台优先作为主键
+        # 先按同名合并：常规优先作为主键
         by_name = {}
         for u in emby_users:
             by_name[_norm_name(u.get("Name"))] = {"e1": u, "e2": None}
@@ -1769,7 +1771,7 @@ def api_get_users(request: Request):
         if not first_users:
             return {"status": "success", "data": []}
         hidden = cfg.get("hidden_users") or []
-        # 多 Emby：与第二台同名合并，只列一个用户名（第一台 Id 优先；仅第二台有的也列出来）
+        # 多 Emby：与追新同名合并，只列一个用户名（常规 Id 优先；仅追新有的也列出来）
         emby2_users = []
         if em.emby2_configured():
             try:
@@ -1920,7 +1922,7 @@ async def api_user_change_password(data: UserPasswordModel, request: Request):
             which = int(ru.get("EmbyInstance") or 1)
         v_ok = False
         if which == 2:
-            # 会话来自第二台：必须真正校验旧密码，不能跳过
+            # 会话来自追新：必须真正校验旧密码，不能跳过
             if em.emby2_configured() and em.authenticate_which(uname, old_pw, 2):
                 v_ok = True
         else:

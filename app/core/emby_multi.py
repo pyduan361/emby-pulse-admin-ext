@@ -2,9 +2,9 @@
 
 设计要点：
 - 用户名（忽略大小写与首尾空白）是两台 Emby 之间的合并键：同名即同一用户，面板只管理一份。
-- 面板主键沿用「第一台 Emby 的用户 Id」作为规范身份（primary_id）；第二台同名账号的 Id
+- 面板主键沿用「常规 Emby 的用户 Id」作为规范身份（primary_id）；追新同名账号的 Id
   只作为「另一台是否存在」的映射，权益（users_meta）只存一份。
-- 第二台未配置（emby2_host / emby2_api_key 为空）时，所有能力退化为单台行为，保持旧逻辑兼容。
+- 追新未配置（emby2_host / emby2_api_key 为空）时，所有能力退化为单台行为，保持旧逻辑兼容。
 """
 import datetime
 import logging
@@ -25,7 +25,7 @@ def _norm(name) -> str:
 
 
 def emby2_configured() -> bool:
-    """第二台 Emby 是否配置完整（host 与 api_key 都有）。"""
+    """追新 Emby 是否配置完整（host 与 api_key 都有）。"""
     try:
         return bool((cfg.get("emby2_host") or "").strip() and (cfg.get("emby2_api_key") or "").strip())
     except Exception:
@@ -33,7 +33,7 @@ def emby2_configured() -> bool:
 
 
 def adapter_of(which):
-    """按台号取适配器：1/'1'/'emby1'/None → 第一台；2/'2'/'emby2' → 第二台。"""
+    """按台号取适配器：1/'1'/'emby1'/None → 常规；2/'2'/'emby2' → 追新。"""
     try:
         if str(which).strip() in ("2", "emby2", "second"):
             return media_api2
@@ -43,7 +43,7 @@ def adapter_of(which):
 
 
 def raw_host_key(which=1):
-    """取某台 Emby 的 (host, api_key)；第二台未配置时返回 ('', '')。"""
+    """取某台 Emby 的 (host, api_key)；追新未配置时返回 ('', '')。"""
     if str(which).strip() == "2":
         return (str(cfg.get("emby2_host") or "").strip().rstrip('/'),
                 str(cfg.get("emby2_api_key") or "").strip())
@@ -52,7 +52,7 @@ def raw_host_key(which=1):
 
 
 def public_host_of(which=1) -> str:
-    """对外展示用的地址：第二台优先 emby2_public_url，其次 emby2_host。"""
+    """对外展示用的地址：追新优先 emby2_public_url，其次 emby2_host。"""
     if str(which).strip() == "2":
         h = (cfg.get("emby2_public_url") or cfg.get("emby2_host") or "").strip()
         return h.rstrip('/')
@@ -74,7 +74,7 @@ def authenticate_which(username: str, password: str, which=1):
         return None
     try:
         if str(which).strip() == "2":
-            # 第二台：优先走 media_api2（动态读取 emby2_*），未配置时会抛异常
+            # 追新：优先走 media_api2（动态读取 emby2_*），未配置时会抛异常
             if not emby2_configured():
                 return None
             res = media_api2.post(
@@ -413,14 +413,14 @@ def lookup_name_exists(name: str, check_emby2: bool = True, q=None):
     out = {"exists": False, "where": "", "emby1_id": "", "emby2_id": ""}
     if not key:
         return out
-    # 1) 第一台 Emby
+    # 1) 常规 Emby
     for u in (_fetch_users(1) or []):
         if _norm(u.get("Name")) == key:
             out["exists"] = True
             out["where"] = "常规"
             out["emby1_id"] = str(u.get("Id") or "")
             break
-    # 2) 第二台 Emby
+    # 2) 追新 Emby
     if check_emby2 and emby2_configured():
         for u in (_fetch_users(2) or []):
             if _norm(u.get("Name")) == key:

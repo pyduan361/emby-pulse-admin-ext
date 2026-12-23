@@ -35,7 +35,7 @@ _NEXT_TRY = 0.0
 _LAST_ERR_LOG = 0.0
 
 
-# ===== 多 Emby：第二台 /Users 独立缓存（单台未配置时不启用）=====
+# ===== 多 Emby：追新 /Users 独立缓存（单台未配置时不启用）=====
 _DATA2 = None
 _TS2 = 0.0
 _ERR2 = ""
@@ -60,7 +60,7 @@ def _fetch(timeout=6):
 
 
 def _fetch2(timeout=6):
-    """第二台 Emby 的 /Users。成功返回 (list, None)，失败返回 (None, err)。"""
+    """追新 Emby 的 /Users。成功返回 (list, None)，失败返回 (None, err)。"""
     try:
         from app.core.config import cfg
         if not (cfg.get("emby2_host") or "").strip() or not (cfg.get("emby2_api_key") or "").strip():
@@ -127,7 +127,7 @@ def _kick_refresh2():
 
 
 def get_users2():
-    """返回第二台 Emby 的 (users, err)；口径与 get_users 相同（stale-while-revalidate）。"""
+    """返回追新 Emby 的 (users, err)；口径与 get_users 相同（stale-while-revalidate）。"""
     try:
         from app.core.config import cfg
         if not (cfg.get("emby2_host") or "").strip() or not (cfg.get("emby2_api_key") or "").strip():
@@ -282,7 +282,7 @@ def peeking_user(uid):
 
 
 def _reset2():
-    """测试/重载用：重置第二台缓存状态。"""
+    """测试/重载用：重置追新缓存状态。"""
     global _DATA2, _TS2, _ERR2, _NEXT_TRY2, _REFRESHING2
     with _LOCK:
         _DATA2, _TS2, _ERR2, _NEXT_TRY2, _REFRESHING2 = None, 0.0, "", 0.0, False

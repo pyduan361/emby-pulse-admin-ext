@@ -30,10 +30,11 @@ def api_get_settings(request: Request):
             "notify_item_deleted": cfg.get("notify_item_deleted", False),
             "reg_limit": cfg.get("reg_limit", 0),
             "open_reg": 1 if open_reg_enabled() else 0,
-            # 多 Emby：第二台配置
+            # 多 Emby：追新配置
             "emby2_host": cfg.get("emby2_host", ""),
             "emby2_api_key": cfg.get("emby2_api_key", ""),
             "emby2_public_url": cfg.get("emby2_public_url", ""),
+            # 兼容旧配置值：旧版本默认名「第二台 Emby」统一按「追新」对外返回
             "emby2_label": (lambda _v: "追新" if _v in ("", "第二台 Emby", "第二台") else _v)(str(cfg.get("emby2_label") or "").strip()),
             "open_reg_emby_scope": cfg.get("open_reg_emby_scope", "both"),
         }
@@ -73,7 +74,7 @@ def api_update_settings(data: SettingsModel, request: Request):
     cfg["reg_limit"] = getattr(data, "reg_limit", 0) or 0
     cfg["open_reg"] = 1 if getattr(data, "open_reg", 0) else 0
 
-    # ===== 多 Emby：第二台 Emby 配置（非必填；填了就校验连通性，留空表示停用第二台）=====
+    # ===== 多 Emby：追新 Emby 配置（非必填；填了就校验连通性，留空表示停用追新）=====
     e2_host = (getattr(data, "emby2_host", "") or "").strip().rstrip('/')
     e2_key = (getattr(data, "emby2_api_key", "") or "").strip()
     if e2_host and e2_key:
@@ -94,6 +95,7 @@ def api_update_settings(data: SettingsModel, request: Request):
     cfg["emby2_api_key"] = e2_key
     cfg["emby2_public_url"] = (getattr(data, "emby2_public_url", "") or "").strip().rstrip('/')
     _lbl = (getattr(data, "emby2_label", "") or "").strip()
+    # 兼容旧配置值：留空或仍是旧默认名「第二台 Emby」时落成「追新」
     cfg["emby2_label"] = "追新" if _lbl in ("", "第二台 Emby", "第二台") else _lbl
     _sc = str(getattr(data, "open_reg_emby_scope", "both") or "both").strip().lower()
     if _sc not in ("1", "2", "both"):
@@ -103,7 +105,7 @@ def api_update_settings(data: SettingsModel, request: Request):
     cfg["open_reg_emby_scope"] = _sc
 
     save_config()
-    # 第二台连接信息变化后清掉用户缓存，保证后续列表 / 状态立即按新配置生效
+    # 追新连接信息变化后清掉用户缓存，保证后续列表 / 状态立即按新配置生效
     try:
         from app.core import users_cache as _uc
         _uc.invalidate()

@@ -139,7 +139,7 @@ def get_user_map_local():
     return user_map
 
 def _media_api_of(which) -> object:
-    """按台号取 Emby 适配器：1 → 第一台，2 → 第二台（未配置时退回第一台）。"""
+    """按台号取 Emby 适配器：1 → 常规，2 → 追新（未配置时退回常规）。"""
     try:
         from app.core import emby_multi as em
         if str(which).strip() == "2":
@@ -162,7 +162,7 @@ def _api_dashboard_calc_inner(user_id: Optional[str], which: int):
         where, params = get_base_filter(user_id)
 
         def _scalar(sql):
-            # 第二台没装播放统计插件时 query_db 返回空，这里按 0 处理，别让整个汇总报错
+            # 追新没装播放统计插件时 query_db 返回空，这里按 0 处理，别让整个汇总报错
             rows = query_db(sql, params) or []
             try:
                 return rows[0]['c'] or 0

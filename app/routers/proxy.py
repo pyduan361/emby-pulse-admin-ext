@@ -70,7 +70,7 @@ def extract_season_number(name: str):
     return None
 
 def _api_of(which=1):
-    """按台号取 Emby 适配器：仪表盘/入库卡片切到 EMBY2 时海报也要从第二台取。"""
+    """按台号取 Emby 适配器：仪表盘/入库卡片切到 EMBY2 时海报也要从追新取。"""
     try:
         if int(which or 1) == 2:
             from app.core import emby_multi as _em

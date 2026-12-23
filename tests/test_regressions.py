@@ -7944,3 +7944,68 @@ class EmbyNamingTest(unittest.TestCase):
         st = open(os.path.join(TEMPLATES_DIR, "settings.html"), encoding="utf-8").read()
         for k in ("常规", "追新", "追新 Emby（同名用户合并管理）"):
             self.assertIn(k, st)
+
+
+class RegisterScopeTest(unittest.TestCase):
+    """追新未配置时的注册落点：both 可降级为仅常规，仅追新必须明确报错，不能改落常规。"""
+
+    def test_register_targets_both_downgrades_but_only_new_rejects(self):
+        from app.routers import auth as A
+        self.assertEqual(A._register_targets("both", False), ([1], ""))
+        self.assertEqual(A._register_targets("both", True), ([1, 2], ""))
+        self.assertEqual(A._register_targets("1", True), ([1], ""))
+        self.assertEqual(A._register_targets("2", True), ([2], ""))
+        targets, err = A._register_targets("2", False)
+        self.assertEqual(targets, [])
+        self.assertIn("追新", err)
+        self.assertIn("仅追新", err)
+
+    def test_api_register_uses_guard(self):
+        src = open(os.path.join(APP_ROOT, "app", "routers", "auth.py"), encoding="utf-8").read()
+        self.assertIn("targets, scope_err = _register_targets(scope, has_emby2)", src)
+        self.assertIn("if scope_err:", src)
+        # 旧逻辑「追新未配置一律降级为常规」已移除
+        self.assertNotIn('if scope in ("2", "both") and not has_emby2:', src)
+
+    def test_scope_labels_when_second_missing(self):
+        from app.routers import auth as A, views as V
+        self.assertEqual(A._scope_label("2", False), "追新（未启用）")
+        self.assertEqual(A._scope_label("2", True), "追新")
+        self.assertEqual(A._scope_label("both", False), "常规")
+        self.assertEqual(A._scope_label("1", False), "常规")
+        with mock.patch("app.core.emby_multi.emby2_configured", return_value=False):
+            scope, text = V._invite_scope_of({"emby_scope": "2"})
+        self.assertEqual(scope, "2")
+        self.assertEqual(text, "追新（未启用）")
+        with mock.patch("app.core.emby_multi.emby2_configured", return_value=False):
+            scope, text = V._invite_scope_of({"emby_scope": "both"})
+        self.assertEqual(text, "常规")
+
+    def test_gen_invite_rejects_only_new_when_disabled(self):
+        from types import SimpleNamespace
+        from app.routers import users as U
+        req = SimpleNamespace(session={"user": {"id": "admin"}})
+        data = SimpleNamespace(count=1, days=30, emby_scope="2", template_user_id=None)
+        with mock.patch.object(U.em, "emby2_configured", return_value=False), \
+                mock.patch.object(U, "query_db") as q:
+            out = U.api_gen_invite(data, req)
+        self.assertEqual(out["status"], "error")
+        self.assertIn("追新", out["message"])
+        q.assert_not_called()
+
+    def test_gen_invite_both_still_downgrades_to_regular(self):
+        from types import SimpleNamespace
+        from app.routers import users as U
+        req = SimpleNamespace(session={"user": {"id": "admin"}})
+        data = SimpleNamespace(count=1, days=30, emby_scope="both", template_user_id=None)
+        with mock.patch.object(U.em, "emby2_configured", return_value=False), \
+                mock.patch.object(U, "query_db") as q:
+            out = U.api_gen_invite(data, req)
+        self.assertEqual(out["status"], "success")
+        self.assertEqual(out["emby_scope"], "1")
+        self.assertEqual(q.call_args[0][1][-1], "1")
+
+    def test_settings_hint_matches_new_behavior(self):
+        st = open(os.path.join(TEMPLATES_DIR, "settings.html"), encoding="utf-8").read()
+        self.assertIn("「仅追新」会提示无法注册", st)
+        self.assertNotIn("或「仅追新」会自动回落到常规建号", st)

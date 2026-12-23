@@ -169,13 +169,13 @@ docker compose -f docker-compose.prod.yml up -d --build
 
 ### 多 Emby 实例配置（可选）
 
-面板支持接入第二台 Emby，两台同名用户自动合并为同一账号管理：
+面板支持接入追新 Emby（常规 / 追新 两台），同名用户自动合并为同一账号管理：
 
-- `emby2_host`：第二台 Emby 地址，例如 `http://192.168.1.20:8096`（也可用环境变量 `EMBY2_HOST`）
-- `emby2_api_key`：第二台 Emby 的 API Key（也可用环境变量 `EMBY2_API_KEY`）
-- `emby2_public_url`：第二台 Emby 对外访问地址（跳转播放时使用）
-- `emby2_label`：第二台 Emby 的显示名称，默认「第二台 Emby」
-- `open_reg_emby_scope`：开放注册默认创建到哪几台，`1`=仅第一台 / `2`=仅第二台 / `both`=两台（默认 `both`，第二台未配置时自动降为 `1`）
+- `emby2_host`：追新 Emby 地址，例如 `http://192.168.1.20:8096`（也可用环境变量 `EMBY2_HOST`）
+- `emby2_api_key`：追新 Emby 的 API Key（也可用环境变量 `EMBY2_API_KEY`）
+- `emby2_public_url`：追新 Emby 对外访问地址（跳转播放时使用）
+- `emby2_label`：追新 Emby 的显示名称，默认「追新」（旧值「第二台 Emby」会自动识别为「追新」）
+- `open_reg_emby_scope`：开放注册默认创建到哪几台，`1`=仅常规 / `2`=仅追新 / `both`=常规、追新（默认 `both`）；追新未配置时 `both` 自动降为仅常规，`2` 会提示未启用而不是改落到常规
 
 > `emby2_host` 与 `emby2_api_key` 留空即保持单台行为；两处配置（系统设置页与 `config.json`）里系统设置页保存的值优先。
 

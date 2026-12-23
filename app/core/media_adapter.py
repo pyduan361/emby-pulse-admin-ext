@@ -13,7 +13,7 @@ class MediaServerAdapter:
         retries = Retry(total=3, backoff_factor=0.3, status_forcelist=[500, 502, 503, 504])
         self.session.mount('http://', HTTPAdapter(max_retries=retries, pool_connections=100, pool_maxsize=100))
         self.session.mount('https://', HTTPAdapter(max_retries=retries, pool_connections=100, pool_maxsize=100))
-        # 多 Emby 支持：可传入动态读取 host/key 的 getter（不传则读默认第一台配置）
+        # 多 Emby 支持：可传入动态读取 host/key 的 getter（不传则读默认常规配置）
         self._host_getter = host_getter
         self._key_getter = key_getter
 
@@ -83,7 +83,7 @@ class MediaServerAdapter:
 
 # 实例化单例，全局复用
 media_api = MediaServerAdapter()
-# 第二台 Emby 适配器（动态读取 emby2_host / emby2_api_key；未配置时调用会抛 ValueError）
+# 追新 Emby 适配器（动态读取 emby2_host / emby2_api_key；未配置时调用会抛 ValueError）
 media_api2 = MediaServerAdapter(
     host_getter=lambda: (cfg.get("emby2_host", "") or ""),
     key_getter=lambda: (cfg.get("emby2_api_key", "") or ""),
