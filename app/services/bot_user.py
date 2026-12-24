@@ -2724,7 +2724,9 @@ def cmd_status(bot, cid, args, platform="tg"):
 
     # Emby 线路：和网页面板同一份配置，按账号来源过滤（未绑定的人进不来，函数入口已拦）
     try:
-        cur_w = _bind_which(b) if b else _ctx_which()
+        # 和统计数字统一用线程上下文（函数开头 _enter_src 已按绑定来源设好），
+        # 避免「数字来自 A 台、线路却按 B 台给」这种串台
+        cur_w = _ctx_which()
         speeds = _route_speed_cached(_emby_routes_for(b, cur_w), force=force)
     except Exception as exc:
         logger.warning(f"[服务器状态] 线路测速失败: {exc}")

@@ -8677,7 +8677,6 @@ class BotDualInstanceTest(unittest.TestCase):
                        "active_src": str(act), "emby1_id": "u1", "emby2_id": "u2"}
             with mock.patch.object(B, "_require_bind", return_value=True), \
                     mock.patch.object(B, "get_binding", return_value=binding), \
-                    mock.patch.object(B, "_enter_src"), \
                     mock.patch.object(B, "_bind_which", return_value=act), \
                     mock.patch.object(B, "_can_manage", return_value=False), \
                     mock.patch.object(B, "_status_snapshot", return_value=snap), \
@@ -8697,6 +8696,7 @@ class BotDualInstanceTest(unittest.TestCase):
             else:
                 self.assertIn("w.example", text)
                 self.assertNotIn("em.example", text)
+        B._SRC_CTX.which = 1
 
     def test_status_refresh_button_forces_refresh(self):
         from app.services import bot_user as B
