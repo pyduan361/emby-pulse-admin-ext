@@ -5,12 +5,15 @@
 拿真实 IPv4，再交给 requests/urllib3 正常建连 —— Host 头与 TLS SNI 不受影响。
 DoH 自身用 IP 字面量请求，不会触发补丁，无递归风险。
 """
+import logging
 import socket
 import threading
 import time
 
 import requests
-from loguru import logger
+
+# 与项目其它模块保持一致：日志走 uvicorn logger（容器里没有安装 loguru）
+logger = logging.getLogger("uvicorn")
 
 # 需要走 DoH 的域名（TMDB API / 图片 CDN）
 DOMAINS = ("api.themoviedb.org", "image.tmdb.org")
