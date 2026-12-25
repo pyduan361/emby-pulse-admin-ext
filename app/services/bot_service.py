@@ -823,6 +823,13 @@ class NotificationBot:
     def start(self):
         if self.running: return
         if not cfg.get("tg_bot_token") and not cfg.get("wecom_corpid"): return
+        # 出网前先装线路池补丁：部分机房（香港等）系统 DNS 会把 api.telegram.org
+        # 污染成假 IP（实测 104.244.46.9 / 2a03:2880:...），只有走 DoH + 直连 IP
+        # 才能通。之前这个补丁定义了却没人调用，一切换机器就全量 ConnectionError。
+        try:
+            tgnet.install()
+        except Exception as e:
+            logger.warning(f"[Bot网络] 线路池补丁安装失败: {e}")
         self.running = True
         self._set_commands()
         self._set_wecom_menu() 

@@ -9561,3 +9561,19 @@ class BotDualInstanceTest(unittest.TestCase):
         self.assertEqual(d.library_queue[-1].get("Id"), "m2")
         self.assertNotIn("_Which", src["Item"])  # 不改调用方传入的原始事件
 
+
+    def test_notification_bot_start_installs_tgnet_dns_patch(self):
+        """换到香港机房后系统 DNS 把 api.telegram.org 污染成假 IP：
+        start() 必须先装上 DoH 线路池补丁，否则全量 ConnectionError。"""
+        from app.services import bot_service as BS
+        nb = BS.NotificationBot()
+        nb.running = False
+        nb.poll_thread = None
+        with mock.patch.object(BS, "tgnet") as tn, \
+                mock.patch.object(BS.cfg, "get",
+                                  side_effect=lambda k, d=None: "123456:TEST-TOKEN" if k == "tg_bot_token" else d), \
+                mock.patch.object(BS.NotificationBot, "_set_commands"), \
+                mock.patch.object(BS.NotificationBot, "_set_wecom_menu"), \
+                mock.patch.object(BS.threading, "Thread"):
+            nb.start()
+        tn.install.assert_called_once()
