@@ -148,7 +148,7 @@
 
                     <!-- 频道发送 bot：主 bot 不方便进频道时，换一个已经在频道里的 bot 代发 -->
                     <div class="mt-4">
-                        <p class="text-[11px] font-bold text-gray-500 dark:text-gray-400 mb-2 uppercase tracking-wider pl-1">频道发送 bot（可选）</p>
+                        <p class="text-[11px] font-bold text-gray-500 dark:text-gray-400 mb-2 uppercase tracking-wider pl-1">运营 bot（可选）</p>
                         <div class="relative">
                             <input type="password" id="channel_bot_token" class="w-full px-4 py-2.5 rounded-xl border border-transparent bg-gray-100 hover:bg-gray-200 dark:bg-apple-hoverDark dark:hover:bg-apple-activeDark text-[12px] text-gray-800 dark:text-gray-100 focus:bg-white dark:focus:bg-black/30 focus:ring-2 focus:ring-brand-500/50 outline-none transition-all placeholder-gray-400 font-mono" placeholder="留空 = 用上面那个主 Bot">
                             <button type="button" onclick="toggleShow('channel_bot_token')" class="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 text-gray-400 hover:text-brand-500 transition-colors flex items-center justify-center">
@@ -156,8 +156,11 @@
                             </button>
                         </div>
                         <p class="text-[10px] text-gray-400 mt-1.5 pl-1 leading-relaxed">
-                            Telegram 规定：往频道发消息的 bot 必须是该频道成员。主 bot 不方便拉进频道时，
-                            这里填一个「已经在频道里」的 bot 的 token 代发即可，其他通知不受影响。
+                            这个 bot 干两件事：① 往频道发入库通知（Telegram 规定必须是被拉进频道的 bot）；
+                            ② 发管理员私聊通知（任务执行完成、登录/播放提醒、商城兑换、风控告警等），
+                            这样就不会混进主 bot 的用户私聊。<br>
+                            留空 = 全部用主 bot。<b>填了之后要先在 TG 里私聊这个 bot 发一条 <code class="font-mono">/start</code></b>，
+                            否则它没法给你推送。带按钮的管理操作（求片审批等）仍由主 bot 发，不受影响。
                         </p>
                     </div>
 

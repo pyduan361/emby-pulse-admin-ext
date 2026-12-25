@@ -2677,6 +2677,7 @@ class NotificationBot:
         if platform in ["all", "tg"] and cfg.get("tg_bot_token"):
             raw_cids = str(cfg.get("tg_chat_id", ""))
             tg_cids = [chat_id] if platform == "tg" else [c.strip() for c in raw_cids.replace('，', ',').split(',') if c.strip()]
+            token = self._tg_token_for(chat_id, platform, reply_markup)
 
             for tg_cid in tg_cids:
                 sent = False
@@ -2684,7 +2685,7 @@ class NotificationBot:
                     try:
                         data = {"chat_id": tg_cid, "caption": caption, "parse_mode": parse_mode}
                         if reply_markup: data["reply_markup"] = json.dumps(reply_markup)
-                        r = requests.post(f"https://api.telegram.org/bot{cfg.get('tg_bot_token')}/sendPhoto", data=data, files={"photo": ("image.jpg", io.BytesIO(photo_bytes), "image/jpeg")}, proxies=self._get_proxies(), timeout=25)
+                        r = requests.post(f"https://api.telegram.org/bot{token}/sendPhoto", data=data, files={"photo": ("image.jpg", io.BytesIO(photo_bytes), "image/jpeg")}, proxies=self._get_proxies(), timeout=25)
                         sent = (r.status_code == 200)
                         if not sent:
                             try:
@@ -2695,32 +2696,58 @@ class NotificationBot:
                     except Exception as e:
                         logger.warning(f"[Bot发送] chat={tg_cid} 图片面板异常 {_safe_err(e)}，改发文本")
                 if not sent:
-                    self.send_message(tg_cid, caption, parse_mode, reply_markup, platform="tg")
+                    self.send_message(tg_cid, caption, parse_mode, reply_markup, platform="tg", token=token)
 
-    def send_message(self, chat_id, text, parse_mode="HTML", reply_markup=None, platform="all"):
+    def _ops_token(self) -> str:
+        """运营 bot（channel_bot_token）。没配返回空串。"""
+        return (cfg.get("channel_bot_token") or "").strip()
+
+    def _tg_token_for(self, chat_id, platform, reply_markup=None) -> str:
+        """这条消息该用哪个 bot 发。
+
+        主 bot（tg_bot_token）是会员命令用的（私聊高频），管理员通知从它发出去
+        会把用户私聊刷满：任务执行完成、登录/播放提醒、商城兑换、风控告警……
+        所以 chat_id == "sys_notify" 的管理员通知改走运营 bot（channel_bot_token）。
+
+        两个例外必须留在主 bot：
+        ① 带 callback_data 的键盘（求片审批、资源报错工单）—— callback 只有主 bot
+           的轮询在收，换 bot 发出去按钮就点不动了；
+        ② platform != "all"：发给某个具体用户 / 企微，那是会员私聊。
+        """
+        main = (cfg.get("tg_bot_token") or "").strip()
+        ops = self._ops_token()
+        if not ops or platform != "all" or str(chat_id) != "sys_notify":
+            return main
+        if "callback_data" in json.dumps(reply_markup or {}, ensure_ascii=False):
+            return main
+        return ops
+
+    def send_message(self, chat_id, text, parse_mode="HTML", reply_markup=None, platform="all", token=None):
         if platform in ["all", "wecom"] and cfg.get("wecom_corpid"):
             threading.Thread(target=self._send_wecom_message, args=(text, reply_markup, chat_id if platform == "wecom" else cfg.get("wecom_touser", "@all"))).start()
 
         if platform in ["all", "tg"] and cfg.get("tg_bot_token"):
             raw_cids = str(cfg.get("tg_chat_id", ""))
             tg_cids = [chat_id] if platform == "tg" else [c.strip() for c in raw_cids.replace('，', ',').split(',') if c.strip()]
+            token = token or self._tg_token_for(chat_id, platform, reply_markup)
 
             for tg_cid in tg_cids:
-                if self._tg_send_text(tg_cid, text, parse_mode, reply_markup):
+                if self._tg_send_text(tg_cid, text, parse_mode, reply_markup, token):
                     continue
                 # HTML 实体没配对时 Telegram 直接 400 拒收，这里退成纯文本再发一次
-                if parse_mode and self._tg_send_text(tg_cid, _strip_tags(text), None, reply_markup):
+                if parse_mode and self._tg_send_text(tg_cid, _strip_tags(text), None, reply_markup, token):
                     logger.warning(f"[Bot发送] chat={tg_cid} HTML 解析失败，已按纯文本重发")
 
-    def _tg_send_text(self, tg_cid, text, parse_mode=None, reply_markup=None):
+    def _tg_send_text(self, tg_cid, text, parse_mode=None, reply_markup=None, token=None):
         """发一条文本并如实回报成败，失败原因必须落日志。"""
+        token = token or (cfg.get("tg_bot_token") or "").strip()
         params = {"chat_id": tg_cid, "text": text}
         if parse_mode:
             params["parse_mode"] = parse_mode
         if reply_markup:
             params["reply_markup"] = json.dumps(reply_markup)
         try:
-            r = requests.post(f"https://api.telegram.org/bot{cfg.get('tg_bot_token')}/sendMessage", json=params, proxies=self._get_proxies(), timeout=10)
+            r = requests.post(f"https://api.telegram.org/bot{token}/sendMessage", json=params, proxies=self._get_proxies(), timeout=10)
         except Exception as e:
             logger.warning(f"[Bot发送] chat={tg_cid} 发送异常 {_safe_err(e)}")
             return False
@@ -2731,6 +2758,9 @@ class NotificationBot:
         except Exception:
             desc = ""
         logger.warning(f"[Bot发送] chat={tg_cid} HTTP {r.status_code} {desc or str(r.text)[:120]}")
+        if token == self._ops_token() and "chat not found" in (desc or "").lower():
+            logger.warning("[Bot发送] 运营 bot（channel_bot_token）发不出去："
+                           "先私聊那个 bot 发一条 /start，它才有权限给你推送")
         return False
 
     def send_private(self, chat_id, text, parse_mode="HTML") -> bool:
@@ -4083,8 +4113,8 @@ class EmbyPulseOrchestrator:
     def _handle_callback(self, cq):
         self.notifier._handle_callback(cq)
 
-    def send_message(self, chat_id, text, parse_mode="HTML", reply_markup=None, platform="all"):
-        self.notifier.send_message(chat_id, text, parse_mode, reply_markup, platform)
+    def send_message(self, chat_id, text, parse_mode="HTML", reply_markup=None, platform="all", token=None):
+        self.notifier.send_message(chat_id, text, parse_mode, reply_markup, platform, token)
 
     def send_private(self, chat_id, text, parse_mode="HTML") -> bool:
         """给单个用户私聊并回报成败（追剧提醒要据此决定是否记账）。"""

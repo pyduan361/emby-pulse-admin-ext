@@ -9582,3 +9582,38 @@ class BotDualInstanceTest(unittest.TestCase):
         """Emby webhook 自带 ?token= 校验，必须放行未登录访问，否则入库通知永远 401。"""
         import app.main as M
         self.assertIn("/api/v1/webhook", M._PUBLIC_PATHS)
+
+    def test_sys_notify_uses_ops_bot_token(self):
+        """管理员系统通知（任务执行完成/登录提醒/商城兑换…）不能再用会员主 bot 发，
+        要换成运营 bot（channel_bot_token），别把用户私聊刷满。"""
+        from app.services import bot_service as BS
+        nb = BS.NotificationBot()
+        conf = {"tg_bot_token": "111:MAIN", "channel_bot_token": "222:OPS"}
+        with mock.patch.object(BS.cfg, "get", side_effect=lambda k, d=None: conf.get(k, d)):
+            self.assertEqual(nb._tg_token_for("sys_notify", "all", None), "222:OPS")
+            # URL 按钮不产生 callback，可以继续用运营 bot
+            url_kb = {"inline_keyboard": [[{"text": "打开", "url": "https://x"}]], }
+            self.assertEqual(nb._tg_token_for("sys_notify", "all", url_kb), "222:OPS")
+            # 带 callback_data 的键盘必须留主 bot，否则按钮点不动
+            cb_kb = {"inline_keyboard": [[{"text": "通过", "callback_data": "a_req_ok:1"}]], }
+            self.assertEqual(nb._tg_token_for("sys_notify", "all", cb_kb), "111:MAIN")
+            # 发给具体用户（会员私聊）、企微，一律主 bot
+            self.assertEqual(nb._tg_token_for("8269395916", "tg", None), "111:MAIN")
+            self.assertEqual(nb._tg_token_for("sys_notify", "wecom", None), "111:MAIN")
+        conf2 = {"tg_bot_token": "111:MAIN", "channel_bot_token": ""}
+        with mock.patch.object(BS.cfg, "get", side_effect=lambda k, d=None: conf2.get(k, d)):
+            # 没配运营 bot 就老实回落主 bot
+            self.assertEqual(nb._tg_token_for("sys_notify", "all", None), "111:MAIN")
+
+    def test_send_message_passes_ops_token_to_api(self):
+        """send_message(sys_notify) 必须真的用运营 bot 的 token 打 Telegram API。"""
+        from app.services import bot_service as BS
+        nb = BS.NotificationBot()
+        conf = {"tg_bot_token": "111:MAIN", "channel_bot_token": "222:OPS", "tg_chat_id": "1587951501"}
+        resp = mock.Mock(status_code=200, text="")
+        with mock.patch.object(BS.cfg, "get", side_effect=lambda k, d=None: conf.get(k, d)), \
+                mock.patch.object(BS.requests, "post", return_value=resp) as P, \
+                mock.patch.object(BS.NotificationBot, "_get_proxies", return_value=None):
+            nb.send_message("sys_notify", "任务执行完成", platform="all")
+        urls = [c[0][0] for c in P.call_args_list]
+        self.assertTrue(urls and all("/bot222:OPS/" in u for u in urls), urls)
