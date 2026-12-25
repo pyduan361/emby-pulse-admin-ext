@@ -94,6 +94,8 @@ PAGE_TITLES = {
     "about": "关于与支持",
     "me": "个人中心",
     "reqs": "求片",
+    "tickets": "工单反馈",
+    "tickets_admin": "用户工单",
 }
 
 
@@ -555,6 +557,22 @@ async def menu_page(request: Request):
     if not (request.session.get("user") or request.session.get("req_user")):
         return RedirectResponse("/login")
     return templates.TemplateResponse("menu.html", get_common_vars(request, "menu"))
+
+@router.get("/tickets", response_class=HTMLResponse)
+async def tickets_page(request: Request):
+    """会员工单：提交问题反馈，查看自己提交过的工单进度。"""
+    if not (request.session.get("user") or request.session.get("req_user")):
+        return RedirectResponse("/login")
+    return templates.TemplateResponse("tickets.html", get_common_vars(request, "tickets"))
+
+
+@router.get("/tickets_admin", response_class=HTMLResponse)
+async def tickets_admin_page(request: Request):
+    """管理员：查看并处理会员从 Bot / 面板提交的工单。"""
+    if not check_login(request):
+        return RedirectResponse("/login")
+    return templates.TemplateResponse("tickets_admin.html", get_common_vars(request, "tickets_admin"))
+
 
 @router.get("/requests_admin", response_class=HTMLResponse)
 async def requests_admin_page(request: Request):

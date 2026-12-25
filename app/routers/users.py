@@ -891,6 +891,54 @@ def get_user_avatar(user_id: str, request: Request, v: str = None, which: int = 
     except Exception:
         return Response(status_code=404)
 
+
+def _purge_avatar_files(raw_uid):
+    """清掉面板侧某用户的头像文件缓存（data/avatar_cache/av_<uid>_<tag>.bin）。"""
+    try:
+        cache_dir = os.path.join(os.path.dirname(DB_PATH), "avatar_cache")
+        if not os.path.isdir(cache_dir):
+            return
+        pref = "av_%s_" % str(raw_uid)
+        for fn in os.listdir(cache_dir):
+            if fn.startswith(pref):
+                try: os.remove(os.path.join(cache_dir, fn))
+                except Exception: pass
+    except Exception:
+        pass
+
+
+def _readback_avatar_tags(ok_whichs):
+    """头像写入成功后立刻回读各实例的新 PrimaryImageTag，并同步进 users_cache。
+
+    旧实现只改了会话、没改 users_cache：/api/requests/check 仍会命中 60~600s 的
+    旧用户缓存，把刚换的头像覆盖回旧图或默认首字母，表现就是「换了头像没保存」。
+    返回 {(which, uid): tag}；读不到 tag 时用一次性版本号兜底（?v= 只用于缓存区分）。
+    """
+    from app.core import users_cache as _uc
+    tags = {}
+    for w, mu in ok_whichs:
+        tg = ""
+        try:
+            ur = _adapter(w).get(f"/Users/{mu}", timeout=6)
+            if ur is not None and ur.status_code == 200:
+                tg = str((ur.json() or {}).get("PrimaryImageTag") or "")
+        except Exception:
+            tg = ""
+        if not tg:
+            tg = "t%d" % int(time.time() * 1000)
+        tags[(w, str(mu))] = tg
+        try:
+            _uc.patch_user(w, str(mu), PrimaryImageTag=tg)
+        except Exception:
+            pass
+        _purge_avatar_files(mu)
+    try:
+        _uc.invalidate()
+    except Exception:
+        pass
+    return tags
+
+
 @router.post("/api/manage/user/image")
 async def api_update_user_image(request: Request, user_id: str = Form(...), url: str = Form(None), file: UploadFile = File(None)):
     if not request.session.get("user"): return {"status": "error"}
@@ -909,6 +957,7 @@ async def api_update_user_image(request: Request, user_id: str = Form(...), url:
         # 多 Emby：头像写入该用户所在的全部 Emby 实例（主实例失败才报错）
         members = _member_ids(user_id)
         ok_any = False
+        ok_whichs = []
         for which, muid in members:
             try:
                 api = _adapter(which)
@@ -916,13 +965,17 @@ async def api_update_user_image(request: Request, user_id: str = Form(...), url:
                 r = api.post(f"/Users/{muid}/Images/Primary", data=b64, headers={"Content-Type": c_type})
                 if r.status_code in (200, 201, 204):
                     ok_any = True
+                    ok_whichs.append((which, muid))
             except Exception:
                 pass
         if not ok_any and not em.emby2_configured():
             # 单台兼容：无映射时旧逻辑是直接按 user_id 写常规
             media_api.delete(f"/Users/{user_id}/Images/Primary")
-            media_api.post(f"/Users/{user_id}/Images/Primary", data=b64, headers={"Content-Type": c_type})
-        return {"status": "success"}
+            r0 = media_api.post(f"/Users/{user_id}/Images/Primary", data=b64, headers={"Content-Type": c_type})
+            if r0.status_code in (200, 201, 204):
+                ok_whichs.append((1, user_id))
+        tags = _readback_avatar_tags(ok_whichs)
+        return {"status": "success", "PrimaryImageTag": next(iter(tags.values()), "")}
     except Exception as e: return {"status": "error", "message": str(e)}
 
 @router.post("/api/manage/invite/gen")
@@ -1884,6 +1937,7 @@ async def api_user_change_avatar(request: Request, url: str = Form(None), file: 
             members = [(1, uid)]
         r = None
         ok_any = False
+        ok_whichs = []
         for w, mu in members:
             try:
                 api = _adapter(w)
@@ -1893,32 +1947,20 @@ async def api_user_change_avatar(request: Request, url: str = Form(None), file: 
                     r = rr
                 if rr.status_code in (200, 201, 204):
                     ok_any = True
+                    ok_whichs.append((w, mu))
             except Exception:
                 pass
         if not ok_any:
             return {"status": "error", "message": f"保存头像失败（HTTP {r.status_code if r is not None else 500}）"}
-        new_tag = ""
-        try:
-            from app.core import users_cache as _uc
-            _uc.invalidate()
-        except Exception:
-            pass
+        tags = _readback_avatar_tags(ok_whichs)
         try:
             from app.core import member_scope as _ms
-            _s = _ms.active(request)
+            _s = _ms.active(request) or {}
             _w = int(_s.get("which") or 1)
             _raw = str(_s.get("uid") or uid)
-            if _w == 2:
-                host, key = em.raw_host_key(2)
-            else:
-                host = str(cfg.get("emby_host") or "").rstrip("/")
-                key = cfg.get("emby_api_key")
-            if host and key:
-                u_res = requests.get(f"{host}/emby/Users/{_raw}", params={"api_key": key}, timeout=5)
-                if u_res.status_code == 200:
-                    new_tag = str((u_res.json() or {}).get("PrimaryImageTag") or "")
         except Exception:
-            pass
+            _w, _raw = 1, str(uid)
+        new_tag = tags.get((_w, _raw)) or next(iter(tags.values()), "")
         if new_tag:
             try:
                 request.session["req_user"]["PrimaryImageTag"] = new_tag
@@ -1927,6 +1969,11 @@ async def api_user_change_avatar(request: Request, url: str = Form(None), file: 
             try:
                 if request.session.get("user"):
                     request.session["user"]["PrimaryImageTag"] = new_tag
+            except Exception:
+                pass
+            try:
+                from app.core import users_cache as _uc2
+                _uc2.patch_user(_w, _raw, PrimaryImageTag=new_tag)
             except Exception:
                 pass
         return {"status": "success", "message": "头像已更新", "PrimaryImageTag": new_tag}

@@ -1524,11 +1524,18 @@ class MyFreqUiApiTest(unittest.TestCase):
                   "sheetMedals", "sheetMedalDetail", "unlockOverlay", "me-bloom",
                   "me-signin-only"):
             self.assertIn(k, tpl)
+        # 用户资料区不再展示勋章，仅保留用户名行，茉莉号单独一行
+        self.assertNotIn('id="me-medal-mini"', tpl)
+        self.assertNotIn('id="me-jasmine-sub"', tpl)
+        i_name = tpl.index('class="me-name-row"')
+        i_jas = tpl.index('id="me-jasmine-btn"')
+        i_flower = tpl.index('id="me-flower-row"')
+        self.assertTrue(i_name < i_jas < i_flower)
         # 顶部头图已隐藏（标题/副标题移除），不显示「个人中心」大标题与副标题
         self.assertNotIn("me-hero", tpl)
         self.assertNotIn("茉莉 Emby · 账号与求片都在这里", tpl)
         for elem_id in ("coinVal", "signinBtn", "me-checkin-state", "reqCount",
-                        "me-medal-mini", "me-name", "me-avatar-box"):
+                        "me-name", "me-avatar-box"):
             self.assertIn('id="' + elem_id + '"', tpl)
         self.assertIn("me-tile-btn", tpl)
         users = self._read(TEMPLATES_DIR, "users.html")
@@ -1577,9 +1584,9 @@ class MyFreqUiApiTest(unittest.TestCase):
 
     def test_me_profile_line_hides_seq_and_shows_join_days(self):
         me = self._read(TEMPLATES_DIR, "me.html")
-        # 茉莉号下面不再显示「第 N 位花友」，只保留入驻天数并完整展示
-        self.assertIn("'· 入驻 ' + (ID.join_days || 0) + ' 天'", me)
-        self.assertNotIn("位花友 · 入驻", me)
+        # 个人资料区「茉莉号」单独一行，不再混排入驻天数；入驻天数移到茉莉号改号抽屉里展示
+        self.assertNotIn('id="me-jasmine-sub"', me)
+        self.assertIn("' 位花友 · 入驻 ' + (ID.join_days || 0) + ' 天'", me)
         # 个人中心等会员页的隐藏顶栏由 layout.html 统一处理（body.is-member .p-topbar）
         layout = self._read(TEMPLATES_DIR, "layout.html")
         self.assertIn("body.is-member .p-topbar,", layout)
@@ -2539,6 +2546,7 @@ class UnlimtedQuotaNoCostTest(unittest.TestCase):
         with mock.patch.object(M, "sqlite3", sqlf), \
                 mock.patch.object(M, "add_sys_notification"), \
                 mock.patch.object(M, "bot_user", Bot()), \
+                mock.patch.object(M, "request_library_hit", return_value={}), \
                 mock.patch.object(M, "check_request_policy", return_value={"blocked": False}):
             return asyncio.run(M.submit_media_request(self._req(payload)))
 
@@ -2551,6 +2559,7 @@ class UnlimtedQuotaNoCostTest(unittest.TestCase):
                 mock.patch.object(M, "add_sys_notification"), \
                 mock.patch.object(M, "bot_user", Bot()), \
                 mock.patch.object(M, "_tmdb_meta_lookup", return_value={}), \
+                mock.patch.object(M, "request_library_hit", return_value={}), \
                 mock.patch.object(M, "check_request_policy", return_value={"blocked": False}):
             return asyncio.run(M.app_submit_request(self._req(payload)))
 
@@ -3122,6 +3131,7 @@ class BotStartKeyboardTest(unittest.TestCase):
             ("🎬 求片", "p_req_new"), ("📋 我的求片", "u_requests"),
             ("📊 媒体库统计", "u_count"), ("📁 播放记录", "u_devices"),
             ("🔐 修改密码", "p_pass"), ("🖊 服务器状态", "u_status"),
+            ("📮 工单", "u_ticket"),
             ("🌐 网页版用户中心", None),
         ]
         self.assertEqual(flat, expected)
@@ -3157,7 +3167,7 @@ class BotStartKeyboardTest(unittest.TestCase):
     def test_unbound_keeps_register_and_bind_entries(self):
         kb = self._kb(bound=False, manage=False)
         flat = [b["callback_data"] for row in kb for b in row]
-        for k in ("u_reg_code", "u_create", "u_bind_help", "u_rebind", "u_help"):
+        for k in ("u_reg_code", "u_create", "u_bind_help", "u_rebind", "u_help", "u_ticket"):
             self.assertIn(k, flat)
         for gone in ("p_members", "u_status", "p_req_new", "u_checkin", "u_count"):
             self.assertNotIn(gone, flat)
@@ -3166,7 +3176,7 @@ class BotStartKeyboardTest(unittest.TestCase):
         kb = self._kb(bound=False, manage=False, reg_open=False)
         flat = [b["callback_data"] for row in kb for b in row]
         # 未开放普通注册时菜单不隐藏「创建账户」（点击由后端拒绝并提示），邀请码入口同样保留
-        for k in ("u_reg_code", "u_create", "u_bind_help", "u_rebind", "u_help"):
+        for k in ("u_reg_code", "u_create", "u_bind_help", "u_rebind", "u_help", "u_ticket"):
             self.assertIn(k, flat)
 
     def test_help_text_lists_new_panel_buttons(self):
@@ -5265,28 +5275,21 @@ class ThemeSwitchPlacementTest(unittest.TestCase):
         self.assertIn("html.dark .p-side-theme-sw { background: var(--p-brand); }", css)
         self.assertIn("html.dark .p-side-theme-knob { transform: translateX(16px); }", css)
 
-    def test_mobile_dock_dark_btn(self):
+    def test_mobile_dock_dark_btn_moved_to_menu(self):
         layout = self._read(TEMPLATES_DIR, "layout.html")
         myfreq = self._read(TEMPLATES_DIR, "myfreq.html")
-        dock_css = self._read("static", "css", "mobile-dock.css")
-        # 手机端：底栏里的深色入口，排在菜单钮之前
+        menu = self._read(TEMPLATES_DIR, "menu.html")
+        # 手机端底栏不再出现深色模式入口（入口已移到菜单 → 偏好）
         for html in (layout, myfreq):
-            self.assertIn('id="ep-dock-theme-btn"', html)
-            self.assertIn('class="ep-dock-item ep-dock-theme"', html)
-            self.assertIn('onclick="toggleThemeSync()"', html)
-            self.assertTrue(html.index('id="ep-dock-theme-btn"') < html.index('id="ep-dock-menu-btn"'))
-        # 独立页 /myfreq 没有公共 layout 的脚本，自带切换函数
-        self.assertIn("window.toggleThemeSync = function ()", myfreq)
-        # 手机端：高亮格 + 真实滑块 + 月/日图标 + 「深色/浅色」文案，一眼可见
-        for html in (layout, myfreq):
-            self.assertIn('class="ep-dock-icon ep-dock-theme-track"', html)
-            self.assertIn('class="ep-dock-theme-knob"', html)
-            self.assertIn('class="ep-dock-theme-light">深色', html)
-            self.assertIn('class="ep-dock-theme-dark">浅色', html)
-        self.assertIn(".ep-dock-theme {", dock_css)
-        self.assertIn("background: #dceee1;", dock_css)
-        self.assertIn(".ep-dock-item .ep-dock-theme-track {", dock_css)
-        self.assertIn("html.dark .ep-dock-theme-knob { transform: translateX(15px); }", dock_css)
+            self.assertNotIn('id="ep-dock-theme-btn"', html)
+            self.assertNotIn('ep-dock-theme-track', html)
+            self.assertNotIn('ep-dock-theme-knob', html)
+            self.assertIn('id="ep-dock-menu-btn"', html)
+        # 菜单页保留深色模式开关，并能同步状态
+        self.assertIn('id="darkSwitch"', menu)
+        self.assertIn('onclick="toggleDark()"', menu)
+        self.assertIn("function toggleDark()", menu)
+        self.assertIn("window.addEventListener('theme-changed', initDark);", menu)
 
     def test_sheet_dark_row_and_multi_switch_sync(self):
         layout = self._read(TEMPLATES_DIR, "layout.html")
@@ -9868,3 +9871,380 @@ class BotStatusCountPolicyTest(unittest.TestCase):
         self.assertFalse(r2["blocked"])
         msg = RP.block_message(False)
         self.assertIn("短剧", msg)
+
+
+class Round6BrandProfileDockGifTest(unittest.TestCase):
+    """本轮：两个动图按原素材重建、资料区去勋章、底栏去深色入口。"""
+
+    def _read(self, *parts):
+        with open(os.path.join(*parts), encoding="utf-8") as f:
+            return f.read()
+
+    def test_two_brand_gifs_rebuilt_from_source_without_broken_frames(self):
+        from PIL import Image
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        for rel, size in (("static/img/logo-moli-sm.gif", (96, 96)),
+                          ("static/img/logo-moli.gif", (320, 320))):
+            path = os.path.join(root, rel)
+            im = Image.open(path)
+            self.assertEqual(im.size, size, rel)
+            self.assertGreaterEqual(im.n_frames, 40, rel)
+            worst = 0.0
+            for i in range(0, im.n_frames, 4):
+                im.seek(i)
+                px = list(im.convert("RGB").getdata())
+                bad = sum(1 for r, g, b in px
+                          if (r > 150 and b > 150 and g < 110) or (b > 170 and r < 90))
+                worst = max(worst, bad / max(1, len(px)) * 100.0)
+            # 旧图前 15 帧是花屏噪点（彩虹色像素占比 >3%），重建后应干净
+            self.assertLess(worst, 1.0, rel)
+        # 浏览器强缓存一天，引用处必须带新版本号刷新
+        login = self._read(TEMPLATES_DIR, "login.html")
+        layout = self._read(TEMPLATES_DIR, "layout.html")
+        about = self._read(TEMPLATES_DIR, "about.html")
+        register = self._read(TEMPLATES_DIR, "register.html")
+        self.assertIn("/static/img/logo-moli-sm.gif?v=2", login)
+        self.assertNotIn("logo-moli-sm.gif?v=1", layout)
+        self.assertIn("/static/img/logo-moli-sm.gif?v=2", layout)
+        self.assertIn("/static/img/logo-moli.gif?v=2", about)
+        self.assertIn("/static/img/logo-moli.gif?v=2", register)
+
+    def test_profile_removes_medal_and_shows_jasmine_no_separately(self):
+        tpl = self._read(TEMPLATES_DIR, "me.html")
+        self.assertNotIn('id="me-medal-mini"', tpl)
+        self.assertNotIn('id="me-jasmine-sub"', tpl)
+        i_name = tpl.index('class="me-name-row"')
+        i_jas = tpl.index('id="me-jasmine-btn"')
+        i_flower = tpl.index('id="me-flower-row"')
+        self.assertTrue(i_name < i_jas < i_flower)
+        segment = tpl[i_jas:i_flower]
+        self.assertIn("茉莉号", segment)
+        self.assertIn('id="me-jasmine-no"', segment)
+        # 原来的 JS 引用已做空值保护，不会因移除元素而报错
+        self.assertIn("const _mm = document.getElementById('me-medal-mini');", tpl)
+
+    def test_dark_mode_entry_only_in_menu_not_bottom_dock(self):
+        layout = self._read(TEMPLATES_DIR, "layout.html")
+        myfreq = self._read(TEMPLATES_DIR, "myfreq.html")
+        menu = self._read(TEMPLATES_DIR, "menu.html")
+        for html in (layout, myfreq):
+            self.assertNotIn("ep-dock-theme-btn", html)
+        self.assertIn('id="ep-dock-menu-btn"', layout)
+        self.assertIn('id="ep-dock-menu-btn"', myfreq)
+        self.assertIn('id="darkSwitch"', menu)
+        self.assertIn("深色模式", menu)
+
+
+class Round6AvatarPersistenceTest(unittest.TestCase):
+    """本轮：头像保存后缓存/会话同步，刷新不回到默认头像。"""
+
+    def test_patch_user_makes_new_tag_visible_immediately(self):
+        from app.core import users_cache as UC
+        old_data = [{"Id": "u1", "Name": "alice", "PrimaryImageTag": "old"}]
+        old_data2 = [{"Id": "u2", "Name": "bob", "PrimaryImageTag": "old2"}]
+        with mock.patch.object(UC, "_DATA", old_data), mock.patch.object(UC, "_DATA2", old_data2), \
+                mock.patch.object(UC, "_TS", time.time()), mock.patch.object(UC, "_TS2", time.time()), \
+                mock.patch.object(UC, "_REFRESHING2", False), \
+                mock.patch.object(UC, "_kick_refresh"), \
+                mock.patch.object(UC, "_kick_refresh2"), \
+                mock.patch("app.core.config.cfg.get", side_effect=lambda k, d=None: ("h" if k == "emby2_host" else "k" if k == "emby2_api_key" else d)):
+            self.assertTrue(UC.patch_user(1, "u1", PrimaryImageTag="new"))
+            self.assertTrue(UC.patch_user(2, "u2", PrimaryImageTag="new2"))
+            u1, _ = UC.get_users()
+            u2, _ = UC.get_users2()
+            self.assertEqual(u1[0]["PrimaryImageTag"], "new")
+            self.assertEqual(u2[0]["PrimaryImageTag"], "new2")
+            # 即使 invalidate() 把时间戳清零，旧数据里也已经是新 tag，不再回退旧图
+            UC.invalidate()
+            u1b, _ = UC.get_users()
+            self.assertEqual(u1b[0]["PrimaryImageTag"], "new")
+        self.assertEqual(old_data[0]["PrimaryImageTag"], "new")
+
+    def test_copy_avatar_encodes_base64_for_emby(self):
+        import base64
+        from app.core import emby_multi as EM
+        calls = []
+
+        class _Api:
+            def delete(self_inner, path, timeout=None):
+                calls.append(("DELETE", path, None))
+                return mock.Mock(status_code=204)
+
+            def post(self_inner, path, data=None, headers=None, timeout=None):
+                calls.append(("POST", path, data))
+                return mock.Mock(status_code=204)
+
+        raw = b"\x89PNG\r\n\x1a\nfakepng"
+        with mock.patch.object(EM, "adapter_of", return_value=_Api()):
+            ok = EM._copy_avatar_on(2, "u9", raw, "image/png")
+        self.assertTrue(ok)
+        post = [c for c in calls if c[0] == "POST"][0]
+        self.assertEqual(post[2], base64.b64encode(raw))
+
+    def test_avatar_upload_returns_new_tag_and_updates_session(self):
+        import asyncio
+        from app.routers import users as U
+
+        class _R:
+            status_code = 204
+            text = ""
+
+        class _Api:
+            def __init__(self_inner):
+                self_inner.posts = 0
+
+            def delete(self_inner, path, timeout=None):
+                return _R()
+
+            def post(self_inner, path, data=None, headers=None, timeout=None):
+                self_inner.posts += 1
+                # Emby 接收 base64 文本；直接发二进制会 500
+                self.assert_code = data
+                import base64
+                base64.b64decode(data)
+                return _R()
+
+            def get(self_inner, path, timeout=None):
+                class _G:
+                    status_code = 200
+                    def json(self_inner2):
+                        return {"Id": "raw-u1", "PrimaryImageTag": "tag-new"}
+                return _G()
+
+        api = _Api()
+
+        class _Upload:
+            content_type = "image/png"
+            async def read(self_inner):
+                return b"\x89PNG\r\n\x1a\nxx"
+
+        class _Req:
+            session = {"req_user": {"Id": "canon-u1", "Name": "alice", "PrimaryImageTag": "tag-old"}}
+
+        with mock.patch.object(U, "_member_ids", return_value=[(1, "raw-u1")]), \
+                mock.patch.object(U, "_adapter", return_value=api), \
+                mock.patch.object(U, "DB_PATH", os.path.join(os.path.dirname(os.path.abspath(__file__)), "_no_such_dir", "x.db")), \
+                mock.patch("app.core.member_scope.active", return_value={"which": 1, "uid": "raw-u1"}), \
+                mock.patch("app.core.users_cache.patch_user") as _pu, \
+                mock.patch("app.core.users_cache.invalidate"):
+            d = asyncio.run(U.api_user_change_avatar(_Req(), None, _Upload()))
+        self.assertEqual(d.get("status"), "success")
+        self.assertEqual(d.get("PrimaryImageTag"), "tag-new")
+        self.assertEqual(_Req.session["req_user"]["PrimaryImageTag"], "tag-new")
+        self.assertTrue(api.posts >= 1)
+        self.assertTrue(_pu.called)
+
+
+class Round6RequestLibraryDedupTest(unittest.TestCase):
+    """本轮：提交求片前查片库，已存在的电影/剧集直接拒绝且不落库、不扣费。"""
+
+    def test_library_hit_movie_and_series_and_title_fallback(self):
+        from app.routers import media_request as M
+        with mock.patch.object(M.em, "raw_host_key", return_value=("http://em.example:5895", "K")):
+            # 电影按 TMDB id 命中
+            with mock.patch.object(M, "_emby_items_raw", return_value=[{"Type": "Movie", "Name": "沙丘2", "ProductionYear": 2024}]):
+                hit = M._library_hit_on(1, 693134, "movie", 0, "沙丘2", "2024")
+            self.assertEqual(hit.get("kind"), "movie")
+            self.assertEqual(hit.get("name"), "沙丘2")
+            # 电影求片不会被同名剧集误判
+            with mock.patch.object(M, "_emby_items_raw", return_value=[{"Type": "Series", "Name": "沙丘2", "ProductionYear": 2024}]):
+                hit = M._library_hit_on(1, 0, "movie", 0, "沙丘2", "2024")
+            self.assertEqual(hit, {})
+            # 剧集：整季求片已有该剧即命中
+            with mock.patch.object(M, "_emby_items_raw", return_value=[{"Type": "Series", "Id": "s1", "Name": "漫长的季节", "ProductionYear": 2023}]):
+                hit = M._library_hit_on(1, 0, "tv", 0, "漫长的季节", "2023")
+            self.assertEqual(hit.get("kind"), "series")
+            # 指定季：缺该季不算已有
+            class _R:
+                status_code = 200
+                def json(self_inner):
+                    return {"Items": [{"IndexNumber": 1}]}
+            with mock.patch.object(M, "_emby_items_raw", return_value=[{"Type": "Series", "Id": "s1", "Name": "漫长的季节", "ProductionYear": 2023}]), \
+                    mock.patch.object(M.requests, "get", return_value=_R()):
+                self.assertEqual(M._library_hit_on(1, 0, "tv", 2, "漫长的季节", "2023"), {})
+            # 片名兜底忽略空格/标点，且年份相差 >1 不误伤
+            with mock.patch.object(M, "_emby_items_raw", return_value=[{"Type": "Series", "Name": "漫长的 季节", "ProductionYear": 2023}]):
+                hit = M._library_hit_on(1, 0, "tv", 0, "漫长的季节", "2023")
+                self.assertEqual(hit.get("kind"), "series")
+                self.assertEqual(M._library_hit_on(1, 0, "tv", 0, "漫长的季节", "2020"), {})
+
+    def test_submit_endpoints_reject_when_library_has_title(self):
+        import asyncio
+        from app.routers import media_request as M
+
+        class _Req:
+            session = {"req_user": {"Id": "u1", "Name": "alice"}}
+            async def json(self_inner):
+                return {"title": "沙丘2", "type": "电影", "note": "", "tmdb_id": 693134, "poster_path": "/x.jpg", "year": "2024"}
+
+        fake_hit = {"name": "沙丘2", "year": "2024", "kind": "movie", "which": 1}
+        with mock.patch.object(M, "check_request_policy", return_value={"blocked": False}), \
+                mock.patch.object(M, "_tmdb_meta_lookup", return_value={}), \
+                mock.patch.object(M, "request_library_hit", return_value=fake_hit), \
+                mock.patch.object(M, "sqlite3", side_effect=AssertionError("命中片库后不应打开数据库写请求")):
+            d1 = asyncio.run(M.app_submit_request(_Req()))
+            d2 = asyncio.run(M.submit_media_request(_Req()))
+        for d in (d1, d2):
+            self.assertEqual(d.get("status"), "error")
+            self.assertIn("片库", d.get("message", ""))
+            self.assertIn("沙丘2", d.get("message", ""))
+
+    def test_submit_not_blocked_when_library_lookup_misses(self):
+        import asyncio
+        from app.routers import media_request as M
+
+        class _Req:
+            session = {"req_user": {"Id": "u1", "Name": "alice"}}
+            async def json(self_inner):
+                return {"title": "沙丘2", "type": "电影", "note": ""}
+
+        # 库查重放行后才会进入数据库流程；这里只用「是否打开数据库」证明放行路径可达
+        class _Boom(Exception):
+            pass
+        with mock.patch.object(M, "check_request_policy", return_value={"blocked": False}), \
+                mock.patch.object(M, "_tmdb_meta_lookup", return_value={}), \
+                mock.patch.object(M, "request_library_hit", return_value={}), \
+                mock.patch.object(M, "sqlite3") as sq:
+            sq.connect.side_effect = _Boom("reached-db")
+            d = asyncio.run(M.app_submit_request(_Req()))
+        self.assertEqual(d.get("status"), "error")
+        self.assertIn("reached-db", d.get("message", ""))
+
+
+class Round6TicketsTest(unittest.TestCase):
+    """本轮：Bot/面板工单共用一套存储，提交后都推送到管理员 bot。"""
+
+    def setUp(self):
+        from app.services import tickets as TK
+        TK._SCHEMA_READY = False
+        TK.ensure_schema()
+        self.TK = TK
+
+    def tearDown(self):
+        try:
+            from app.core.database import query_db
+            import sqlite3
+            from app.core.config import DB_PATH
+            conn = sqlite3.connect(DB_PATH, timeout=10)
+            conn.execute("DELETE FROM support_tickets WHERE user_id LIKE 'tk_test%' OR username LIKE 'tktest%'")
+            conn.commit()
+            conn.close()
+        except Exception:
+            pass
+
+    def test_panel_ticket_saved_and_pushed_to_admin_bot(self):
+        import asyncio
+        from app.routers import tickets as TR
+        sent = []
+
+        class _Resp:
+            status_code = 200
+            content = b"ok"
+            def json(self_inner):
+                return {"ok": True, "result": {"message_id": 1}}
+
+        def fake_post(url, json=None, timeout=None):
+            sent.append((url, json))
+            return _Resp()
+
+        class _Req:
+            session = {"req_user": {"Id": "tk_test_u1", "Name": "tktest_user"}}
+            async def json(self_inner):
+                return {"category": "播放问题", "content": "播放某片一直卡顿"}
+
+        with mock.patch.object(self.TK, "_admin_ids", return_value=["9001"]), \
+                mock.patch.object(self.TK.cfg, "get", side_effect=lambda k, d=None: {"tg_bot_token": "123:TOK", "pulse_url": "http://mibn.mlhyy.top:10309"}.get(k, d)), \
+                mock.patch.object(self.TK.requests, "post", side_effect=fake_post):
+            d = asyncio.run(TR.submit_ticket(_Req()))
+        self.assertEqual(d.get("status"), "success")
+        tid = d["ticket"]["id"]
+        row = self.TK.get_ticket(tid)
+        self.assertEqual(row["source"], "panel")
+        self.assertEqual(row["category"], "播放问题")
+        self.assertEqual(row["username"], "tktest_user")
+        self.assertEqual(len(sent), 1)
+        url, body = sent[0]
+        self.assertIn("123:TOK", url)
+        self.assertEqual(str(body["chat_id"]), "9001")
+        self.assertIn("网页面板", body["text"])
+        self.assertIn(f"#TK{tid}", body["text"])
+        self.assertIn("播放某片一直卡顿", body["text"])
+        btn = body["reply_markup"]["inline_keyboard"][0][0]
+        self.assertEqual(btn["url"], "http://mibn.mlhyy.top:10309/tickets_admin")
+        # 我的工单列表可见
+        my = TR.my_tickets(_Req())
+        self.assertTrue(any(x["id"] == tid for x in my["data"]))
+
+    def test_admin_can_list_and_resolve_ticket(self):
+        import asyncio
+        from app.routers import tickets as TR
+        t = self.TK.create_ticket("tk_test_u2", "tktest_bob", "签到失败", "茉莉币/签到", source="bot", tg_chat_id="777")
+
+        class _AdminReq:
+            session = {"user": {"id": "adm", "name": "admin", "is_admin": True}}
+            async def json(self_inner):
+                return {"id": t["id"], "action": "done", "reply": "已补发签到"}
+
+        listing = TR.manage_tickets(_AdminReq())
+        self.assertEqual(listing.get("status"), "success")
+        self.assertTrue(any(x["id"] == t["id"] and x["source"] == "bot" for x in listing["data"]))
+        d = asyncio.run(TR.manage_ticket_action(_AdminReq()))
+        self.assertEqual(d.get("status"), "success")
+        row = self.TK.get_ticket(t["id"])
+        self.assertEqual(row["status"], 2)
+        self.assertEqual(row["admin_reply"], "已补发签到")
+        # 非管理员不可访问
+        class _MemberReq:
+            session = {"req_user": {"Id": "tk_test_u2", "Name": "tktest_bob"}}
+        self.assertEqual(TR.manage_tickets(_MemberReq()).get("status"), "error")
+
+    def test_bot_start_has_ticket_button_and_flow_creates_ticket(self):
+        import asyncio
+        from app.services import bot_user as BU
+        from app.services import tickets as TK
+        bot = mock.Mock()
+        sent = []
+        bot.send_message.side_effect = lambda cid, text, platform="tg", reply_markup=None: sent.append(text)
+
+        class _Resp:
+            status_code = 200
+            content = b"ok"
+            def json(self_inner):
+                return {"ok": True, "result": {}}
+
+        posted = []
+        pending = {"action": "ticket", "at": time.time(), "extra": {}}
+        with mock.patch.object(BU, "_pending_get", return_value=pending), \
+                mock.patch.object(BU, "_pending_clear"), \
+                mock.patch.object(BU, "_edit_active", return_value=None), \
+                mock.patch.object(BU, "get_binding", return_value={"user_id": "tk_test_u3", "username": "tktest_carol"}), \
+                mock.patch.object(BU, "_start_kb", return_value=None), \
+                mock.patch.object(TK, "_admin_ids", return_value=["9001"]), \
+                mock.patch.object(TK.cfg, "get", side_effect=lambda k, d=None: {"tg_bot_token": "123:TOK", "pulse_url": "http://mibn.mlhyy.top:10309"}.get(k, d)), \
+                mock.patch.object(TK.requests, "post", side_effect=lambda url, json=None, timeout=None: (posted.append((url, json)), _Resp())[1]):
+            consumed = BU.handle_pending("我的账号登录不了，提示密码错误", "55501", "tg", bot)
+        self.assertTrue(consumed)
+        self.assertEqual(len(posted), 1)
+        body = posted[0][1]
+        self.assertEqual(str(body["chat_id"]), "9001")
+        self.assertIn("Bot 用户端", body["text"])
+        self.assertIn("我的账号登录不了", body["text"])
+        self.assertIn("工单已提交", sent[-1])
+        rows = TK.list_user_tickets("tk_test_u3", "tktest_carol")
+        self.assertTrue(rows)
+        self.assertEqual(rows[0]["source"], "bot")
+        self.assertEqual(rows[0]["tg_chat_id"], "55501")
+
+    def test_ticket_routes_templates_and_member_gate_wired(self):
+        layout = open(os.path.join(TEMPLATES_DIR, "layout.html"), encoding="utf-8").read()
+        menu = open(os.path.join(TEMPLATES_DIR, "menu.html"), encoding="utf-8").read()
+        main_py = open(os.path.join(APP_ROOT, "app", "main.py"), encoding="utf-8").read()
+        views_py = open(os.path.join(APP_ROOT, "app", "routers", "views.py"), encoding="utf-8").read()
+        self.assertIn('href="/tickets_admin"', layout)
+        self.assertIn('href="/tickets"', menu)
+        self.assertIn('"/tickets"', main_py)
+        self.assertIn('"/api/tickets"', main_py)
+        self.assertIn('@router.get("/tickets"', views_py)
+        self.assertIn('@router.get("/tickets_admin"', views_py)
+        self.assertTrue(os.path.exists(os.path.join(TEMPLATES_DIR, "tickets.html")))
+        self.assertTrue(os.path.exists(os.path.join(TEMPLATES_DIR, "tickets_admin.html")))

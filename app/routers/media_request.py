@@ -11,6 +11,7 @@ from typing import Optional, List
 from app.core.config import cfg, REPORT_COVER_URL
 from app.core.database import DB_PATH, query_db, add_sys_notification
 from app.core import guard
+from app.core import emby_multi as em
 # 🔥 补回丢失的这一行：引入基础数据模型
 from app.schemas.models import MediaRequestSubmitModel as BaseSubmitModel
 from app.services.bot_service import bot
@@ -163,6 +164,152 @@ def check_emby_exists(tmdb_id, media_type, season=0, which=1):
         local_seasons = [s.get("IndexNumber") for s in s_res.get("Items", [])]
         return season in local_seasons
     except: return False
+
+def _lib_norm_title(s) -> str:
+    """片名归一化：忽略大小写、空白与常见标点，用于「库中是否已有同名条目」兜底比对。"""
+    import re as _re
+    return _re.sub(r"[\s\-_:：·.,，。!！?？'\"“”‘’()（）\[\]【】]+", "", str(s or "").lower())
+
+
+def _emby_items_raw(which, params, timeout=5):
+    """按台直查 Emby /Items；失败返回 None（与「空列表」区分）。"""
+    try:
+        w = 2 if str(which).strip() in ("2", "emby2") else 1
+        host, key = em.raw_host_key(w)
+        if not host or not key:
+            return None
+        p = dict(params or {})
+        p["api_key"] = key
+        r = requests.get(f"{host}/emby/Items", params=p, timeout=timeout)
+        if r.status_code != 200:
+            return None
+        return (r.json() or {}).get("Items") or []
+    except Exception:
+        return None
+
+
+def _library_hit_on(which, tmdb_id=0, media_type="movie", season=0, title="", year=""):
+    """查某一台 Emby 片库里是否已有该电影/剧集。命中返回条目信息，否则 {}。"""
+    tid = 0
+    try:
+        tid = int(tmdb_id or 0)
+    except Exception:
+        tid = 0
+    mt = str(media_type or "movie").strip().lower()
+    kind_types = "Movie,Series"
+    fields = "ProviderIds,ProductionYear"
+    # 1) 有 TMDB id 时按 id 精确查（片库里条目即使没写年份/译名不同也能命中）
+    if tid > 0:
+        items = _emby_items_raw(which, {
+            "AnyProviderIdEquals": f"tmdb.{tid}", "Recursive": "true",
+            "IncludeItemTypes": kind_types, "Limit": 5, "Fields": fields,
+        })
+        for it in items or []:
+            typ = str(it.get("Type") or "")
+            if typ == "Movie":
+                # 明确求剧集时，不用同 id 的电影误伤（TMDB 电影/剧集 id 空间独立，一般不会撞）
+                if mt in ("tv", "series"):
+                    continue
+                return {"name": it.get("Name") or title, "year": it.get("ProductionYear") or year,
+                        "kind": "movie", "which": which}
+            if typ == "Series":
+                if mt == "movie":
+                    continue
+                if season and int(season) > 0:
+                    # 指定季：该剧已有这一季才算已存在
+                    try:
+                        w = 2 if str(which).strip() in ("2", "emby2") else 1
+                        host, key = em.raw_host_key(w)
+                        rr = requests.get(f"{host}/emby/Shows/{it.get('Id')}/Seasons",
+                                          params={"api_key": key}, timeout=5)
+                        seasons = [x.get("IndexNumber") for x in ((rr.json() or {}).get("Items") or [])] if rr.status_code == 200 else []
+                        if int(season) not in seasons:
+                            continue
+                    except Exception:
+                        continue
+                return {"name": it.get("Name") or title, "year": it.get("ProductionYear") or year,
+                        "kind": "series", "which": which}
+    # 2) 片名兜底：库里条目没写 TMDB id、或请求没带 tmdb_id（人工求片）时也能拦住
+    q = str(title or "").strip()
+    if not q:
+        return {}
+    items = _emby_items_raw(which, {
+        "SearchTerm": q, "Recursive": "true", "IncludeItemTypes": kind_types,
+        "Limit": 12, "Fields": fields,
+    })
+    target = _lib_norm_title(q)
+    if not target:
+        return {}
+    try:
+        ty = int(str(year or "")[:4])
+    except Exception:
+        ty = 0
+    for it in items or []:
+        typ = str(it.get("Type") or "")
+        if typ == "Movie" and mt in ("tv", "series"):
+            continue
+        if typ == "Series" and mt == "movie":
+            continue
+        if typ not in ("Movie", "Series"):
+            continue
+        name = str(it.get("Name") or "")
+        if _lib_norm_title(name) != target:
+            continue
+        try:
+            iy = int(it.get("ProductionYear") or 0)
+        except Exception:
+            iy = 0
+        if ty and iy and abs(iy - ty) > 1:
+            continue
+        if typ == "Series" and season and int(season) > 0:
+            try:
+                w = 2 if str(which).strip() in ("2", "emby2") else 1
+                host, key = em.raw_host_key(w)
+                rr = requests.get(f"{host}/emby/Shows/{it.get('Id')}/Seasons",
+                                  params={"api_key": key}, timeout=5)
+                seasons = [x.get("IndexNumber") for x in ((rr.json() or {}).get("Items") or [])] if rr.status_code == 200 else []
+                if int(season) not in seasons:
+                    continue
+            except Exception:
+                continue
+        return {"name": name, "year": iy or "", "kind": "series" if typ == "Series" else "movie",
+                "which": which}
+    return {}
+
+
+def _request_user_whichs(request):
+    """当前登录账号可访问的 Emby 实例列表（默认常规）。"""
+    try:
+        from app.core import member_scope as _ms
+        s = _ms.active(request) or {}
+        ws = [int(w) for w in (s.get("available") or []) if int(w) in (1, 2)]
+        if not ws:
+            ws = [int(s.get("which") or 1)]
+        return ws
+    except Exception:
+        return [1]
+
+
+def request_library_hit(request, tmdb_id=0, media_type="movie", season=0, title="", year=""):
+    """提交求片前查片库：用户可访问的任意一台 Emby 已有对应电影/剧集则返回命中信息。"""
+    for w in _request_user_whichs(request):
+        try:
+            hit = _library_hit_on(w, tmdb_id, media_type, season, title, year)
+            if hit:
+                hit["which"] = w
+                return hit
+        except Exception as e:
+            logger.warning(f"[求片] 片库查重失败 which={w} title={title!r}: {e}")
+    return {}
+
+
+def _library_dup_message(hit, title=""):
+    nm = str((hit or {}).get("name") or title or "")
+    y = str((hit or {}).get("year") or "")
+    kind = "剧集" if (hit or {}).get("kind") == "series" else "电影"
+    tail = f"（{y}）" if y else ""
+    return f"片库里已经有{kind}《{nm}》{tail}，无需重复求片，直接在 Emby 里搜索即可观看。"
+
 
 class MediaRequestSubmitModel(BaseSubmitModel):
     seasons: List[int] = [0] 
@@ -664,6 +811,15 @@ async def submit_media_request(request: Request):
             logger.warning(f"[求片] 网页提交被拦截 category={vres.get('category')} user={uid} tmdb={tmdb_id}")
             return {"status": "error", "message": _req_policy_block_message(False)}
 
+        # 提交前先查片库：对应电影/剧集已存在则直接拒绝，不扣币、不占额度、不保存任何记录。
+        try:
+            hit = request_library_hit(request, tmdb_id, media_type or "movie", season, title, year or "")
+            if hit:
+                logger.info(f"[求片] 网页提交命中片库已有 user={uid} tmdb={tmdb_id} title={title!r} hit={hit}")
+                return {"status": "error", "message": _library_dup_message(hit, title)}
+        except Exception as e:
+            logger.warning(f"[求片] 片库查重异常（放行）: {e}")
+
         conn = sqlite3.connect(DB_PATH)
         c = conn.cursor()
         
@@ -907,6 +1063,22 @@ async def app_submit_request(request: Request):
                     meta["year"] = in_year
                 if in_rating_txt and not meta.get("rating"):
                     meta["rating"] = in_rating_txt
+
+        # 提交前先查片库：对应电影/剧集已存在则直接拒绝，不扣币、不占额度、不保存任何记录。
+        try:
+            hit = request_library_hit(
+                request,
+                int(meta.get("tmdb_id") or in_tid or 0) if meta else in_tid,
+                mtype,
+                0,
+                str((meta or {}).get("title") or title),
+                str((meta or {}).get("year") or in_year or ""),
+            )
+            if hit:
+                logger.info(f"[求片] 新表单提交命中片库已有 user={uid} title={title!r} hit={hit}")
+                return {"status": "error", "message": _library_dup_message(hit, title)}
+        except Exception as e:
+            logger.warning(f"[求片] 片库查重异常（放行）: {e}")
 
         conn = sqlite3.connect(DB_PATH); c = conn.cursor()
         cost = 5

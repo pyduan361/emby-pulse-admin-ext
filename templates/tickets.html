@@ -1,0 +1,172 @@
+{% extends "layout.html" %}
+{% set active_page = 'tickets' %}
+
+{% block title %}工单反馈 - 茉莉 Emby{% endblock %}
+
+{% block head %}
+<style>
+    body { background: #f4f7f4; }
+    .tk-page { max-width: 412px; margin: 0 auto; padding: 0 16px 116px; color: #1c2b21; }
+    .tk-hero { position: relative; overflow: hidden; margin: 0 -16px; padding: 22px 18px 24px; background: linear-gradient(135deg, #0e4d2e 0%, #1a7a4a 100%); color: #fff; border-bottom-left-radius: 24px; border-bottom-right-radius: 24px; }
+    .tk-hero h1 { margin: 0; font-size: 26px; font-weight: 700; line-height: 1.1; }
+    .tk-hero p { margin: 8px 0 0; font-size: 13px; color: rgba(255, 255, 255, .82); }
+    .tk-card { margin-top: 14px; padding: 16px; background: #fff; border-radius: 20px; box-shadow: 0 6px 24px rgba(14, 77, 46, .07); }
+    .tk-label { display: block; margin: 0 2px 6px; font-size: 12px; font-weight: 700; color: #7c8a80; }
+    .tk-cats { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+    .tk-cat { padding: 6px 12px; border: 1px solid #bcd8c4; border-radius: 999px; background: #fff; color: #14663d; font-size: 12px; font-weight: 700; cursor: pointer; transition: all .18s ease; }
+    .tk-cat.on { background: #14663d; border-color: #14663d; color: #fff; }
+    .tk-textarea { width: 100%; min-height: 120px; padding: 12px 14px; border: 1px solid #e0e9e3; border-radius: 14px; background: #f9fbf9; color: #1c2b21; font-size: 14px; line-height: 1.6; resize: vertical; outline: none; box-sizing: border-box; }
+    .tk-textarea:focus { border-color: #3aa76c; background: #fff; }
+    .tk-count { margin-top: 4px; text-align: right; font-size: 11px; color: #a7b3aa; }
+    .tk-submit { width: 100%; margin-top: 10px; padding: 13px 0; border: none; border-radius: 14px; background: linear-gradient(135deg, #14663d, #1a7a4a); color: #fff; font-size: 15px; font-weight: 700; cursor: pointer; box-shadow: 0 8px 20px rgba(20, 102, 61, .22); transition: transform .18s ease, opacity .18s ease; }
+    .tk-submit:active { transform: scale(.97); }
+    .tk-submit:disabled { opacity: .65; cursor: default; }
+    .tk-tip { margin-top: 10px; font-size: 11.5px; color: #7c8a80; line-height: 1.6; }
+    .tk-list { margin-top: 14px; display: flex; flex-direction: column; gap: 10px; }
+    .tk-item { padding: 14px 16px; background: #fff; border-radius: 18px; box-shadow: 0 6px 24px rgba(14, 77, 46, .06); }
+    .tk-item-hd { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+    .tk-item-id { font-size: 12.5px; font-weight: 800; color: #14663d; }
+    .tk-item-tag { padding: 2px 9px; border-radius: 999px; font-size: 10.5px; font-weight: 700; white-space: nowrap; }
+    .tk-item-tag.st0 { background: #fdf0dc; color: #b97a1a; }
+    .tk-item-tag.st1 { background: #e3f0e6; color: #14663d; }
+    .tk-item-tag.st2 { background: #e6f6ec; color: #1a7a4a; }
+    .tk-item-tag.st3 { background: #eef1ef; color: #7c8a80; }
+    .tk-item-meta { font-size: 11.5px; color: #7c8a80; margin-bottom: 6px; }
+    .tk-item-txt { font-size: 13.5px; color: #1c2b21; line-height: 1.65; white-space: pre-wrap; word-break: break-word; }
+    .tk-item-reply { margin-top: 8px; padding: 8px 10px; border-radius: 10px; background: #eef6f0; color: #14663d; font-size: 12.5px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
+    .tk-empty { padding: 28px 0; text-align: center; color: #a7b3aa; font-size: 13px; }
+    .tk-toast { position: fixed; left: 50%; bottom: 100px; z-index: 150; transform: translate(-50%, 16px); max-width: 86vw; padding: 10px 16px; border-radius: 14px; background: rgba(20, 38, 27, .94); color: #fff; font-size: 13px; font-weight: 600; opacity: 0; pointer-events: none; transition: all .22s ease; text-align: center; }
+    .tk-toast.show { transform: translate(-50%, 0); opacity: 1; }
+    @media (min-width: 768px) { .tk-page { max-width: 760px; padding: 18px 24px 44px; } .tk-hero { margin: 0; padding: 22px 24px 24px; border-radius: 24px; } .tk-list { display: grid; grid-template-columns: 1fr 1fr; } }
+    html.dark body { background: #0f1512; }
+    html.dark .tk-page { color: #e6efe9; }
+    html.dark .tk-card, html.dark .tk-item { background: #161f1a; box-shadow: 0 6px 24px rgba(0, 0, 0, .35); }
+    html.dark .tk-label, html.dark .tk-item-meta, html.dark .tk-tip, html.dark .tk-count { color: #98a89d; }
+    html.dark .tk-cat { background: #1a2620; border-color: #2d5a40; color: #8fe0b3; }
+    html.dark .tk-cat.on { background: #1a7a4a; border-color: #1a7a4a; color: #fff; }
+    html.dark .tk-textarea { background: #101813; border-color: #26332b; color: #e6efe9; }
+    html.dark .tk-item-txt { color: #e6efe9; }
+    html.dark .tk-item-reply { background: #1c2e23; color: #8fe0b3; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="p-page tk-page">
+    <header class="tk-hero">
+        <h1>工单反馈</h1>
+        <p>账号、播放、求片或茉莉币遇到问题，都可以在这里反馈给管理员。</p>
+    </header>
+
+    <div class="tk-card">
+        <span class="tk-label">问题类型</span>
+        <div class="tk-cats" id="tkCats">
+            <button type="button" class="tk-cat on" data-cat="账号问题">账号问题</button>
+            <button type="button" class="tk-cat" data-cat="播放问题">播放问题</button>
+            <button type="button" class="tk-cat" data-cat="求片问题">求片问题</button>
+            <button type="button" class="tk-cat" data-cat="茉莉币/签到">茉莉币/签到</button>
+            <button type="button" class="tk-cat" data-cat="其他">其他</button>
+        </div>
+        <span class="tk-label">问题描述</span>
+        <textarea class="tk-textarea" id="tkContent" maxlength="1000" placeholder="请尽量描述清楚：哪个账号、哪个页面、遇到什么现象、大概什么时间发生……"></textarea>
+        <div class="tk-count"><span id="tkCount">0</span> / 1000</div>
+        <button type="button" class="tk-submit" id="tkSubmit" onclick="submitTicket()">提交工单</button>
+        <div class="tk-tip">提交后会同步推送到管理员 Telegram；处理进度可在本页下方查看。</div>
+    </div>
+
+    <div class="tk-list" id="tkList">
+        <div class="tk-empty">加载中…</div>
+    </div>
+
+    <div class="tk-toast" id="tkToast"></div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let TK_CAT = '账号问题';
+let _tkToastTimer = null;
+function tkToast(msg) {
+    const el = document.getElementById('tkToast');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.add('show');
+    if (_tkToastTimer) clearTimeout(_tkToastTimer);
+    _tkToastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+}
+function tkEsc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+document.querySelectorAll('#tkCats .tk-cat').forEach(btn => {
+    btn.addEventListener('click', () => {
+        document.querySelectorAll('#tkCats .tk-cat').forEach(b => b.classList.remove('on'));
+        btn.classList.add('on');
+        TK_CAT = btn.dataset.cat || '其他';
+    });
+});
+const _tkInput = document.getElementById('tkContent');
+if (_tkInput) {
+    _tkInput.addEventListener('input', () => {
+        const c = document.getElementById('tkCount');
+        if (c) c.textContent = String((_tkInput.value || '').length);
+    });
+}
+async function submitTicket() {
+    const inp = document.getElementById('tkContent');
+    const content = String((inp && inp.value) || '').trim();
+    if (!content) { tkToast('请先填写问题描述'); return; }
+    const btn = document.getElementById('tkSubmit');
+    if (btn) { btn.disabled = true; btn.textContent = '提交中…'; }
+    try {
+        const r = await fetch('/api/tickets/submit', {
+            method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({ category: TK_CAT, content: content })
+        });
+        const d = await r.json();
+        if (d && d.status === 'success') {
+            tkToast(d.message || '工单已提交');
+            if (inp) inp.value = '';
+            const c = document.getElementById('tkCount');
+            if (c) c.textContent = '0';
+            loadMyTickets();
+        } else {
+            tkToast((d && d.message) || '提交失败，请稍后再试');
+        }
+    } catch (e) {
+        tkToast('网络异常，请稍后再试');
+    } finally {
+        if (btn) { btn.disabled = false; btn.textContent = '提交工单'; }
+    }
+}
+const TK_ST = {0: '待处理', 1: '处理中', 2: '已解决', 3: '已忽略'};
+async function loadMyTickets() {
+    const box = document.getElementById('tkList');
+    if (!box) return;
+    try {
+        const r = await fetch('/api/tickets/my');
+        const d = await r.json();
+        if (!d || d.status !== 'success') {
+            box.innerHTML = '<div class="tk-empty">' + tkEsc((d && d.message) || '读取工单失败') + '</div>';
+            return;
+        }
+        const rows = d.data || [];
+        if (!rows.length) {
+            box.innerHTML = '<div class="tk-empty">还没有提交过工单</div>';
+            return;
+        }
+        box.innerHTML = rows.map(t => {
+            const st = Number(t.status || 0);
+            const reply = t.admin_reply ? '<div class="tk-item-reply">管理员回复：' + tkEsc(t.admin_reply) + '</div>' : '';
+            return '<div class="tk-item">'
+                + '<div class="tk-item-hd"><span class="tk-item-id">#TK' + tkEsc(t.id) + '</span>'
+                + '<span class="tk-item-tag st' + st + '">' + tkEsc(t.status_label || TK_ST[st] || '待处理') + '</span></div>'
+                + '<div class="tk-item-meta">' + tkEsc(t.category || '其他') + ' · ' + tkEsc(t.source_label || '网页面板') + ' · ' + tkEsc(t.created_at || '') + '</div>'
+                + '<div class="tk-item-txt">' + tkEsc(t.content || '') + '</div>' + reply + '</div>';
+        }).join('');
+    } catch (e) {
+        box.innerHTML = '<div class="tk-empty">网络异常，读取工单失败</div>';
+    }
+}
+loadMyTickets();
+document.addEventListener('pageshow', loadMyTickets);
+</script>
+{% endblock %}

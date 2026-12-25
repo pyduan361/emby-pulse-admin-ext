@@ -27,6 +27,7 @@ from app.routers import views, auth, users, stats, bot as bot_router, system, pr
 from app.routers import admin_ext
 from app.routers import cards, announce, watch
 from app.routers import favorites
+from app.routers import tickets
 from app.routers import analytics
 from app.services.admin_ops import start_enforcer
 
@@ -170,6 +171,8 @@ _MEMBER_PATHS = (
     "/reqs",
     "/rank",
     "/menu",
+    "/tickets",
+    "/api/tickets",
     "/request",
     "/requests",
     # 收藏页：个人收藏夹与媒体库检索（只按会话 uid 读写本人收藏）
@@ -374,6 +377,7 @@ app.include_router(announce.router)   # 📢 公告中心
 app.include_router(watch.router)      # 🍿 智能追剧订阅
 app.include_router(analytics.router)  # 📊 播放报表统计
 app.include_router(favorites.router)  # ❤️ 会员收藏（Emby FavoriteItems）
+app.include_router(tickets.router)    # 🎫 用户工单（Bot/面板共用）
 
 if __name__ == "__main__":
     import uvicorn

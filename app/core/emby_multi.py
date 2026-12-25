@@ -414,12 +414,18 @@ def _set_password_on(which, uid, password, timeout=8):
 
 
 def _copy_avatar_on(which, uid, img_bytes, content_type="image/jpeg", timeout=8):
+    """把一张图片写到某台 Emby 用户头像。
+
+    注意：Emby 的 /Users/{id}/Images/Primary 接收的是 **Base64 文本**，
+    直接发二进制会被 500 拒绝（The input is not a valid Base-64 string）。
+    """
     if not uid or not img_bytes:
         return False
     try:
+        import base64 as _b64
         api = adapter_of(which)
         api.delete(f"/Users/{uid}/Images/Primary", timeout=timeout)
-        res = api.post(f"/Users/{uid}/Images/Primary", data=img_bytes,
+        res = api.post(f"/Users/{uid}/Images/Primary", data=_b64.b64encode(img_bytes),
                        headers={"Content-Type": content_type}, timeout=timeout)
         return res.status_code in (200, 201, 204)
     except Exception:

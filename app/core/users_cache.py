@@ -281,6 +281,33 @@ def peeking_user(uid):
     return None
 
 
+def patch_user(which, uid, **fields):
+    """就地更新缓存里的某条用户记录（如头像上传后的 PrimaryImageTag）。
+
+    不触发 /Users 全量重拉，下一次读取立刻能拿到新值；找不到缓存时静默跳过。
+    """
+    if not uid or not fields:
+        return False
+    try:
+        w = 2 if str(which).strip() in ("2", "emby2") else 1
+    except Exception:
+        w = 1
+    uid = str(uid)
+    with _LOCK:
+        data = _DATA2 if w == 2 else _DATA
+        if not data:
+            return False
+        hit = False
+        for u in data:
+            try:
+                if str(u.get("Id") or "") == uid:
+                    u.update(fields)
+                    hit = True
+            except Exception:
+                continue
+        return hit
+
+
 def _reset2():
     """测试/重载用：重置追新缓存状态。"""
     global _DATA2, _TS2, _ERR2, _NEXT_TRY2, _REFRESHING2

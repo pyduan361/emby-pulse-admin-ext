@@ -356,13 +356,11 @@
                     <span class="me-name" id="me-name">—</span>
                     <span class="me-badge-emby" id="me-emby-badge" style="display:none">—</span>
                     <span class="me-badge-gold" id="me-exp">永久有效</span>
-                    <button type="button" class="me-medal-mini" id="me-medal-mini" onclick="medalMiniTap()" aria-label="最高荣誉勋章"></button>
                     <button type="button" class="me-title-badge hidden" id="me-title-badge" onclick="openSheet('sheetTitles')">—</button>
                 </div>
                 <button type="button" class="me-jasmine-line" id="me-jasmine-btn" onclick="openSheet('sheetJasmine')">
                     <span>茉莉号</span><b id="me-jasmine-no">—</b>
                     <svg class="pencil" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3.5a2.8 2.8 0 0 1 4 4L8.5 20 3.5 21.5 5 16.5z"/></svg>
-                    <span class="sub" id="me-jasmine-sub">· 入驻 — 天</span>
                 </button>
                 <button type="button" class="me-flower-row" id="me-flower-row" onclick="openSheet('sheetFlower')">
                     <span class="me-flower-stage" id="me-flower-stage">—</span>
@@ -801,9 +799,8 @@ function renderIdentity() {
     if (!ID) return;
     const no = ID.jasmine_no || '—';
     document.getElementById('me-jasmine-no').textContent = no;
-    document.getElementById('me-jasmine-sub').textContent = '· 入驻 ' + (ID.join_days || 0) + ' 天';
     document.getElementById('noCurrent').textContent = no;
-    document.getElementById('noCurrentSeq').textContent = '第' + (ID.join_seq || 0) + ' 位花友';
+    document.getElementById('noCurrentSeq').textContent = '第' + (ID.join_seq || 0) + ' 位花友 · 入驻 ' + (ID.join_days || 0) + ' 天';
     rollNumber(document.getElementById('coinVal'), ID.coins == null ? 0 : Number(ID.coins), 650);
     paintCheckinState();
     const f = flowerStageOf(Number(ID.growth || 0));
@@ -813,8 +810,10 @@ function renderIdentity() {
     /* 称号 */
     const worn = (ID.titles || []).find(t => t.worn);
     const tb = document.getElementById('me-title-badge');
-    if (worn) { tb.textContent = worn.name; tb.classList.remove('hidden'); }
-    else { tb.classList.add('hidden'); }
+    if (tb) {
+        if (worn) { tb.textContent = worn.name; tb.classList.remove('hidden'); }
+        else { tb.classList.add('hidden'); }
+    }
     renderTitles();
     renderFlowerSheet();
     renderMedals();
@@ -943,7 +942,7 @@ async function wearTitle(id) {
     ID.worn_title_id = d.worn_title_id || '';
     renderIdentity();
     const tb = document.getElementById('me-title-badge');
-    tb.classList.remove('pop');
+    if (tb) tb.classList.remove('pop');
     toast(d.message || '称号已更新');
 }
 
@@ -1042,7 +1041,8 @@ function renderMedals() {
         document.getElementById('medalNextBar').style.setProperty('--w', '100%');
         expBtn.innerHTML = '体验解锁动画<br>重播「茉莉观影第一」';
     }
-    document.getElementById('me-medal-mini').innerHTML = medalSVG(honor.m, true);
+    const _mm = document.getElementById('me-medal-mini');
+    if (_mm) _mm.innerHTML = medalSVG(honor.m, true);
     const strip = document.getElementById('medalStrip');
     const picks = [honor];
     MEDAL_CATS.slice(1).forEach(cat => {
@@ -1333,8 +1333,18 @@ async function uploadAvatar() {
         const d = await r.json();
         if (d && d.status === 'success') {
             toast('头像已更新');
-            if (typeof refreshTopbarAvatar === 'function' && _meUid) refreshTopbarAvatar(_meUid, (d && d.PrimaryImageTag) || '');
-            loadProfile();
+            const newTag = (d && d.PrimaryImageTag) || '';
+            // 用服务端回传的新 tag 立刻渲染，不依赖随后那次 /api/requests/check 的缓存时序
+            const box = document.getElementById('me-avatar-box');
+            const uid = _meUid || (typeof ME_UID !== 'undefined' ? ME_UID : '');
+            if (box && uid) {
+                box.innerHTML = '<img src="/api/user/image/' + encodeURIComponent(String(uid)) + '?v=' + encodeURIComponent(newTag || String(Date.now())) + '" alt="头像" onerror="this.style.display=\'none\'">';
+            }
+            if (typeof refreshTopbarAvatar === 'function' && uid) refreshTopbarAvatar(uid, newTag || String(Date.now()));
+            const inp = document.getElementById('me-avatar-file');
+            if (inp) inp.value = '';
+            _avatarFile = null;
+            await loadProfile();
         } else toast((d && d.message) || '头像上传失败');
     } catch (e) { toast('网络异常，请重试'); }
 }

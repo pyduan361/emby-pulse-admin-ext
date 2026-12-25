@@ -798,11 +798,12 @@ def _start_kb(cid, bound=None) -> dict:
         rows = [
             [("🎟 使用注册码", "u_reg_code"), ("👑 创建账户", "u_create")],
             [("🔍 绑定TG", "u_bind_help"), ("⭕ 换绑TG", "u_rebind")],
-            [("❓ 使用帮助", "u_help")],
+            [("❓ 使用帮助", "u_help"), ("📮 工单", "u_ticket")],
         ]
     kb_rows = [[_btn(b[0], b[1]) if isinstance(b, tuple) else b for b in r] for r in rows]
     if bound:
         kb_rows.extend(_src_switch_row(_b))
+        kb_rows.append([_btn("📮 工单", "u_ticket")])
         kb_rows.append([_view_btn("🌐 网页版用户中心", _user_center_url())])
     if _can_manage(cid):
         kb_rows.append([_btn("👮 管理菜单", "p_admin")])
@@ -4405,6 +4406,38 @@ def _submit_tmdb(bot, cid, platform, item, season: int = 0):
         f"{icon} <b>{_e(title)}</b>{f'（{year}）' if year else ''}{season_txt}\n"
         f"{tmdb_txt}{tail}",
         platform, _req_kb(cid),
+    )
+
+
+def _flow_ticket(bot, cid, platform, text):
+    """Bot 工单：收下用户描述 → 写入 support_tickets（source=bot）→ 推送管理员 bot。"""
+    raw = " ".join(str(text or "").split()).strip()
+    if len(raw) < 2:
+        return _ask(bot, cid, platform, "ticket",
+                    "📮 <b>提交工单</b>\n\n内容太短了，请再发一次遇到的问题描述（至少 2 个字）。")
+    b = get_binding(cid)
+    uid = str((b or {}).get("user_id") or "")
+    uname = str((b or {}).get("username") or "")
+    try:
+        from app.services import tickets as _tk
+        t = _tk.create_ticket(uid, uname, raw, category="其他", source="bot", tg_chat_id=str(cid))
+    except Exception as e:
+        logger.warning(f"[工单] Bot 提交失败 cid={cid}: {e}")
+        return _say(bot, cid, f"❌ 工单提交失败：{_e(e)}", platform, _start_kb(cid))
+    try:
+        res = _tk.notify_ticket_admins(t)
+        logger.info(f"[工单] Bot 工单 #{t.get('id')} 已创建 cid={cid} 管理员推送 sent={res.get('sent')} failed={res.get('failed')}")
+    except Exception as e:
+        logger.warning(f"[工单] Bot 工单管理员推送异常 #{t.get('id')}: {e}")
+    preview = raw if len(raw) <= 120 else raw[:120] + "…"
+    web = _user_center_url()
+    return _say(
+        bot, cid,
+        "✅ <b>工单已提交</b>\n\n"
+        f"🆔 工单编号：<b>#TK{t.get('id')}</b>\n"
+        f"📝 内容：{_e(preview)}\n\n"
+        "管理员会尽快处理；处理进度可在网页版个人中心「菜单 → 工单反馈」查看。",
+        platform, _start_kb(cid),
     )
 
 
@@ -8087,6 +8120,8 @@ def handle_pending(text, cid, platform, bot) -> bool:
             _flow_rebind(bot, cid, platform, text)
         elif action == "request":
             _flow_request(bot, cid, platform, text)
+        elif action == "ticket":
+            _flow_ticket(bot, cid, platform, text)
         elif action == "req_season":
             _flow_req_season(bot, cid, platform, text, st.get("extra") or {})
         elif action.startswith("a_"):
@@ -8748,6 +8783,13 @@ def handle_callback(cq, bot) -> bool:
             cmd_status(bot, cid, ["refresh"], "tg")
         elif action == "count":
             cmd_count(bot, cid, [], "tg")
+        elif action == "ticket":
+            _pending_clear(cid)
+            _ask(bot, cid, "tg", "ticket",
+                 "📮 <b>提交工单</b>\n\n"
+                 "把遇到的问题直接发给我（文字即可，最多 1000 字）：\n"
+                 "例如：账号无法登录 / 某部片播放卡顿 / 求片后一直没入库 / 茉莉币异常。\n\n"
+                 "提交后会自动转给管理员，处理进度可在「个人中心 → 菜单 → 工单反馈」查看。")
         else:
             # 旧消息里的按钮（面板改版后残留）不能点了没反应
             logger.info(f"[面板] 未识别的会员按钮 u_{action}")

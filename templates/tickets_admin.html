@@ -1,0 +1,171 @@
+{% extends "layout.html" %}
+{% set active_page = 'tickets_admin' %}
+
+{% block title %}用户工单 - 茉莉 Emby{% endblock %}
+
+{% block content %}
+<div class="w-full max-w-6xl mx-auto px-4 sm:px-6 md:px-8 pt-5 pb-32 space-y-4">
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div class="flex items-center gap-3">
+            <div class="w-12 h-12 rounded-[14px] bg-gradient-to-br from-emerald-500 to-teal-600 text-white flex items-center justify-center text-[22px] shadow-lg shadow-emerald-500/25 shrink-0">
+                <i class="fa-solid fa-headset"></i>
+            </div>
+            <div>
+                <h2 class="text-xl md:text-[22px] font-bold tracking-tight text-gray-900 dark:text-white">用户工单</h2>
+                <div class="text-[12px] text-gray-500 dark:text-gray-400 mt-1 font-medium">Bot 与网页面板提交的问题反馈都在这里，提交时已实时推送到管理员 Telegram</div>
+            </div>
+        </div>
+        <button type="button" onclick="loadTickets()" class="flex items-center justify-center gap-2 px-4 py-2.5 bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-700 dark:text-gray-200 rounded-[14px] text-[13px] font-bold transition-colors">
+            <i class="fa-solid fa-rotate-right" id="tkRefreshIcon"></i> 刷新
+        </button>
+    </div>
+
+    <div class="flex flex-wrap gap-2" id="tkTabs">
+        <button type="button" data-st="" class="tk-tab on px-4 py-2 rounded-[12px] text-[12px] font-bold transition-all">全部 <span data-cnt="all" class="ml-1 opacity-70 font-mono"></span></button>
+        <button type="button" data-st="0" class="tk-tab px-4 py-2 rounded-[12px] text-[12px] font-bold transition-all">待处理 <span data-cnt="0" class="ml-1 opacity-70 font-mono"></span></button>
+        <button type="button" data-st="1" class="tk-tab px-4 py-2 rounded-[12px] text-[12px] font-bold transition-all">处理中 <span data-cnt="1" class="ml-1 opacity-70 font-mono"></span></button>
+        <button type="button" data-st="2" class="tk-tab px-4 py-2 rounded-[12px] text-[12px] font-bold transition-all">已解决 <span data-cnt="2" class="ml-1 opacity-70 font-mono"></span></button>
+        <button type="button" data-st="3" class="tk-tab px-4 py-2 rounded-[12px] text-[12px] font-bold transition-all">已忽略 <span data-cnt="3" class="ml-1 opacity-70 font-mono"></span></button>
+    </div>
+
+    <div id="tkAdminList" class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div class="col-span-full text-center py-20 text-gray-400 dark:text-gray-500 text-[13px]">加载中…</div>
+    </div>
+
+    <div id="tkAdminToast" class="fixed top-20 left-1/2 -translate-x-1/2 z-[110] px-6 py-3 rounded-full shadow-2xl bg-white/95 dark:bg-gray-800/95 border border-emerald-200 dark:border-emerald-500/30 text-emerald-600 dark:text-emerald-400 text-[13px] font-bold opacity-0 pointer-events-none transition-opacity"></div>
+</div>
+<style>
+    .tk-tab { background: #f3f4f6; color: #6b7280; }
+    .tk-tab.on { background: #14663d; color: #fff; box-shadow: 0 4px 12px rgba(20, 102, 61, .25); }
+    html.dark .tk-tab { background: #1f2937; color: #9ca3af; }
+    html.dark .tk-tab.on { background: #1a7a4a; color: #fff; }
+    .tk-card { background: #fff; border-radius: 20px; padding: 18px; box-shadow: 0 4px 20px rgba(0, 0, 0, .04); border: 1px solid #f0f2f0; }
+    html.dark .tk-card { background: #1c1c1e; border-color: rgba(255, 255, 255, .06); }
+    .tk-badge { padding: 2px 9px; border-radius: 8px; font-size: 10.5px; font-weight: 700; white-space: nowrap; }
+    .tk-badge.st0 { background: #fdf0dc; color: #b97a1a; }
+    .tk-badge.st1 { background: #e3f0e6; color: #14663d; }
+    .tk-badge.st2 { background: #e6f6ec; color: #1a7a4a; }
+    .tk-badge.st3 { background: #eef1ef; color: #7c8a80; }
+    html.dark .tk-badge.st0 { background: rgba(185, 122, 26, .18); color: #e7c26a; }
+    html.dark .tk-badge.st1 { background: rgba(26, 122, 74, .22); color: #8fe0b3; }
+    html.dark .tk-badge.st2 { background: rgba(58, 167, 108, .22); color: #9be7bd; }
+    html.dark .tk-badge.st3 { background: rgba(124, 138, 128, .2); color: #b8c4bb; }
+    .tk-content { white-space: pre-wrap; word-break: break-word; }
+    .tk-btn { padding: 7px 12px; border-radius: 10px; font-size: 12px; font-weight: 700; border: none; cursor: pointer; transition: transform .15s ease, opacity .15s ease; }
+    .tk-btn:active { transform: scale(.95); }
+    .tk-btn.process { background: #e3f0e6; color: #14663d; }
+    .tk-btn.done { background: #1a7a4a; color: #fff; }
+    .tk-btn.reject { background: #f3f4f6; color: #6b7280; }
+    .tk-btn.del { background: transparent; color: #9ca3af; padding: 7px 9px; }
+    html.dark .tk-btn.process { background: rgba(26, 122, 74, .22); color: #8fe0b3; }
+    html.dark .tk-btn.reject { background: #2a2a2e; color: #b8c4bb; }
+</style>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let TK_FILTER = '';
+let _tkATimer = null;
+function tkAToast(msg) {
+    const el = document.getElementById('tkAdminToast');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.remove('opacity-0');
+    if (_tkATimer) clearTimeout(_tkATimer);
+    _tkATimer = setTimeout(() => el.classList.add('opacity-0'), 2400);
+}
+function tkAEsc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+const TK_STATUS = {0: '待处理', 1: '处理中', 2: '已解决', 3: '已忽略'};
+function paintTabs() {
+    document.querySelectorAll('#tkTabs .tk-tab').forEach(b => {
+        b.classList.toggle('on', String(b.dataset.st || '') === String(TK_FILTER || ''));
+    });
+}
+document.querySelectorAll('#tkTabs .tk-tab').forEach(btn => {
+    btn.addEventListener('click', () => {
+        TK_FILTER = btn.dataset.st || '';
+        paintTabs();
+        loadTickets();
+    });
+});
+async function loadTickets() {
+    const box = document.getElementById('tkAdminList');
+    const icon = document.getElementById('tkRefreshIcon');
+    if (icon) icon.classList.add('animate-spin');
+    try {
+        const q = TK_FILTER === '' ? '' : ('?status=' + encodeURIComponent(TK_FILTER));
+        const r = await fetch('/api/manage/tickets' + q, { headers: { 'Accept': 'application/json' } });
+        const d = await r.json();
+        if (!d || d.status !== 'success') {
+            box.innerHTML = '<div class="col-span-full text-center py-20 text-red-500 text-[13px]">' + tkAEsc((d && d.message) || '读取失败') + '</div>';
+            return;
+        }
+        const counts = d.counts || {};
+        const total = Object.values(counts).reduce((a, b) => a + Number(b || 0), 0);
+        const allEl = document.querySelector('[data-cnt="all"]');
+        if (allEl) allEl.textContent = String(total);
+        [0, 1, 2, 3].forEach(k => {
+            const el = document.querySelector('[data-cnt="' + k + '"]');
+            if (el) el.textContent = String(counts[String(k)] || 0);
+        });
+        const rows = d.data || [];
+        if (!rows.length) {
+            box.innerHTML = '<div class="col-span-full text-center py-24 text-gray-400 dark:text-gray-500 text-[13px] font-bold">当前分类下暂无工单</div>';
+            return;
+        }
+        box.innerHTML = rows.map(t => {
+            const st = Number(t.status || 0);
+            const srcIc = t.source === 'bot' ? 'fa-robot' : 'fa-globe';
+            const who = tkAEsc(t.username || '未绑定用户') + (t.user_id ? '（UID ' + tkAEsc(t.user_id) + '）' : '');
+            const reply = t.admin_reply ? '<div class="mt-2 text-[12px] text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-500/10 rounded-xl px-3 py-2 tk-content">管理员回复：' + tkAEsc(t.admin_reply) + '</div>' : '';
+            return '<div class="tk-card flex flex-col justify-between">'
+                + '<div>'
+                + '<div class="flex items-center justify-between gap-2 mb-2">'
+                + '<span class="text-[13px] font-black text-emerald-700 dark:text-emerald-400">#TK' + tkAEsc(t.id) + '</span>'
+                + '<span class="tk-badge st' + st + '">' + tkAEsc(t.status_label || TK_STATUS[st] || '待处理') + '</span>'
+                + '</div>'
+                + '<div class="text-[11.5px] text-gray-500 dark:text-gray-400 space-y-1 mb-2">'
+                + '<div><i class="fa-solid ' + srcIc + ' w-4"></i> 来源：' + tkAEsc(t.source_label || '网页面板') + ' · ' + tkAEsc(t.category || '其他') + '</div>'
+                + '<div><i class="fa-solid fa-user w-4"></i> ' + who + '</div>'
+                + '<div><i class="fa-regular fa-clock w-4"></i> ' + tkAEsc(t.created_at || '') + '</div>'
+                + '</div>'
+                + '<div class="text-[13px] leading-relaxed text-gray-800 dark:text-gray-200 bg-gray-50 dark:bg-black/20 rounded-xl px-3 py-2.5 tk-content">' + tkAEsc(t.content || '') + '</div>'
+                + reply
+                + '</div>'
+                + '<div class="flex items-center justify-end gap-2 mt-3 pt-3 border-t border-gray-100 dark:border-white/5">'
+                + (st === 0 ? '<button class="tk-btn process" onclick="tkAction(' + t.id + ',\'process\')">标记处理中</button>' : '')
+                + (st !== 2 ? '<button class="tk-btn done" onclick="tkAction(' + t.id + ',\'done\')">已解决</button>' : '')
+                + (st !== 3 ? '<button class="tk-btn reject" onclick="tkAction(' + t.id + ',\'reject\')">忽略</button>' : '')
+                + '<button class="tk-btn del" title="删除" onclick="tkAction(' + t.id + ',\'delete\')"><i class="fa-solid fa-trash"></i></button>'
+                + '</div>'
+                + '</div>';
+        }).join('');
+    } catch (e) {
+        box.innerHTML = '<div class="col-span-full text-center py-20 text-red-500 text-[13px]">网络异常，读取失败</div>';
+    } finally {
+        if (icon) icon.classList.remove('animate-spin');
+    }
+}
+async function tkAction(id, action) {
+    let reply = null;
+    if (action === 'done') {
+        reply = prompt('处理说明（可留空，会显示给用户）：', '');
+        if (reply === null) return;
+    }
+    if (action === 'reject' && !confirm('确认忽略该工单？')) return;
+    if (action === 'delete' && !confirm('确认删除该工单？不可恢复。')) return;
+    try {
+        const r = await fetch('/api/manage/tickets/action', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: id, action: action, reply: reply })
+        });
+        const d = await r.json();
+        tkAToast((d && d.message) || (d && d.status === 'success' ? '操作成功' : '操作失败'));
+        loadTickets();
+    } catch (e) { tkAToast('网络异常，操作失败'); }
+}
+loadTickets();
+</script>
+{% endblock %}
