@@ -2737,10 +2737,25 @@ class NotificationBot:
                 # HTML 实体没配对时 Telegram 直接 400 拒收，这里退成纯文本再发一次
                 if parse_mode and self._tg_send_text(tg_cid, _strip_tags(text), None, reply_markup, token):
                     logger.warning(f"[Bot发送] chat={tg_cid} HTML 解析失败，已按纯文本重发")
+                    continue
+                main = (cfg.get("tg_bot_token") or "").strip()
+                if token != main and self._ops_unreachable():
+                    # 管理员还没跟运营 bot 说过话（没发过 /start）时，通知不能就这么丢：
+                    # 回落主 bot 发一次，并把原因喊出来。
+                    logger.warning(f"[Bot发送] 运营 bot 与 chat={tg_cid} 还没有会话，本条回落主 bot；"
+                                   "去 TG 私聊那个 bot 发一条 /start 之后就轮到它发")
+                    self._tg_send_text(tg_cid, text, parse_mode, reply_markup, main)
+
+    def _ops_unreachable(self) -> bool:
+        """运营 bot 这次发不出去，是因为对方从没跟它说过话（不是网络/解析问题）。"""
+        err = (getattr(self, "_last_send_err", "") or "").lower()
+        return any(k in err for k in ("chat not found", "bot was blocked",
+                                      "user is deactivated", "can't initiate"))
 
     def _tg_send_text(self, tg_cid, text, parse_mode=None, reply_markup=None, token=None):
         """发一条文本并如实回报成败，失败原因必须落日志。"""
         token = token or (cfg.get("tg_bot_token") or "").strip()
+        self._last_send_err = ""
         params = {"chat_id": tg_cid, "text": text}
         if parse_mode:
             params["parse_mode"] = parse_mode
@@ -2749,7 +2764,8 @@ class NotificationBot:
         try:
             r = requests.post(f"https://api.telegram.org/bot{token}/sendMessage", json=params, proxies=self._get_proxies(), timeout=10)
         except Exception as e:
-            logger.warning(f"[Bot发送] chat={tg_cid} 发送异常 {_safe_err(e)}")
+            self._last_send_err = _safe_err(e)
+            logger.warning(f"[Bot发送] chat={tg_cid} 发送异常 {self._last_send_err}")
             return False
         if r.status_code == 200:
             return True
@@ -2757,10 +2773,8 @@ class NotificationBot:
             desc = (r.json() or {}).get("description") or ""
         except Exception:
             desc = ""
-        logger.warning(f"[Bot发送] chat={tg_cid} HTTP {r.status_code} {desc or str(r.text)[:120]}")
-        if token == self._ops_token() and "chat not found" in (desc or "").lower():
-            logger.warning("[Bot发送] 运营 bot（channel_bot_token）发不出去："
-                           "先私聊那个 bot 发一条 /start，它才有权限给你推送")
+        self._last_send_err = desc or str(r.text)[:120]
+        logger.warning(f"[Bot发送] chat={tg_cid} HTTP {r.status_code} {self._last_send_err}")
         return False
 
     def send_private(self, chat_id, text, parse_mode="HTML") -> bool:

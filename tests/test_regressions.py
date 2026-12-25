@@ -9617,3 +9617,24 @@ class BotDualInstanceTest(unittest.TestCase):
             nb.send_message("sys_notify", "任务执行完成", platform="all")
         urls = [c[0][0] for c in P.call_args_list]
         self.assertTrue(urls and all("/bot222:OPS/" in u for u in urls), urls)
+
+    def test_sys_notify_falls_back_to_main_when_ops_bot_never_started(self):
+        """运营 bot 还没被管理员 /start 过（chat not found）时不能把通知默默丢掉：回落主 bot 发一次。"""
+        from app.services import bot_service as BS
+        nb = BS.NotificationBot()
+        conf = {"tg_bot_token": "111:MAIN", "channel_bot_token": "222:OPS", "tg_chat_id": "1587951501"}
+        def _post(url, **kw):
+            r = mock.Mock(text="")
+            if "/bot222:OPS/" in url:      # 运营 bot 没会话，一律 400
+                r.status_code = 400
+                r.json.return_value = {"ok": False, "description": "Bad Request: chat not found"}
+            else:
+                r.status_code = 200
+            return r
+        with mock.patch.object(BS.cfg, "get", side_effect=lambda k, d=None: conf.get(k, d)), \
+                mock.patch.object(BS.requests, "post", side_effect=_post) as P, \
+                mock.patch.object(BS.NotificationBot, "_get_proxies", return_value=None):
+            nb.send_message("sys_notify", "任务执行完成", platform="all")
+        urls = [c[0][0] for c in P.call_args_list]
+        self.assertTrue(all("/bot222:OPS/" in u for u in urls[:-1]), urls)
+        self.assertIn("/bot111:MAIN/", urls[-1])   # 最后一步回落主 bot，通知不丢
