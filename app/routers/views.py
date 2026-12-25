@@ -662,6 +662,12 @@ def _fetch_login_poster_page(path, tmdb_key, proxies):
 
 def _fetch_login_posters():
     """返回 (out, err)。out 为 None 表示本次取数失败（err 为原因）。"""
+    # 兜底：即使未走 lifespan，也保证 TMDB 走 DoH 解析
+    try:
+        from app.services import doh_dns as _doh
+        _doh.install()
+    except Exception:
+        pass
     tmdb_key = cfg.get("tmdb_api_key")
     proxy = cfg.get("proxy_url")
     proxies = {"https": proxy, "http": proxy} if proxy else None

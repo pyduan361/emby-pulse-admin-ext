@@ -111,6 +111,12 @@ def _prewarm_users():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # 部分机房系统 DNS 污染 TMDB 域名，出网前先装 DoH 解析补丁（幂等）
+    try:
+        from app.services import doh_dns as _doh
+        _doh.install()
+    except Exception as e:
+        print(f"[DoH] 解析补丁安装失败: {e}")
     bot.start()
     # 🔥 唤醒风控天眼
     start_risk_monitor()

@@ -9638,3 +9638,79 @@ class BotDualInstanceTest(unittest.TestCase):
         urls = [c[0][0] for c in P.call_args_list]
         self.assertTrue(all("/bot222:OPS/" in u for u in urls[:-1]), urls)
         self.assertIn("/bot111:MAIN/", urls[-1])   # 最后一步回落主 bot，通知不丢
+
+
+class TmdbDohDnsTest(unittest.TestCase):
+    """新机房系统 DNS 把 api.themoviedb.org 污染成假 IP（103.230.123.190），
+    登录页海报墙/热门全靠 DoH 拿真实 IP。"""
+
+    def setUp(self):
+        import socket
+        from app.services import doh_dns
+        self.socket = socket
+        self.doh = doh_dns
+        self.doh.clear_cache()
+        self._real_orig = doh_dns._orig
+        if doh_dns._orig is not None:
+            doh_dns.uninstall()
+
+    def tearDown(self):
+        self.doh.uninstall()
+        if self._real_orig is not None:
+            self.socket.getaddrinfo = self._real_orig
+            self.doh._orig = self._real_orig
+        self.doh.clear_cache()
+
+    def _doh_resp(self, ips):
+        resp = mock.Mock(status_code=200)
+        resp.json.return_value = {"Status": 0, "Answer": (
+            [{"name": "api.themoviedb.org", "type": 5, "data": "alias.example."}]
+            + [{"name": "api.themoviedb.org", "type": 1, "data": ip} for ip in ips]
+        )}
+        return resp
+
+    def test_doh_resolves_tmdb_bypassing_poisoned_dns(self):
+        poison = lambda host, port, *a, **k: [
+            (self.socket.AF_INET, self.socket.SOCK_STREAM, 6, "", ("103.230.123.190", port))]
+        with mock.patch.object(self.doh, "_orig", poison), \
+                mock.patch.object(self.doh.requests, "get",
+                                  return_value=self._doh_resp(["13.224.245.47", "13.224.245.63"])) as G:
+            out = self.doh._patched_getaddrinfo("api.themoviedb.org", 443, 0, self.socket.SOCK_STREAM)
+        self.assertEqual([o[4][0] for o in out], ["13.224.245.47", "13.224.245.63"])
+        # DoH 端点是 IP 字面量，系统 DNS 被污染时自身也能通；query 是 A 记录
+        self.assertTrue(G.call_args_list)
+        url, kw = G.call_args_list[0][0][0], G.call_args_list[0][1]
+        self.assertTrue(url.startswith("https://1.1.1.1/") or url.startswith("https://223.5.5.5/"), url)
+        self.assertEqual(kw["params"]["name"], "api.themoviedb.org")
+
+    def test_other_domains_and_failures_fall_back_to_original(self):
+        calls = []
+        def orig(host, port, *a, **k):
+            calls.append(host)
+            return [("orig", host, port)]
+        with mock.patch.object(self.doh, "_orig", orig), \
+                mock.patch.object(self.doh.requests, "get", return_value=mock.Mock(status_code=500)):
+            # 非白名单域名直接走原解析
+            self.assertEqual(self.doh._patched_getaddrinfo("example.com", 443), [("orig", "example.com", 443)])
+            # DoH 失败：回落到原解析，不能返回空让调用方直接报错
+            self.assertEqual(self.doh._patched_getaddrinfo("api.themoviedb.org", 443), [("orig", "api.themoviedb.org", 443)])
+        self.assertEqual(calls, ["example.com", "api.themoviedb.org"])
+
+    def test_install_is_idempotent_and_reversible(self):
+        real = self.socket.getaddrinfo
+        try:
+            self.doh.install()
+            patched = self.socket.getaddrinfo
+            self.assertIsNot(patched, real)
+            self.doh.install()          # 幂等：不重复包装
+            self.assertIs(self.socket.getaddrinfo, patched)
+            self.doh.uninstall()
+            self.assertIs(self.socket.getaddrinfo, real)
+        finally:
+            self.doh.uninstall()
+            self.socket.getaddrinfo = real
+        # 启动链路必须真的装上补丁
+        main_py = self._read("app", "main.py") if hasattr(self, "_read") else open(
+            os.path.join(APP_ROOT, "app", "main.py"), encoding="utf-8").read()
+        self.assertIn("doh_dns", main_py)
+        self.assertIn("_doh.install()", main_py)
