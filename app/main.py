@@ -228,6 +228,9 @@ _PUBLIC_PATHS = (
     "/api/requests",
     "/api/proxy/user_image",
     "/api/announce",
+    # Emby 入库 Webhook：自带 ?token= 校验（webhook_token），不能要求登录态，
+    # 否则 Emby 侧永远 401，入库通知只能靠库扫描兜底
+    "/api/v1/webhook",
     # 日志采集器上报（自带 X-Ingest-Token 校验，不走登录态）
     "/api/reqfreq/ingest",
     "/api/reqfreq/session",

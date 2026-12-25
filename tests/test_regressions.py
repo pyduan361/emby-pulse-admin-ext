@@ -9577,3 +9577,8 @@ class BotDualInstanceTest(unittest.TestCase):
                 mock.patch.object(BS.threading, "Thread"):
             nb.start()
         tn.install.assert_called_once()
+
+    def test_emby_webhook_path_is_public(self):
+        """Emby webhook 自带 ?token= 校验，必须放行未登录访问，否则入库通知永远 401。"""
+        import app.main as M
+        self.assertIn("/api/v1/webhook", M._PUBLIC_PATHS)
