@@ -40,6 +40,7 @@ from app.core.password_policy import check_password, describe_rules
 from app.core.register_policy import REGISTER_CLOSED_MSG, REGISTER_QUOTA_FULL_MSG, registration_open
 from app.services.request_policy import (
     REQUEST_POLICY_REJECT_REASON,
+    SHORT_DRAMA_REJECT_REASON,
     block_message as _req_policy_block_message,
     check_request_policy,
     policy_text as _req_policy_text,
@@ -2461,26 +2462,43 @@ def _status_snapshot(force: bool = False) -> dict:
     out = {
         "ok": bool(host), "online": 0, "playing": 0, "today": 0,
         "movies": 0, "series": 0, "episodes": 0, "version": "",
+        "error": "",
     }
+    err = {"msg": ""}
+
+    def _fail(msg):
+        if not err["msg"]:
+            err["msg"] = str(msg)
+
+    def _get_json(path, timeout=8):
+        res = requests.get(f"{host}{path}", headers=hdrs, timeout=timeout)
+        code = getattr(res, "status_code", 200)
+        if code != 200:
+            raise RuntimeError(f"HTTP {code}")
+        return res.json()
 
     def _counts():
         try:
-            d = requests.get(f"{host}/emby/Items/Counts", headers=hdrs, timeout=8).json() or {}
+            d = _get_json("/emby/Items/Counts") or {}
             out["movies"] = int(d.get("MovieCount") or 0)
             out["series"] = int(d.get("SeriesCount") or 0)
             out["episodes"] = int(d.get("EpisodeCount") or 0)
         except Exception as e:
             logger.warning(f"[状态] 媒体计数失败: {e}")
+            _fail(e)
 
     def _sessions():
         try:
-            sessions = requests.get(f"{host}/emby/Sessions", headers=hdrs, timeout=8).json()
+            sessions = _get_json("/emby/Sessions")
         except Exception as e:
             logger.warning(f"[状态] 会话查询失败: {e}")
+            _fail(e)
             return
         now_utc = datetime.datetime.utcnow()
         active = set()
         for s in sessions or []:
+            if not isinstance(s, dict):
+                continue
             if s.get("NowPlayingItem"):
                 out["playing"] += 1
             uid = s.get("UserId")
@@ -2497,10 +2515,10 @@ def _status_snapshot(force: bool = False) -> dict:
 
     def _version():
         try:
-            info = requests.get(f"{host}/emby/System/Info", headers=hdrs, timeout=8).json()
+            info = _get_json("/emby/System/Info") or {}
             out["version"] = info.get("Version", "") or ""
-        except Exception:
-            pass
+        except Exception as e:
+            _fail(e)
 
     def _today():
         try:
@@ -2512,8 +2530,8 @@ def _status_snapshot(force: bool = False) -> dict:
                 )
             if r:
                 out["today"] = int((r["c"] if "c" in r.keys() else r[0]) or 0)
-        except Exception:
-            pass
+        except Exception as e:
+            _fail(e)
 
     jobs = [_today] if not host else [_counts, _sessions, _version, _today]
     threads = [threading.Thread(target=f, daemon=True) for f in jobs]
@@ -2521,6 +2539,7 @@ def _status_snapshot(force: bool = False) -> dict:
         t.start()
     for t in threads:
         t.join(timeout=9)
+    out["error"] = err["msg"]
 
     _STATUS_CACHE[w] = {"at": now, "data": out}
     return out
@@ -2714,10 +2733,10 @@ def cmd_status(bot, cid, args, platform="tg"):
         f"当前在线：<b>{d['online']}</b> 人（近 5 分钟活跃）",
         f"正在播放：<b>{d['playing']}</b> 路",
         f"今日播放：<b>{d['today']}</b> 次",
-        "",
-        f"🎬 电影：<b>{d['movies']}</b> 部",
-        f"📺 剧集：<b>{d['series']}</b> 部（{d['episodes']} 集）",
     ]
+    if d.get("error"):
+        lines.append("")
+        lines.append(f"⚠️ Emby 实时数据读取失败（{_e(d['error'])}），请管理员检查 Emby 连接/API Key")
     # 版本号属于运维信息，只对管理员显示
     if _can_manage(cid) and d["version"]:
         lines.append(f"⚙️ 服务版本：{_e(d['version'])}")
@@ -3156,7 +3175,7 @@ def change_request_status(tid, season, new_status, reason=None, source="", bot=N
                     "ok": False,
                     "error": (
                         f"该工单命中求片内容限制（{vres.get('category')}），不能通过/接单/入库；"
-                        f"请使用拒绝理由「{REQUEST_POLICY_REJECT_REASON}」处理"
+                        f"请使用拒绝理由「{vres.get('reason') or REQUEST_POLICY_REJECT_REASON}」处理"
                     ),
                     "policy_blocked": True,
                 }
@@ -3443,12 +3462,36 @@ def cmd_rank(bot, cid, args, platform="tg"):
 
 
 def cmd_count(bot, cid, args, platform="tg"):
-    """媒体库数量（Sakura 的 /count）。"""
-    host = _emby_base()
-    if not host:
-        return _say(bot, cid, "❌ 未配置 Emby 地址", platform)
+    """媒体库数量（Sakura 的 /count）。
+
+    始终按账号来源展示对应实例：
+      仅常规 -> 常规媒体库；仅追新 -> 追新媒体库；
+      同时属于常规和追新（通用账号）-> 按当前选中的「常规 / 追新」展示。
+    显式指定 which 再取地址与鉴权头，避免依赖线程上下文导致串台。
+    """
+    b = get_binding(cid)
+    w = _bind_which(b) if b else 1
     try:
-        res = requests.get(f"{host}/emby/Items/Counts", headers=_emby_headers(), timeout=12)
+        allowed = _allowed_whichs(cid)
+        if allowed and w not in allowed:
+            w = allowed[0]
+    except Exception:
+        pass
+    _SRC_CTX.which = w
+    label = SRC_LABEL.get(w, "常规")
+    host = _emby_base(w)
+    if not host:
+        return _say(bot, cid, f"❌ 未配置{label} Emby 地址", platform)
+    try:
+        res = requests.get(f"{host}/emby/Items/Counts", headers=_emby_headers(w), timeout=12)
+        code = getattr(res, "status_code", 200)
+        if code != 200:
+            logger.warning(f"[媒体库统计] {label} Emby 返回 HTTP {code}")
+            return _say(
+                bot, cid,
+                f"❌ 读取失败：{label} Emby 返回 HTTP {code}（请管理员检查 API Key / 服务状态）",
+                platform,
+            )
         d = res.json() or {}
     except Exception as e:
         return _say(bot, cid, f"❌ 读取失败：{_e(e)}", platform)
@@ -3461,8 +3504,9 @@ def cmd_count(bot, cid, args, platform="tg"):
 
     _say(
         bot, cid,
-        "📚 <b>媒体库统计</b>\n"
+        f"📚 <b>{label}媒体库统计</b>\n"
         "━━━━━━━━━━━━━━\n"
+        f"🗂 数据来源：<b>{label}媒体库</b>\n"
         f"🎬 电影：<b>{_n('MovieCount')}</b> 部\n"
         f"📺 剧集：<b>{_n('SeriesCount')}</b> 部\n"
         f"🎞 单集：<b>{_n('EpisodeCount')}</b> 集\n"
@@ -3584,7 +3628,7 @@ def _req_panel(cid) -> tuple:
             lines.append("")
         lines.append("状态变化会在 Telegram 主动通知你。")
     lines.append("")
-    lines.append("📜 内容限制：不受理 18+、三级片、肉番、里番及其他成人色情向资源。")
+    lines.append("📜 内容限制：不受理 18+、三级片、肉番、里番及其他成人色情向资源；不接受短剧。")
     return "\n".join(lines), _req_kb(cid)
 
 
@@ -6646,7 +6690,7 @@ def _admin_now_panel() -> tuple:
 
 _REQ_REJECT_REASONS = [
     "影片未上映", "剧集未开播", "未找到可用资源", "质量太差等待洗版",
-    REQUEST_POLICY_REJECT_REASON,
+    REQUEST_POLICY_REJECT_REASON, SHORT_DRAMA_REJECT_REASON,
 ]
 
 
@@ -6824,7 +6868,7 @@ def _admin_req_do(bot, cid, platform, mode: str, tmdb_id, season, reason=None, b
                 bot, cid,
                 f"✖️ <b>该工单不能通过/接单</b>\n\n"
                 f"《{_e(name)}》命中求片内容限制（{_e(vres.get('category') or '成人色情向')}）。\n"
-                f"请使用拒绝按钮，选择理由「{_e(REQUEST_POLICY_REJECT_REASON)}」。",
+                f"请使用拒绝按钮，选择理由「{_e(vres.get('reason') or REQUEST_POLICY_REJECT_REASON)}」。",
                 platform, _admin_req_panel()[1],
             )
 
@@ -8485,7 +8529,7 @@ def _handle_panel_cb(action: str, cid, bot, platform="tg", mid=None):
              "先把片名发给我（电影或剧集都行），我会去 TMDB 搜出真实条目，\n"
              "你点一下再确认提交。\n"
              "例：<code>沙丘2 2024</code>　<code>漫长的季节</code>\n\n"
-             "⚠️ 仅受理正常影视作品，不受理 18+、三级片、肉番、里番及其他成人色情向资源；\n"
+             "⚠️ 仅受理正常影视作品，不受理 18+、三级片、肉番、里番及其他成人色情向资源，也不接受短剧；\n"
              f"命中会直接拦截（不建单、不扣额度）。完整规则：<code>/reqrules</code>")
     elif action.startswith("req_pick:"):
         _pending_clear(cid)

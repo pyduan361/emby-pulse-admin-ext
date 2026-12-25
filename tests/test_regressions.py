@@ -9714,3 +9714,157 @@ class TmdbDohDnsTest(unittest.TestCase):
             os.path.join(APP_ROOT, "app", "main.py"), encoding="utf-8").read()
         self.assertIn("doh_dns", main_py)
         self.assertIn("_doh.install()", main_py)
+
+
+class BotStatusCountPolicyTest(unittest.TestCase):
+    """服务器状态（去掉电影/剧集）、按来源媒体库统计、panel_url 与「不接受短剧」规则。"""
+
+    def _binding(self, src, active="1"):
+        return {"user_id": "u1", "username": "sakura", "emby_src": src,
+                "active_src": str(active), "emby1_id": "u1", "emby2_id": "u2"}
+
+    def test_status_text_has_no_movie_or_series_columns(self):
+        from app.services import bot_user as B
+        snap = {"ok": True, "online": 7, "playing": 2, "today": 15,
+                "movies": 8804, "series": 4736, "episodes": 19410, "version": "4.10.2.0",
+                "error": ""}
+        sent = []
+        with mock.patch.object(B, "_require_bind", return_value=True), \
+                mock.patch.object(B, "get_binding", return_value=self._binding("1")), \
+                mock.patch.object(B, "_bind_which", return_value=1), \
+                mock.patch.object(B, "_can_manage", return_value=False), \
+                mock.patch.object(B, "_status_snapshot", return_value=snap), \
+                mock.patch.object(B, "_emby_routes_for", return_value=[
+                    {"name": "极速主线路", "url": "http://em.example:5895", "main": True}]), \
+                mock.patch.object(B, "_route_speed_cached", side_effect=lambda routes, force=False: [(r, 12) for r in routes]), \
+                mock.patch.object(B, "_say", side_effect=lambda bot, cid, text, platform="tg", kb=None: sent.append(text)):
+            B.cmd_status(object(), "10001", [], "tg")
+        text = sent[-1]
+        self.assertIn("当前在线：<b>7</b>", text)
+        self.assertIn("正在播放：<b>2</b>", text)
+        self.assertIn("今日播放：<b>15</b>", text)
+        self.assertIn("极速主线路", text)
+        self.assertNotIn("电影：", text)
+        self.assertNotIn("剧集：", text)
+        self.assertNotIn("8804", text)
+        self.assertNotIn("4736", text)
+
+    def test_status_text_shows_upstream_read_error(self):
+        from app.services import bot_user as B
+        snap = {"ok": True, "online": 0, "playing": 0, "today": 0,
+                "movies": 0, "series": 0, "episodes": 0, "version": "",
+                "error": "HTTP 401"}
+        sent = []
+        with mock.patch.object(B, "_require_bind", return_value=True), \
+                mock.patch.object(B, "get_binding", return_value=self._binding("1")), \
+                mock.patch.object(B, "_bind_which", return_value=1), \
+                mock.patch.object(B, "_can_manage", return_value=False), \
+                mock.patch.object(B, "_status_snapshot", return_value=snap), \
+                mock.patch.object(B, "_emby_routes_for", return_value=[]), \
+                mock.patch.object(B, "_say", side_effect=lambda bot, cid, text, platform="tg", kb=None: sent.append(text)):
+            B.cmd_status(object(), "10001", [], "tg")
+        self.assertIn("读取失败", sent[-1])
+        self.assertIn("HTTP 401", sent[-1])
+
+    def test_status_snapshot_marks_non_200_as_error(self):
+        from app.services import bot_user as B
+        B._STATUS_CACHE.clear()
+        self.addCleanup(B._STATUS_CACHE.clear)
+        old_ctx = getattr(B._SRC_CTX, "which", 1)
+        self.addCleanup(lambda: setattr(B._SRC_CTX, "which", old_ctx))
+
+        class _R:
+            status_code = 401
+            text = "Access token is invalid or expired."
+
+        with mock.patch.object(B, "_emby_base", return_value="http://em.example:5895"), \
+                mock.patch.object(B, "_emby_headers", return_value={"X-Emby-Token": "bad"}), \
+                mock.patch.object(B, "query_db", return_value=None), \
+                mock.patch.object(B.requests, "get", return_value=_R()):
+            B._SRC_CTX.which = 1
+            d = B._status_snapshot(force=True)
+        self.assertEqual(d["online"], 0)
+        self.assertEqual(d["playing"], 0)
+        self.assertIn("HTTP 401", d["error"])
+
+    def test_cmd_count_follows_account_source_and_selection(self):
+        from app.services import bot_user as B
+        cases = [("1", "1", "em.example", "K1", "常规"),
+                 ("2", "2", "w.example", "K2", "追新"),
+                 ("both", "1", "em.example", "K1", "常规"),
+                 ("both", "2", "w.example", "K2", "追新")]
+        for src, act, host_key, token, label in cases:
+            sent, calls = [], []
+
+            class _R:
+                status_code = 200
+
+                def json(self):
+                    return {"MovieCount": 11, "SeriesCount": 22, "EpisodeCount": 33,
+                            "SongCount": 44, "BoxSetCount": 55}
+
+            def fake_get(url, headers=None, timeout=None):
+                calls.append((url, (headers or {}).get("X-Emby-Token")))
+                return _R()
+
+            binding = self._binding(src, act)
+            with mock.patch.object(B, "get_binding", return_value=binding), \
+                    mock.patch.object(B, "_em2_on", return_value=True), \
+                    mock.patch.object(B, "_emby_base",
+                                      side_effect=lambda which=None: ("http://em.example:5895"
+                                                                      if int(which or 1) == 1
+                                                                      else "http://w.example:5895")), \
+                    mock.patch.object(B, "_emby_headers",
+                                      side_effect=lambda which=None: {"X-Emby-Token": "K2" if int(which or 1) == 2 else "K1"}), \
+                    mock.patch.object(B.requests, "get", side_effect=fake_get), \
+                    mock.patch.object(B, "_say", side_effect=lambda bot, cid, text, platform="tg", kb=None: sent.append(text)):
+                B.cmd_count(object(), "10001", [], "tg")
+            text = sent[-1]
+            self.assertEqual(len(calls), 1)
+            self.assertIn(host_key, calls[0][0], (src, act))
+            self.assertEqual(calls[0][1], token, (src, act))
+            self.assertIn(f"{label}媒体库统计", text)
+            self.assertIn(f"{label}媒体库", text)
+            self.assertIn("电影：<b>11</b>", text)
+        B._SRC_CTX.which = 1
+
+    def test_cmd_count_reports_http_error_plainly(self):
+        from app.services import bot_user as B
+        sent = []
+
+        class _R:
+            status_code = 401
+
+            def json(self):
+                raise AssertionError("401 不应尝试 json 解析")
+
+        with mock.patch.object(B, "get_binding", return_value=self._binding("1")), \
+                mock.patch.object(B, "_em2_on", return_value=True), \
+                mock.patch.object(B, "_emby_base", return_value="http://em.example:5895"), \
+                mock.patch.object(B, "_emby_headers", return_value={"X-Emby-Token": "K1"}), \
+                mock.patch.object(B.requests, "get", return_value=_R()), \
+                mock.patch.object(B, "_say", side_effect=lambda bot, cid, text, platform="tg", kb=None: sent.append(text)):
+            B.cmd_count(object(), "10001", [], "tg")
+        self.assertIn("读取失败", sent[-1])
+        self.assertIn("HTTP 401", sent[-1])
+        self.assertIn("常规", sent[-1])
+        B._SRC_CTX.which = 1
+
+    def test_panel_url_default_is_mibn_domain(self):
+        from app.core.config import DEFAULT_CONFIG
+        self.assertEqual(DEFAULT_CONFIG["panel_url"], "http://mibn.mlhyy.top:10309")
+        self.assertEqual(DEFAULT_CONFIG["pulse_url"], "http://mibn.mlhyy.top:10309")
+
+    def test_policy_text_and_check_include_no_short_drama(self):
+        from app.services import request_policy as RP
+        text = RP.policy_text()
+        self.assertIn("不接受短剧", text)
+        self.assertIn("短剧", text)
+        r = RP.check_request_policy("重生之我在豪门当团宠短剧")
+        self.assertTrue(r["blocked"])
+        self.assertEqual(r["category"], "短剧")
+        self.assertEqual(r["reason"], "不接受短剧")
+        r2 = RP.check_request_policy("沙丘2 2024")
+        self.assertFalse(r2["blocked"])
+        msg = RP.block_message(False)
+        self.assertIn("短剧", msg)

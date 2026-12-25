@@ -1,6 +1,7 @@
 """求片内容合规规则（单一口径）。
 
-用户求片时不得请求 18+、三级片、肉番、里番、AV/JAV 及其他成人色情向资源。
+用户求片时不得请求 18+、三级片、肉番、里番、AV/JAV 及其他成人色情向资源，
+也不接受短剧（竖屏微短剧、小程序短剧等）。
 搜索词、TMDB 候选标题/简介、bot 提交、网页面板提交与人工审核动作共用这里的判定，
 避免各入口各写一套规则。
 
@@ -13,6 +14,7 @@ import re
 
 REQUEST_POLICY_REVISION = "2026-12-16"
 REQUEST_POLICY_REJECT_REASON = "18+/成人色情内容"
+SHORT_DRAMA_REJECT_REASON = "不接受短剧"
 
 # 规则说明里展示的违规范围与常见表述示例（不针对具体作品）。
 REQUEST_POLICY_CATEGORIES = (
@@ -21,6 +23,12 @@ REQUEST_POLICY_CATEGORIES = (
     ("肉番 / 里番 / 成人动漫", "肉番、里番、无修正、成人动漫、色情动漫、里番动画等"),
     ("AV / JAV / 番号与无码", "JAV、AV、女优、优女、无码、无码版、步兵版、骑兵版、番号等"),
     ("其他成人色情向描述", "成人片、成人电影、色情片、情色资源、裸戏、床戏、露点、情欲、OnlyFans 等"),
+    ("短剧（不接受短剧）", "短剧、短劇、微短剧、竖屏短剧、抖音短剧、快手短剧、小程序短剧、红果短剧等"),
+)
+
+# 短剧判定：规则明确「不接受短剧」，搜索词/片名/简介命中即按短剧拒收。
+_SHORT_DRAMA_RE = re.compile(
+    r"(?:短剧|短劇|微短剧|微短劇|竖屏短剧|豎屏短劇|抖音短剧|快手短剧|小程序短剧|红果短剧|短劇集)"
 )
 
 # 判定用的正则：同一类在原文和去掉分隔符后的紧凑文本上各跑一次，防止「三 级 片」这类拆字绕过。
@@ -78,30 +86,35 @@ def check_request_policy(*texts) -> dict:
             for pat in patterns:
                 try:
                     if re.search(pat, low) or re.search(pat, small):
-                        return {"blocked": True, "category": category}
+                        return {"blocked": True, "category": category,
+                                "reason": REQUEST_POLICY_REJECT_REASON}
                 except Exception:
                     continue
-    return {"blocked": False, "category": ""}
+        if _SHORT_DRAMA_RE.search(low) or _SHORT_DRAMA_RE.search(small):
+            return {"blocked": True, "category": "短剧",
+                    "reason": SHORT_DRAMA_REJECT_REASON}
+    return {"blocked": False, "category": "", "reason": ""}
 
 
 def block_message(full: bool = True) -> str:
     """给用户的拦截提示：说明原因、后果与合规改法。"""
     if not full:
         return (
-            "🚫 该求片无法受理：命中求片内容限制（18+、三级片、肉番、里番及其他成人色情向资源）。"
+            "🚫 该求片无法受理：命中求片内容限制（18+、三级片、肉番、里番及其他成人色情向资源，以及不接受短剧）。"
             "请改求正常影视作品；可发 /reqrules 查看完整规则。"
         )
     return (
         "🚫 <b>该求片无法受理</b>\n\n"
-        "命中求片内容限制：这里不受理 <b>18+、三级片、肉番、里番、AV/JAV、无码及其他成人色情向资源</b>。\n\n"
+        "命中求片内容限制：这里不受理 <b>18+、三级片、肉番、里番、AV/JAV、无码及其他成人色情向资源</b>，"
+        "同时明确 <b>不接受短剧</b>（含竖屏微短剧、小程序短剧等）。\n\n"
         "<b>本次处理</b>\n"
         "• 已拦截，不建单、不通知管理员\n"
         "• 不扣求片额度，也不扣茉莉币\n\n"
         "<b>合规引导</b>\n"
-        "• 请改求正常上映的电影、电视剧、纪录片、动画剧集\n"
+        "• 请改求正常上映的电影、电视剧、纪录片、动画剧集（不含短剧）\n"
         "• 片名记错时换成准确的中文名/原名，或补上年份再搜\n"
         "• 不确定是否合规，先联系管理员确认\n"
-        f"• 审核阶段命中同样会被拒绝（理由：{REQUEST_POLICY_REJECT_REASON}）\n\n"
+        "• 审核阶段命中同样会被拒绝（理由：18+/成人色情内容 / 不接受短剧）\n\n"
         "常见示例与完整判定范围：发 <code>/reqrules</code> 或点下方「求片规则」。"
     )
 
@@ -116,6 +129,9 @@ def policy_text() -> str:
     for name, _examples in REQUEST_POLICY_CATEGORIES:
         lines.append(f"• {name}")
     lines.append("")
+    lines.append("<b>特别说明</b>")
+    lines.append("• <b>不接受短剧</b>：短剧、微短剧、竖屏短剧、小程序短剧等一律不受理")
+    lines.append("")
     lines.append("<b>常见表述示例（不限于此）</b>")
     examples = []
     for _name, _ex in REQUEST_POLICY_CATEGORIES:
@@ -129,10 +145,10 @@ def policy_text() -> str:
         "<b>命中后的处理</b>",
         "• 用户提交：直接拦截，不建单、不通知管理员、不扣求片额度、不扣茉莉币",
         "• 搜索候选：命中条目不展示，全部命中则提示限制",
-        f"• 审核工单：不得通过/接单，只能拒绝，拒绝理由「{REQUEST_POLICY_REJECT_REASON}」",
+        f"• 审核工单：不得通过/接单，只能拒绝，拒绝理由「{REQUEST_POLICY_REJECT_REASON}」或「{SHORT_DRAMA_REJECT_REASON}」",
         "",
         "<b>合规引导</b>",
-        "• 请改求正常上映的电影、电视剧、纪录片、动画剧集",
+        "• 请改求正常上映的电影、电视剧、纪录片、动画剧集（不含短剧）",
         "• 片名记错时用准确的中文名/原名或加年份再搜",
         "• 不确定是否合规，先联系管理员确认，不要反复提交敏感词",
     ]

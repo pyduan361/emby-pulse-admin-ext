@@ -99,7 +99,9 @@ DEFAULT_CONFIG = {
     "client_download_url": "",
     "moviepilot_url": "",
     "moviepilot_token": "",
-    "pulse_url": "",
+    # 面板对外地址：bot 生成的注册/邀请链接统一用这个域名（保留 panel_url 字段名）
+    "panel_url": "http://mibn.mlhyy.top:10309",
+    "pulse_url": "http://mibn.mlhyy.top:10309",
     "server_type": "emby",
     # 🔥 管理增强：并发越界的自动处置策略 off / kick / ban
     # 默认 ban：并发超过限额立即停用账号并中断播放（与面板规则一致）
