@@ -11823,6 +11823,7 @@ class RequestNotifyYearAndTmdbLinkTest(unittest.TestCase):
         from app.services import bot_user as B
         sent = []
         with mock.patch.object(B, "_admin_ids", return_value=["9001"]), \
+                mock.patch.object(B, "_tmdb_tv_seasons", return_value=[1, 2, 3, 4]), \
                 mock.patch.object(B, "_send_raw", side_effect=lambda cid, text, kb=None: (sent.append((cid, text, kb)) or {"ok": True, "result": {"message_id": 1}})), \
                 mock.patch.object(B, "query_db", return_value=None), \
                 mock.patch.object(B, "sqlite3", mock.MagicMock()):
@@ -11831,12 +11832,85 @@ class RequestNotifyYearAndTmdbLinkTest(unittest.TestCase):
         text = sent[0][1]
         self.assertIn("漩涡", text)
         self.assertIn("（2024）", text)
-        self.assertIn("（整部剧）", text)
+        self.assertIn("第1–4季", text)
+        self.assertNotIn("整部剧", text)
         self.assertIn('href="https://www.themoviedb.org/tv/93241"', text)
         self.assertIn("tmdb.93241", text)
         kb = sent[0][2]
         flat = [b for row in kb["inline_keyboard"] for b in row]
         self.assertTrue(any("a_req_take:93241_0" in (b.get("callback_data") or "") for b in flat))
+
+    def test_notify_whole_series_non_contiguous_seasons(self):
+        from app.services import bot_user as B
+        sent = []
+        with mock.patch.object(B, "_admin_ids", return_value=["9001"]), \
+                mock.patch.object(B, "_tmdb_tv_seasons", return_value=[1, 3]), \
+                mock.patch.object(B, "_send_raw", side_effect=lambda cid, text, kb=None: (sent.append(text) or {"ok": True, "result": {"message_id": 1}})), \
+                mock.patch.object(B, "query_db", return_value=None), \
+                mock.patch.object(B, "sqlite3", mock.MagicMock()):
+            B._notify_new_request(123, 0, "某剧", "u1", "tv", year="2020")
+        self.assertIn("第1、3季", sent[0])
+        self.assertNotIn("整部剧", sent[0])
+
+    def test_notify_whole_series_seasons_unknown_fallback(self):
+        from app.services import bot_user as B
+        sent = []
+        with mock.patch.object(B, "_admin_ids", return_value=["9001"]), \
+                mock.patch.object(B, "_tmdb_tv_seasons", return_value=[]), \
+                mock.patch.object(B, "_send_raw", side_effect=lambda cid, text, kb=None: (sent.append(text) or {"ok": True, "result": {"message_id": 1}})), \
+                mock.patch.object(B, "query_db", return_value=None), \
+                mock.patch.object(B, "sqlite3", mock.MagicMock()):
+            B._notify_new_request(123, 0, "某剧", "u1", "tv", year="2020")
+        self.assertIn("季数未取到", sent[0])
+        self.assertNotIn("整部剧", sent[0])
+
+    def test_tmdb_tv_seasons_parses_and_excludes_specials(self):
+        from app.services import bot_user as B
+        B._TV_SEASONS_CACHE.clear()
+        B._TV_SEASONS_DOWN_AT = 0.0
+        resp = mock.MagicMock(status_code=200)
+        resp.json.return_value = {"seasons": [
+            {"season_number": 0}, {"season_number": 2}, {"season_number": 1}]}
+        with mock.patch.object(B, "cfg", {"tmdb_api_key": "k", "proxy_url": ""}), \
+                mock.patch.object(B.requests, "get", return_value=resp) as g:
+            got = B._tmdb_tv_seasons(93241)
+        self.assertEqual(got, [1, 2])
+        self.assertIn("/tv/93241", g.call_args[0][0])
+        B._TV_SEASONS_CACHE.clear()
+
+    def test_tmdb_tv_seasons_failure_sets_backoff(self):
+        from app.services import bot_user as B
+        B._TV_SEASONS_CACHE.clear()
+        B._TV_SEASONS_DOWN_AT = 0.0
+        with mock.patch.object(B, "cfg", {"tmdb_api_key": "k", "proxy_url": ""}), \
+                mock.patch.object(B.requests, "get", side_effect=RuntimeError("timeout")) as g:
+            self.assertEqual(B._tmdb_tv_seasons(777), [])
+            self.assertEqual(B._tmdb_tv_seasons(778), [])
+        self.assertEqual(g.call_count, 1, "TMDB 不可达后应进入冷却，不再逐条重试")
+        B._TV_SEASONS_CACHE.clear()
+        B._TV_SEASONS_DOWN_AT = 0.0
+
+    def test_req_pick_tv_prompt_lists_seasons_and_supports_single_season(self):
+        from app.services import bot_user as B
+        import time as _t
+        captured = []
+        with mock.patch.object(B, "_tmdb_tv_seasons", return_value=[1, 2, 3]), \
+                mock.patch.object(B, "_say_page", side_effect=lambda bot, cid, platform, text, kb=None: (captured.append(text) or 0)), \
+                mock.patch.object(B, "_ask_kb", return_value={}), \
+                mock.patch.object(B, "_pending_set") as ps:
+            B._REQ_CAND["555"] = {"at": _t.time(), "items": [
+                {"tmdb": "93241", "title": "漩涡", "year": "2024", "kind": "tv", "image": ""}]}
+            try:
+                B._req_pick(mock.MagicMock(), "555", "tg", 0)
+            finally:
+                B._REQ_CAND.pop("555", None)
+        self.assertIn("共 3 季", captured[0])
+        self.assertIn("第1–3季", captured[0])
+        self.assertIn("只求其中一季", captured[0])
+        args, kwargs = ps.call_args
+        self.assertEqual(args[0], "555")
+        self.assertEqual(args[1], "req_season")
+        self.assertEqual(kwargs.get("seasons"), [1, 2, 3])
 
     def test_notify_movie_link_uses_movie_path(self):
         from app.services import bot_user as B

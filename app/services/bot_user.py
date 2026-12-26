@@ -3993,8 +3993,8 @@ def _req_panel(cid) -> tuple:
             title = str(r["title"] or "")
             season = int((r["season"] if "season" in r.keys() else 0) or 0)
             status = int((r["status"] if "status" in r.keys() else 0) or 0)
-            if season > 0:
-                title = f"{title} 第{season}季"
+            title = _req_label(title, season, r["tmdb_id"] if "tmdb_id" in r.keys() else 0,
+                               r["media_type"] if "media_type" in r.keys() else "movie")
             created = str(r["created_at"] or "")[:16] if "created_at" in r.keys() else ""
             lines.append(f"{i + 1}. <b>{_e(title)}</b>")
             lines.append(f"　 {_req_progress_label(status)}")
@@ -4417,6 +4417,84 @@ def handle_request_intent(text: str, cid, platform, bot) -> bool:
         return False
 
 
+_TV_SEASONS_CACHE = {}
+_TV_SEASONS_DOWN_AT = 0.0
+
+
+def _tmdb_tv_seasons(tid) -> list:
+    """TMDB 剧集的常规季号列表（排除特别篇第 0 季）；拿不到返回 []，结果缓存。
+
+    若 TMDB 整体不可达（超时/异常），10 分钟内不再发起网络请求，避免列表页逐条等待超时。
+    """
+    global _TV_SEASONS_DOWN_AT
+    try:
+        tid_i = int(tid)
+    except Exception:
+        return []
+    if tid_i <= 0:
+        return []
+    now = time.time()
+    hit = _TV_SEASONS_CACHE.get(tid_i)
+    if hit and now - hit[0] < (3600 if hit[1] else 300):
+        return hit[1]
+    seasons = []
+    key = str(cfg.get("tmdb_api_key") or "").strip()
+    if key and (now - _TV_SEASONS_DOWN_AT >= 600):
+        try:
+            proxy = str(cfg.get("proxy_url") or "").strip()
+            kw = {"params": {"api_key": key, "language": "zh-CN"}, "timeout": 2.5}
+            if proxy:
+                kw["proxies"] = {"http": proxy, "https": proxy}
+            r = requests.get(f"https://api.themoviedb.org/3/tv/{tid_i}", **kw)
+            if getattr(r, "status_code", 0) == 200:
+                for s in ((r.json() or {}).get("seasons") or []):
+                    try:
+                        sn = int(s.get("season_number") or 0)
+                    except Exception:
+                        sn = 0
+                    if sn > 0:
+                        seasons.append(sn)
+            else:
+                _TV_SEASONS_DOWN_AT = time.time()
+        except Exception as e:
+            _TV_SEASONS_DOWN_AT = time.time()
+            logger.warning(f"[求片] TMDB 剧集季数查询失败 tmdb={tid_i}: {e}")
+    seasons = sorted(set(seasons))
+    _TV_SEASONS_CACHE[tid_i] = (now, seasons)
+    return seasons
+
+
+def _season_span_text(season_nums) -> str:
+    """季号列表转可读文本：[1,2,3,4]→'第1–4季'；[1,3]→'第1、3季'；[1]→'第1季'。"""
+    nums = []
+    for x in (season_nums or []):
+        try:
+            n = int(x)
+        except Exception:
+            continue
+        if n > 0:
+            nums.append(n)
+    nums = sorted(set(nums))
+    if not nums:
+        return ""
+    if len(nums) == 1:
+        return f"第{nums[0]}季"
+    if nums == list(range(nums[0], nums[-1] + 1)):
+        return f"第{nums[0]}–{nums[-1]}季"
+    return "第" + "、".join(str(n) for n in nums) + "季"
+
+
+def _req_label(title, sea, tid=0, mt="movie") -> str:
+    """求片条目标题：单季显示第N季；整季求片显示 TMDB 实际季号范围，不写「整部剧」。"""
+    if sea:
+        return f"{title} 第{sea}季"
+    if str(mt or "") == "tv":
+        _seas = _tmdb_tv_seasons(tid)
+        if _seas:
+            return f"{title} {_season_span_text(_seas)}"
+    return title
+
+
 def _notify_new_request(tid, season, title, username, kind="movie", year=""):
     """统一向每位管理员发送一条新求片卡片，并记录消息 ID 供后续同步。"""
     mp_on = bool(str(cfg.get("moviepilot_url") or "").strip() and str(cfg.get("moviepilot_token") or "").strip())
@@ -4444,8 +4522,13 @@ def _notify_new_request(tid, season, title, username, kind="movie", year=""):
     else:
         tmdb_line = "🆔 TMDB：<i>未匹配（人工求片）</i>"
     year_txt = f"（{str(year).strip()}）" if str(year or "").strip() else ""
-    season_txt = (f" 第{season}季" if season
-                  else ("（整部剧）" if kind == "tv" else ""))
+    if season:
+        season_txt = f" 第{season}季"
+    elif kind == "tv":
+        _seas = _tmdb_tv_seasons(tid_num)
+        season_txt = f" {_season_span_text(_seas)}" if _seas else "（全季·季数未取到）"
+    else:
+        season_txt = ""
     text = (
         "🎯 <b>收到新求片</b>\n"
         "━━━━━━━━━━━━━━\n"
@@ -4636,14 +4719,26 @@ def _req_pick(bot, cid, platform, idx: int):
     item = items[idx]
     if item.get("kind") == "tv":
         year = item.get("year") or ""
+        _seas = _tmdb_tv_seasons(item.get("tmdb"))
+        if _seas:
+            _ask_txt = (
+                f"这部剧共 {len(_seas)} 季（{_season_span_text(_seas)}）。\n\n"
+                "只求其中一季：回季号数字 <code>1</code> / <code>2</code> / …\n"
+                "全季都要：回 <code>0</code>。"
+            )
+        else:
+            _ask_txt = (
+                "要哪一季？回数字 <code>1</code> / <code>2</code> / …，"
+                "只求那一季；全季都要回 <code>0</code>。"
+            )
         mid = _say_page(
             bot, cid, platform,
-            f"📺 <b>{_e(item['title'])}</b>{f'（{year}）' if year else ''}\n\n"
-            "要哪一季？回数字 <code>1</code> / <code>2</code> / …，整部剧都要回 <code>0</code>。",
+            f"📺 <b>{_e(item['title'])}</b>{f'（{year}）' if year else ''}\n\n" + _ask_txt,
             _ask_kb(),
         )
         extra = {"tmdb": item["tmdb"], "title": item["title"],
-                 "year": item.get("year", ""), "image": item.get("image", "")}
+                 "year": item.get("year", ""), "image": item.get("image", ""),
+                 "seasons": _seas}
         if mid:
             extra["page_mid"] = mid
         _pending_set(cid, "req_season", **extra)
@@ -4655,9 +4750,16 @@ def _flow_req_season(bot, cid, platform, text, extra):
     raw = (text or "").strip()
     if not re.fullmatch(r"\d{1,2}", raw) or int(raw) > 30:
         data = {k: v for k, v in (extra or {}).items() if k != "page_mid"}
+        _seas_opt = (extra or {}).get("seasons") or []
+        _ask_txt = (
+            f"🔢 请回数字：只求哪一季（{_season_span_text(_seas_opt)}）；"
+            "全季都要回 <code>0</code>。"
+            if _seas_opt else
+            "🔢 请回数字：第几季（<code>1</code> / <code>2</code> …），全季都要回 <code>0</code>。"
+        )
         mid = _say_page(
             bot, cid, platform,
-            "🔢 请回数字：第几季（<code>1</code> / <code>2</code> …），整部剧都要回 <code>0</code>。",
+            _ask_txt,
             _ask_kb(),
         )
         if mid:
@@ -4772,7 +4874,13 @@ def _submit_tmdb(bot, cid, platform, item, season: int = 0):
     _notify_new_request(int(tid), season, title, b["username"], kind, year=year)
 
     icon = "📺" if kind == "tv" else "🎬"
-    season_txt = f"　第 {season} 季" if season else ("　整部剧" if kind == "tv" else "")
+    if season:
+        season_txt = f"　第 {season} 季"
+    elif kind == "tv":
+        _seas_u = _tmdb_tv_seasons(tid)
+        season_txt = f"　{_season_span_text(_seas_u)}" if _seas_u else "　全季"
+    else:
+        season_txt = ""
     web = _admin_web_url()
     tail = f"\n进度：{web}/reqs" if web else "\n进度可在 /start 面板「🎬 求片」里看。"
     if left > 0:
@@ -7659,7 +7767,8 @@ def _admin_req_panel() -> tuple:
             title = str(r["title"] or "")
             sea = int((r["season"] if "season" in r.keys() else 0) or 0)
             year = r["year"] if "year" in r.keys() else ""
-            nm = f"{title} 第{sea}季" if sea else title
+            nm = _req_label(title, sea, r["tmdb_id"] if "tmdb_id" in r.keys() else 0,
+                            r["media_type"] if "media_type" in r.keys() else "movie")
             lines.append(f"• {_e(nm)}{(' (' + _e(str(year)) + ')') if year else ''}")
 
     if taken:
@@ -7668,7 +7777,8 @@ def _admin_req_panel() -> tuple:
         for r in taken:
             title = str(r["title"] or "")
             sea = int((r["season"] if "season" in r.keys() else 0) or 0)
-            nm = f"{title} 第{sea}季" if sea else title
+            nm = _req_label(title, sea, r["tmdb_id"] if "tmdb_id" in r.keys() else 0,
+                            r["media_type"] if "media_type" in r.keys() else "movie")
             lines.append(f"• {_e(nm)}")
 
     rows_kb = []
