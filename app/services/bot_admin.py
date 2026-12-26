@@ -1352,6 +1352,12 @@ def cmd_card(bot, cid, args, platform):
     _say(bot, cid, _card_type_text(), platform, _card_type_kb())
 
 
+def cmd_tickets(bot, cid, args, platform):
+    """/tickets — 管理员在 Bot 查看并处理用户工单。"""
+    from app.services import tickets_bot
+    tickets_bot.cmd_tickets(bot, cid, args, platform)
+
+
 _HANDLERS: dict[str, Callable] = {
     "new": cmd_new,
     "create": cmd_new,
@@ -1397,6 +1403,8 @@ _HANDLERS: dict[str, Callable] = {
     "reqlist": cmd_reqlist,
     "req_list": cmd_reqlist,
     "requestlist": cmd_reqlist,
+    "tickets": cmd_tickets,
+    "ticket": cmd_tickets,
 }
 
 
@@ -1467,6 +1475,7 @@ ADMIN_COMMANDS_META = [
     {"command": "notify", "description": "📢 群发通知"},
     {"command": "card", "description": "🎫 生成会员卡"},
     {"command": "reqlist", "description": "📋 求片列表（进度/完成/编辑/删除）"},
+    {"command": "tickets", "description": "📮 用户工单（查看/回复/忽略）"},
     {"command": "sessions", "description": "▶️ 当前播放"},
     {"command": "devices", "description": "📺 设备列表"},
     {"command": "reglimit", "description": "🎟 注册人数上限"},

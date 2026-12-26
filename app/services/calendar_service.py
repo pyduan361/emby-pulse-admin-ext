@@ -58,23 +58,40 @@ class CalendarService:
         Webhook 联动接口：当 Emby 有新剧集入库时被调用。
         直接修改本地数据库状态，实现红灯变绿灯的实时感。
         """
-        try:
-            conn = sqlite3.connect(DB_PATH)
-            c = conn.cursor()
-            # 根据系列ID、季、集 精准更新状态为 ready
-            c.execute('''UPDATE tv_calendar_cache 
-                         SET status = 'ready' 
-                         WHERE series_id = ? AND season = ? AND episode = ?''', 
-                      (series_id, season, episode))
-            conn.commit()
-            conn.close()
-            
-            # 清理内存缓存，确保下次刷新页面时读到最新状态
-            with self._cache_lock:
-                self._cache.clear()
-            logger.info(f"🟢 [日历联动] Webhook 触发成功，已点亮绿灯: SeriesId={series_id} S{season}E{episode}")
-        except Exception as e:
-            logger.error(f"❌ 日历状态更新失败: {e}")
+        # WAL + 忙等待 + 重试：大批量入库时 webhook 会并发点亮很多集，
+        # 原来默认 5 秒超时且一次失败就报错，日志刷满 database is locked。
+        for attempt in range(4):
+            conn = None
+            try:
+                conn = sqlite3.connect(DB_PATH, timeout=15)
+                conn.execute("PRAGMA busy_timeout=10000")
+                c = conn.cursor()
+                # 根据系列ID、季、集 精准更新状态为 ready
+                c.execute('''UPDATE tv_calendar_cache 
+                             SET status = 'ready' 
+                             WHERE series_id = ? AND season = ? AND episode = ?''', 
+                          (series_id, season, episode))
+                conn.commit()
+                # 清理内存缓存，确保下次刷新页面时读到最新状态
+                with self._cache_lock:
+                    self._cache.clear()
+                logger.info(f"🟢 [日历联动] Webhook 触发成功，已点亮绿灯: SeriesId={series_id} S{season}E{episode}")
+                return
+            except sqlite3.OperationalError as e:
+                if "locked" in str(e).lower() and attempt < 3:
+                    time.sleep(0.35 * (attempt + 1))
+                    continue
+                logger.warning(f"❌ 日历状态更新失败: {e}")
+                return
+            except Exception as e:
+                logger.error(f"❌ 日历状态更新失败: {e}")
+                return
+            finally:
+                if conn is not None:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
 
     def get_weekly_calendar(self, force_refresh=False, week_offset=0):
         """

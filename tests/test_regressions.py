@@ -9480,9 +9480,9 @@ class BotDualInstanceTest(unittest.TestCase):
                 mock.patch.object(b, "_lib_state", side_effect=lambda k, d="": states.get(k, d)), \
                 mock.patch.object(b, "_lib_set_state",
                                   side_effect=lambda k, v: states.__setitem__(k, v)), \
-                mock.patch.object(b, "_lib_book_many"), \
-                mock.patch.object(b, "_lib_book",
-                                  side_effect=lambda it, src="scan", which=None: booked.append((which, it.get("Id")))), \
+                mock.patch.object(b, "_lib_book_many",
+                                  side_effect=lambda items, src="baseline", which=None: booked.extend(
+                                      (which, it.get("Id")) for it in items)), \
                 mock.patch.object(b, "_push_library_entry",
                                   side_effect=lambda *a, **k: (pushed.append(a[1]), (True, 1, []))[1]), \
                 mock.patch.object(b, "_lib_bootstrap_cutoff", return_value="2000-01-01"):
@@ -9612,8 +9612,8 @@ class BotDualInstanceTest(unittest.TestCase):
             self.assertEqual(nb._tg_token_for("sys_notify", "wecom", None), "111:MAIN")
         conf2 = {"tg_bot_token": "111:MAIN", "channel_bot_token": ""}
         with mock.patch.object(BS.cfg, "get", side_effect=lambda k, d=None: conf2.get(k, d)):
-            # 没配运营 bot 就老实回落主 bot
-            self.assertEqual(nb._tg_token_for("sys_notify", "all", None), "111:MAIN")
+            # 没配运营 bot 宁可不发，也不把管理员通知发到会员 bot
+            self.assertEqual(nb._tg_token_for("sys_notify", "all", None), "")
 
     def test_send_message_passes_ops_token_to_api(self):
         """send_message(sys_notify) 必须真的用运营 bot 的 token 打 Telegram API。"""
@@ -9628,8 +9628,8 @@ class BotDualInstanceTest(unittest.TestCase):
         urls = [c[0][0] for c in P.call_args_list]
         self.assertTrue(urls and all("/bot222:OPS/" in u for u in urls), urls)
 
-    def test_sys_notify_falls_back_to_main_when_ops_bot_never_started(self):
-        """运营 bot 还没被管理员 /start 过（chat not found）时不能把通知默默丢掉：回落主 bot 发一次。"""
+    def test_sys_notify_never_falls_back_to_member_bot(self):
+        """运营 bot 还没被管理员 /start 过（chat not found）时只记日志，绝不回落会员 bot。"""
         from app.services import bot_service as BS
         nb = BS.NotificationBot()
         conf = {"tg_bot_token": "111:MAIN", "channel_bot_token": "222:OPS", "tg_chat_id": "1587951501"}
@@ -9646,8 +9646,8 @@ class BotDualInstanceTest(unittest.TestCase):
                 mock.patch.object(BS.NotificationBot, "_get_proxies", return_value=None):
             nb.send_message("sys_notify", "任务执行完成", platform="all")
         urls = [c[0][0] for c in P.call_args_list]
-        self.assertTrue(all("/bot222:OPS/" in u for u in urls[:-1]), urls)
-        self.assertIn("/bot111:MAIN/", urls[-1])   # 最后一步回落主 bot，通知不丢
+        self.assertTrue(urls and all("/bot222:OPS/" in u for u in urls), urls)
+        self.assertFalse(any("/bot111:MAIN/" in u for u in urls), urls)   # 绝不回落会员 bot
 
 
 class TmdbDohDnsTest(unittest.TestCase):
@@ -10160,7 +10160,7 @@ class Round6TicketsTest(unittest.TestCase):
                 return {"category": "播放问题", "content": "播放某片一直卡顿"}
 
         with mock.patch.object(self.TK, "_admin_ids", return_value=["9001"]), \
-                mock.patch.object(self.TK.cfg, "get", side_effect=lambda k, d=None: {"tg_bot_token": "123:TOK", "pulse_url": "http://mibn.mlhyy.top:10309"}.get(k, d)), \
+                mock.patch.object(self.TK.cfg, "get", side_effect=lambda k, d=None: {"tg_bot_token": "123:TOK", "channel_bot_token": "123:OPS", "pulse_url": "http://mibn.mlhyy.top:10309"}.get(k, d)), \
                 mock.patch.object(self.TK.requests, "post", side_effect=fake_post):
             d = asyncio.run(TR.submit_ticket(_Req()))
         self.assertEqual(d.get("status"), "success")
@@ -10171,13 +10171,17 @@ class Round6TicketsTest(unittest.TestCase):
         self.assertEqual(row["username"], "tktest_user")
         self.assertEqual(len(sent), 1)
         url, body = sent[0]
-        self.assertIn("123:TOK", url)
+        self.assertIn("123:OPS", url)
+        self.assertNotIn("123:TOK", url)
         self.assertEqual(str(body["chat_id"]), "9001")
         self.assertIn("网页面板", body["text"])
         self.assertIn(f"#TK{tid}", body["text"])
         self.assertIn("播放某片一直卡顿", body["text"])
-        btn = body["reply_markup"]["inline_keyboard"][0][0]
-        self.assertEqual(btn["url"], "http://mibn.mlhyy.top:10309/tickets_admin")
+        row_btns = body["reply_markup"]["inline_keyboard"][0]
+        self.assertEqual(row_btns[0]["callback_data"], f"tkt_view:{tid}")
+        url_btns = [b for b in row_btns if b.get("url")]
+        self.assertTrue(url_btns)
+        self.assertEqual(url_btns[0]["url"], "http://mibn.mlhyy.top:10309/tickets_admin")
         # 我的工单列表可见
         my = TR.my_tickets(_Req())
         self.assertTrue(any(x["id"] == tid for x in my["data"]))
@@ -10237,7 +10241,7 @@ class Round6TicketsTest(unittest.TestCase):
                 mock.patch.object(BU, "get_binding", return_value={"user_id": "tk_test_u3", "username": "tktest_carol"}), \
                 mock.patch.object(BU, "_start_kb", return_value=None), \
                 mock.patch.object(TK, "_admin_ids", return_value=["9001"]), \
-                mock.patch.object(TK.cfg, "get", side_effect=lambda k, d=None: {"tg_bot_token": "123:TOK", "pulse_url": "http://mibn.mlhyy.top:10309"}.get(k, d)), \
+                mock.patch.object(TK.cfg, "get", side_effect=lambda k, d=None: {"tg_bot_token": "123:TOK", "channel_bot_token": "123:OPS", "pulse_url": "http://mibn.mlhyy.top:10309"}.get(k, d)), \
                 mock.patch.object(TK.requests, "post", side_effect=lambda url, json=None, timeout=None: (posted.append((url, json)), _Resp())[1]):
             consumed = BU.handle_pending("我的账号登录不了，提示密码错误", "55501", "tg", bot)
         self.assertTrue(consumed)

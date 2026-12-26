@@ -1,4 +1,5 @@
 import threading
+import queue
 import time
 import requests
 import datetime
@@ -280,19 +281,32 @@ class _TgNetwork:
 
 tgnet = _TgNetwork()
 
+_ADMIN_ID_CACHE = {}
+
+
 def get_admin_id(which=1):
     w = 2 if str(which) == "2" else 1
     if w == 2 and not _em2_on():
         return None
     host, key = _emby_conn(w)
     if not key or not host: return None
+    ck = (w, host, key[-6:])
+    hit = _ADMIN_ID_CACHE.get(ck)
+    if hit and time.time() - hit[1] < 600:
+        return hit[0]
     try:
         res = requests.get(f"{host}/emby/Users?api_key={key}", timeout=5)
         if res.status_code == 200:
-            users = res.json()
+            users = res.json() or []
+            aid = None
             for u in users:
-                if u.get("Policy", {}).get("IsAdministrator"): return u['Id']
-            if users: return users[0]['Id']
+                if u.get("Policy", {}).get("IsAdministrator"):
+                    aid = u.get('Id'); break
+            if not aid and users:
+                aid = users[0].get('Id')
+            if aid:
+                _ADMIN_ID_CACHE[ck] = (aid, time.time())
+            return aid
     except: pass
     return None
 
@@ -801,6 +815,8 @@ class NotificationBot:
         self.wecom_token = None
         self.wecom_token_expires = 0
         self.delete_cache = {}
+        self._msg_q = queue.Queue()
+        self._worker_thread = None
         
         bus.subscribe("notify.library.new_episode", self.on_library_new_episode)
         bus.subscribe("notify.library.new_item", self.on_library_new_item)
@@ -836,10 +852,33 @@ class NotificationBot:
         if cfg.get("tg_bot_token"):
             self.poll_thread = threading.Thread(target=self._polling_loop, daemon=True)
             self.poll_thread.start()
+            # 消息处理从轮询线程拆出来：查库/请求 Emby/发 Telegram 偶发变慢时，
+            # 轮询线程仍能持续收 update，不会整只 bot 停顿。
+            self._worker_thread = threading.Thread(target=self._message_worker, daemon=True, name="bot-msg-worker")
+            self._worker_thread.start()
+            if self._ops_token() and self._ops_token() != str(cfg.get("tg_bot_token") or "").strip():
+                threading.Thread(target=self._ops_polling_loop, daemon=True, name="ops-bot-poll").start()
             _t = str(cfg.get("tg_bot_token") or "")
             logger.info(f"🤖 Notification Bot Started（TG 轮询线程已启动，token 尾号 …{_t[-4:]}）")
         else:
             logger.warning("⚠️ Notification Bot：未配置 tg_bot_token，TG 轮询线程未启动")
+
+    def _message_worker(self):
+        while self.running:
+            try:
+                text, cid, platform = self._msg_q.get(timeout=1)
+            except queue.Empty:
+                continue
+            except Exception:
+                continue
+            try:
+                self._handle_message(text, cid, platform)
+            except Exception as e:
+                logger.warning(f"[Bot收信] 处理异常 cid={cid}: {_safe_err(e)}")
+                try:
+                    self.send_message(cid, "❌ 处理消息时出错了，请稍后再试或发 /start。", platform=platform)
+                except Exception:
+                    pass
 
     def stop(self): self.running = False
 
@@ -1147,14 +1186,18 @@ class NotificationBot:
                 e["Type"] = "Episode"
             eps.append(e)
         try:
-            self._push_library_entry(eps[0], "new", group=eps)
+            pushed = self._push_library_entry(eps[0], "new", group=eps)
         except Exception as e:
             logger.warning(f"[入库通知] webhook 推送失败: {e}")
             return
-        # 推成功才逐集记账，失败下一轮扫描还会补推
-        for ep in eps:
-            if ep.get("Id"):
-                self._lib_book(ep, "webhook")
+        # 推成功才逐集记账：webhook 已经把这几集推过，下一轮库扫描就不会把同一批
+        # 再推一遍（以前只记了剧集 ID，扫描按单集查不到，整批重复推送+重复写库）。
+        try:
+            ok_all = pushed[0] if isinstance(pushed, tuple) else bool(pushed)
+            if ok_all:
+                self._lib_book_many(eps, "webhook", which=w)
+        except Exception as e:
+            logger.warning(f"[入库通知] webhook 记账失败: {e}")
 
     def on_library_new_item(self, item):
         if not cfg.get("enable_library_notify"): return
@@ -1263,11 +1306,21 @@ class NotificationBot:
         """批量记账（一次事务）。建基线时一次几千条，逐条开会话要几分钟。"""
         if not items: return
         _ensure_lib_table()
+        fill_size = len(items) <= 50
         rows = []
         for it in items:
             if not it.get("Id"):
                 continue
             w = which if which in (1, 2) else _item_which(it)
+            if fill_size and not it.get("Size"):
+                # 推送批次里个别条目列表没带 Size：用详情兜底并回写，
+                # 否则记账 size 为 NULL，后面换源判定和补推都会失真。
+                try:
+                    _sz = self._item_size(it) or 0
+                    if _sz:
+                        it["Size"] = _sz
+                except Exception:
+                    pass
             rows.append((
                 _lib_key(it["Id"], w), str(it.get("Type") or ""), str(it.get("Name") or ""),
                 str(it.get("DateCreated") or ""), source,
@@ -1386,7 +1439,7 @@ class NotificationBot:
             return 0
         w = _item_which(it)
         tries = max(0, int(retry or 0))
-        for attempt in range(tries + 1):
+        for attempt in range(max(1, int(retry or 0)) + 1):
             try:
                 if attempt:
                     # 重试要绕过缓存，否则还是拿到上一次的空结果
@@ -1394,15 +1447,20 @@ class NotificationBot:
                     if cache:
                         try: cache.pop(_lib_key(iid, w), None)
                         except Exception: pass
-                with _use_which(w):
+                # 必须按条目自己的来源台取详情：追新条目与常规条目 Id 可能撞号，
+                # 用错台会拿到别的条目/空 Size（通知里「大小未提供」、记账 size=None）。
+                prev_w = _set_src_which(_item_which(it))
+                try:
                     det = self._lib_detail(iid) or {}
+                finally:
+                    _set_src_which(prev_w)
                 got = int(float(det.get("Size") or 0))
             except Exception:
                 got = 0
             if got > 0:
                 return got
             if attempt < tries:
-                time.sleep(0.6)
+                time.sleep(0.7)
         return 0
 
     @staticmethod
@@ -1593,7 +1651,10 @@ class NotificationBot:
                     out = r.json() or {}
             except Exception as e:
                 logger.warning(f"[入库通知] 取详情失败 {item_id}: {type(e).__name__}")
-        cache[cache_key] = out
+        # 失败/空结果不缓存：刚入库时 Emby 可能还没把 Size/图片 tag 落库，
+        # 缓存空值会让这条在整个扫描周期里一直缺大小、缺封面。
+        if out:
+            cache[cache_key] = out
         return out
 
     @staticmethod
@@ -2041,9 +2102,10 @@ class NotificationBot:
                     logger.warning(
                         f"[库扫描] 部分通道未送达 {label}（送达 {chan_ok} 个，"
                         f"错误 {len(chan_errs)} 条：{'; '.join(chan_errs)[:200]}）")
-                # 推成功再记账：失败留在表外，下一轮还会重试，不会静默丢通知
-                for it in payload:
-                    self._lib_book(it, "update" if mode == "update" else "scan", which=which)
+                # 推成功再记账：失败留在表外，下一轮还会重试，不会静默丢通知。
+                # 同一批多集合成一条事务写库，逐条 connect+commit 在批量入库时会把
+                # SQLite 写锁占成连环锁（面板/机器人跟着卡）。
+                self._lib_book_many(payload, "update" if mode == "update" else "scan", which=which)
                 sent += len(payload)
             except Exception as e:
                 logger.warning(f"[库扫描] {tag}推送失败 {label}: {e}")
@@ -2496,6 +2558,18 @@ class NotificationBot:
                 back = self._download_emby_image(xid, typ)
                 if back is not None:
                     break
+            if prim is None:
+                # 刚入库时列表里的 tag 可能还没生效（Emby 在后台刷新元数据/抽帧），
+                # 回读一次条目详情拿最新的 ImageTags 再试一轮，避免整条通知裸奔。
+                det2 = self._lib_detail(poster_id) or {}
+                tags2 = det2.get("ImageTags") or {}
+                if tags2.get("Primary"):
+                    prim = self._download_emby_image(poster_id, "Primary", tags2.get("Primary"))
+                if prim is None:
+                    time.sleep(0.5)
+                    prim = self._download_emby_image(poster_id, "Primary", None)
+                    if prim is None and iid != poster_id:
+                        prim = self._download_emby_image(iid, "Primary", None)
             return prim, back
         finally:
             _set_src_which(prev_w)
@@ -2716,11 +2790,86 @@ class NotificationBot:
         """
         main = (cfg.get("tg_bot_token") or "").strip()
         ops = self._ops_token()
-        if not ops or platform != "all" or str(chat_id) != "sys_notify":
+        if platform != "all" or str(chat_id) != "sys_notify":
             return main
         if "callback_data" in json.dumps(reply_markup or {}, ensure_ascii=False):
             return main
+        # 纯文本管理员系统通知只走运营 bot；没配就是空串（宁可不发，也不发到会员 bot）
         return ops
+
+    def _ops_polling_loop(self):
+        """运营 bot（channel_bot_token）专用轮询：只服务管理员工单处理。
+
+        主 bot 轮询只给会员，管理员通知改走运营 bot 后，工单推送里的
+        「🛠 在 Bot 处理」按钮、`/tickets` 都必须由运营 bot 自己收更新，
+        否则 callback 永远没人应答。首次启动跳过历史积压，避免旧消息风暴。
+        """
+        token = self._ops_token()
+        if not token:
+            return
+        offset = 0
+        try:
+            r0 = requests.get(f"https://api.telegram.org/bot{token}/getUpdates",
+                              params={"offset": -1, "limit": 1}, timeout=15)
+            if r0.status_code == 200:
+                us = r0.json().get("result") or []
+                if us:
+                    offset = int(us[-1].get("update_id") or 0) + 1
+                logger.info(f"[运营Bot] 已跳过历史积压，从 offset {offset} 开始")
+            else:
+                logger.warning(f"[运营Bot] 初始化跳过积压失败 HTTP {r0.status_code}")
+        except Exception as e:
+            logger.warning(f"[运营Bot] 初始化异常 {_safe_err(e)}")
+        while self.running:
+            try:
+                res = requests.get(
+                    f"https://api.telegram.org/bot{token}/getUpdates",
+                    params={
+                        "offset": offset,
+                        "timeout": 20,
+                        "allowed_updates": json.dumps(["message", "callback_query"]),
+                    },
+                    proxies=self._get_proxies(), timeout=28,
+                )
+                if res.status_code != 200:
+                    logger.warning(f"[运营Bot轮询] HTTP {res.status_code} - {str(res.text)[:160]}")
+                    time.sleep(3)
+                    continue
+                ups = res.json().get("result", []) or []
+                for u in ups:
+                    offset = int(u.get("update_id") or 0) + 1
+                    try:
+                        from app.services import bot_admin as _ba
+                        if "callback_query" in u:
+                            cq = u["callback_query"]
+                            cid = str((((cq.get("message") or {}).get("chat") or {}).get("id")) or "")
+                            data = str(cq.get("data") or "")
+                            if data.startswith("tkt_") and _ba._can_manage_cmd(cid):
+                                threading.Thread(target=self._handle_callback, args=(cq,), daemon=True).start()
+                        elif "message" in u:
+                            m = u["message"]
+                            cid = str((m.get("chat") or {}).get("id") or "")
+                            if not _ba._can_manage_cmd(cid):
+                                continue
+                            txt = (m.get("text") or "").strip()
+                            from app.services import bot_user as _bu
+                            pst = _bu._pending_get(cid)
+                            if pst and str(pst.get("action") or "") == "a_ticket_reply":
+                                threading.Thread(target=self._handle_message, args=(txt, cid, "tg"), daemon=True).start()
+                            elif txt.startswith("/tickets") or txt.startswith("/ticket"):
+                                from app.services import tickets_bot as _tb
+                                _tb.cmd_tickets(self, cid, txt.split()[1:], "tg")
+                            elif txt.startswith("/start"):
+                                from app.services import tickets_bot as _tb
+                                _tb._send(self, cid, "tg",
+                                          "🛠 <b>茉莉运营通知 Bot 已连通</b>\n\n"
+                                          "这里会收到新工单等管理员通知；发 /tickets 可查看并处理用户工单。\n"
+                                          "<i>会员用户请使用 @moli_pulse_bot。</i>", None)
+                    except Exception as e:
+                        logger.warning(f"[运营Bot] 处理 update 异常: {_safe_err(e)}")
+            except Exception as e:
+                logger.warning(f"[运营Bot轮询] 异常 {_safe_err(e)}；1s 后重试")
+                time.sleep(1)
 
     def send_message(self, chat_id, text, parse_mode="HTML", reply_markup=None, platform="all", token=None):
         if platform in ["all", "wecom"] and cfg.get("wecom_corpid"):
@@ -2730,6 +2879,9 @@ class NotificationBot:
             raw_cids = str(cfg.get("tg_chat_id", ""))
             tg_cids = [chat_id] if platform == "tg" else [c.strip() for c in raw_cids.replace('，', ',').split(',') if c.strip()]
             token = token or self._tg_token_for(chat_id, platform, reply_markup)
+            if not token:
+                logger.warning(f"[Bot发送] 管理员通知未配置运营 bot（channel_bot_token），本条未发送：{str(text)[:40]}")
+                return
 
             for tg_cid in tg_cids:
                 if self._tg_send_text(tg_cid, text, parse_mode, reply_markup, token):
@@ -2738,13 +2890,13 @@ class NotificationBot:
                 if parse_mode and self._tg_send_text(tg_cid, _strip_tags(text), None, reply_markup, token):
                     logger.warning(f"[Bot发送] chat={tg_cid} HTML 解析失败，已按纯文本重发")
                     continue
+                # 运营 bot 与管理员还没会话时只记日志，绝不回落到主（会员）bot：
+                # 之前回落把任务完成/工单通知全发到 @moli_pulse_bot，用户明确要求
+                # 这类管理员通知只走运营 bot（去 @mlhrkuBot 发一次 /start 即可）。
                 main = (cfg.get("tg_bot_token") or "").strip()
                 if token != main and self._ops_unreachable():
-                    # 管理员还没跟运营 bot 说过话（没发过 /start）时，通知不能就这么丢：
-                    # 回落主 bot 发一次，并把原因喊出来。
-                    logger.warning(f"[Bot发送] 运营 bot 与 chat={tg_cid} 还没有会话，本条回落主 bot；"
-                                   "去 TG 私聊那个 bot 发一条 /start 之后就轮到它发")
-                    self._tg_send_text(tg_cid, text, parse_mode, reply_markup, main)
+                    logger.warning(f"[Bot发送] 运营 bot 与 chat={tg_cid} 还没有会话，本条未发送；"
+                                   "请管理员去 @mlhrkuBot 发一次 /start（不会回落用户 bot）")
 
     def _ops_unreachable(self) -> bool:
         """运营 bot 这次发不出去，是因为对方从没跟它说过话（不是网络/解析问题）。"""
@@ -2822,7 +2974,7 @@ class NotificationBot:
                     f"https://api.telegram.org/bot{token}/getUpdates",
                     params={
                         "offset": self.offset,
-                        "timeout": 30,
+                        "timeout": 20,
                         "allowed_updates": json.dumps([
                             "message", "edited_message", "callback_query",
                             "inline_query", "chosen_inline_result",
@@ -2830,7 +2982,7 @@ class NotificationBot:
                             "message_reaction", "pre_checkout_query",
                         ]),
                     },
-                    proxies=self._get_proxies(), timeout=35,
+                    proxies=self._get_proxies(), timeout=28,
                 )
                 if res.status_code == 200:
                     updates = res.json().get("result", [])
@@ -2853,7 +3005,13 @@ class NotificationBot:
                                 bot_user.touch_tg_profile(cid, _frm)
                             except Exception:
                                 pass
-                            self._handle_message(u["message"].get("text", ""), cid, platform="tg")
+                            # 入队给独立工作线程处理：即使查库/请求 Emby 偶发慢，
+                            # 轮询线程也不会被卡住，后续消息与按钮还能继续收。
+                            _mt = u["message"].get("text", "")
+                            try:
+                                self._msg_q.put_nowait((_mt, cid, "tg"))
+                            except Exception:
+                                self._handle_message(_mt, cid, "tg")
                         elif "callback_query" in u:
                             cq = u["callback_query"]
                             threading.Thread(target=self._handle_callback, args=(cq,)).start()
@@ -2863,9 +3021,14 @@ class NotificationBot:
             # 异常必须落日志：原先的裸 except 会把「token 失效 / 网络不通 / 证书错误」
             # 全部静默吞掉，表现为「日志说已就绪、但 bot 完全不回话」，无法排查。
             except Exception as e:
-                backoff = 60 if backoff >= 60 else (3 if backoff < 3 else min(backoff * 2, 60))
-                # 连接类故障换一条线路再试；Telegram 偶尔会 RST 掉单个 IP
-                if isinstance(e, (requests.exceptions.ConnectionError, requests.exceptions.Timeout)):
+                is_net = isinstance(e, (requests.exceptions.ConnectionError, requests.exceptions.Timeout))
+                if is_net and isinstance(e, requests.exceptions.ReadTimeout):
+                    # 长轮询连接被中间设备掐断很常见：换线路后尽快重连，不长时间退避，
+                    # 否则一次 ReadTimeout 会把 bot 冻住十几秒到一分钟。
+                    backoff = 1
+                else:
+                    backoff = min(backoff * 2, 30) if backoff >= 3 else (2 if backoff < 2 else 4)
+                if is_net:
                     tgnet.rotate()
                 logger.warning(f"[Bot轮询] 异常 {_safe_err(e)}；{backoff}s 后重试（线路 {tgnet.current()}）")
                 time.sleep(backoff)

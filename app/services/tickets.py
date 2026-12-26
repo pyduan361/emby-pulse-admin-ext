@@ -235,20 +235,28 @@ def format_admin_message(t: dict) -> str:
 
 
 def notify_ticket_admins(t: dict) -> dict:
-    """把新工单推送到管理员 Telegram bot。返回 {sent, failed, skipped}。"""
+    """把新工单推送到管理员 Telegram bot（运营 bot）。返回 {sent, failed, skipped}。
+
+    绝不使用 tg_bot_token（会员命令用的 @moli_pulse_bot）：管理员通知发到那里
+    等于混进用户机器人。没配 channel_bot_token 就只留日志，不回落主 bot。
+    """
     result = {"sent": 0, "failed": 0, "skipped": 0}
-    token = str(cfg.get("tg_bot_token") or "").strip()
+    token = str(cfg.get("channel_bot_token") or "").strip()
     admins = list(dict.fromkeys(_admin_ids()))
     if not admins:
         result["skipped"] = 1
         return result
     if not token:
-        logger.warning("[工单] 未配置 tg_bot_token，无法推送管理员")
+        logger.warning("[工单] 未配置 channel_bot_token（运营 bot），新工单未推送管理员（不会发到用户 bot）")
         result["failed"] = len(admins)
         return result
     text = format_admin_message(t)
     web = _admin_web_url()
-    kb = {"inline_keyboard": [[{"text": "💻 面板处理工单", "url": f"{web}/tickets_admin"}]]} if web else None
+    # Bot 内直接处理优先，面板按钮作为补充；两个按钮同一行放不下就分两行
+    action_row = [{"text": "🛠 在 Bot 处理", "callback_data": f"tkt_view:{int(t.get('id') or 0)}"}]
+    if web:
+        action_row.append({"text": "💻 面板处理", "url": f"{web}/tickets_admin"})
+    kb = {"inline_keyboard": [action_row]}
     for aid in admins:
         body = {"chat_id": str(aid), "text": text, "parse_mode": "HTML",
                 "disable_web_page_preview": True}

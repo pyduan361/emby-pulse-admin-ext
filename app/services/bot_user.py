@@ -4436,7 +4436,9 @@ def _flow_ticket(bot, cid, platform, text):
         "✅ <b>工单已提交</b>\n\n"
         f"🆔 工单编号：<b>#TK{t.get('id')}</b>\n"
         f"📝 内容：{_e(preview)}\n\n"
-        "管理员会尽快处理；处理进度可在网页版个人中心「菜单 → 工单反馈」查看。",
+        "管理员会尽快处理；处理进度与回复请在<b>网页版用户面板</b>查看：\n"
+        "个人中心底部「菜单」→「其他」→「工单反馈」（或直接打开 /tickets）。\n"
+        "<i>Bot 内只负责提交，不显示工单进度。</i>",
         platform, _start_kb(cid),
     )
 
@@ -8131,6 +8133,10 @@ def handle_pending(text, cid, platform, bot) -> bool:
                 from app.services import bot_admin as _ba
                 _ba.card_count_input(bot, cid, platform, text, st.get("extra") or {})
                 return True
+            if action == "a_ticket_reply":
+                from app.services import tickets_bot as _tb
+                _tb.reply_flow(bot, cid, platform, text, st.get("extra") or {})
+                return True
             if action == "a_gen":
                 _admin_gen_flow(bot, cid, platform, text)
             elif action == "a_days":
@@ -8645,18 +8651,20 @@ def _handle_panel_cb(action: str, cid, bot, platform="tg", mid=None):
         _say(bot, cid, "该按钮已失效，发 /start 刷新面板。", platform, _cancel_kb())
 
 
-def _answer_cb_query_async(cq_id, text: str = "") -> None:
+def _answer_cb_query_async(cq_id, text: str = "", token: str = "") -> None:
     """及时应答按钮回执，但不让 Telegram 网络耗时阻塞后面的页面处理。
 
     text 非空时会在 TG 顶部弹一条轻提示（切线路这种「原地改页」看不出反馈时用）。
+    token 留空用会员主 bot；运营 bot 发来的工单按钮必须传 channel_bot_token。
     """
+    _tok = str(token or cfg.get("tg_bot_token") or "").strip()
     def _work():
         try:
             payload = {"callback_query_id": cq_id}
             if text:
                 payload["text"] = text
             requests.post(
-                f"https://api.telegram.org/bot{cfg.get('tg_bot_token')}/answerCallbackQuery",
+                f"https://api.telegram.org/bot{_tok}/answerCallbackQuery",
                 json=payload, timeout=2.5,
             )
         except Exception:
@@ -8675,6 +8683,9 @@ def handle_callback(cq, bot) -> bool:
     if data.startswith("a_card"):
         from app.services import bot_admin as _ba
         return _ba.handle_card_callback(cq, bot)
+    if data.startswith("tkt_"):
+        from app.services import tickets_bot as _tb
+        return _tb.handle_callback(cq, bot)
     # 注意 a_ 前缀：管理面板内页的按钮（用户列表翻页 a_users:1、进详情 a_u:<id>、
     # 用户操作 a_ud:dev:<id>、改价 a_price:xxx、删白名单 a_wl_del:<id>、
     # 求片审核 a_req_ok:xxx）发的都是裸 a_，不是 p_a_。
@@ -8789,7 +8800,8 @@ def handle_callback(cq, bot) -> bool:
                  "📮 <b>提交工单</b>\n\n"
                  "把遇到的问题直接发给我（文字即可，最多 1000 字）：\n"
                  "例如：账号无法登录 / 某部片播放卡顿 / 求片后一直没入库 / 茉莉币异常。\n\n"
-                 "提交后会自动转给管理员，处理进度可在「个人中心 → 菜单 → 工单反馈」查看。")
+                 "提交后会自动转给管理员；处理进度和回复请在<b>网页版用户面板</b>查看：\n"
+                 "个人中心底部「菜单」→「其他」→「工单反馈」（Bot 里只提交，不显示进度）。")
         else:
             # 旧消息里的按钮（面板改版后残留）不能点了没反应
             logger.info(f"[面板] 未识别的会员按钮 u_{action}")

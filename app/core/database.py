@@ -45,7 +45,15 @@ def init_db():
         except: pass
 
     try:
-        conn = sqlite3.connect(DB_PATH)
+        conn = sqlite3.connect(DB_PATH, timeout=30)
+        # WAL：读不挡写、写不挡读，大幅降低 webhook 批量入库/库扫描并发时的
+        # 「database is locked」和面板/机器人卡顿；journal_mode 会写进库文件持久生效。
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=NORMAL")
+            conn.execute("PRAGMA busy_timeout=15000")
+        except Exception as _we:
+            logger.warning(f"[数据库] WAL 设置失败（继续用默认日志模式）: {_we}")
         c = conn.cursor()
         
         c.execute('''CREATE TABLE IF NOT EXISTS PlaybackActivity (Id INTEGER PRIMARY KEY AUTOINCREMENT, UserId TEXT, UserName TEXT, ItemId TEXT, ItemName TEXT, PlayDuration INTEGER, DateCreated DATETIME DEFAULT CURRENT_TIMESTAMP, Client TEXT, DeviceName TEXT)''')
@@ -209,7 +217,11 @@ def _tl_conn():
     """每个线程复用一个 SQLite 连接（row_factory=Row）。"""
     conn = getattr(_TLI, "conn", None)
     if conn is None:
-        conn = sqlite3.connect(DB_PATH, timeout=20.0)
+        conn = sqlite3.connect(DB_PATH, timeout=30.0)
+        try:
+            conn.execute("PRAGMA busy_timeout=15000")
+        except Exception:
+            pass
         conn.row_factory = sqlite3.Row
         _TLI.conn = conn
     return conn
