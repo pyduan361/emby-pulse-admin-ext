@@ -22,9 +22,15 @@ python -m unittest discover -s tests）。
 import os
 import re
 import sys
+import tempfile
 import time
 import unittest
 from unittest import mock
+
+# 回归测试必须使用独立临时配置目录：ConfigManager.save() 会写 config.json，
+# 若在部署容器里跑测试而仍指向 /app/config，就会把生产配置（Emby/TMDB/Bot 密钥）覆盖成测试数据。
+if not (os.environ.get("EP_CONFIG_DIR") or "").strip():
+    os.environ["EP_CONFIG_DIR"] = tempfile.mkdtemp(prefix="ep_test_cfg_")
 
 APP_ROOT = os.environ.get("EP_APP_ROOT", "/app")
 sys.path.insert(0, APP_ROOT)
@@ -10248,3 +10254,38 @@ class Round6TicketsTest(unittest.TestCase):
         self.assertIn('@router.get("/tickets_admin"', views_py)
         self.assertTrue(os.path.exists(os.path.join(TEMPLATES_DIR, "tickets.html")))
         self.assertTrue(os.path.exists(os.path.join(TEMPLATES_DIR, "tickets_admin.html")))
+
+class Round6ConfigIsolationTest(unittest.TestCase):
+    """防止在容器内跑测试时把生产 /app/config/config.json（含各类密钥）覆盖成测试数据。"""
+
+    def test_tests_use_isolated_config_dir(self):
+        from app.core import config as C
+        self.assertTrue((os.environ.get("EP_CONFIG_DIR") or "").strip())
+        self.assertNotEqual(
+            os.path.normcase(os.path.abspath(C.CONFIG_DIR)),
+            os.path.normcase(os.path.abspath("/app/config")),
+        )
+        self.assertEqual(os.path.dirname(C.CONFIG_FILE), C.CONFIG_DIR)
+
+    def test_save_keeps_prev_backup_before_overwrite(self):
+        import json
+        from app.core import config as C
+        backup = dict(C.cfg.config)
+        tmp = tempfile.mkdtemp(prefix="ep_cfg_save_")
+        old_file = C.CONFIG_FILE
+        C.CONFIG_FILE = os.path.join(tmp, "config.json")
+        try:
+            C.cfg.config.clear()
+            C.cfg.config.update({"emby_api_key": "real-secret-key", "emby_host": "http://real"})
+            C.cfg.save()
+            C.cfg.config.update({"emby_api_key": "k1", "emby_host": "http://e1.test"})
+            C.cfg.save()
+            prev = json.load(open(C.CONFIG_FILE + ".prev", encoding="utf-8"))
+            self.assertEqual(prev["emby_api_key"], "real-secret-key")
+            cur = json.load(open(C.CONFIG_FILE, encoding="utf-8"))
+            self.assertEqual(cur["emby_api_key"], "k1")
+        finally:
+            C.CONFIG_FILE = old_file
+            C.cfg.config.clear()
+            C.cfg.config.update(backup)
+

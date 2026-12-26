@@ -3,7 +3,9 @@ import json
 from fastapi.templating import Jinja2Templates
 
 # ================= 路径配置 =================
-CONFIG_DIR = "/app/config"
+# 允许用 EP_CONFIG_DIR 覆盖配置目录：测试/调试必须指向临时目录，
+# 否则在容器内跑回归测试会把真实的 /app/config/config.json（含各类密钥）覆盖成测试数据。
+CONFIG_DIR = (os.environ.get("EP_CONFIG_DIR") or "/app/config").strip() or "/app/config"
 if not os.path.exists(CONFIG_DIR):
     os.makedirs(CONFIG_DIR, exist_ok=True)
 
@@ -159,8 +161,30 @@ class ConfigManager:
     
     def save(self):
         try:
-            with open(CONFIG_FILE, 'w', encoding='utf-8') as f:
-                json.dump(self.config, f, indent=4, ensure_ascii=False)
+            data = json.dumps(self.config, indent=4, ensure_ascii=False)
+            # 覆盖前把旧文件留一份 .prev：任何误写/误覆盖都能秒回滚（含各类密钥）
+            if os.path.exists(CONFIG_FILE):
+                try:
+                    with open(CONFIG_FILE, 'r', encoding='utf-8') as f:
+                        old = f.read()
+                    if old.strip() and old != data:
+                        prev = CONFIG_FILE + ".prev"
+                        with open(prev, 'w', encoding='utf-8') as bf:
+                            bf.write(old)
+                        try:
+                            os.chmod(prev, 0o600)
+                        except Exception:
+                            pass
+                except Exception:
+                    pass
+            tmp = CONFIG_FILE + ".tmp"
+            with open(tmp, 'w', encoding='utf-8') as f:
+                f.write(data)
+            try:
+                os.chmod(tmp, 0o600)
+            except Exception:
+                pass
+            os.replace(tmp, CONFIG_FILE)
         except Exception as e: 
             print(f"⚠️ Config Save Error: {e}")
 
