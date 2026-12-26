@@ -119,6 +119,15 @@
         </div>
     </div>
 
+    <div class="flex flex-wrap items-center justify-between gap-3 mt-1" id="category-bar">
+        <div class="inline-flex p-1 rounded-xl bg-white dark:bg-apple-cardDark border border-gray-200 dark:border-white/10 shadow-sm" id="category-tabs" role="tablist" aria-label="用户类别">
+            <button type="button" id="cat-btn-common" data-cat="common" role="tab" onclick="setCategory('common')" class="category-tab px-4 py-1.5 rounded-lg text-[12px] font-bold transition-all">通用 <span class="opacity-70" id="cat-n-common">0</span></button>
+            <button type="button" id="cat-btn-regular" data-cat="regular" role="tab" onclick="setCategory('regular')" class="category-tab px-4 py-1.5 rounded-lg text-[12px] font-bold transition-all">常规 <span class="opacity-70" id="cat-n-regular">0</span></button>
+            <button type="button" id="cat-btn-fresh" data-cat="fresh" role="tab" onclick="setCategory('fresh')" class="category-tab px-4 py-1.5 rounded-lg text-[12px] font-bold transition-all">追新 <span class="opacity-70" id="cat-n-fresh">0</span></button>
+        </div>
+        <span id="category-hint" class="text-[11.5px] text-gray-500 dark:text-gray-400 font-medium">仅显示所选类别的 Emby 用户；批量操作只作用于当前类别</span>
+    </div>
+
     <div class="flex flex-wrap items-center gap-2 mt-1" id="filter-chips">
         <button data-chip="all"      onclick="setFilter('all')"      class="filter-chip px-3.5 py-1.5 rounded-full text-[12px] font-bold bg-white dark:bg-apple-cardDark border border-gray-200 dark:border-white/10 text-gray-600 dark:text-gray-300 transition-all">全部 <span class="opacity-60" id="chip-n-all">0</span></button>
         <button data-chip="bound"    onclick="setFilter('bound')"    class="filter-chip px-3.5 py-1.5 rounded-full text-[12px] font-bold bg-white dark:bg-apple-cardDark border border-gray-200 dark:border-white/10 text-gray-600 dark:text-gray-300 transition-all">🔗 已绑定 TG <span class="opacity-60" id="chip-n-bound">0</span></button>
@@ -134,7 +143,7 @@
     <div class="flex flex-col md:flex-row gap-3 mt-2">
         <div class="relative flex-1">
             <i class="fa-solid fa-search absolute left-4 top-3.5 text-gray-400"></i>
-            <input type="text" id="search-input" name="search_prevent_autofill" autocomplete="off" oninput="renderUsers()" placeholder="搜索用户名 / 备注 / TG 名 / TG ID..." class="w-full bg-white dark:bg-apple-cardDark border border-gray-200/80 dark:border-white/10 rounded-xl pl-11 pr-4 py-3 focus:ring-2 focus:ring-brand-500 outline-none text-[13px] font-medium dark:text-white transition-all shadow-sm">
+            <input type="text" id="search-input" name="search_prevent_autofill" autocomplete="off" oninput="scheduleRenderUsers()" placeholder="搜索用户名 / 备注 / TG 名 / TG ID..." class="w-full bg-white dark:bg-apple-cardDark border border-gray-200/80 dark:border-white/10 rounded-xl pl-11 pr-4 py-3 focus:ring-2 focus:ring-brand-500 outline-none text-[13px] font-medium dark:text-white transition-all shadow-sm">
         </div>
         <select id="sort-select" onchange="renderUsers()" class="bg-white dark:bg-apple-cardDark border border-gray-200/80 dark:border-white/10 rounded-xl px-4 py-3 text-[13px] font-medium text-gray-700 dark:text-gray-200 focus:ring-2 focus:ring-brand-500 outline-none cursor-pointer shadow-sm min-w-[220px]">
             <option value="default">排序: 智能推荐 (管理员>VIP>备注)</option>
@@ -149,6 +158,7 @@
     <div class="flex items-center shrink-0 pl-1">
         <div id="batch-count" class="bg-brand-100 dark:bg-brand-900/50 text-brand-600 dark:text-brand-400 font-black h-7 md:h-8 min-w-[1.75rem] md:min-w-[2rem] px-2 rounded-lg flex items-center justify-center text-sm shadow-inner">0</div>
         <span class="text-sm font-bold text-gray-600 dark:text-gray-300 ml-2 hidden sm:inline whitespace-nowrap">项已选</span>
+        <span id="batch-scope-label" class="text-[11px] font-bold text-brand-600 dark:text-brand-400 ml-2 whitespace-nowrap"></span>
     </div>
     <div class="w-px h-5 bg-gray-200 dark:bg-gray-700 hidden md:block shrink-0"></div>
     <div class="flex items-center gap-1.5 md:gap-2 shrink-0">
@@ -346,16 +356,6 @@
         </div>
         <input type="hidden" id="edit-userid">
         <div class="p-6 overflow-y-auto mac-scrollbar flex-1 bg-gray-50/30 dark:bg-black/10">
-            <div id="edit-source-switch" class="mb-4 p-3 rounded-xl border border-brand-200/70 dark:border-brand-500/30 bg-brand-50/50 dark:bg-brand-500/5">
-                <div class="flex flex-wrap items-center gap-2">
-                    <span class="text-[11px] font-bold text-gray-600 dark:text-gray-300 uppercase tracking-wider"><i class="fa-solid fa-code-branch mr-1 text-brand-500"></i>配置类型</span>
-                    <div class="inline-flex p-1 rounded-xl bg-white dark:bg-black/25 border border-gray-200/80 dark:border-white/10 shadow-sm">
-                        <button type="button" id="edit-src-btn-1" onclick="switchEditSource(1)" class="px-3 py-1.5 rounded-lg text-[12px] font-bold transition-all">常规</button>
-                        <button type="button" id="edit-src-btn-2" onclick="switchEditSource(2)" class="px-3 py-1.5 rounded-lg text-[12px] font-bold transition-all">追新</button>
-                    </div>
-                    <span id="edit-src-hint" class="text-[10.5px] text-gray-500 dark:text-gray-400">常规 / 追新配置相互独立，仅保存当前所选类型</span>
-                </div>
-            </div>
             <div id="edit-tab-basic" class="block space-y-6">
                 <div class="flex flex-col items-center pb-6 border-b border-gray-100 dark:border-white/5">
                     <div class="relative group mb-4">
@@ -426,7 +426,7 @@
                                 <input type="checkbox" id="edit-emby2" class="w-4 h-4 rounded text-brand-500 cursor-pointer">
                             </label>
                         </div>
-                        <div class="mt-2 text-[10.5px] text-gray-400 leading-relaxed">所在 Emby 属于账号级归属：勾选但不存在会自动用当前用户名在该台 Emby 注册并同步面板权益；已存在则直接关联；取消勾选保存后会删除该台 Emby 中的同名账号。常规 / 追新各自的权限与并发上限需分别切换到对应配置类型设置。</div>
+                        <div class="mt-2 text-[10.5px] text-gray-400 leading-relaxed">所在 Emby 属于账号级归属：勾选但不存在会自动用当前用户名在该台 Emby 注册并同步面板权益；已存在则直接关联；取消勾选保存后会删除该台 Emby 中的同名账号。配置按用户所属类别保存：通用账号同时写入两台，常规 / 追新仅写入对应那台。</div>
                     </div>
                     <div>
                         <label class="block text-[11px] font-bold text-gray-500 mb-1.5 uppercase tracking-wider">重置密码 <span class="text-[10px] font-medium normal-case text-gray-400">（常规 / 追新两台同步）</span></label>
@@ -485,7 +485,7 @@
             </div>
 
             <div id="edit-tab-policy" class="hidden space-y-4">
-                <p class="text-[11.5px] text-gray-500 dark:text-gray-400" style="line-height:1.6">对标 FlixPilot：下面的 Emby 细项权限写入当前配置类型对应的那台 Emby 策略，常规与追新互不影响；只改你动过的字段，未列出的策略保持原样。</p>
+                <p class="text-[11.5px] text-gray-500 dark:text-gray-400" style="line-height:1.6">对标 FlixPilot：下面的 Emby 细项权限写入当前用户所属类别对应的 Emby 策略（通用账号同时写入常规与追新）；只改你动过的字段，未列出的策略保持原样。</p>
                 <div id="edit-policy-toggles" class="space-y-4"></div>
 
                 <div class="p-4 border border-gray-200/80 dark:border-white/10 bg-white dark:bg-apple-cardDark rounded-xl shadow-sm">
@@ -530,9 +530,8 @@
         </div>
 
 <div class="p-5 border-t border-gray-100 dark:border-white/5 flex flex-wrap justify-end gap-3 shrink-0 bg-white dark:bg-apple-cardDark rounded-b-2xl shadow-[0_-4px_10px_rgba(0,0,0,0.02)]">
-            <button type="button" onclick="revertEditSource()" id="revert-src-btn" class="px-5 py-2.5 bg-white dark:bg-apple-hoverDark text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-white/10 hover:bg-gray-100 dark:hover:bg-apple-activeDark rounded-xl font-bold text-[13px] transition-colors">还原当前类型</button>
             <button onclick="closeEditUserModal()" class="px-5 py-2.5 bg-gray-100 dark:bg-apple-hoverDark text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-apple-activeDark rounded-xl font-bold text-[13px] transition-colors">取消</button>
-            <button onclick="submitEditUser()" id="save-user-btn" class="px-8 py-2.5 bg-brand-500 hover:bg-brand-600 text-white rounded-xl font-bold text-[13px] shadow-md active:scale-95 transition-all"><span id="save-user-text">保存本台配置</span></button>
+            <button onclick="submitEditUser()" id="save-user-btn" class="px-8 py-2.5 bg-brand-500 hover:bg-brand-600 text-white rounded-xl font-bold text-[13px] shadow-md active:scale-95 transition-all"><span id="save-user-text">保存配置</span></button>
         </div>
     </div>
 </div>
@@ -686,6 +685,9 @@ let currentExcludedSubFolders = [];
 let selectedUsers = new Set();
 let batchBusy = false;   // 批量请求进行中标记，防止连点重复提交
 let currentFilter = 'all';
+let currentCategory = 'common';
+let categoryTouched = false;
+const CATEGORY_LABELS = { common: '通用', regular: '常规', fresh: '追新' };
 let invitesList = [];
 let selectedInvites = new Set();
 
@@ -693,10 +695,10 @@ let currentApplyTemplate = null;
 // 编辑弹窗打开时的原始 Emby 归属（用来判断本次哪台是新勾上的，未勾选时需要密码）
 let editOriginIn1 = false;
 let editOriginIn2 = false;
-// 常规 / 追新 分离配置编辑：当前配置类型、账号所在台、按台缓存（data/state/draft/tpl）
-let editSrc = 1;
-let editUsersIn = { 1: false, 2: false };
-let editSrcCache = {};
+// 配置弹窗：按用户所属类别决定保存目标（通用=两台，常规=1，追新=2），不再在弹窗里拆分配置类型
+let editTargetWhich = null;
+let editCategory = 'regular';
+let editBaseState = null;
 
 document.addEventListener('DOMContentLoaded', function() {
     renderPolicyTogles();
@@ -837,6 +839,13 @@ async function loadUsers() {
             window.EMBY2_ENABLED = !!json.emby2_enabled;
             window.EMBY1_URL = json.emby1_url || '';
             window.EMBY2_URL = json.emby2_url || '';
+            if (!window.EMBY2_ENABLED) {
+                currentCategory = 'regular';
+            } else if (!categoryTouched) {
+                const _cc = { common: 0, regular: 0, fresh: 0 };
+                users.forEach(u => { const c = userCategory(u); if (_cc[c] !== undefined) _cc[c] += 1; });
+                currentCategory = _cc.common > 0 ? 'common' : (_cc.regular > 0 ? 'regular' : (_cc.fresh > 0 ? 'fresh' : 'common'));
+            }
             const today = new Date();
             today.setHours(0,0,0,0);
             users.forEach(u => {
@@ -859,6 +868,55 @@ async function loadUsers() {
             }
         }
     } catch (err) {}
+}
+
+function userCategory(u) {
+    if (!u) return 'regular';
+    const c = String(u.Category || '').toLowerCase();
+    if (c === 'common' || c === 'both') return 'common';
+    if (c === 'fresh' || c === '2') return 'fresh';
+    if (c === 'regular' || c === '1') return 'regular';
+    // 兜底按两台真实存在状态归类，保证不遗漏、不跨类别
+    const in1 = !!u.InEmby1, in2 = !!u.InEmby2;
+    if (in1 && in2) return 'common';
+    if (!in1 && in2) return 'fresh';
+    return 'regular';
+}
+
+function setCategory(cat) {
+    if (!CATEGORY_LABELS[cat]) cat = 'regular';
+    categoryTouched = true;
+    if (currentCategory === cat) { syncCategoryTabs(); return; }
+    currentCategory = cat;
+    selectedUsers.clear();
+    syncCategoryTabs();
+    renderUsers();
+    updateStickyBar();
+}
+
+function syncCategoryTabs() {
+    ['common', 'regular', 'fresh'].forEach(cat => {
+        const b = document.getElementById('cat-btn-' + cat);
+        if (!b) return;
+        const on = currentCategory === cat;
+        b.setAttribute('aria-selected', on ? 'true' : 'false');
+        b.className = 'category-tab px-4 py-1.5 rounded-lg text-[12px] font-bold transition-all '
+            + (on ? 'bg-brand-500 text-white shadow-md shadow-brand-500/20'
+                  : 'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-white/10');
+    });
+    const hint = document.getElementById('category-hint');
+    if (hint) {
+        hint.textContent = '当前仅展示「' + (CATEGORY_LABELS[currentCategory] || '常规')
+            + '」类别 Emby 用户；批量操作只作用于当前类别';
+    }
+}
+
+function scheduleRenderUsers() {
+    if (scheduleRenderUsers._raf) return;
+    scheduleRenderUsers._raf = requestAnimationFrame(() => {
+        scheduleRenderUsers._raf = 0;
+        renderUsers();
+    });
 }
 
 function setFilter(filter) {
@@ -899,8 +957,15 @@ function renderUsers() {
     const nVip = users.filter(u => u.IsVIP).length;
     const nBound = users.filter(u => !!u.TgChatId).length;
     const nAdmin = users.filter(u => u.IsAdmin).length;
+    const nCommon = users.filter(u => userCategory(u) === 'common').length;
+    const nRegular = users.filter(u => userCategory(u) === 'regular').length;
+    const nFresh = users.filter(u => userCategory(u) === 'fresh').length;
 
     const setN = (id, v) => { const el = document.getElementById(id); if (el) el.innerText = v; };
+    setN('cat-n-common', nCommon);
+    setN('cat-n-regular', nRegular);
+    setN('cat-n-fresh', nFresh);
+    syncCategoryTabs();
     setN('chip-n-all', users.length);
     setN('chip-n-bound', nBound);
     setN('chip-n-unbound', users.length - nBound);
@@ -913,6 +978,7 @@ function renderUsers() {
     syncChips();
 
     let filtered = users.filter(u => {
+        if (userCategory(u) !== currentCategory) return false;
         const remarkVal = u.remark || u.Remark || "";
         const tgName = (u.TgName || "").toLowerCase();
         const tgUname = (u.TgUsername || "").toLowerCase();
@@ -964,6 +1030,7 @@ function renderUsers() {
         filtered.sort((a,b) => new Date(b.CreatedAt||0) - new Date(a.CreatedAt||0));
     }
 
+    const mobileView = window.matchMedia('(max-width: 767px)').matches;
     let desktopHtml = "";
     let mobileHtml = "";
 
@@ -1021,7 +1088,7 @@ function renderUsers() {
             concurrentTextMob = '<span class="text-gray-400 font-medium">未配置</span>';
         }
 
-        desktopHtml += `
+        if (!mobileView) desktopHtml += `
             <tr class="hover:bg-gray-50/50 dark:hover:bg-white/5 transition-all border-b border-gray-50 dark:border-white/5">
                 <td class="px-4 py-3 text-center whitespace-nowrap">
                     <input type="checkbox" value="${u.Id}" onchange="toggleSelectUser('${u.Id}', this.checked)" class="user-checkbox w-4 h-4 rounded text-brand-500 cursor-pointer" ${isChecked}>
@@ -1073,7 +1140,7 @@ function renderUsers() {
                 </td>
             </tr>`;
 
-        mobileHtml += `
+        if (mobileView) mobileHtml += `
             <div class="apple-card p-4 !rounded-2xl flex items-start gap-3 shadow-sm border border-gray-100 dark:border-white/5">
                 <input type="checkbox" value="${u.Id}" onchange="toggleSelectUser('${u.Id}', this.checked)" class="user-checkbox mt-1.5 w-4 h-4 rounded text-brand-500" ${isChecked}>
                 <div class="flex-1 min-w-0">
@@ -1110,7 +1177,6 @@ function renderUsers() {
 
     // 只渲染当前视口可见的列表：另一套（桌面表格 / 移动卡片）在隐藏状态下仍会占用大量 DOM 节点，
     // 手机端用户量大时会明显拖慢滚动；跨断点（如旋屏）时由下方 matchMedia 监听重新渲染。
-    const mobileView = window.matchMedia('(max-width: 767px)').matches;
     if (mobileView) {
         desktopBody.innerHTML = '';
         mobileBody.innerHTML = mobileHtml || '<div class="text-center py-8 text-gray-400 text-[13px]">无符合条件的用户</div>';
@@ -1148,6 +1214,8 @@ function toggleSelectAll(checkbox) {
 function updateStickyBar() {
     const bar = document.getElementById('batch-action-bar');
     const countSpan = document.getElementById('batch-count');
+    const scopeEl = document.getElementById('batch-scope-label');
+    if (scopeEl) scopeEl.textContent = '仅作用于「' + (CATEGORY_LABELS[currentCategory] || '常规') + '」类别';
     if (selectedUsers.size > 0) {
         countSpan.innerText = selectedUsers.size;
         bar.classList.remove('translate-y-24', 'translate-y-32', 'opacity-0');
@@ -1214,7 +1282,7 @@ async function batchAction(actionName, btn) {
         const res = await fetch('/api/manage/users/batch', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({ user_ids: Array.from(selectedUsers), action: actionName })
+            body: JSON.stringify({ user_ids: Array.from(selectedUsers), action: actionName, category: currentCategory })
         });
         const json = await res.json();
         if (json.status === 'success') {
@@ -1236,7 +1304,7 @@ async function toggleUserDisabled(uid, isDisabled) {
         const res = await fetch('/api/manage/users/batch', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({ user_ids: [uid], action })
+            body: JSON.stringify({ user_ids: [uid], action, category: currentCategory })
         });
         const json = await res.json();
         if (json.status === 'success') loadUsers();
@@ -1257,7 +1325,7 @@ async function batchPoints(btn) {
         const res = await fetch('/api/manage/users/batch', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({ user_ids: Array.from(selectedUsers), action: 'points_add', value: String(delta) })
+            body: JSON.stringify({ user_ids: Array.from(selectedUsers), action: 'points_add', value: String(delta), category: currentCategory })
         });
         const json = await res.json();
         if (json.status === 'success') {
@@ -1299,7 +1367,8 @@ async function batchQuota(btn) {
             body: JSON.stringify({
                 user_ids: Array.from(selectedUsers),
                 action: isSet ? 'req_quota_set' : 'req_quota_add',
-                value: String(n)
+                value: String(n),
+                category: currentCategory
             })
         });
         const json = await res.json();
@@ -1423,7 +1492,7 @@ async function submitBatchRenew(val) {
         const res = await fetch('/api/manage/users/batch', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({ user_ids: Array.from(selectedUsers), action: 'renew', value: finalValue })
+            body: JSON.stringify({ user_ids: Array.from(selectedUsers), action: 'renew', value: finalValue, category: currentCategory })
         });
         const json = await res.json();
         if (json.status === 'success') {
@@ -1560,7 +1629,6 @@ function switchEditTab(tabName) {
     });
 }
 
-function _srcName(w) { return w === 2 ? '追新' : '常规'; }
 function _cloneEditState(st) { return JSON.parse(JSON.stringify(st || {})); }
 
 function _blankEditState() {
@@ -1636,97 +1704,18 @@ function _applyEditFormState(st) {
     document.getElementById('edit-password').value = '';
 }
 
-function updateEditSourceUI() {
-    const has1 = !!editUsersIn[1];
-    const has2 = !!editUsersIn[2] && !!window.EMBY2_ENABLED;
-    const btn1 = document.getElementById('edit-src-btn-1');
-    const btn2 = document.getElementById('edit-src-btn-2');
-    const activeCls = 'bg-brand-500 text-white shadow';
-    const idleCls = 'text-gray-600 dark:text-gray-300 hover:bg-white/70 dark:hover:bg-white/10';
-    if (btn1) {
-        btn1.disabled = !has1;
-        btn1.className = 'px-3 py-1.5 rounded-lg text-[12px] font-bold transition-all '
-            + ((editSrc === 1 && has1) ? activeCls : idleCls)
-            + (!has1 ? ' opacity-40 cursor-not-allowed' : '');
-    }
-    if (btn2) {
-        btn2.disabled = !has2;
-        btn2.className = 'px-3 py-1.5 rounded-lg text-[12px] font-bold transition-all '
-            + ((editSrc === 2 && has2) ? activeCls : idleCls)
-            + (!has2 ? ' opacity-40 cursor-not-allowed' : '');
-    }
-    const hint = document.getElementById('edit-src-hint');
-    if (hint) {
-        if (has1 && has2) hint.textContent = '常规 / 追新配置相互独立；当前正在编辑「' + _srcName(editSrc) + '」，保存只写入该类型（密码两台同步）';
-        else if (has1) hint.textContent = '该账号仅在常规 Emby，保存只写入常规配置';
-        else if (has2) hint.textContent = '该账号仅在追新 Emby，保存只写入追新配置';
-        else hint.textContent = '未检测到该账号所在 Emby';
-    }
-    const sn = _srcName(editSrc);
+function updateEditScopeUI() {
+    const cat = editCategory || 'regular';
+    const lbl = CATEGORY_LABELS[cat] || '常规';
+    const isCommon = cat === 'common';
     const ds = document.getElementById('edit-disabled-scope');
-    if (ds) ds.textContent = '（' + sn + '独立）';
+    if (ds) ds.textContent = isCommon ? '（通用 · 两台同步）' : ('（' + lbl + '独立）');
     const cs = document.getElementById('edit-concurrent-scope');
-    if (cs) cs.textContent = sn + '独立';
+    if (cs) cs.textContent = isCommon ? '通用账号 · 面板并发写入常规台' : (lbl + '独立');
     const ss = document.getElementById('edit-stream-scope');
-    if (ss) ss.textContent = '（' + sn + '独立）';
-}
-
-async function _loadEditSource(w) {
-    const uid = document.getElementById('edit-userid').value;
-    try {
-        const res = await fetch("/api/manage/user/" + encodeURIComponent(uid) + "?which=" + w);
-        const json = await res.json();
-        if (json.status !== 'success' || !json.data) return false;
-        const data = json.data;
-        const st = _stateFromDetail(data);
-        editSrcCache[w] = { data: data, state: st, saved: _cloneEditState(st), draft: null, tpl: null };
-        if (data.InEmby1 !== undefined) editUsersIn[1] = !!data.InEmby1;
-        if (data.InEmby2 !== undefined) editUsersIn[2] = !!data.InEmby2 && !!window.EMBY2_ENABLED;
-        return true;
-    } catch (e) { return false; }
-}
-
-async function _renderEditSource(w) {
-    const cache = editSrcCache[w];
-    if (!cache) return false;
-    editSrc = w;
-    updateEditSourceUI();
-    const st = cache.draft ? cache.draft : cache.state;
-    _applyEditFormState(st);
-    const data = cache.data || {};
-    document.getElementById('edit-emby-id').textContent = data.EmbyUid || data.Id || '';
-    document.getElementById('edit-emby-name').textContent = data.Name || document.getElementById('edit-username').value || '—';
-    const pts = data.Points;
-    document.getElementById('edit-points').textContent = String(pts == null ? 0 : pts);
-    currentApplyTemplate = cache.tpl || null;
-    return true;
-}
-
-async function switchEditSource(w) {
-    w = parseInt(w, 10);
-    if (w !== 1 && w !== 2) return;
-    if (w === editSrc) return;
-    if (!editUsersIn[w]) return;
-    // 只把当前台未保存的输入存回当前台自己的内存草稿，不改动另一台的配置
-    if (editSrcCache[editSrc]) {
-        editSrcCache[editSrc].draft = _editFormState();
-        editSrcCache[editSrc].tpl = currentApplyTemplate;
-    }
-    if (!editSrcCache[w]) {
-        const ok = await _loadEditSource(w);
-        if (!ok) { updateEditSourceUI(); return; }
-    }
-    await _renderEditSource(w);
-}
-
-function revertEditSource() {
-    const cache = editSrcCache[editSrc];
-    if (!cache) return;
-    cache.draft = null;
-    cache.tpl = null;
-    currentApplyTemplate = null;
-    _applyEditFormState(cache.state);
-    updateEditSourceUI();
+    if (ss) ss.textContent = isCommon ? '（通用 · 两台同步）' : ('（' + lbl + '独立）');
+    const badge = document.getElementById('edit-emby-status-badge');
+    if (badge) badge.title = isCommon ? '通用账号：保存同时写入常规与追新' : ('当前类别：' + lbl);
 }
 
 async function openEditUserModal(uid) {
@@ -1735,8 +1724,10 @@ async function openEditUserModal(uid) {
     switchEditTab('basic');
 
     currentApplyTemplate = null;
-    editSrcCache = {};
-    editSrc = 1;
+    editCategory = userCategory(user);
+    // 类别决定保存目标：通用=两台一起写；常规=只写常规；追新=只写追新
+    editTargetWhich = editCategory === 'regular' ? 1 : (editCategory === 'fresh' ? 2 : null);
+    editBaseState = null;
 
     document.getElementById('edit-userid').value = uid;
     document.getElementById('edit-username').value = user.Name || '';
@@ -1746,10 +1737,8 @@ async function openEditUserModal(uid) {
     document.getElementById('edit-emby-id').textContent = user.Id || uid;
     document.getElementById('edit-emby1').checked = !!user.InEmby1;
     document.getElementById('edit-emby2').checked = !!user.InEmby2;
-    // 记录打开弹窗时的原始归属，保存时据此判断「哪台是这次新勾上的」
     editOriginIn1 = !!user.InEmby1;
     editOriginIn2 = !!user.InEmby2;
-    editUsersIn = { 1: editOriginIn1, 2: editOriginIn2 && !!window.EMBY2_ENABLED };
     const _stEl = document.getElementById('edit-emby-status-badge');
     if (_stEl) _stEl.textContent = user.EmbyStatus || '—';
     if (!window.EMBY2_ENABLED) {
@@ -1757,7 +1746,7 @@ async function openEditUserModal(uid) {
         if (wrap2 && wrap2.children[1]) wrap2.children[1].style.opacity = '.55';
     }
     _applyEditFormState(_blankEditState());
-    updateEditSourceUI();
+    updateEditScopeUI();
 
     const preview = document.getElementById('edit-avatar-preview');
     const avatarFb = document.getElementById('edit-avatar-fallback');
@@ -1774,44 +1763,39 @@ async function openEditUserModal(uid) {
     modal.classList.remove('hidden');
     setTimeout(() => { modal.classList.add('flex'); }, 10);
 
-    // 按账号实际所在的每台 Emby 分别拉取独立配置（常规/追新各一份，互不覆盖）
-    const targets = [];
-    if (editUsersIn[1]) targets.push(1);
-    if (editUsersIn[2]) targets.push(2);
-    if (!targets.length) targets.push(1);
-    for (const w of targets) { await _loadEditSource(w); }
-    // 详情返回的实时归属可能比列表新：补拉另一台
-    if (editUsersIn[2] && !editSrcCache[2] && window.EMBY2_ENABLED) await _loadEditSource(2);
-    if (editUsersIn[1] && !editSrcCache[1]) await _loadEditSource(1);
-
-    const firstSrc = editUsersIn[1] ? 1 : (editUsersIn[2] ? 2 : (editSrcCache[1] ? 1 : (editSrcCache[2] ? 2 : 1)));
-    if (!editSrcCache[firstSrc]) {
-        // 兜底：无 which 的老接口
+    // 只拉取当前类别对应的一份配置（通用账号取主实例的完整配置 + 两台归属）
+    let data = null;
+    try {
+        const qs = editTargetWhich === null ? '' : ('?which=' + editTargetWhich);
+        const res = await fetch("/api/manage/user/" + encodeURIComponent(uid) + qs);
+        const json = await res.json();
+        if (json.status === 'success' && json.data) data = json.data;
+    } catch (e) {}
+    if (!data && editTargetWhich !== null) {
         try {
             const res = await fetch("/api/manage/user/" + encodeURIComponent(uid));
             const json = await res.json();
-            if (json.status === 'success' && json.data) {
-                const st = _stateFromDetail(json.data);
-                editSrcCache[firstSrc] = { data: json.data, state: st, saved: _cloneEditState(st), draft: null, tpl: null };
-            }
+            if (json.status === 'success' && json.data) data = json.data;
         } catch (e) {}
     }
-    if (editSrcCache[firstSrc]) {
-        await _renderEditSource(firstSrc);
-        const d = editSrcCache[firstSrc].data || {};
-        if (d.InEmby1 !== undefined || d.Emby1Id !== undefined) {
-            const _in1 = (d.Emby1Id !== undefined) ? !!d.Emby1Id : !!d.InEmby1;
-            const _in2 = (d.Emby2Id !== undefined) ? !!d.Emby2Id : !!d.InEmby2;
+    if (data) {
+        const st = _stateFromDetail(data);
+        editBaseState = _cloneEditState(st);
+        _applyEditFormState(st);
+        document.getElementById('edit-emby-id').textContent = data.EmbyUid || data.Id || uid;
+        document.getElementById('edit-emby-name').textContent = data.Name || user.Name || '—';
+        const pts = data.Points;
+        document.getElementById('edit-points').textContent = String(pts == null ? 0 : pts);
+        if (data.InEmby1 !== undefined || data.Emby1Id !== undefined) {
+            const _in1 = (data.Emby1Id !== undefined) ? !!data.Emby1Id : !!data.InEmby1;
+            const _in2 = (data.Emby2Id !== undefined) ? !!data.Emby2Id : !!data.InEmby2;
             editOriginIn1 = _in1;
             editOriginIn2 = _in2;
-            editUsersIn = { 1: _in1, 2: _in2 && !!window.EMBY2_ENABLED };
             document.getElementById('edit-emby1').checked = _in1;
             document.getElementById('edit-emby2').checked = _in2;
-            updateEditSourceUI();
         }
-        if (_stEl && d.EmbyStatus) _stEl.textContent = d.EmbyStatus;
-    } else {
-        updateEditSourceUI();
+        if (_stEl && data.EmbyStatus) _stEl.textContent = data.EmbyStatus;
+        updateEditScopeUI();
     }
     populateTemplates('edit-template-select', uid);
 }
@@ -1856,10 +1840,11 @@ async function applyEditTemplate() {
     const tid = document.getElementById('edit-template-select').value;
     if (!tid) return;
     try {
-        // 按当前配置类型取模板在该台的独立配置；该台没有模板账号时回退主实例
-        let res = await fetch("/api/manage/user/" + encodeURIComponent(tid) + "?which=" + editSrc);
+        // 按当前用户类别取模板对应那台的配置；该台没有模板账号时回退主实例
+        const _tplQs = editTargetWhich === null ? '' : ("?which=" + editTargetWhich);
+        let res = await fetch("/api/manage/user/" + encodeURIComponent(tid) + _tplQs);
         let json = await res.json();
-        if (json.status !== 'success') {
+        if (json.status !== 'success' && _tplQs) {
             res = await fetch("/api/manage/user/" + encodeURIComponent(tid));
             json = await res.json();
         }
@@ -1892,9 +1877,8 @@ async function applyEditTemplate() {
                 par: document.getElementById('apply-opt-par').checked
             };
             currentApplyTemplate = _tpl;
-            if (editSrcCache[editSrc]) editSrcCache[editSrc].tpl = _tpl;
 
-            alert("✅ 已获得模板参数！请点击底部保存当前台生效");
+            alert("✅ 已获得模板参数！请点击底部保存配置生效");
         } else {
             alert("获取模板失败: " + (json.message || '未知错误'));
         }
@@ -1906,7 +1890,7 @@ async function submitEditUser() {
     const labelSpan = document.getElementById('save-user-text');
     const uid = document.getElementById('edit-userid').value;
     const isEnableAll = document.getElementById('edit-enable-all').checked;
-    const targetWhich = editSrc;
+    const targetWhich = editTargetWhich;
 
     // 勾选了原本不在的那台 Emby → 后端会在该台新建账号。Emby 密码不可读取，
     // 只能两端同时设成同一个值，所以这里必须先要到密码，否则建出来的号登不了。
@@ -1926,11 +1910,11 @@ async function submitEditUser() {
     }
     // 正在编辑的这台配置不能在同一个弹窗里被同时取消勾选
     if (targetWhich === 1 && _was1 && !_w1) {
-        alert("当前正在编辑「常规」配置，不能同时取消常规 Emby 账号；如需移除请先切换到「追新」保存。");
+        alert("当前正在编辑「常规」类别的账号，不能同时取消常规 Emby 账号。");
         return;
     }
     if (targetWhich === 2 && _was2 && !_w2) {
-        alert("当前正在编辑「追新」配置，不能同时取消追新 Emby 账号；如需移除请先切换到「常规」保存。");
+        alert("当前正在编辑「追新」类别的账号，不能同时取消追新 Emby 账号。");
         return;
     }
 
@@ -1939,10 +1923,9 @@ async function submitEditUser() {
         document.querySelectorAll('.lib-checkbox:checked').forEach(b => guids.push(b.value));
     }
 
-    // 当前台表单快照与打开/上次保存时的快照对比，用于只提交真正改过的共享字段
+    // 当前表单快照与打开时的快照对比，用于只提交真正改过的共享字段
     const cur = _editFormState();
-    const cache = editSrcCache[targetWhich] || {};
-    const base = cache.saved || cache.state || _blankEditState();
+    const base = editBaseState || _blankEditState();
     const quRaw = String(document.getElementById('edit-req-quota').value || '').trim();
     const giftRaw = String(document.getElementById('edit-gift-points').value || '').trim();
     const streamRaw = String(document.getElementById('edit-stream-limit').value || '').trim();
@@ -1954,7 +1937,7 @@ async function submitEditUser() {
         return isNaN(n) ? -1 : n;
     };
 
-    // 只提交「当前配置类型」的独立字段；共享字段仅在本台表单被改过时才提交。
+    // 只提交对应用户类别的字段；共享字段仅在被改过时才提交。通用账号 target_which=null 同步两台。
     const payload = {
         user_id: uid,
         target_which: targetWhich,
@@ -2021,7 +2004,7 @@ async function submitEditUser() {
     } catch (err) {}
     finally {
         saveBtn.disabled = false;
-        labelSpan.textContent = "保存本台配置";
+        labelSpan.textContent = "保存配置";
     }
 }
 
@@ -2173,11 +2156,13 @@ function previewFileAvatar() {
 function closeEditUserModal() {
     document.getElementById('edit-user-modal').classList.remove('flex');
     document.getElementById('edit-user-modal').classList.add('hidden');
-    // 关闭即丢弃未保存的各台内存草稿，避免下次打开串用
-    editSrcCache = {};
-    editSrc = 1;
+    // 关闭即丢弃未保存草稿，避免下次打开串用
+    editTargetWhich = null;
+    editCategory = 'regular';
+    editBaseState = null;
     currentApplyTemplate = null;
-    editUsersIn = { 1: false, 2: false };
+    editOriginIn1 = false;
+    editOriginIn2 = false;
     currentAvatarUrl = "";
     currentAvatarFile = null;
 }
@@ -2231,7 +2216,8 @@ async function submitBatchTemplate() {
                 value: tid,
                 copy_library: cLib,
                 copy_policy: cPol,
-                copy_parental: cPar
+                copy_parental: cPar,
+                category: currentCategory
             })
         });
         const json = await res.json();

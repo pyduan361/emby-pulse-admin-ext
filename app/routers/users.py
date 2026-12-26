@@ -128,6 +128,9 @@ class BatchActionModelLocal(BaseModel):
     copy_library: Optional[bool] = True
     copy_policy: Optional[bool] = True
     copy_parental: Optional[bool] = True
+    # 当前类别作用域：common=通用 / regular=常规 / fresh=追新；只对属于该类别的用户执行
+    category: Optional[str] = None
+    scope: Optional[str] = None
 
 class InviteBatchModelLocal(BaseModel):
     codes: List[str]
@@ -390,7 +393,49 @@ def _emby_status_fields(e1_id, e2_id):
         "Emby2Id": str(e2_id or ""),
         "EmbyStatus": em.status_text(in1, in2),
         "EmbyStatusShort": em.status_short(in1, in2),
+        "Category": _category_of_ids(e1_id, e2_id),
+        "CategoryLabel": CATEGORY_LABELS.get(_category_of_ids(e1_id, e2_id), "常规"),
     }
+
+
+CATEGORY_LABELS = {"common": "通用", "regular": "常规", "fresh": "追新"}
+
+def _normalize_category(value):
+    """把类别入参统一为 common / regular / fresh；无法识别返回空串。"""
+    s = str(value or "").strip().lower()
+    if s in ("common", "both", "通用", "通用账号", "两台", "all"):
+        return "common"
+    if s in ("regular", "1", "常规", "仅常规"):
+        return "regular"
+    if s in ("fresh", "2", "追新", "仅追新", "new"):
+        return "fresh"
+    return ""
+
+
+def _category_of_ids(e1_id, e2_id):
+    """按真实所在的 Emby 归类，三类互斥、不遗漏：两台都有=通用，仅常规=常规，仅追新=追新。"""
+    in1 = bool(str(e1_id or "").strip())
+    in2 = bool(str(e2_id or "").strip())
+    if in1 and in2:
+        return "common"
+    if in2:
+        return "fresh"
+    return "regular"
+
+
+def _category_by_uid():
+    """返回 uid -> 类别 映射（同时覆盖主键与两台真实 Id），用于批量操作校验作用域。"""
+    out = {}
+    try:
+        merged, _err = _merged_users()
+        for rec in (merged or []):
+            cat = _category_of_ids(rec.get("e1_id"), rec.get("e2_id"))
+            for key in (rec.get("primary_id"), rec.get("e1_id"), rec.get("e2_id")):
+                if key:
+                    out[str(key)] = cat
+    except Exception:
+        pass
+    return out
 
 
 # 各台 Emby 的「总资源量」（/Items/Counts）：带短缓存，列表接口每次刷新不必都打上游
@@ -690,6 +735,7 @@ def api_manage_users(request: Request):
 
             final_list.append({
                 "Id": uid, "Name": rec["name"], "LastLoginDate": u.get('LastLoginDate'),
+                "Category": status_fields["Category"], "CategoryLabel": status_fields["CategoryLabel"],
                 "IsDisabled": policy.get('IsDisabled', False), "IsAdmin": policy.get('IsAdministrator', False),
                 "ExpireDate": meta.get('expire_date'), "Note": meta.get('note'), "PrimaryImageTag": u.get('PrimaryImageTag'),
                 "EnableAllFolders": policy.get('EnableAllFolders', True),
@@ -735,8 +781,14 @@ def api_manage_users(request: Request):
                             meta["created_at"] = _hb
             except Exception:
                 pass
+        category_counts = {"common": 0, "regular": 0, "fresh": 0}
+        for _row in final_list:
+            _cat = str(_row.get("Category") or "regular")
+            if _cat in category_counts:
+                category_counts[_cat] += 1
         return {
             "status": "success", "data": final_list, "emby_url": public_host,
+            "category_counts": category_counts,
             "emby2_enabled": em.emby2_configured(),
             "emby2_url": em.public_host_of(2) if em.emby2_configured() else "",
             "emby1_url": em.public_host_of(1),
@@ -853,6 +905,8 @@ def api_get_single_user(user_id: str, request: Request, which: int = None):
                 "ExpireDate": meta_row['expire_date'] if meta_row and 'expire_date' in meta_row.keys() else None,
                 # ===== 多 Emby：当前展示的是哪一台的独立配置 =====
                 "Which": fetched_which,
+                "Category": _category_of_ids(e1_id, e2_id),
+                "CategoryLabel": CATEGORY_LABELS.get(_category_of_ids(e1_id, e2_id), "常规"),
                 "EmbyUid": inst_uid,
                 "MaxConcurrent1": _cap_by_emby["1"],
                 "MaxConcurrent2": _cap_by_emby["2"],
@@ -1375,7 +1429,7 @@ def api_manage_user_update(data: UserUpdateModelEx, request: Request):
                 _sets = ", ".join("%s = ?" % k for k in shared_updates.keys())
                 query_db("UPDATE users_meta SET %s WHERE user_id = ?" % _sets,
                          tuple(shared_updates.values()) + (canon,))
-        # 并发上限不同步：只写当前编辑的这台对应的那一行（另一台保持自己的值）
+        # 并发上限按台独立：只写当前编辑的这台对应的那一行（另一台保持自己的值）
         if "max_concurrent" in _fs:
             query_db("UPDATE users_meta SET max_concurrent = ? WHERE user_id = ?",
                      (data.max_concurrent, target_uid))
@@ -1670,6 +1724,37 @@ def api_manage_users_batch_progress(job_id: str, request: Request):
 @router.post("/api/manage/users/batch")
 def api_manage_users_batch(data: BatchActionModelLocal, request: Request):
     if not request.session.get("user"): return {"status": "error"}
+    # 类别作用域：只处理当前类别下的用户，跨类别提交的 id 直接忽略，避免误伤其它类别
+    _cat = _normalize_category(data.category or data.scope)
+    if _cat:
+        _cmap = _category_by_uid()
+        _scoped, _seen = [], set()
+        _skipped = 0
+
+        def _cat_of_uid(_uid):
+            _c = _cmap.get(str(_uid))
+            if _c:
+                return _c
+            try:
+                _ms = _member_ids(_uid)
+                _in1 = any(int(w) == 1 for w, _m in _ms)
+                _in2 = any(int(w) == 2 for w, _m in _ms)
+                return _category_of_ids("1" if _in1 else "", "2" if _in2 else "")
+            except Exception:
+                return ""
+
+        for _uid in data.user_ids:
+            _key = str(_uid)
+            if _key in _seen:
+                continue
+            if _cat_of_uid(_uid) == _cat:
+                _scoped.append(_uid)
+                _seen.add(_key)
+            else:
+                _skipped += 1
+        if not _scoped:
+            return {"status": "error", "message": "当前类别下没有可操作的用户"}
+        data.user_ids = _scoped
     if data.action == "apply_template":
         # 全量克隆：改成后台任务，立刻返回 job_id，前端轮询进度
         with _BATCH_JOBS_LOCK:

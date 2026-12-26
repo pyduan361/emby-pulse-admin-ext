@@ -751,7 +751,19 @@ def cmd_rebind(bot, cid, args, platform):
         old_name = row.get("old_username") or ""
         new_name = row.get("new_username") or ""
         approved = (code == "approved")
-        notified = bot_user._send_rebind_result(bot, target, approved, old_name, new_name)
+        _kind = row.get("kind") or "account"
+        notified = bot_user._send_rebind_result(bot, target, approved, old_name, new_name, _kind)
+        if approved and str(_kind) == "takeover":
+            try:
+                _old_cid = res.get("old_chat_id") or row.get("old_chat_id") or ""
+                if _old_cid:
+                    bot.send_message(
+                        str(_old_cid),
+                        f"ℹ️ <b>TG 绑定已调整</b>\n\n你的 Emby 账号 <b>{_e(new_name)}</b> 的 TG 绑定已由管理员改绑至新的 Telegram。\n当前 Telegram 已与账号解除绑定，如需继续使用请联系管理员。",
+                        platform="tg",
+                    )
+            except Exception:
+                pass
         if approved and res.get("weak_rec"):
             try:
                 from app.services import weak_pw_guard as _wpg
@@ -766,7 +778,11 @@ def cmd_rebind(bot, cid, args, platform):
             )
         except Exception:
             pass
-        if approved:
+        if approved and str(_kind) == "takeover":
+            tail = (
+                f"✅ 已同意换绑 TG #{rid}：原 TG 已解绑，新 TG 已绑定 <b>{_e(new_name)}</b>。"
+            )
+        elif approved:
             tail = (
                 f"✅ 已同意换绑 #{rid}：<b>{_e(old_name)}</b> → <b>{_e(new_name)}</b>\n"
                 f"已自动改绑为新账号并解绑原账号。"

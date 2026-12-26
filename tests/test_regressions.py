@@ -3212,19 +3212,19 @@ class BotStartKeyboardTest(unittest.TestCase):
     def test_unbound_keeps_register_and_bind_entries(self):
         kb = self._kb(bound=False, manage=False)
         flat = [b["callback_data"] for row in kb for b in row]
-        for k in ("u_reg_code", "u_create", "u_bind_help", "u_rebind"):
+        for k in ("u_reg_code", "u_create", "u_bind_help"):
             self.assertIn(k, flat)
-        # 未绑定面板不再提供「使用帮助」「工单」入口
-        for gone in ("u_help", "u_ticket", "p_members", "u_status", "p_req_new", "u_checkin", "u_count"):
+        # 未注册/未绑定不能换绑 TG，入口已删除；未绑定面板不再提供帮助/工单入口
+        for gone in ("u_rebind", "u_help", "u_ticket", "p_members", "u_status", "p_req_new", "u_checkin", "u_count"):
             self.assertNotIn(gone, flat)
 
     def test_unbound_keeps_create_entry_when_closed(self):
         kb = self._kb(bound=False, manage=False, reg_open=False)
         flat = [b["callback_data"] for row in kb for b in row]
         # 未开放普通注册时菜单不隐藏「创建账户」（点击由后端拒绝并提示），邀请码入口同样保留
-        for k in ("u_reg_code", "u_create", "u_bind_help", "u_rebind"):
+        for k in ("u_reg_code", "u_create", "u_bind_help"):
             self.assertIn(k, flat)
-        for gone in ("u_help", "u_ticket"):
+        for gone in ("u_rebind", "u_help", "u_ticket"):
             self.assertNotIn(gone, flat)
 
     def test_help_text_only_keeps_three_command_lines(self):
@@ -6372,6 +6372,57 @@ class MultiEmbyAdminOpsTest(unittest.TestCase):
             self.assertEqual(g1["data"]["MaxConcurrent"], 4)
             self.assertFalse(g1["data"]["IsDisabled"])
 
+    def test_manage_users_category_mapping_is_disjoint_and_complete(self):
+        self.emby.add(1, "alice", uid="e1_alice")
+        self.emby.add(2, "alice", uid="e2_alice")
+        self.emby.add(1, "bob", uid="e1_bob")
+        self.emby.add(2, "carol", uid="e2_carol")
+        from app.routers import users as U
+        with self._ctx():
+            resp = U.api_manage_users(self._req())
+        self.assertEqual(resp["status"], "success", resp)
+        rows = {u["Name"]: u for u in resp["data"]}
+        self.assertEqual(rows["alice"]["Category"], "common")
+        self.assertEqual(rows["alice"]["CategoryLabel"], "通用")
+        self.assertEqual(rows["bob"]["Category"], "regular")
+        self.assertEqual(rows["bob"]["CategoryLabel"], "常规")
+        self.assertEqual(rows["carol"]["Category"], "fresh")
+        self.assertEqual(rows["carol"]["CategoryLabel"], "追新")
+        self.assertEqual(resp["category_counts"], {"common": 1, "regular": 1, "fresh": 1})
+
+    def test_batch_category_scope_only_affects_current_category(self):
+        from app.routers import users as U
+        from app.core import emby_multi as em
+        self.emby.add(1, "alice", uid="e1_alice")
+        self.emby.add(2, "alice", uid="e2_alice")   # 通用
+        self.emby.add(1, "bob", uid="e1_bob")       # 常规
+        with self._ctx(), mock.patch.object(em, "query_db", side_effect=self.db.q):
+            em._save_link("alice", emby1_id="e1_alice", emby2_id="e2_alice", primary_id="e1_alice", q=self.db.q)
+            em._save_link("bob", emby1_id="e1_bob", emby2_id=None, primary_id="e1_bob", q=self.db.q)
+            # 当前类别=常规，即使提交里混入通用用户 alice，也只能处理 bob
+            out = U.api_manage_users_batch(
+                U.BatchActionModelLocal(user_ids=["e1_alice", "e1_bob"], action="disable", category="regular"),
+                self._req())
+            self.assertEqual(out["status"], "success", out)
+            self.assertTrue(self.emby.users[1]["e1_bob"]["Policy"].get("IsDisabled"))
+            self.assertFalse(self.emby.users[1]["e1_alice"]["Policy"].get("IsDisabled"),
+                             "常规类别批量操作不得影响通用类别用户")
+            self.assertFalse(self.emby.users[2]["e2_alice"]["Policy"].get("IsDisabled"),
+                             "常规类别批量操作不得影响通用类别用户")
+            # 当前类别=通用：只处理 alice（两台都改），不影响 bob
+            U.api_manage_users_batch(
+                U.BatchActionModelLocal(user_ids=["e1_alice", "e1_bob"], action="enable", category="common"),
+                self._req())
+            self.assertFalse(self.emby.users[1]["e1_alice"]["Policy"].get("IsDisabled"))
+            self.assertFalse(self.emby.users[2]["e2_alice"]["Policy"].get("IsDisabled"))
+            self.assertTrue(self.emby.users[1]["e1_bob"]["Policy"].get("IsDisabled"),
+                            "通用类别批量操作不得影响常规类别用户")
+            # 只提交其它类别用户时直接拒绝，不误伤
+            bad = U.api_manage_users_batch(
+                U.BatchActionModelLocal(user_ids=["e1_bob"], action="disable", category="fresh"),
+                self._req())
+            self.assertEqual(bad["status"], "error")
+
     def test_frontend_exposes_emby_status_and_scope_controls(self):
         users_tpl = open(os.path.join(TEMPLATES_DIR, "users.html"), encoding="utf-8").read()
         me_tpl = open(os.path.join(TEMPLATES_DIR, "me.html"), encoding="utf-8").read()
@@ -6383,12 +6434,18 @@ class MultiEmbyAdminOpsTest(unittest.TestCase):
                   "id=\"invite-emby-scope\"", "emby_scope:", "emby1: document.getElementById('edit-emby1').checked",
                   "emby2: document.getElementById('edit-emby2').checked"):
             self.assertIn(k, users_tpl)
-        # 编辑弹窗：常规 / 追新分离设置（按台独立查看/编辑/保存 + 还原本台，不改另一台）
-        for k in ("id=\"edit-source-switch\"", "id=\"edit-src-btn-1\"", "id=\"edit-src-btn-2\"",
-                  "switchEditSource(1)", "switchEditSource(2)", "revertEditSource()",
-                  "id=\"revert-src-btn\"", "id=\"edit-disabled-scope\"",
-                  "id=\"edit-concurrent-scope\"", "id=\"edit-stream-scope\"",
-                  "editSrcCache", "target_which:", "?which=", "保存本台配置"):
+        # 用户管理页：通用 / 常规 / 追新 三个类别切换按钮，选中态清晰，列表只展示当前类别
+        for k in ("id=\"category-tabs\"", "id=\"cat-btn-common\"", "id=\"cat-btn-regular\"",
+                  "id=\"cat-btn-fresh\"", "setCategory('common')", "setCategory('regular')",
+                  "setCategory('fresh')", "userCategory", "aria-selected", "syncCategoryTabs",
+                  "id=\"batch-scope-label\"", "category: currentCategory", "仅作用于"):
+            self.assertIn(k, users_tpl)
+        # 配置弹窗内不再按常规/追新拆分类型；保存目标由用户类别决定
+        for gone in ("edit-source-switch", "switchEditSource", "revertEditSource",
+                     "editSrcCache", "保存本台配置"):
+            self.assertNotIn(gone, users_tpl)
+        for k in ("id=\"edit-disabled-scope\"", "id=\"edit-concurrent-scope\"",
+                  "id=\"edit-stream-scope\"", "target_which:", "?which=", "保存配置"):
             self.assertIn(k, users_tpl)
         # 用户端：用户名后展示所在 Emby 状态
         self.assertIn("id=\"me-emby-badge\"", me_tpl)
@@ -11206,3 +11263,86 @@ class BotLatencyOptimizationTest(unittest.TestCase):
         # 同一会话仍串行：拿到的锁对象一致
         self.assertIs(b._chat_lock("c9"), b._chat_lock("c9"))
         self.assertIsNot(b._chat_lock("c9"), b._chat_lock("c10"))
+
+class RebindApprovalGuardTest(unittest.TestCase):
+    """换绑 TG 必须管理员审批；未批准不得改绑定；未注册不显示换绑入口。"""
+
+    def _cleanup(self, chats=(), uids=()):
+        from app.core.database import query_db
+        try:
+            from app.services import bot_user as BU
+            BU.ensure_bind_schema()
+            BU.ensure_rebind_schema()
+        except Exception:
+            pass
+        for c in chats:
+            try:
+                query_db("DELETE FROM tg_bindings WHERE chat_id = ?", (str(c),))
+                query_db("DELETE FROM rebind_requests WHERE chat_id = ?", (str(c),))
+            except Exception:
+                pass
+
+    def test_unbound_rebind_entry_removed_and_handler_refuses(self):
+        from app.services import bot_user as BU
+        bot = mock.Mock()
+        kb = BU._start_kb("700001")["inline_keyboard"] if False else None
+        with mock.patch.object(BU, "get_binding", return_value=None), \
+                mock.patch.object(BU, "_can_manage", return_value=False), \
+                mock.patch.object(BU, "_em2_on", return_value=False):
+            kb = BU._start_kb("700001")["inline_keyboard"]
+        flat = [b.get("callback_data") for row in kb for b in row]
+        self.assertNotIn("u_rebind", flat)
+        self.assertIn("u_bind_help", flat)
+        with mock.patch.object(BU, "get_binding", return_value=None), \
+                mock.patch.object(BU, "_say") as say:
+            BU._rebind(bot, "700001", "tg")
+        txt = say.call_args[0][2]
+        self.assertIn("未", txt)
+        self.assertIn("不能换绑", txt)
+
+    def test_binding_existing_emby_user_to_other_tg_requires_approval(self):
+        from app.services import bot_user as BU
+        from app.core.database import query_db
+        holder, newcomer = "700101", "700102"
+        uid = "rebind_shared_u1"
+        self._cleanup(chats=(holder, newcomer))
+        try:
+            BU._save_binding(holder, uid, "shareduser")
+            # 直接写入必须被拦截
+            with self.assertRaises(ValueError):
+                BU._save_binding(newcomer, uid, "shareduser")
+            holder_row = query_db("SELECT * FROM tg_bindings WHERE chat_id = ?", (holder,), one=True)
+            self.assertIsNotNone(holder_row)
+            fake_bot = mock.Mock()
+            with mock.patch.object(BU, "_notify_admins", return_value=1):
+                BU._submit_takeover_with_user(
+                    fake_bot, newcomer, "tg", holder_row,
+                    {"Id": uid, "Name": "shareduser"}, "shareduser", weak_pw=False)
+            # 未获批前：原绑定不动，新 TG 仍未绑定，申请为待审核
+            self.assertIsNotNone(query_db("SELECT 1 FROM tg_bindings WHERE chat_id = ? AND user_id = ?", (holder, uid), one=True))
+            self.assertIsNone(query_db("SELECT 1 FROM tg_bindings WHERE chat_id = ?", (newcomer,), one=True))
+            req = query_db("SELECT * FROM rebind_requests WHERE chat_id = ? AND status = 'pending' ORDER BY id DESC", (newcomer,), one=True)
+            self.assertIsNotNone(req)
+            self.assertEqual(req["kind"], "takeover")
+            # 拒绝：绑定关系保持不变
+            res = BU._apply_rebind_decision(req["id"], False, "admin1")
+            self.assertTrue(res.get("ok"))
+            self.assertEqual(res.get("code"), "rejected")
+            self.assertIsNotNone(query_db("SELECT 1 FROM tg_bindings WHERE chat_id = ? AND user_id = ?", (holder, uid), one=True))
+            self.assertIsNone(query_db("SELECT 1 FROM tg_bindings WHERE chat_id = ?", (newcomer,), one=True))
+            # 重新提交并由管理员同意：旧 TG 解绑，新 TG 绑定
+            with mock.patch.object(BU, "_notify_admins", return_value=1):
+                BU._submit_takeover_with_user(
+                    fake_bot, newcomer, "tg", holder_row,
+                    {"Id": uid, "Name": "shareduser"}, "shareduser", weak_pw=False)
+            req2 = query_db("SELECT * FROM rebind_requests WHERE chat_id = ? AND status = 'pending' ORDER BY id DESC", (newcomer,), one=True)
+            self.assertIsNotNone(req2)
+            res2 = BU._apply_rebind_decision(req2["id"], True, "admin1")
+            self.assertTrue(res2.get("ok"), res2)
+            self.assertEqual(res2.get("code"), "approved")
+            self.assertEqual(res2.get("old_chat_id"), holder)
+            self.assertIsNone(query_db("SELECT 1 FROM tg_bindings WHERE chat_id = ?", (holder,), one=True))
+            self.assertIsNotNone(query_db("SELECT 1 FROM tg_bindings WHERE chat_id = ? AND user_id = ?", (newcomer, uid), one=True))
+        finally:
+            self._cleanup(chats=(holder, newcomer))
+
