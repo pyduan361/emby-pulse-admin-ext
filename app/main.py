@@ -45,8 +45,14 @@ init_db()
 def _prewarm_users():
     """启动后台预热：用户缓存、报表、求片与运维页面常用数据。"""
     try:
-        from app.core.users_cache import get_users
+        from app.core.users_cache import get_users, start_warmer
+        start_warmer()   # 后台每 40s 刷新一次 /Users，缓存始终新鲜，Bot 不再同步等 Emby
         get_users()
+    except Exception:
+        pass
+    try:
+        from app.core.users_cache import start_warmer as _sw2
+        _sw2()
     except Exception:
         pass
     try:

@@ -238,11 +238,14 @@ class _TgNetwork:
         return list(self._ips)
 
     def rotate(self):
-        """连接失败后换下一条线路，并置脏等下次强制刷新。"""
+        """连接失败后换下一条线路。
+
+        不再把 _ts 置 0：之前每次断连都会强制重新走一遍 DoH，线路切换本身
+        只要换 IP 顺序即可，保留原线路池有效期能省掉一次 DNS 往返。
+        """
         with self._lock:
             if len(self._ips) > 1:
                 self._ips.append(self._ips.pop(0))
-            self._ts = 0.0
             return self._ips[0] if self._ips else None
 
     def current(self):
@@ -892,6 +895,8 @@ class NotificationBot:
         try:
             if frm:
                 bot_user.set_tg_from(frm)
+                # TG 用户名/昵称刷新放到工作线程做，轮询线程只负责收消息
+                bot_user.touch_tg_profile(cid, frm)
         except Exception:
             pass
         lk = self._chat_lock(cid)
@@ -2809,7 +2814,7 @@ class NotificationBot:
                             r = requests.post(
                                 f"https://api.telegram.org/bot{token}/sendPhoto", data=data,
                                 files={"photo": ("image.jpg", io.BytesIO(photo_bytes), "image/jpeg")},
-                                proxies=self._get_proxies(), timeout=(4, 10))
+                                proxies=self._get_proxies(), timeout=(3, 8))
                             sent = (r.status_code == 200)
                             if not sent:
                                 try:
@@ -2906,7 +2911,7 @@ class NotificationBot:
         for attempt in range(3):
             try:
                 r = requests.post(f"https://api.telegram.org/bot{token}/sendMessage", json=params,
-                                  proxies=self._get_proxies(), timeout=(4, 8))
+                                  proxies=self._get_proxies(), timeout=(3, 6))
             except Exception as e:
                 self._last_send_err = _safe_err(e)
                 if attempt < 2:
@@ -3004,10 +3009,8 @@ class NotificationBot:
                             # 顺手把 TG 用户名/昵称落库：用户改 @username 后，下一条消息就同步过来
                             try:
                                 _frm = u["message"].get("from") or {}
-                                bot_user.set_tg_from(_frm)
-                                bot_user.touch_tg_profile(cid, _frm)
                             except Exception:
-                                pass
+                                _frm = {}
                             # 入队给独立工作线程处理：即使查库/请求 Emby 偶发慢，
                             # 轮询线程也不会被卡住，后续消息与按钮还能继续收。
                             _mt = u["message"].get("text", "")
@@ -3026,10 +3029,10 @@ class NotificationBot:
             # 全部静默吞掉，表现为「日志说已就绪、但 bot 完全不回话」，无法排查。
             except Exception as e:
                 is_net = isinstance(e, (requests.exceptions.ConnectionError, requests.exceptions.Timeout))
-                if is_net and isinstance(e, requests.exceptions.ReadTimeout):
-                    # 长轮询连接被中间设备掐断很常见：换线路后尽快重连，不长时间退避，
-                    # 否则一次 ReadTimeout 会把 bot 冻住十几秒到一分钟。
-                    backoff = 1
+                if is_net:
+                    # 长轮询连接被中间设备掐断/Connection reset 很常见：换线路后立刻重连，
+                    # 不退避太久，否则用户消息会被白白拖慢几秒。
+                    backoff = 0.6
                 else:
                     backoff = min(backoff * 2, 30) if backoff >= 3 else (2 if backoff < 2 else 4)
                 if is_net:

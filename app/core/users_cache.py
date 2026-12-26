@@ -342,3 +342,38 @@ def stats():
             "refreshing": _REFRESHING,
             "last_err": _ERR,
         }
+
+# ----- 后台保温线程：让 /Users 缓存始终在 TTL 内，Bot 首条命令/管理员校验不再同步等 Emby -----
+_WARMER_STARTED = False
+_WARMER_LOCK = threading.Lock()
+WARM_INTERVAL = 40.0
+
+
+def _warmer_loop(interval=WARM_INTERVAL):
+    while True:
+        try:
+            with _LOCK:
+                ts = _TS
+            _refresh_now(seen_ts=ts)
+        except Exception:
+            pass
+        try:
+            from app.core.config import cfg
+            if (cfg.get("emby2_host") or "").strip() and (cfg.get("emby2_api_key") or "").strip():
+                with _LOCK:
+                    ts2 = _TS2
+                _refresh_now2(seen_ts=ts2)
+        except Exception:
+            pass
+        time.sleep(interval)
+
+
+def start_warmer(interval=WARM_INTERVAL):
+    """幂等启动后台保温线程（只开一个）。"""
+    global _WARMER_STARTED
+    with _WARMER_LOCK:
+        if _WARMER_STARTED:
+            return
+        _WARMER_STARTED = True
+    threading.Thread(target=_warmer_loop, args=(interval,), daemon=True,
+                     name="users-cache-warmer").start()

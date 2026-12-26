@@ -11299,6 +11299,96 @@ class BotLatencyOptimizationTest(unittest.TestCase):
         self.assertIs(b._chat_lock("c9"), b._chat_lock("c9"))
         self.assertIsNot(b._chat_lock("c9"), b._chat_lock("c10"))
 
+class BotSlowReplyMitigationTest(unittest.TestCase):
+    """Bot 回复慢专项：首条命令不等 Emby、图片面板变小、改页断连重试不空等。"""
+
+    def test_tg_api_post_retries_network_error_with_short_timeout(self):
+        from app.services import bot_user as BU
+        calls = []
+        ok = mock.Mock(status_code=200, content=b'{"ok":true}')
+
+        def fake_post(url, json=None, proxies=None, timeout=None, **kw):
+            calls.append(timeout)
+            if len(calls) == 1:
+                raise __import__("requests").exceptions.ConnectionError("Connection reset by peer")
+            return ok
+
+        def _cfg(k, d=None):
+            return {"tg_bot_token": "1:t"}.get(k, d)
+
+        with mock.patch.object(BU.requests, "post", side_effect=fake_post), \
+                mock.patch.object(BU.time, "sleep", return_value=None), \
+                mock.patch.object(BU.cfg, "get", side_effect=_cfg):
+            r, err = BU._tg_api_post("sendMessage", {"chat_id": "1", "text": "x"}, retries=2)
+        self.assertIsNone(err)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0], (3, 6), "发送/改页用短超时，避免断连时干等十几秒")
+
+    def test_edit_in_place_network_error_does_not_try_other_method(self):
+        from app.services import bot_user as BU
+        BU._edit_begin("c1", 10, "tg", photo=True)
+        ctx = BU._edit_active("c1", "tg")
+        err = __import__("requests").exceptions.ConnectionError("reset")
+        with mock.patch.object(BU, "_tg_api_post", return_value=(None, err)) as post, \
+                mock.patch.object(BU.cfg, "get", side_effect=lambda k, d=None: "1:t" if k == "tg_bot_token" else d):
+            ok = BU._try_edit_in_place(ctx, "hello", {"inline_keyboard": []})
+        self.assertFalse(ok)
+        self.assertEqual(post.call_count, 1, "网络失败后不应再尝试另一个方法白等一轮")
+        self.assertEqual(post.call_args[0][0], "editMessageCaption")
+
+    def test_banner_prefers_compressed_jpg(self):
+        import os
+        from app.services import bot_user as BU
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        jpg = os.path.join(root, "assets", "start_banner.jpg")
+        png = os.path.join(root, "assets", "start_banner.png")
+        self.assertTrue(os.path.exists(jpg), "应提供压缩后的 jpg 主面板图")
+        if os.path.exists(png):
+            self.assertLess(os.path.getsize(jpg), os.path.getsize(png) // 2,
+                            "jpg 主面板应远小于原来的 570KB PNG，减少上传耗时")
+        self.assertIn("start_banner.jpg", BU._BANNER_CANDIDATES[0])
+
+    def test_users_cache_warmer_keeps_cache_warm(self):
+        from app.core import users_cache as uc
+        started = []
+        with mock.patch.object(uc.threading, "Thread") as th, \
+                mock.patch.object(uc, "_WARMER_STARTED", False):
+            th.side_effect = lambda **kw: started.append(kw) or mock.Mock()
+            uc.start_warmer()
+            uc.start_warmer()
+        self.assertEqual(len(started), 1, "保温线程只启动一次")
+        self.assertEqual(started[0].get("name"), "users-cache-warmer")
+        src = open(uc.__file__, encoding="utf-8").read()
+        self.assertIn("start_warmer()", open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app", "main.py"), encoding="utf-8").read())
+        self.assertIn("_refresh_now(seen_ts=ts)", src)
+
+    def test_emby_admin_absent_from_cache_does_not_hit_network(self):
+        from app.services import bot_user as BU
+        BU._emby_admin_cache.clear()
+        b = {"user_id": "u1", "username": "n", "emby_src": "1", "emby1_id": "u1"}
+        with mock.patch.object(BU, "get_binding", return_value=b), \
+                mock.patch.object(BU, "_bind_whichs", return_value=[1]), \
+                mock.patch.object(BU, "_bind_uid", return_value="u1"), \
+                mock.patch.object(BU.cfg, "get", side_effect=lambda k, d=None: {"emby_host": "http://e", "emby_api_key": "k"}.get(k, d)), \
+                mock.patch("app.core.users_cache.get_users", return_value=([{"Id": "other", "Policy": {}}], None)), \
+                mock.patch.object(BU.requests, "get") as rget:
+            self.assertFalse(BU._emby_admin("c1"))
+        rget.assert_not_called()
+        BU._emby_admin_cache.clear()
+
+    def test_tgnet_rotate_keeps_pool_ttl(self):
+        from app.services.bot_service import tgnet
+        old_ips, old_ts = list(tgnet._ips), tgnet._ts
+        try:
+            tgnet._ips = ["1.1.1.1", "2.2.2.2"]
+            tgnet._ts = 12345.0
+            tgnet.rotate()
+            self.assertEqual(tgnet._ips[0], "2.2.2.2")
+            self.assertEqual(tgnet._ts, 12345.0, "换线路不应清空线路池有效期，避免每次断连都重走 DoH")
+        finally:
+            tgnet._ips, tgnet._ts = old_ips, old_ts
+
+
 class RebindApprovalGuardTest(unittest.TestCase):
     """换绑 TG 必须管理员审批；未批准不得改绑定；未注册不显示换绑入口。"""
 

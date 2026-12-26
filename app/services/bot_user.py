@@ -881,8 +881,50 @@ def _edit_active(cid, platform="tg"):
     return ctx
 
 
+def _safe_err(e):
+    try:
+        t = str(e) or type(e).__name__
+        return t[:160]
+    except Exception:
+        return "error"
+
+
+def _tg_api_post(method, payload, token=None, timeout=(3, 6), retries=2):
+    """Telegram Bot API POST（带短超时 + 断连换线路重试）。
+
+    返回 (response|None, err|None)。网络类错误会立刻换线路重试；
+    4xx 等业务错误不重试，由调用方按 description 判断。
+    """
+    token = token or str(cfg.get("tg_bot_token") or "").strip()
+    if not token:
+        return None, "no_token"
+    proxy = cfg.get("proxy_url")
+    proxies = {"http": proxy, "https": proxy} if proxy else None
+    url = f"https://api.telegram.org/bot{token}/{method}"
+    last_err = None
+    for att in range(max(1, int(retries))):
+        try:
+            r = requests.post(url, json=payload, proxies=proxies, timeout=timeout)
+            return r, None
+        except Exception as e:
+            last_err = e
+            if att < retries - 1:
+                try:
+                    from app.services.bot_service import tgnet as _tgnet
+                    _tgnet.rotate()
+                except Exception:
+                    pass
+                time.sleep(0.2)
+    return None, last_err
+
+
 def _try_edit_in_place(ctx, text, keyboard=None):
-    """把被点的那条消息原地改成新页面（文字页 editMessageText / 图文主面板 editMessageCaption）。"""
+    """把被点的那条消息原地改成新页面（文字页 editMessageText / 图文主面板 editMessageCaption）。
+
+    网络断开时在同一方法上快速换线路重试一次（不再串联尝试另一个方法——对图片消息
+    editMessageText 必然 400，会白等一轮再改发整条新消息）；只有 Telegram 明确返回
+    「不是这种消息」类业务错误时才换另一个方法。
+    """
     token = str(cfg.get("tg_bot_token") or "").strip()
     if not token:
         return False
@@ -896,25 +938,33 @@ def _try_edit_in_place(ctx, text, keyboard=None):
             payload["disable_web_page_preview"] = True
         else:
             payload["caption"] = text
+        r, err = _tg_api_post(method, payload, token=token, timeout=(3, 6), retries=2)
+        if err is not None or r is None:
+            logger.warning(f"[面板] 原地改页异常 {method}: {_safe_err(err)}")
+            return False
         try:
-            r = requests.post(f"https://api.telegram.org/bot{token}/{method}",
-                              json=payload, timeout=10)
             data = r.json() if r.content else {}
-            if r.status_code == 200 and data.get("ok"):
-                ctx["used"] = True
-                return True
-            desc = str(data.get("description") or "")
-            low = desc.lower()
-            if "message is not modified" in low:
-                ctx["used"] = True
-                return True
-            if any(k in low for k in ("message can't be edited", "message to edit not found",
-                                      "chat_write_forbidden", "message_id_invalid",
-                                      "caption is too long", "caption too long",
-                                      "message_too_long")):
-                return False
-        except Exception as e:
-            logger.warning(f"[面板] 原地改页异常 {method}: {e}")
+        except Exception:
+            data = {}
+        if r.status_code == 200 and data.get("ok"):
+            ctx["used"] = True
+            return True
+        desc = str(data.get("description") or "")
+        low = desc.lower()
+        if "message is not modified" in low:
+            ctx["used"] = True
+            return True
+        if any(k in low for k in ("message can't be edited", "message to edit not found",
+                                  "chat_write_forbidden", "message_id_invalid",
+                                  "caption is too long", "caption too long",
+                                  "message_too_long")):
+            return False
+        # 「没有文字/没有图片说明」这类才说明方法选错了，换下一个方法
+        if any(k in low for k in ("there is no text", "no text in the message",
+                                  "there is no caption", "no caption in the message",
+                                  "wrong file identifier", "message is a photo")):
+            continue
+        return False
     return False
 
 
@@ -939,20 +989,24 @@ def _say_page(bot, cid, platform, text, keyboard=None):
                 "disable_web_page_preview": True}
         if keyboard:
             body["reply_markup"] = keyboard
-        try:
-            r = requests.post(f"https://api.telegram.org/bot{token}/sendMessage",
-                              json=body, timeout=10)
-            data = r.json() if r.content else {}
+        r, err = _tg_api_post("sendMessage", body, token=token, timeout=(3, 6), retries=2)
+        if err is not None or r is None:
+            logger.warning(f"[面板] 页面发送异常 chat={cid}: {_safe_err(err)}")
+        else:
+            try:
+                data = r.json() if r.content else {}
+            except Exception:
+                data = {}
             if r.status_code == 200 and data.get("ok"):
                 return (data.get("result") or {}).get("message_id")
             logger.warning(f"[面板] 页面发送失败 chat={cid}: {data.get('description') or r.status_code}")
-        except Exception as e:
-            logger.warning(f"[面板] 页面发送异常 chat={cid}: {e}")
     _say(bot, cid, text, platform, keyboard)
     return None
 
 
 _BANNER_CANDIDATES = (
+    "/app/assets/start_banner.jpg",
+    os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "assets", "start_banner.jpg"),
     "/app/assets/start_banner.png",
     os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "assets", "start_banner.png"),
 )
@@ -4828,8 +4882,8 @@ def _emby_user_total() -> int:
             pass
     if _em2_on():
         try:
-            from app.core import emby_multi as _em
-            _take(_em._fetch_users(2))
+            from app.core import users_cache as _uc2
+            _take((_uc2.get_users2() or [None])[0])
         except Exception:
             pass
     if got:
@@ -5474,6 +5528,7 @@ def _emby_admin(cid) -> bool:
                 _key0 = str(_cfg0.get("emby_api_key") or "").strip()
         except Exception:
             _host0, _key0 = "", ""
+        _users = None
         if _host0 and _key0:
             try:
                 from app.core import users_cache as _uc
@@ -5489,15 +5544,21 @@ def _emby_admin(cid) -> bool:
             except Exception:
                 decided = False
         if not decided:
-            try:
-                r = requests.get(
-                    f"{_emby_base(w)}/emby/Users/{uid}", headers=_emby_headers(w), timeout=3
-                )
-                if r.status_code == 200:
-                    one = bool((r.json().get("Policy") or {}).get("IsAdministrator"))
-                    decided = True
-            except Exception as e:
-                logger.warning(f"[面板] 查询 Emby 管理员身份失败({SRC_LABEL.get(w, w)}): {e}")
+            # 全站用户缓存可用但查不到该账号：视为普通用户/账号不存在，不再同步打一次 Emby
+            # （否则每个缓存里没有的 uid 都要多等一次 3s 超时，/start 会明显变卡）
+            if _users:
+                decided = True
+                one = False
+            else:
+                try:
+                    r = requests.get(
+                        f"{_emby_base(w)}/emby/Users/{uid}", headers=_emby_headers(w), timeout=2.5
+                    )
+                    if r.status_code == 200:
+                        one = bool((r.json().get("Policy") or {}).get("IsAdministrator"))
+                        decided = True
+                except Exception as e:
+                    logger.warning(f"[面板] 查询 Emby 管理员身份失败({SRC_LABEL.get(w, w)}): {e}")
         if decided:
             with _emby_admin_lock:
                 _emby_admin_cache[key] = (now, one)
