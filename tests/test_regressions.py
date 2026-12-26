@@ -3126,6 +3126,7 @@ class BotStartKeyboardTest(unittest.TestCase):
         binding = {"user_id": 1, "username": "u"} if bound else None
         with mock.patch.object(BU, "get_binding", return_value=binding), \
                 mock.patch.object(BU, "_can_manage", return_value=manage), \
+                mock.patch.object(BU, "_em2_on", return_value=False), \
                 mock.patch.object(BU, "_reg_allowed", return_value=reg_open):
             return BU._start_kb("10001")["inline_keyboard"]
 
@@ -10199,6 +10200,16 @@ class Round6TicketsTest(unittest.TestCase):
         row = self.TK.get_ticket(t["id"])
         self.assertEqual(row["status"], 2)
         self.assertEqual(row["admin_reply"], "已补发签到")
+        # 删除工单：update_ticket 必须返回布尔（曾因解包 bool 抛 TypeError 导致接口 500）
+        class _DelReq:
+            session = {"user": {"id": "adm", "name": "admin", "is_admin": True}}
+            async def json(self_inner):
+                return {"id": t["id"], "action": "delete"}
+
+        dd = asyncio.run(TR.manage_ticket_action(_DelReq()))
+        self.assertEqual(dd.get("status"), "success")
+        self.assertFalse(self.TK.get_ticket(t["id"]))
+        self.assertIs(False, self.TK.update_ticket(t["id"], "delete"))
         # 非管理员不可访问
         class _MemberReq:
             session = {"req_user": {"Id": "tk_test_u2", "Name": "tktest_bob"}}

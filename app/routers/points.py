@@ -4,6 +4,7 @@ import time
 import random
 import json
 import os
+import requests
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
 from typing import List, Optional

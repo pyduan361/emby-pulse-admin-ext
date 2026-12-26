@@ -150,8 +150,7 @@ def list_all_tickets(status=None, limit=200) -> list:
 def update_ticket(tid, action, reply=None) -> bool:
     ensure_schema()
     if str(action) == "delete":
-        ok, _err = _exec("DELETE FROM support_tickets WHERE id = ?", (int(tid),))
-        return ok
+        return _delete(tid)
     st = STATUS_ACTION.get(str(action))
     if st is None:
         return False
@@ -164,6 +163,22 @@ def update_ticket(tid, action, reply=None) -> bool:
         "UPDATE support_tickets SET status = ?, updated_at = ? WHERE id = ?",
         (st, _now(), int(tid)),
     )
+
+
+def _delete(tid) -> bool:
+    """删除指定工单；仅当确实删到行时返回 True。"""
+    import sqlite3
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    try:
+        cur = conn.execute("DELETE FROM support_tickets WHERE id = ?", (int(tid),))
+        conn.commit()
+        return (cur.rowcount or 0) > 0
+    except Exception as e:
+        conn.rollback()
+        logger.warning(f"[工单] 删除失败: {e}")
+        return False
+    finally:
+        conn.close()
 
 
 def _exec(sql, params) -> bool:
