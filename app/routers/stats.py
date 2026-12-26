@@ -404,9 +404,25 @@ def api_top_movies(request: Request, user_id: Optional[str] = None, category: st
     try:
         is_admin = bool((request.session.get('user') or {}).get('is_admin')) if request is not None else False
         if not is_admin:
-            uid = str((request.session.get('req_user') or {}).get('Id') or '')
-            if not uid: raise HTTPException(status_code=401, detail='请先登录')
-            user_id = uid
+            # 会员永远只看自己当前选中来源那台 Emby 的播放数据，忽略前端传入的
+            # user_id / which，防止跨账号或跨来源串数据。
+            _src_which = w
+            try:
+                from app.core import member_scope as _ms
+                _s = _ms.active(request) or {}
+                if _s.get("uid"):
+                    user_id = str(_s.get("uid"))
+                if _s.get("which") in (1, 2):
+                    _src_which = int(_s.get("which"))
+                else:
+                    _src_which = w
+            except Exception:
+                pass
+            if not user_id:
+                uid = str((request.session.get('req_user') or {}).get('Id') or '')
+                if not uid: raise HTTPException(status_code=401, detail='请先登录')
+                user_id = uid
+            w = _src_which if _src_which in (1, 2) else w
         where, params = get_base_filter(user_id)
         if category == 'Movie': where += " AND ItemType = 'Movie'"
         elif category == 'Episode': where += " AND ItemType = 'Episode'"

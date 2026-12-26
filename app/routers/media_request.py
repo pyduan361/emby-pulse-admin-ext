@@ -278,20 +278,18 @@ def _library_hit_on(which, tmdb_id=0, media_type="movie", season=0, title="", ye
 
 
 def _request_user_whichs(request):
-    """当前登录账号可访问的 Emby 实例列表（默认常规）。"""
+    """当前登录账号选中的 Emby 来源（求片查片库/求片数据只用当前这台）。"""
     try:
         from app.core import member_scope as _ms
         s = _ms.active(request) or {}
-        ws = [int(w) for w in (s.get("available") or []) if int(w) in (1, 2)]
-        if not ws:
-            ws = [int(s.get("which") or 1)]
-        return ws
+        w = int(s.get("which") or 1)
+        return [w if w in (1, 2) else 1]
     except Exception:
         return [1]
 
 
 def request_library_hit(request, tmdb_id=0, media_type="movie", season=0, title="", year=""):
-    """提交求片前查片库：用户可访问的任意一台 Emby 已有对应电影/剧集则返回命中信息。"""
+    """提交求片前查片库：只查当前选中来源那台 Emby 是否已有对应电影/剧集。"""
     for w in _request_user_whichs(request):
         try:
             hit = _library_hit_on(w, tmdb_id, media_type, season, title, year)
@@ -436,6 +434,27 @@ def _active_host_key(request, which=None):
     return w, raw, host, key
 
 
+def _member_data(request, user=None):
+    """当前来源的个人数据键：(data_uid, canonical, which)。
+
+    茉莉币 / 求片额度 / 我的求片 / 想看 / 反馈等个人数据按来源 Emby 的原始
+    用户 ID 各存一份，通用号两台互不串数据。
+    """
+    from app.core import personal as _personal
+    ru = user
+    if ru is None:
+        try:
+            ru = request.session.get("req_user") or {}
+        except Exception:
+            ru = {}
+    uid, canon, which = _personal.resolve_request(request, ru, q=query_db)
+    if not uid:
+        uid = str((ru or {}).get("Id") or "")
+    if not canon:
+        canon = str((ru or {}).get("Id") or uid)
+    return uid, canon, int(which or 1)
+
+
 @router.get("/api/user/source")
 def get_user_source(request: Request):
     """当前会话选中的 Emby 来源，以及该账号可切换的来源列表。"""
@@ -472,15 +491,28 @@ def check_auth(request: Request):
             _src = {}
         _which = int(_src.get("which") or user.get("EmbyInstance") or 1)
         _raw_uid = str(_src.get("uid") or user.get("EmbyRawId") or user.get("Id") or "")
-        user_id = user.get("Id")
+        _canon = str(_src.get("canonical") or user.get("Id") or _raw_uid)
+        user_id = _raw_uid or user.get("Id")
+        try:
+            from app.core import personal as _pm
+            _pm.ensure_row(user_id, canonical=_canon, q=query_db)
+        except Exception:
+            pass
         expire_date = "永久有效"
         created_at = ""
         points = 0
         req_quota = -1
+        if _canon:
+            try:
+                erow = query_db("SELECT expire_date FROM users_meta WHERE user_id = ?", (_canon,), one=True)
+                if erow:
+                    expire_date = dict(erow).get("expire_date") or "永久有效"
+            except Exception:
+                pass
         if user_id:
             try:
                 rows = query_db(
-                    "SELECT expire_date, created_at, points, req_quota FROM users_meta WHERE user_id = ?",
+                    "SELECT created_at, points, req_quota FROM users_meta WHERE user_id = ?",
                     (user_id,), one=True)
                 if rows:
                     try:
@@ -488,7 +520,6 @@ def check_auth(request: Request):
                     except Exception:
                         row = {}
                     if row:
-                        expire_date = row.get("expire_date") or "永久有效"
                         created_at = row.get("created_at") or ""
                         points = int(row.get("points") or 0)
                         q = row.get("req_quota")
@@ -792,7 +823,7 @@ async def submit_media_request(request: Request):
     user = request.session.get("req_user")
     if not user: return {"status": "error", "message": "请先绑定 Emby 账号"}
     
-    uid = user['Id']
+    uid, _canon, _which = _member_data(request, user)
     uname = user['Name']
 
     try:
@@ -918,7 +949,7 @@ async def submit_media_request(request: Request):
 def get_my_requests(request: Request):
     user = request.session.get("req_user")
     if not user: return {"status": "error", "message": "未登录"}
-    uid = str(user.get("Id", ""))
+    uid, _canon, _which = _member_data(request, user)
     conn = sqlite3.connect(DB_PATH); c = conn.cursor()
     query = "SELECT m.tmdb_id, m.title, m.year, m.poster_path, m.status, m.season, m.media_type, r.requested_at, m.reject_reason FROM request_users r JOIN media_requests m ON r.tmdb_id = m.tmdb_id AND r.season = m.season WHERE r.user_id = ? ORDER BY r.requested_at DESC"
     c.execute(query, (uid,))
@@ -1021,7 +1052,7 @@ async def app_submit_request(request: Request):
     """新版求片表单（片名 + 类型四选一 + 备注）：普通用户扣 5 茉莉币、成长 +10；无限额度用户不扣茉莉币。"""
     user = request.session.get("req_user")
     if not user: return {"status": "error", "message": "请先绑定 Emby 账号"}
-    uid = user.get("Id"); uname = user.get("Name") or ""
+    uid, _canon, _which = _member_data(request, user); uname = user.get("Name") or ""
     try:
         data = await request.json()
         title = " ".join(str(data.get("title") or "").split()).strip()
@@ -1226,7 +1257,7 @@ def get_app_my_requests(request: Request, scope: str = "mine"):
     """
     user = request.session.get("req_user")
     if not user: return {"status": "error", "message": "未登录"}
-    uid = str(user.get("Id", ""))
+    uid, _canon, _which = _member_data(request, user)
     is_admin = bool(request.session.get("user"))
     if str(scope or "mine").lower() == "all":
         if not is_admin:
@@ -1378,7 +1409,7 @@ def get_hot_requests(request: Request, limit: str = "6"):
     """「大家都在求」热度榜：正式求片单 + 想看票合并，按想看人数倒序。"""
     user = request.session.get("req_user")
     if not user: return {"status": "error", "message": "未登录"}
-    uid = str(user.get("Id", ""))
+    uid, _canon, _which = _member_data(request, user)
     try: lim = max(1, min(20, int(limit or 6)))
     except Exception: lim = 6
 
@@ -1425,7 +1456,7 @@ async def want_media_request(request: Request):
     """+1 想看（可取消）：点一次加票，再点一次收回；不占求片额度、不扣币。"""
     user = request.session.get("req_user")
     if not user: return {"status": "error", "message": "未登录"}
-    uid = str(user.get("Id") or ""); uname = user.get("Name") or ""
+    uid, _canon, _which = _member_data(request, user); uname = user.get("Name") or ""
     try:
         data = await request.json()
         tmdb_id = int(data.get("tmdb_id") or 0); season = int(data.get("season") or 0)
@@ -1673,7 +1704,7 @@ def get_pending_notify(request: Request):
 def submit_feedback(data: FeedbackSubmitModel, request: Request):
     user = request.session.get("req_user")
     if not user: return {"status": "error", "message": "请重新登录"}
-    uid = str(user.get("Id", "")); uname = user.get("Name") or "未知用户"
+    uid, _canon, _which = _member_data(request, user); uname = user.get("Name") or "未知用户"
     
     actual_poster = data.poster_path
     if actual_poster and actual_poster.startswith("/"):
@@ -1727,7 +1758,7 @@ def submit_feedback(data: FeedbackSubmitModel, request: Request):
 def get_my_feedback(request: Request):
     user = request.session.get("req_user")
     if not user: return {"status": "error", "message": "未登录"}
-    uid = str(user.get("Id", ""))
+    uid, _canon, _which = _member_data(request, user)
     conn = sqlite3.connect(DB_PATH); c = conn.cursor()
     c.execute("SELECT id, item_name, issue_type, description, status, created_at FROM media_feedback WHERE user_id = ? ORDER BY created_at DESC", (uid,))
     rows = c.fetchall(); conn.close()
@@ -1770,11 +1801,13 @@ def batch_feedback_action(data: BulkFeedbackActionModel, request: Request):
 def get_safe_top_media(category: str, request: Request):
     user = request.session.get("req_user")
     if not user: return {"status": "error", "message": "未登录"}
-    uid = user['Id']
+    uid, _canon, _which = _member_data(request, user)
+    _w, _raw, host, key = _active_host_key(request)
+    uid = _raw or uid
     
     try:
         from app.routers.stats import api_top_movies
-        global_res = api_top_movies(user_id="all", category=category, sort_by="count")
+        global_res = api_top_movies(request, user_id="all", category=category, sort_by="count", which=_w)
         global_items = global_res.get("data", [])
         
         if not global_items:
@@ -1783,8 +1816,7 @@ def get_safe_top_media(category: str, request: Request):
         candidate_items = global_items[:30]
         item_ids = ",".join([str(i["ItemId"]) for i in candidate_items])
         
-        host = (cfg.get("emby_host") or "").rstrip('/')
-        key = cfg.get("emby_api_key")
+        host = (host or cfg.get("emby_host") or "").rstrip('/')
         
         emby_url = f"{host}/emby/Users/{uid}/Items?Ids={item_ids}&Recursive=true&api_key={key}"
         emby_res = requests.get(emby_url, timeout=5).json()
@@ -1801,12 +1833,14 @@ def get_safe_top_media(category: str, request: Request):
 def get_safe_latest(limit: int = 15, request: Request = None):
     user = request.session.get("req_user")
     if not user: return {"status": "error", "message": "未登录"}
-    uid = user['Id']
+    uid, _canon, _which = _member_data(request, user)
+    _w, _raw, _host, _key = _active_host_key(request)
+    uid = _raw or uid
 
     def _work():
         try:
             from app.routers.stats import api_latest_media
-            global_res = api_latest_media(limit=24)
+            global_res = api_latest_media(limit=24, which=_w)
             global_items = global_res.get("data", [])
 
             if not global_items:
@@ -1814,8 +1848,8 @@ def get_safe_latest(limit: int = 15, request: Request = None):
 
             item_ids = ",".join([str(i.get("Id") or i.get("ItemId")) for i in global_items])
 
-            host = (cfg.get("emby_host") or "").rstrip('/')
-            key = cfg.get("emby_api_key")
+            host = (_host or cfg.get("emby_host") or "").rstrip('/')
+            key = _key or cfg.get("emby_api_key")
 
             emby_url = f"{host}/emby/Users/{uid}/Items?Ids={item_ids}&Recursive=true&api_key={key}"
             emby_res = requests.get(emby_url, timeout=5).json()

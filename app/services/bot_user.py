@@ -382,6 +382,21 @@ def _bind_uid(b, which=None) -> str:
     return uid
 
 
+def _data_uid(b) -> str:
+    """个人数据键：当前生效来源那台 Emby 的原始用户 Id。
+
+    通用账号（both）在常规 / 追新各有一套个人数据（茉莉币、求片额度、茉莉号、
+    成长、通知偏好、求片/追剧记录等），必须按当前选中的那台取键；
+    仅单台账号时与绑定主键一致（老数据兼容）。
+    """
+    if not b:
+        return ""
+    try:
+        return str(_bind_uid(b) or _bget(b, "user_id", "") or "").strip()
+    except Exception:
+        return str(_bget(b, "user_id", "") or "").strip()
+
+
 def _ctx_which() -> int:
     """当前线程正在处理的会话来源（供 _emby_base / _usage_query 等底层默认值使用）。"""
     return 2 if getattr(_SRC_CTX, "which", 1) == 2 else 1
@@ -753,17 +768,15 @@ def _user_center_url() -> str:
 
 
 def _src_switch_row(b) -> list:
-    """「常规 / 追新」按钮行。
+    """「常规 / 追新」切换按钮行。
 
-    - 通用账号：两台都有，点击直接切换当前来源。
-    - 单台账号（且追新已配置）：仍显示两个按钮，点另一台时进入「用注册码开通」流程，
-      开通后用户名与密码和现有账号保持一致。
-    - 追新未配置或未绑定：不显示。
+    只有通用账号（常规 + 追新两台都有）才显示切换按钮；单台账号只展示自己
+    这台的数据，不显示另一台也不提供切换。追新未配置或未绑定：不显示。
     回调带 :home 表示留在主菜单原地刷新。
     """
     if not b or not _em2_on():
         return []
-    if _src_of(b) not in ("1", "2", "both"):
+    if _src_of(b) != "both":
         return []
     cur = _bind_which(b)
     return [[
@@ -2283,12 +2296,13 @@ def cmd_me(bot, cid, args, platform="tg"):
         return
     b = get_binding(cid)
     _enter_src(b)
-    uid, uname = b["user_id"], b["username"]
+    canon, uname = b["user_id"], b["username"]
+    uid = _data_uid(b)
     ew = _bind_which(b)
     euid = _bind_uid(b, ew)
-    exp_str, left, expired = _expire_info(uid)
-    row = _user_row(uid)
-    points = (row["points"] if row and "points" in row.keys() else 0) or 0
+    exp_str, left, expired = _expire_info(canon)
+    row = _user_row(canon)
+    points = _points_balance(uid)
     conc = (row["max_concurrent"] if row and "max_concurrent" in row.keys() else None)
     vip = bool(row["is_vip"]) if row and "is_vip" in row.keys() else False
 
@@ -2315,8 +2329,6 @@ def cmd_me(bot, cid, args, platform="tg"):
     src_note = ""
     if _src_of(b) == "both":
         src_note = f"\n🌐 线路：{SRC_LABEL.get(ew, '常规')}（个人中心可切换）"
-    elif _src_of(b) == "2":
-        src_note = f"\n🌐 线路：{SRC_LABEL.get(ew, '常规')}"
     text = (
         f"👤 <b>账号信息</b>\n"
         f"━━━━━━━━━━━━━━\n"
@@ -2326,7 +2338,7 @@ def cmd_me(bot, cid, args, platform="tg"):
         f"会员：{'⭐ VIP' if vip else '普通'}\n"
         f"茉莉币：<b>{points}</b>\n"
         f"今日签到：{'✅ 已完成' if checked else '❌ 未签到'}\n"
-        f"安全码：{'✅ 已设置（锁定）' if _sec_get(uid) else '⚠️ 未设置（/safecode 设一次，6 位数字即可）'}"
+        f"安全码：{'✅ 已设置（锁定）' if _sec_get(canon) else '⚠️ 未设置（/safecode 设一次，6 位数字即可）'}"
     )
 
     # 观看概况：多两次查询，插件不可用时自动省略，不影响上面信息
@@ -2799,7 +2811,7 @@ def cmd_checkin(bot, cid, args, platform="tg"):
     if not _require_bind(bot, cid, platform):
         return
     b = get_binding(cid)
-    uid, uname = b["user_id"], b["username"]
+    uid, uname = _data_uid(b), b["username"]
 
     conn = sqlite3.connect(DB_PATH, timeout=15)
     try:
@@ -2906,12 +2918,35 @@ def _add_points(uid, uname, amount: int, action: str) -> int:
 
 
 def chat_of_user(uid):
-    """按 Emby user_id 反查绑定的 TG chat_id，用于主动推送。"""
-    try:
-        row = query_db(f"SELECT chat_id FROM {BIND_TABLE} WHERE user_id = ?", (str(uid),), one=True)
-        return str(row["chat_id"]) if row else None
-    except Exception:
+    """按 Emby 用户 Id（原始或规范主键）反查绑定的 TG chat_id，用于主动推送。"""
+    u = str(uid or "").strip()
+    if not u:
         return None
+    try:
+        row = query_db(f"SELECT chat_id FROM {BIND_TABLE} WHERE user_id = ?", (u,), one=True)
+        if row and row["chat_id"]:
+            return str(row["chat_id"])
+    except Exception:
+        pass
+    # 个人数据键是来源台的原始 Id；绑定挂在面板规范主键上，先归一再查
+    try:
+        from app.core import personal as _pm
+        canon = _pm.canonical_of(u, q=query_db)
+        if canon and canon != u:
+            row = query_db(f"SELECT chat_id FROM {BIND_TABLE} WHERE user_id = ?", (canon,), one=True)
+            if row and row["chat_id"]:
+                return str(row["chat_id"])
+    except Exception:
+        pass
+    # 兼容绑定行自带 emby1_id / emby2_id 的场景
+    try:
+        row = query_db(f"SELECT chat_id FROM {BIND_TABLE} WHERE emby1_id = ? OR emby2_id = ? LIMIT 1",
+                       (u, u), one=True)
+        if row and row["chat_id"]:
+            return str(row["chat_id"])
+    except Exception:
+        pass
+    return None
 
 
 _REQ_NOTIFY_LOCK = threading.RLock()
@@ -3267,7 +3302,7 @@ def cmd_coins(bot, cid, args, platform="tg"):
     if not _require_bind(bot, cid, platform):
         return
     b = get_binding(cid)
-    uid, uname = b["user_id"], b["username"]
+    uid, uname = _data_uid(b), b["username"]
     if not _points_on():
         return _say(bot, cid, "⚠️ 茉莉币系统当前未开启", platform)
 
@@ -3317,7 +3352,7 @@ def _store_all_page(bot, cid, platform="tg"):
     if not _require_bind(bot, cid, platform):
         return
     b = get_binding(cid)
-    uid = b["user_id"]
+    uid = _data_uid(b)
     if not _points_on():
         return _say(bot, cid, "⚠️ 茉莉币系统当前未开启", platform)
 
@@ -3360,7 +3395,7 @@ def _do_buy(bot, cid, item_id, platform="tg"):
     b = get_binding(cid)
     if not b:
         return _say(bot, cid, "🔒 请先在 /start 面板绑定账号（🔍 绑定TG）再兑换。", platform)
-    uid, uname = b["user_id"], b["username"]
+    uid, uname = _data_uid(b), b["username"]
     if not _points_on():
         return _say(bot, cid, "⚠️ 茉莉币系统当前未开启", platform)
 
@@ -3385,7 +3420,7 @@ def _do_buy(bot, cid, item_id, platform="tg"):
 
     # ---------- 1) 续期 ----------
     if typ == "renew":
-        exp, _left, _expired = _expire_info(uid)
+        exp, _left, _expired = _expire_info(b["user_id"])
         if exp in ("未设置", "未设置（长期）") or any(k in str(exp) for k in ("2099", "3000", "永久")):
             return _say(bot, cid, "ℹ️ 你的账号是<b>长期有效</b>，不需要续期，币省着点花。", platform)
         days = int(item.get("val") or 30)
@@ -3449,14 +3484,15 @@ def cmd_rank(bot, cid, args, platform="tg"):
     if not rows:
         return _say(bot, cid, "📊 近 30 天还没有观看记录。", platform)
 
+    b = get_binding(cid)
     try:
         from app.services import admin_ops
-        name_map = {u["Id"]: u.get("Name") for u in admin_ops.list_emby_users()}
+        _w_rank = _bind_which(b) if b else 1
+        name_map = {u["Id"]: u.get("Name") for u in admin_ops.list_emby_users(which=_w_rank)}
     except Exception:
         name_map = {}
 
-    b = get_binding(cid)
-    my_uid = b["user_id"] if b else None
+    my_uid = _data_uid(b) if b else None
 
     lines = ["🏆 <b>近 30 天观看榜</b>", "━━━━━━━━━━━━━━"]
     rank_of_me = None
@@ -3591,7 +3627,7 @@ def _my_req_rows(cid, limit=10):
             "SELECT r.tmdb_id, r.title, r.season, r.status, r.created_at, r.reject_reason, r.media_type "
             "FROM media_requests r JOIN request_users u ON u.tmdb_id = r.tmdb_id AND u.season = r.season "
             "WHERE u.user_id = ? ORDER BY r.created_at DESC LIMIT ?",
-            (b["user_id"], limit),
+            (_data_uid(b), limit),
         ) or []
     except Exception as e:
         logger.warning(f"[求片] 读我的求片失败: {e}")
@@ -3621,7 +3657,7 @@ def _req_panel(cid) -> tuple:
     rows = _my_req_rows(cid)
     lines = ["📋 <b>求片进度查询</b>", "━━━━━━━━━━━━━━"]
     lines.append(f"👤 用户：<b>{_e(str(_b['username'] or '') or '未命名')}</b>")
-    lines.append(f"🎟 求片额度：<b>{_req_quota_txt(_req_quota(_b['user_id']))}</b>")
+    lines.append(f"🎟 求片额度：<b>{_req_quota_txt(_req_quota(_data_uid(_b)))}</b>")
     lines.append(f"📊 已提交：<b>{len(rows)}</b> 条")
     lines.append("")
     if not rows:
@@ -4034,7 +4070,7 @@ def handle_request_intent(text: str, cid, platform, bot) -> bool:
         items = res.get("items") or []
         dup_map = {}
         for it in items:
-            inf = _req_existing_info(b["user_id"], it)
+            inf = _req_existing_info(_data_uid(b), it)
             if inf and it.get("tmdb"):
                 dup_map[str(it["tmdb"])] = inf
 
@@ -4313,6 +4349,7 @@ def _submit_tmdb(bot, cid, platform, item, season: int = 0):
     b = get_binding(cid)
     if not b:
         return _require_bind(bot, cid, platform)
+    _data_uid_b = _data_uid(b)
 
     tid = str(item.get("tmdb") or "").strip()
     title = str(item.get("title") or "").strip()
@@ -4350,7 +4387,7 @@ def _submit_tmdb(bot, cid, platform, item, season: int = 0):
         st = _REQ_STATUS.get(int(dup["status"] or 0), "处理中")
         mine = query_db(
             "SELECT 1 AS x FROM request_users WHERE tmdb_id = ? AND user_id = ? AND season = ?",
-            (int(tid), b["user_id"], season), one=True,
+            (int(tid), _data_uid_b, season), one=True,
         )
         if mine:
             return _say(
@@ -4360,7 +4397,7 @@ def _submit_tmdb(bot, cid, platform, item, season: int = 0):
             )
         query_db(
             "INSERT OR IGNORE INTO request_users (tmdb_id, user_id, username, season) VALUES (?, ?, ?, ?)",
-            (int(tid), b["user_id"], b["username"], season),
+            (int(tid), _data_uid_b, b["username"], season),
         )
         return _say(
             bot, cid,
@@ -4370,7 +4407,7 @@ def _submit_tmdb(bot, cid, platform, item, season: int = 0):
         )
 
     # ③ 建单前校验求片额度（-1 不限；0 已用尽）
-    left = _req_quota(b["user_id"])
+    left = _req_quota(_data_uid_b)
     if left == 0:
         return _say(
             bot, cid,
@@ -4389,7 +4426,7 @@ def _submit_tmdb(bot, cid, platform, item, season: int = 0):
         )
         query_db(
             "INSERT OR IGNORE INTO request_users (tmdb_id, user_id, username, season) VALUES (?, ?, ?, ?)",
-            (int(tid), b["user_id"], b["username"], season),
+            (int(tid), _data_uid_b, b["username"], season),
         )
     except Exception as e:
         logger.error(f"[求片] 落库失败: {e}")
@@ -4398,7 +4435,7 @@ def _submit_tmdb(bot, cid, platform, item, season: int = 0):
     # 扣一次额度（-1 不限则不扣）
     if left > 0:
         try:
-            query_db("UPDATE users_meta SET req_quota = ? WHERE user_id = ?", (left - 1, b["user_id"]))
+            query_db("UPDATE users_meta SET req_quota = ? WHERE user_id = ?", (left - 1, _data_uid_b))
         except Exception as e:
             logger.warning(f"[求片] 扣额度失败: {e}")
 
@@ -4594,9 +4631,7 @@ def _panel_text(cid) -> str:
     points = 0
     expired = False
     if bound:
-        row = _user_row(b["user_id"])
-        if row and "points" in row.keys():
-            points = row["points"] or 0
+        points = _points_balance(_data_uid(b))
         _, _, expired = _expire_info(b["user_id"])
 
     if not bound:
@@ -5926,17 +5961,18 @@ def _member_panel(cid) -> tuple:
     if not b:
         # 兜底：没绑定就直接给主面板，别让「个人中心」把未注册的人卡住
         return (_panel_text(cid), _start_kb(cid))
-    uid = b["user_id"]
+    canon = b["user_id"]
+    data_uid = _data_uid(b)
     name = b["username"]
-    exp, left, expired = _expire_info(uid)
+    exp, left, expired = _expire_info(canon)
     if exp in ("未设置", "未设置（长期）"):
         exp_line = "长期有效"
     elif expired:
         exp_line = f"{exp}（已过期 {-left if left else 0} 天）"
     else:
         exp_line = f"{exp}（还剩 {left} 天）" if left is not None else exp
-    bal = _points_balance(uid)
-    _sec_st = _sec_get(uid)
+    bal = _points_balance(data_uid)
+    _sec_st = _sec_get(canon)
     has_sec = bool(_sec_st)
     both = (_src_of(b) == "both" and _em2_on())
     cur_w = _bind_which(b)
@@ -5944,12 +5980,6 @@ def _member_panel(cid) -> tuple:
     if both:
         src_line = (f"🌐 当前线路：<b>{SRC_LABEL.get(cur_w, '常规')}</b>"
                     f"（常规 / 追新都有，点下面的按钮切换）\n")
-    elif _em2_on():
-        _missing = (2 if cur_w == 1 else 1)
-        src_line = (f"🌐 当前线路：<b>{SRC_LABEL.get(cur_w, '常规')}</b>"
-                    f"（{SRC_LABEL[_missing]}未开通，点下面「{SRC_LABEL[_missing]}」用注册码开通）\n")
-    elif _src_of(b) == "2":
-        src_line = f"🌐 当前线路：<b>{SRC_LABEL.get(cur_w, '常规')}</b>\n"
     text = (
         f"👤 <b>个人中心</b>\n"
         f"━━━━━━━━━━━━━━\n"
@@ -5962,7 +5992,7 @@ def _member_panel(cid) -> tuple:
         f"点下面的按钮操作，红色状态代表需要注意。"
     )
     rows = []
-    if _em2_on():
+    if both:
         rows.append([
             (("✅ " if cur_w == 1 else "") + "常规", "p_src:1:me"),
             (("✅ " if cur_w == 2 else "") + "追新", "p_src:2:me"),
@@ -5980,7 +6010,7 @@ def _store_panel(cid) -> tuple:
         return ("⚠️ 茉莉币系统当前未开启，请联系管理员。", _cancel_kb())
     ensure_invite_schema()
     b = get_binding(cid)
-    uid = b["user_id"] if b else None
+    uid = _data_uid(b) if b else None
     bal = _points_balance(uid) if uid else 0
 
     u_renew = _unit_price("renew")
@@ -7540,9 +7570,10 @@ def _flow_renew(bot, cid, platform, text):
     if not b:
         return _say(bot, cid, "🔒 请先绑定账号再续期。", platform, _start_kb(cid))
     _enter_src(b)
-    uid, uname = b["user_id"], b["username"]
+    canon, uname = b["user_id"], b["username"]
+    uid = _data_uid(b)
 
-    exp, _left, _expired = _expire_info(uid)
+    exp, _left, _expired = _expire_info(canon)
     if exp in ("未设置", "未设置（长期）") or any(k in str(exp) for k in ("2099", "3000", "永久")):
         return _say(bot, cid, "ℹ️ 你的账号是<b>长期有效</b>，不需要续期。", platform, _cancel_kb())
 
@@ -7589,7 +7620,7 @@ def _flow_invite(bot, cid, platform, text):
     b = get_binding(cid)
     if not b:
         return _say(bot, cid, "🔒 请先绑定账号再兑换注册码。", platform, _start_kb(cid))
-    uid, uname = b["user_id"], b["username"]
+    uid, uname = _data_uid(b), b["username"]
 
     plan, count = _parse_plan(text)
     if not plan:
@@ -7964,7 +7995,8 @@ def _flow_unban(bot, cid, platform):
     if not b:
         return _say(bot, cid, "🔒 请先绑定账号。", platform, _start_kb(cid))
     _enter_src(b)
-    uid, uname = b["user_id"], b["username"]
+    canon, uname = b["user_id"], b["username"]
+    uid = _data_uid(b)
     ew = _bind_which(b)
     euid = _bind_uid(b, ew)
 
@@ -7975,7 +8007,7 @@ def _flow_unban(bot, cid, platform):
         return _say(bot, cid, "❌ 在 Emby 里没找到你的账号，请联系管理员。", platform, _cancel_kb())
     disabled = bool((me.get("Policy") or {}).get("IsDisabled"))
 
-    _, _, expired = _expire_info(uid)
+    _, _, expired = _expire_info(canon)
     if not disabled:
         tip = "你的账号当前<b>状态正常</b>，不需要解封。"
         if expired:
@@ -8022,9 +8054,10 @@ def _flow_whitelist(bot, cid, platform):
     if not b:
         return _say(bot, cid, "🔒 请先绑定账号。", platform, _start_kb(cid))
     _enter_src(b)
-    uid, uname = b["user_id"], b["username"]
+    canon, uname = b["user_id"], b["username"]
+    uid = _data_uid(b)
 
-    exp, _left, _expired = _expire_info(uid)
+    exp, _left, _expired = _expire_info(canon)
     if exp in ("未设置", "未设置（长期）") or "2099" in str(exp):
         return _say(bot, cid, "ℹ️ 你已经是长期账号了，不需要再兑换白名单。", platform, _cancel_kb())
 
@@ -8040,7 +8073,7 @@ def _flow_whitelist(bot, cid, platform):
     from app.services import admin_ops
     try:
         # 到期 / VIP 是面板级权益（挂在规范主键），只写 one 份；停用态每台都恢复
-        admin_ops._upsert_meta(uid, expire_date="2099-12-31", is_vip=1)
+        admin_ops._upsert_meta(canon, expire_date="2099-12-31", is_vip=1)
         for _w_t in _bind_whichs(b):
             admin_ops.set_disabled_by_id(_bind_uid(b, _w_t), False, which=_w_t, username=uname)
         admin_ops.audit("set_expire", uname, "2099-12-31（兑换白名单）", source="bot")
@@ -8538,11 +8571,8 @@ def _handle_panel_cb(action: str, cid, bot, platform="tg", mid=None):
         _pending_clear(cid)
         _panel_send(bot, cid, platform, _member_panel(cid))
     elif action.startswith("src:"):
-        # 「常规 / 追新」按钮：
-        #   · 通用账号（两台都有）→ 切换当前来源并原地刷新页面
-        #   · 单台账号点另一台 → 先给注册入口（邀请码开通，同名同密码），开通后才可切过去
-        # p_src:<which>:home 主菜单里点 → 刷新主菜单；p_src:<which>:me 个人中心点 → 刷新个人中心。
-        # 老消息只有 p_src:<which>，按个人中心处理。
+        # 「常规 / 追新」按钮：仅通用账号（两台都有）可切换当前来源并原地刷新页面；
+        # 单台账号只展示自己那台的数据，不提供切换也不引导开通另一台。
         _pending_clear(cid)
         _parts = action.split(":")
         want = _parts[1] if len(_parts) > 1 else ""
@@ -8550,23 +8580,17 @@ def _handle_panel_cb(action: str, cid, bot, platform="tg", mid=None):
         want_w = 2 if want == "2" else 1
         b = get_binding(cid)
         if not b:
-            # 极端情况（绑定被清掉时点了旧按钮）：按老路径兜底，失败给主菜单
-            if not _set_binding_src(cid, want):
-                return _say(bot, cid, "❌ 当前账号没有绑定，请先 /bind 用户名 密码。", platform,
-                            _start_kb(cid))
+            return _say(bot, cid, "❌ 当前账号没有绑定，请先 /bind 用户名 密码。", platform,
+                        _start_kb(cid))
+        src = _src_of(b)
+        if src != "both":
+            # 单台账号即使遇到旧按钮/伪造回调也只刷新本人当前页面，不暴露另一台
             if page == "home":
                 return cmd_start(bot, cid, [], platform)
             return _panel_send(bot, cid, platform, _member_panel(cid))
-        src = _src_of(b)
-        has_want = (src == "both") or (src == "1" and want_w == 1) or (src == "2" and want_w == 2)
-        if not has_want:
-            if want_w == 2 and not _em2_on():
-                return _say(bot, cid, "❌ 追新线路尚未配置，无法开通。", platform, _start_kb(cid))
-            return _upgrade_ask_code(bot, cid, platform, want_w, page)
-        if src == "both":
-            if not _set_binding_src(cid, want):
-                return _say(bot, cid, "❌ 当前账号没有两台 Emby，无法切换线路。", platform,
-                            _start_kb(cid))
+        if not _set_binding_src(cid, want):
+            return _say(bot, cid, "❌ 当前账号没有两台 Emby，无法切换线路。", platform,
+                        _start_kb(cid))
         if page == "home":
             cmd_start(bot, cid, [], platform)
         else:
@@ -8719,10 +8743,8 @@ def handle_callback(cq, bot) -> bool:
                 _toast = (f"当前已是{_lbl}线路" if _bind_which(_pb) == (2 if _pw == "2" else 1)
                           else f"已切换到{_lbl}线路")
             elif _pb:
-                _tw = 2 if _pw == "2" else 1
-                _ts = _src_of(_pb)
-                if (_ts == "1" and _tw == 2) or (_ts == "2" and _tw == 1):
-                    _toast = f"{SRC_LABEL.get(_tw, '追新')}线路尚未开通"
+                # 单台账号只有自己那台的按钮/刷新，不提示另一台也未开通
+                _toast = ""
         except Exception:
             _toast = ""
     _answer_cb_query_async(cq.get("id"), _toast)
@@ -8846,7 +8868,7 @@ def cmd_redeem(bot, cid, args, platform="tg"):
                     platform, _cancel_kb())
     try:
         from app.services import cards_service
-        res = cards_service.redeem(code, b["user_id"], b["username"])
+        res = cards_service.redeem(code, _data_uid(b), b["username"])
     except Exception as e:
         return _say(bot, cid, f"❌ 兑换失败：{_e(e)}", platform, _cancel_kb())
 
@@ -8897,7 +8919,7 @@ def cmd_mysubs(bot, cid, args, platform="tg"):
     if not b:
         return _say(bot, cid, "🔒 请先绑定账号。", platform, _start_kb(cid))
     rows = query_db("SELECT series_id, series_name, last_notice FROM watch_subs WHERE user_id = ? "
-                    "ORDER BY created_at DESC", (b["user_id"],)) or []
+                    "ORDER BY created_at DESC", (_data_uid(b),)) or []
     if not rows:
         return _say(bot, cid,
                     "你还没有订阅任何剧。\n发 <code>/sub 剧名</code> 试试，比如 <code>/sub 漫长的季节</code>。",
@@ -8918,7 +8940,7 @@ def cmd_unsub(bot, cid, args, platform="tg"):
     if not b:
         return _say(bot, cid, "🔒 请先绑定账号。", platform, _start_kb(cid))
     if args and args[0].lower() in ("all", "全部"):
-        query_db("DELETE FROM watch_subs WHERE user_id = ?", (b["user_id"],))
+        query_db("DELETE FROM watch_subs WHERE user_id = ?", (_data_uid(b),))
         return _say(bot, cid, "✅ 已清空全部追剧订阅。", platform, _start_kb(cid))
     return cmd_mysubs(bot, cid, [], platform)
 
@@ -8941,18 +8963,19 @@ def _do_sub(bot, cid, series_id, platform="tg"):
                 break
     except Exception:
         name = ""
+    _sub_uid = _data_uid(b)
     cap = int(cfg.get("watch_sub_per_user", 30) or 0)
     if cap > 0:
-        row = query_db("SELECT COUNT(*) AS c FROM watch_subs WHERE user_id = ?", (b["user_id"],), one=True)
+        row = query_db("SELECT COUNT(*) AS c FROM watch_subs WHERE user_id = ?", (_sub_uid,), one=True)
         if int(dict(row).get("c") or 0) >= cap:
             return _say(bot, cid, f"最多订阅 {cap} 部，先用 <code>/mysubs</code> 取消几部。",
                         platform, {"inline_keyboard": [[_btn("🍿 我的订阅", "u_mysubs")]]})
     old = query_db("SELECT last_notice FROM watch_subs WHERE user_id = ? AND series_id = ?",
-                   (b["user_id"], series_id), one=True)
+                   (_sub_uid, series_id), one=True)
     last = (old["last_notice"] or "") if old else ""
     query_db("INSERT OR REPLACE INTO watch_subs (user_id, chat_id, series_id, series_name, created_at, last_notice) "
              "VALUES (?,?,?,?,?,?)",
-             (b["user_id"], str(cid), series_id, name or "未命名剧集",
+             (_sub_uid, str(cid), series_id, name or "未命名剧集",
               datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), last))
     _say(bot, cid, f"✅ 已订阅《{_esc(name or '该剧')}》，有新集会私聊提醒你。",
          platform, {"inline_keyboard": [[_btn("🍿 我的订阅", "u_mysubs")]]})
@@ -8962,7 +8985,7 @@ def _do_unsub(bot, cid, series_id, platform="tg"):
     b = get_binding(cid)
     if not b:
         return _say(bot, cid, "🔒 请先绑定账号。", platform, _start_kb(cid))
-    query_db("DELETE FROM watch_subs WHERE user_id = ? AND series_id = ?", (b["user_id"], series_id))
+    query_db("DELETE FROM watch_subs WHERE user_id = ? AND series_id = ?", (_data_uid(b), series_id))
     _say(bot, cid, "✅ 已取消订阅。", platform, {"inline_keyboard": [[_btn("🍿 我的订阅", "u_mysubs")]]})
 
 

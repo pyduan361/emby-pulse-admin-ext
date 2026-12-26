@@ -141,15 +141,25 @@ def void_cards(codes=None, batch: str = "") -> int:
     return n
 
 
+def _canon_of(user_id: str) -> str:
+    """卡密续期 / 到期判断挂面板规范主键（通用号两台共用一份到期日）。"""
+    try:
+        from app.core import personal as _pm
+        return _pm.canonical_of(user_id, q=query_db) or str(user_id or "")
+    except Exception:
+        return str(user_id or "")
+
+
 def _expire_of(user_id: str) -> str:
-    row = query_db("SELECT expire_date FROM users_meta WHERE user_id = ?", (user_id,), one=True)
+    row = query_db("SELECT expire_date FROM users_meta WHERE user_id = ?", (_canon_of(user_id),), one=True)
     return (dict(row).get("expire_date") or "") if row else ""
 
 
 def _add_quota(user_id: str, n: int) -> int:
+    """求片额度是个人数据：只加在当前来源那台 Emby 账号（user_id = 该台原始 Id）上。"""
     row = query_db("SELECT req_quota FROM users_meta WHERE user_id = ?", (user_id,), one=True)
     if not row:
-        query_db("INSERT OR IGNORE INTO users_meta (user_id, points, created_at) VALUES (?, 0, ?)",
+        query_db("INSERT OR IGNORE INTO users_meta (user_id, points, req_quota, created_at) VALUES (?, 0, -1, ?)",
                  (user_id, _now()))
     cur = query_db("SELECT req_quota FROM users_meta WHERE user_id = ?", (user_id,), one=True)
     base = -1 if (not cur or dict(cur).get("req_quota") is None) else int(dict(cur)["req_quota"])
@@ -183,10 +193,11 @@ def redeem(code: str, user_id: str, user_name: str) -> dict:
     kind = card.get("kind") or "renew"
     days = int(card.get("days") or 0)
     quota = int(card.get("quota") or 0)
+    canon_uid = _canon_of(user_id)
 
     # 永久账号先拦掉，避免把 2099 越叠越远
     if kind == "renew":
-        cur_exp = _expire_of(user_id)
+        cur_exp = _expire_of(canon_uid)
         if any(h in str(cur_exp) for h in _PERMANENT_HINTS):
             return {"ok": False, "message": "你的账号是永久有效，不需要续期卡"}
 

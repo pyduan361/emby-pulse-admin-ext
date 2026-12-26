@@ -7930,7 +7930,50 @@ class MemberSourceSwitchTest(unittest.TestCase):
                 {"which": 2})))
         self.assertEqual(out["status"], "error")
 
-    # ---------- 数字身份：积分勋章共用，入驻天数/观影按来源 ----------
+    # ---------- 个人数据按来源 raw_uid 分行存储 ----------
+    def test_personal_rows_split_per_source_and_purge(self):
+        from app.core import personal as pm
+        self._both()
+        self.db.conn.execute(
+            "INSERT INTO users_meta (user_id, points, req_quota, created_at) VALUES ('e1_alice', 100, 5, '2026-01-01T00:00:00')")
+        self.db.conn.commit()
+        with self._patch_scope():
+            pm.ensure_row("e2_alice", canonical="e1_alice", q=self.db.q)
+            pm.ensure_row("e2_alice", canonical="e1_alice", q=self.db.q)
+        rows = {r["user_id"]: dict(r) for r in self.db.conn.execute("SELECT * FROM users_meta")}
+        self.assertEqual(set(rows), {"e1_alice", "e2_alice"})
+        self.assertEqual(rows["e1_alice"]["points"], 100, "常规台保留历史数据")
+        self.assertEqual(rows["e2_alice"]["points"], 0, "追新台首次访问独立建行，不复制积分")
+        self.assertEqual(rows["e2_alice"]["req_quota"], -1)
+        self.assertEqual(rows["e2_alice"]["created_at"], "2026-01-01T00:00:00", "沿用账号注册时间")
+        self.assertEqual(pm.canonical_of("e2_alice", q=self.db.q), "e1_alice")
+        self.assertEqual(set(pm.linked_uids("e2_alice", q=self.db.q)), {"e1_alice", "e2_alice"})
+        pm.purge_rows("e1_alice", q=self.db.q)
+        self.assertEqual(self.db.conn.execute("SELECT COUNT(*) FROM users_meta").fetchone()[0], 0,
+                         "删号时两台个人数据行一起清掉")
+
+    def test_resolve_request_follows_active_source(self):
+        from app.core import personal as pm
+        self._both()
+        self.db.conn.execute(
+            "INSERT INTO users_meta (user_id, points, req_quota, created_at) VALUES ('e1_alice', 100, 5, '2026-01-01T00:00:00')")
+        self.db.conn.commit()
+        req = self._Req({"Id": "e1_alice", "Name": "alice", "EmbyInstance": 1, "EmbyRawId": "e1_alice"})
+        req.session["member_src"] = 2
+        with self._ctx(), self._patch_scope():
+            uid, canon, which = pm.resolve_request(req, q=self.db.q)
+            self.assertEqual((uid, canon, which), ("e2_alice", "e1_alice", 2))
+            self.assertEqual(
+                self.db.conn.execute("SELECT points FROM users_meta WHERE user_id='e2_alice'").fetchone()[0], 0)
+            # 伪造 member_src=2 但账号只在常规：仍落回常规那台
+            req_bad = self._Req({"Id": "e1_alice", "Name": "alice", "EmbyInstance": 1, "EmbyRawId": "e1_alice"})
+            req_bad.session["member_src"] = 2
+            from app.core import member_scope as ms
+            with mock.patch.object(ms, "instances", return_value=[(1, "e1_alice")]):
+                uid_b, canon_b, which_b = pm.resolve_request(req_bad, q=self.db.q)
+            self.assertEqual((uid_b, canon_b, which_b), ("e1_alice", "e1_alice", 1))
+
+    # ---------- 数字身份：个人数据按来源分离，入驻天数/观影按来源 ----------
     def test_identity_payload_join_days_follow_source(self):
         import sqlite3 as _s, tempfile, datetime as _dt
         from app.routers import points as P
@@ -7974,9 +8017,29 @@ class MemberSourceSwitchTest(unittest.TestCase):
                     mock.patch.object(ms, "source_user", side_effect=_src_user):
                 d1 = P._identity_payload("e1_alice", which=1, raw_uid="e1_alice", name="alice")
                 d2 = P._identity_payload("e1_alice", which=2, raw_uid="e2_alice", name="alice")
-            self.assertEqual(d1["coins"], 742)
-            self.assertEqual(d2["coins"], 742, "积分是面板账号共用的一份")
-            self.assertEqual(d1["jasmine_no"], d2["jasmine_no"])
+            self.assertEqual(d1["coins"], 742, "常规台沿用历史数据")
+            self.assertEqual(d2["coins"], 0, "追新台个人数据独立，首次访问从 0 币开始")
+            self.assertNotEqual(d1["jasmine_no"], d2["jasmine_no"],
+                                "两台各自按注册时间分配独立茉莉号")
+            self.assertEqual(d1["jasmine_no"], "000001")
+            self.assertEqual(d2["jasmine_no"], "000002")
+            # 改一台的币/签到不会串到另一台
+            conn = _s.connect(tmp)
+            conn.execute("UPDATE users_meta SET points = 888, jasmine_no = '000777' WHERE user_id = 'e2_alice'")
+            conn.execute("INSERT INTO point_logs (user_id, username, action, amount, balance) VALUES ('e2_alice','alice','每日签到',10,10)")
+            conn.execute("INSERT INTO point_logs (user_id, username, action, amount, balance) VALUES ('e2_alice','alice','更换茉莉号: 000777',-20,888)")
+            conn.commit(); conn.close()
+            with mock.patch.object(P, "_watch_stats", return_value=(12.0, 3)), \
+                    mock.patch.object(ms, "source_user", side_effect=_src_user):
+                P._IDENT_CACHE.clear()
+                d1b = P._identity_payload("e1_alice", which=1, raw_uid="e1_alice", name="alice")
+                d2b = P._identity_payload("e1_alice", which=2, raw_uid="e2_alice", name="alice")
+            self.assertEqual(d1b["coins"], 742, "追新台改币不影响常规台")
+            self.assertEqual(d2b["coins"], 888)
+            self.assertEqual(d1b["jasmine_no"], "000001")
+            self.assertEqual(d2b["jasmine_no"], "000777")
+            self.assertFalse(d1b["signed"])
+            self.assertTrue(d2b["signed"])
             self.assertEqual(d1["source"]["label"], "常规")
             self.assertEqual(d2["source"]["label"], "追新")
             self.assertGreaterEqual(d1["join_days"], 29)
@@ -8728,11 +8791,9 @@ class BotDualInstanceTest(unittest.TestCase):
         self.assertEqual(datas, ["p_src:1:home", "p_src:2:home"])
         texts = [x["text"] for x in row_both[0]]
         self.assertTrue(texts[1].startswith("✅ "))
-        self.assertEqual(len(row_one), 1)
-        self.assertEqual([x["callback_data"] for x in row_one[0]],
-                         ["p_src:1:home", "p_src:2:home"])
-        self.assertTrue(row_one[0][0]["text"].startswith("✅ "))
-        self.assertEqual(row_one[0][1]["text"], "追新")
+        self.assertEqual(row_one, [], "单台账号不显示切换按钮")
+        self.assertEqual(B._src_switch_row({"emby_src": "2"}), [])
+        self.assertEqual(B._src_switch_row({"emby_src": "1", "emby1_id": "u1", "emby2_id": None}), [])
         with self._em2(False):
             self.assertEqual(B._src_switch_row({"emby_src": "1"}), [])
             self.assertEqual(B._src_switch_row({"emby_src": "both"}), [])
@@ -8758,7 +8819,11 @@ class BotDualInstanceTest(unittest.TestCase):
 
     def test_src_home_callback_refreshes_main_menu_in_place(self):
         from app.services import bot_user as B
-        with mock.patch.object(B, "_pending_clear"), \
+        both = {"user_id": "u1", "username": "alice", "emby_src": "both",
+                "active_src": "1", "emby1_id": "u1", "emby2_id": "u2"}
+        with mock.patch.object(B, "get_binding", return_value=both), \
+                mock.patch.object(B, "_em2_on", return_value=True), \
+                mock.patch.object(B, "_pending_clear"), \
                 mock.patch.object(B, "_set_binding_src", return_value=True) as setb, \
                 mock.patch.object(B, "cmd_start") as start, \
                 mock.patch.object(B, "_panel_send") as psend:
@@ -8769,7 +8834,11 @@ class BotDualInstanceTest(unittest.TestCase):
 
     def test_src_me_callback_refreshes_member_panel(self):
         from app.services import bot_user as B
-        with mock.patch.object(B, "_pending_clear"), \
+        both = {"user_id": "u1", "username": "alice", "emby_src": "both",
+                "active_src": "2", "emby1_id": "u1", "emby2_id": "u2"}
+        with mock.patch.object(B, "get_binding", return_value=both), \
+                mock.patch.object(B, "_em2_on", return_value=True), \
+                mock.patch.object(B, "_pending_clear"), \
                 mock.patch.object(B, "_set_binding_src", return_value=True), \
                 mock.patch.object(B, "_member_panel", return_value=("T", {})) as mp, \
                 mock.patch.object(B, "_panel_send") as psend, \
@@ -8781,7 +8850,11 @@ class BotDualInstanceTest(unittest.TestCase):
 
     def test_src_callback_legacy_data_defaults_to_member_panel(self):
         from app.services import bot_user as B
-        with mock.patch.object(B, "_pending_clear"), \
+        both = {"user_id": "u1", "username": "alice", "emby_src": "both",
+                "active_src": "1", "emby1_id": "u1", "emby2_id": "u2"}
+        with mock.patch.object(B, "get_binding", return_value=both), \
+                mock.patch.object(B, "_em2_on", return_value=True), \
+                mock.patch.object(B, "_pending_clear"), \
                 mock.patch.object(B, "_set_binding_src", return_value=True), \
                 mock.patch.object(B, "_member_panel", return_value=("T", {})), \
                 mock.patch.object(B, "_panel_send") as psend:
@@ -9013,7 +9086,8 @@ class BotDualInstanceTest(unittest.TestCase):
 
     # ---------- 升级开通第二台 Emby / 安全码同步 ----------
 
-    def test_single_source_click_other_shows_upgrade_entry(self):
+    def test_single_source_click_other_only_refreshes_no_upgrade(self):
+        """单台账号即便收到另一台的旧按钮/伪造回调，也只刷新本人当前页面。"""
         from app.services import bot_user as B
         binding = {"user_id": "u1", "username": "alice", "emby_src": "1",
                    "active_src": "1", "emby1_id": "u1", "emby2_id": None}
@@ -9021,12 +9095,12 @@ class BotDualInstanceTest(unittest.TestCase):
                 mock.patch.object(B, "get_binding", return_value=binding), \
                 mock.patch.object(B, "_pending_clear"), \
                 mock.patch.object(B, "_upgrade_ask_code") as up, \
-                mock.patch.object(B, "_set_binding_src") as sw:
+                mock.patch.object(B, "_set_binding_src") as sw, \
+                mock.patch.object(B, "cmd_start") as start:
             B._handle_panel_cb("src:2:home", "c1", object(), "tg", mid=5)
-        up.assert_called_once()
-        self.assertEqual(up.call_args[0][3], 2)
-        self.assertEqual(up.call_args[0][4], "home")
+        up.assert_not_called()
         sw.assert_not_called()
+        start.assert_called_once()
 
     def test_single_source_current_button_just_refreshes(self):
         from app.services import bot_user as B
@@ -9239,9 +9313,12 @@ class BotDualInstanceTest(unittest.TestCase):
                 mock.patch.object(B, "_points_balance", return_value=1), \
                 mock.patch.object(B, "_sec_get", return_value=None):
             text, kb = B._member_panel("c1")
-        self.assertIn("追新未开通", text)
+        self.assertNotIn("追新未开通", text)
+        self.assertNotIn("当前线路", text)
         flat = [(b["text"], b["callback_data"]) for row in kb["inline_keyboard"] for b in row]
-        self.assertIn(("追新", "p_src:2:me"), flat)
+        self.assertFalse([x for x in flat if str(x[1]).startswith("p_src:")],
+                         "单台账号不显示切换按钮")
+        self.assertIn(("♻️ 返回主菜单", "p_home"), flat)
 
     # ---------- 邀请码范围 ----------
 

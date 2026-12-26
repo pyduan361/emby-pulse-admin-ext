@@ -13,11 +13,24 @@ class MarkReadReq(BaseModel):
     id: Optional[int] = None
 
 def _viewer_uid(request) -> str:
-    """当前登录用户 ID：req_user（求片会员）优先，其次后台 session 的 user。"""
+    """当前登录用户 ID：req_user（求片会员）优先，其次后台 session 的 user。
+
+    站内铃铛也是个人数据：按当前选中的 Emby 来源取该台原始用户 Id，
+    通用号常规/追新各自只看自己那条通知，不串台。
+    """
     try:
         if request is None: return ""
         s = request.session or {}
-        u = s.get("req_user") or s.get("user") or {}
+        ru = s.get("req_user")
+        if ru:
+            try:
+                from app.core import member_scope as ms
+                a = ms.active(request) or {}
+                if a.get("uid"):
+                    return str(a.get("uid"))
+            except Exception:
+                pass
+        u = ru or s.get("user") or {}
         if isinstance(u, dict):
             return str(u.get("Id") or u.get("id") or "")
         try: return str(u.get("Id") or "")

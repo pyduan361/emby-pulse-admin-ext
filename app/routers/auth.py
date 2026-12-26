@@ -399,6 +399,12 @@ async def api_login(data: LoginModel, request: Request):
                     request.session["req_user"] = {"Id": canon_uid, "Name": uname, "PrimaryImageTag": img_tag,
                                                    "EmbyInstance": which, "EmbyRawId": uid}
 
+                # 个人数据按来源 Emby 原始用户 Id 各存一份：登录时保证当前来源的行存在
+                try:
+                    from app.core import personal as _pm
+                    _pm.ensure_row(uid, canonical=canon_uid, q=query_db)
+                except Exception:
+                    pass
                 guard.record_success(request, data.username)
                 # 登录拿到的是明文密码：若已是强密码，顺手清掉弱密码宽限记录（例如在别处改过了）
                 try:

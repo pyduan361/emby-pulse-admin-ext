@@ -692,7 +692,11 @@ def delete_user(key: str, which=None) -> dict:
             raise OpError(f"删除失败({_which_label(tw)}) (HTTP {res.status_code})")
         list_emby_users(force=True, which=tw)
 
-    query_db("DELETE FROM users_meta WHERE user_id = ?", (_canon_uid(user),))
+    try:
+        from app.core import personal as _pm
+        _pm.purge_rows(_canon_uid(user), extra=[t[1].get("Id") for t in targets] + [user.get("Id")], q=query_db)
+    except Exception:
+        query_db("DELETE FROM users_meta WHERE user_id = ?", (_canon_uid(user),))
     try:
         from app.core import emby_multi as _em
         _em._forget_link(str(user.get("Name") or ""), q=query_db)

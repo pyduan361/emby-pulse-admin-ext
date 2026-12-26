@@ -37,8 +37,52 @@ def _admin_id() -> str:
 
 
 def _chat_of(user_id: str) -> str:
-    row = query_db("SELECT chat_id FROM tg_bindings WHERE user_id = ?", (user_id,), one=True)
-    return (dict(row).get("chat_id") or "") if row else ""
+    """按 Emby 原始/规范用户 ID 找 TG 绑定私聊地址。
+
+    个人数据按来源 Emby 的原始 Id 存；TG 绑定挂在面板规范主键上，所以追新号
+    的原始 Id 要先归一到主键再查，老数据再退回按 emby1_id/emby2_id 列直查。
+    """
+    uid = str(user_id or "").strip()
+    if not uid:
+        return ""
+    row = query_db("SELECT chat_id FROM tg_bindings WHERE user_id = ?", (uid,), one=True)
+    if row and dict(row).get("chat_id"):
+        return str(dict(row).get("chat_id") or "")
+    try:
+        from app.core import personal as _pm
+        canon = _pm.canonical_of(uid, q=query_db)
+        if canon and canon != uid:
+            row = query_db("SELECT chat_id FROM tg_bindings WHERE user_id = ?", (canon,), one=True)
+            if row and dict(row).get("chat_id"):
+                return str(dict(row).get("chat_id") or "")
+    except Exception:
+        pass
+    try:
+        row = query_db("SELECT chat_id FROM tg_bindings WHERE emby1_id = ? OR emby2_id = ? LIMIT 1",
+                       (uid, uid), one=True)
+        if row and dict(row).get("chat_id"):
+            return str(dict(row).get("chat_id") or "")
+    except Exception:
+        pass
+    return ""
+
+
+def _data_uid(request, user=None):
+    """当前来源那台 Emby 的个人数据键（通用号两台各一份）。"""
+    ru = user
+    if ru is None:
+        try:
+            ru = request.session.get("req_user") or {}
+        except Exception:
+            ru = {}
+    try:
+        from app.core import personal as _pm
+        uid, _canon, _which = _pm.resolve_request(request, ru, q=query_db)
+        if uid:
+            return uid
+    except Exception:
+        pass
+    return str((ru or {}).get("Id") or "")
 
 
 class SubIn(BaseModel):
@@ -85,7 +129,7 @@ def api_watch_list(request: Request):
     user = request.session.get("req_user")
     if not user:
         return {"status": "error", "message": "未登录"}
-    uid = user.get("Id")
+    uid = _data_uid(request, user)
     rows = query_db(
         "SELECT series_id, series_name, created_at, last_notice FROM watch_subs "
         "WHERE user_id = ? ORDER BY created_at DESC", (uid,)) or []
@@ -107,7 +151,7 @@ def api_watch_sub(data: SubIn, request: Request):
     sid = (data.series_id or "").strip()
     if not sid:
         return {"status": "error", "message": "缺少剧集 ID"}
-    uid = user.get("Id")
+    uid = _data_uid(request, user)
     cap = int(cfg.get("watch_sub_per_user", 30) or 0)
     if cap > 0:
         row = query_db("SELECT COUNT(*) AS c FROM watch_subs WHERE user_id = ?", (uid,), one=True)
@@ -132,7 +176,7 @@ def api_watch_unsub(data: UnsubIn, request: Request):
     user = request.session.get("req_user")
     if not user:
         return {"status": "error", "message": "请先登录"}
-    uid = user.get("Id")
+    uid = _data_uid(request, user)
     if data.series_id:
         query_db("DELETE FROM watch_subs WHERE user_id = ? AND series_id = ?", (uid, data.series_id))
         return {"status": "success", "message": "已取消订阅"}

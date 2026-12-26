@@ -1483,7 +1483,11 @@ def api_manage_user_delete(user_id: str, request: Request):
         except Exception:
             pass
     if ok_any:
-        query_db("DELETE FROM users_meta WHERE user_id = ?", (user_id,))
+        try:
+            from app.core import personal as _pm
+            _pm.purge_rows(user_id, extra=[mu for _w, mu in members], q=query_db)
+        except Exception:
+            query_db("DELETE FROM users_meta WHERE user_id = ?", (user_id,))
         if name:
             em._forget_link(name, query_db)
         invalidate_users()   # 删号后列表/报表不能还挂着这个名字
@@ -1585,7 +1589,11 @@ def _run_batch_sync(data: BatchActionModelLocal, progress=None):
                         except Exception:
                             pass
                     if any_ok:
-                        query_db("DELETE FROM users_meta WHERE user_id = ?", (uid,))
+                        try:
+                            from app.core import personal as _pm
+                            _pm.purge_rows(uid, extra=[mu for _w, mu in members], q=query_db)
+                        except Exception:
+                            query_db("DELETE FROM users_meta WHERE user_id = ?", (uid,))
                         if name:
                             em._forget_link(name, query_db)
                     uid_ok = any_ok

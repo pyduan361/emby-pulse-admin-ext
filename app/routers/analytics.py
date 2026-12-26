@@ -3015,9 +3015,13 @@ def api_my_freq(request: Request, range: str = "24h",
     if not uid and not uname:
         return {"status": "error", "message": "请先登录"}
 
+    # 请求频率也是个人数据：按当前选中的 Emby 来源取该台原始用户 ID 过滤，
+    # 通用号常规 / 追新各看各的；管理员全站视图不受影响。
+    _src = _member_src(request) or {}
+    eff_uid = str(_src.get("uid") or uid or "")
     view_all = bool(is_admin and str(scope or "").lower() == "all")
     view_scope = "all" if view_all else "mine"
-    ck = "myfreq:%s:%s:%s:%s:%s" % (uid or uname, view_scope, range, frm, to)
+    ck = "myfreq:%s:%s:%s:%s:%s" % (eff_uid or uname, view_scope, range, frm, to)
     cached = _cache_get(ck)
     if cached:
         return {"status": "success", "data": cached}
@@ -3046,7 +3050,7 @@ def api_my_freq(request: Request, range: str = "24h",
             if r["device_id"] and r["user_id"]:
                 dev_owner[str(r["device_id"])] = str(r["user_id"])
 
-    rows = _q("SELECT minute,actor,ua,ver,cls,cnt,ms_sum,ms_max,slow_cnt,err_cnt,un "
+    rows = _q("SELECT minute,actor,ua,ver,cls,cnt,ms_sum,ms_max,slow_cnt,err_cnt,un,uid "
               "FROM req_min WHERE minute >= ? AND minute <= ?", (s_str, e_str))
 
     labels, idx_of = [], {}
@@ -3072,7 +3076,10 @@ def api_my_freq(request: Request, range: str = "24h",
             continue
         act = str(r["actor"] or "x:none")
         row_un = str(r["un"] or "") if "un" in r.keys() else ""
-        if not view_all and not _actor_owns_user(act, uid, uname, dev_owner, row_un):
+        row_uid = str(r["uid"] or "") if "uid" in r.keys() else ""
+        if row_uid and eff_uid and row_uid != eff_uid:
+            continue
+        if not view_all and not _actor_owns_user(act, eff_uid, uname, dev_owner, row_un):
             continue
         cnt = int(r["cnt"] or 0)
         mx = int(r["ms_max"] or 0)
@@ -3173,12 +3180,15 @@ def api_my_freq(request: Request, range: str = "24h",
     # 逐条明细：5xx 与 >3s。会员视角只返回本人的，别人的一条都不返回；
     # 管理员全站视角返回全站最近 30 条异常。
     my_evt = []
-    for r in _q("SELECT ts,minute,actor,ua,ver,un,isrc,cls,path,iid,ms,code "
+    for r in _q("SELECT ts,minute,actor,ua,ver,un,isrc,cls,path,iid,ms,code,uid "
                 "FROM req_evt WHERE minute >= ? AND minute <= ? "
                 "ORDER BY ms DESC, ts DESC LIMIT 300", (s_str, e_str)):
         act = str(r["actor"] or "x:none")
         row_un = str(r["un"] or "") if "un" in r.keys() else ""
-        if not view_all and not _actor_owns_user(act, uid, uname, dev_owner, row_un):
+        row_uid = str(r["uid"] or "") if "uid" in r.keys() else ""
+        if row_uid and eff_uid and row_uid != eff_uid:
+            continue
+        if not view_all and not _actor_owns_user(act, eff_uid, uname, dev_owner, row_un):
             continue
         code = int(r["code"] or 0)
         ms = int(r["ms"] or 0)

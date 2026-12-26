@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from typing import List, Optional
 from app.core.config import cfg, templates
 from app.core.database import DB_PATH, query_db, add_sys_notification, get_notify_prefs
+from app.core import personal as _personal
 from app.core.media_adapter import media_api
 from app.services.bot_service import bot
 from app.routers.views import get_common_vars
@@ -48,6 +49,27 @@ def ensure_points_schema():
     except Exception as e: print(f"初始化茉莉币系统数据库失败: {e}")
 
 ensure_points_schema()
+
+
+def _member_ctx(request, user=None):
+    """(个人数据 uid, 规范主键 canonical, 当前来源 which)。
+
+    个人数据（茉莉币 / 流水 / 签到 / 茉莉号 / 称号 / 勋章 / 通知偏好）按当前来源
+    那台 Emby 的原始用户 ID 各存一份；账号级权益（到期日等）仍挂在 canonical。
+    """
+    ru = user
+    if ru is None:
+        try:
+            sess = request.session or {}
+            ru = sess.get("req_user") or {}
+        except Exception:
+            ru = {}
+    uid, canon, which = _personal.resolve_request(request, ru, q=query_db)
+    if not uid:
+        uid = str((ru or {}).get("Id") or "")
+    if not canon:
+        canon = str((ru or {}).get("Id") or uid)
+    return uid, canon, which
 
 class PointConfigModel(BaseModel): configs: dict
 class BatchPointsModel(BaseModel): user_ids: List[str]; amount: int; reason: str
@@ -142,17 +164,18 @@ def get_user_points_info(request: Request):
     user = request.session.get("req_user")
     if not user: return {"status": "error", "message": "未登录"}
     try:
+        uid, _canon, _which = _member_ctx(request, user)
         conn = sqlite3.connect(DB_PATH); c = conn.cursor()
-        row = c.execute("SELECT points FROM users_meta WHERE user_id = ?", (user['Id'],)).fetchone()
+        row = c.execute("SELECT points FROM users_meta WHERE user_id = ?", (uid,)).fetchone()
         points = row[0] if row else 0
-        has_checked_in = bool(c.execute("SELECT 1 FROM point_logs WHERE user_id = ? AND action = '每日签到' AND date(created_at, 'localtime') = date('now', 'localtime')", (user['Id'],)).fetchone())
+        has_checked_in = bool(c.execute("SELECT 1 FROM point_logs WHERE user_id = ? AND action = '每日签到' AND date(created_at, 'localtime') = date('now', 'localtime')", (uid,)).fetchone())
         config = {r[0]: r[1] for r in c.execute("SELECT key, value FROM point_config").fetchall()}
         try: store_items = json.loads(config.get('store_items', '[]'))
         except: store_items = []
         config['store_items'] = store_items
         # 求片额度：-1 = 不限
         try:
-            qrow = c.execute("SELECT req_quota FROM users_meta WHERE user_id = ?", (user['Id'],)).fetchone()
+            qrow = c.execute("SELECT req_quota FROM users_meta WHERE user_id = ?", (uid,)).fetchone()
             req_quota = -1 if (not qrow or qrow[0] is None) else int(qrow[0])
         except Exception:
             req_quota = -1
@@ -166,8 +189,9 @@ def get_my_point_logs(request: Request):
     user = request.session.get("req_user")
     if not user: return {"status": "error"}
     try:
+        uid, _canon, _which = _member_ctx(request, user)
         conn = sqlite3.connect(DB_PATH); c = conn.cursor()
-        c.execute("SELECT action, amount, balance, created_at FROM point_logs WHERE user_id = ? ORDER BY created_at DESC LIMIT 50", (user['Id'],))
+        c.execute("SELECT action, amount, balance, created_at FROM point_logs WHERE user_id = ? ORDER BY created_at DESC LIMIT 50", (uid,))
         cols = [desc[0] for desc in c.description]
         logs = [dict(zip(cols, row)) for row in c.fetchall()]
         conn.close()
@@ -179,25 +203,27 @@ def user_checkin(request: Request):
     user = request.session.get("req_user")
     if not user: return {"status": "error", "message": "未登录"}
     try:
+        uid, _canon, _which = _member_ctx(request, user)
         conn = sqlite3.connect(DB_PATH); c = conn.cursor()
-        if c.execute("SELECT 1 FROM point_logs WHERE user_id = ? AND action = '每日签到' AND date(created_at, 'localtime') = date('now', 'localtime')", (user['Id'],)).fetchone():
+        if c.execute("SELECT 1 FROM point_logs WHERE user_id = ? AND action = '每日签到' AND date(created_at, 'localtime') = date('now', 'localtime')", (uid,)).fetchone():
             conn.close(); return {"status": "error", "message": "今天已经签到过了，明天再来吧！"}
         config = {r[0]: int(r[1]) for r in c.execute("SELECT key, value FROM point_config WHERE key IN ('checkin_min', 'checkin_max')").fetchall()}
         reward = random.randint(config.get('checkin_min', 10), config.get('checkin_max', 30))
-        row = c.execute("SELECT points FROM users_meta WHERE user_id = ?", (user['Id'],)).fetchone()
+        c.execute("INSERT OR IGNORE INTO users_meta (user_id, points, req_quota) VALUES (?, 0, -1)", (uid,))
+        row = c.execute("SELECT points FROM users_meta WHERE user_id = ?", (uid,)).fetchone()
         new_points = (row[0] or 0) + reward if row else reward
-        if row: c.execute("UPDATE users_meta SET points = ? WHERE user_id = ?", (new_points, user['Id']))
-        else: c.execute("INSERT INTO users_meta (user_id, points) VALUES (?, ?)", (user['Id'], new_points))
-        c.execute("INSERT INTO point_logs (user_id, username, action, amount, balance) VALUES (?, ?, ?, ?, ?)", (user['Id'], user['Name'], "每日签到", reward, new_points))
+        if row: c.execute("UPDATE users_meta SET points = ? WHERE user_id = ?", (new_points, uid))
+        else: c.execute("INSERT INTO users_meta (user_id, points) VALUES (?, ?)", (uid, new_points))
+        c.execute("INSERT INTO point_logs (user_id, username, action, amount, balance) VALUES (?, ?, ?, ?, ?)", (uid, user['Name'], "每日签到", reward, new_points))
         # 花期成长 + 连续签到
         today = datetime.datetime.now().strftime("%Y-%m-%d")
         yday = (datetime.datetime.now() - datetime.timedelta(days=1)).strftime("%Y-%m-%d")
-        c.execute("SELECT sign_streak, last_checkin_date, growth FROM users_meta WHERE user_id = ?", (user['Id'],))
+        c.execute("SELECT sign_streak, last_checkin_date, growth FROM users_meta WHERE user_id = ?", (uid,))
         ir = c.fetchone()
         last_d = ir[1] if ir else ''
         strek = (int(ir[0] or 0) + 1) if (ir and last_d == yday) else 1
         growth = int(ir[2] or 0) + 5 if ir else 5
-        c.execute("UPDATE users_meta SET sign_streak = ?, last_checkin_date = ?, growth = ? WHERE user_id = ?", (strek, today, growth, user['Id']))
+        c.execute("UPDATE users_meta SET sign_streak = ?, last_checkin_date = ?, growth = ? WHERE user_id = ?", (strek, today, growth, uid))
         conn.commit(); conn.close()
         try: _IDENT_CACHE.clear()
         except Exception: pass
@@ -211,6 +237,7 @@ def user_redeem(data: RedeemModel, request: Request):
     user = request.session.get("req_user")
     if not user: return {"status": "error"}
     try:
+        uid, canon, _which = _member_ctx(request, user)
         conn = sqlite3.connect(DB_PATH); c = conn.cursor()
         config = {r[0]: r[1] for r in c.execute("SELECT key, value FROM point_config").fetchall()}
         try: store_items = json.loads(config.get('store_items', '[]'))
@@ -220,12 +247,13 @@ def user_redeem(data: RedeemModel, request: Request):
         if not target_item: conn.close(); return {"status": "error", "message": "商品不存在或已下架"}
 
         cost = int(target_item.get('cost', 0))
-        row = c.execute("SELECT points FROM users_meta WHERE user_id = ?", (user['Id'],)).fetchone()
+        c.execute("INSERT OR IGNORE INTO users_meta (user_id, points, req_quota) VALUES (?, 0, -1)", (uid,))
+        row = c.execute("SELECT points FROM users_meta WHERE user_id = ?", (uid,)).fetchone()
         current_points = row[0] if row else 0
 
         if current_points < cost: conn.close(); return {"status": "error", "message": f"余额不足！需要 {cost} 茉莉币。"}
 
-        exp_row = c.execute("SELECT expire_date FROM users_meta WHERE user_id = ?", (user['Id'],)).fetchone()
+        exp_row = c.execute("SELECT expire_date FROM users_meta WHERE user_id = ?", (canon,)).fetchone()
         current_exp = exp_row[0] if exp_row else None
         
         if target_item.get("type") == "renew":
@@ -233,7 +261,7 @@ def user_redeem(data: RedeemModel, request: Request):
                 conn.close(); return {"status": "error", "message": "您的账号当前为【永久有效】，无需兑换续期！"}
 
         new_points = current_points - cost
-        c.execute("UPDATE users_meta SET points = ? WHERE user_id = ?", (new_points, user['Id']))
+        c.execute("UPDATE users_meta SET points = ? WHERE user_id = ?", (new_points, uid))
 
         new_exp_str = ""
         new_code = ""
@@ -247,10 +275,18 @@ def user_redeem(data: RedeemModel, request: Request):
 
             new_exp_date = exp_date + datetime.timedelta(days=days)
             new_exp_str = new_exp_date.strftime("%Y-%m-%d")
-            c.execute("UPDATE users_meta SET expire_date = ? WHERE user_id = ?", (new_exp_str, user['Id']))
+            c.execute("UPDATE users_meta SET expire_date = ? WHERE user_id = ?", (new_exp_str, canon))
             action_desc = f"商城兑换: {target_item.get('name')} (至 {new_exp_str})"
-            try: requests.post(f"{cfg.get('emby_host')}/emby/Users/{user['Id']}/Policy?api_key={cfg.get('emby_api_key')}", json={"IsDisabled": False}, timeout=3)
-            except: pass
+            try:
+                if int(_which or 1) == 2:
+                    from app.core import emby_multi as _em
+                    _h, _k = _em.raw_host_key(2)
+                else:
+                    _h, _k = str(cfg.get('emby_host') or '').rstrip('/'), cfg.get('emby_api_key')
+                if _h and _k:
+                    requests.post(f"{_h}/emby/Users/{uid}/Policy?api_key={_k}", json={"IsDisabled": False}, timeout=3)
+            except Exception:
+                pass
         else: 
             # 非续期商品一律自动发邀请码：原「仅扣费人工对接」已取消。
             try:
@@ -265,7 +301,7 @@ def user_redeem(data: RedeemModel, request: Request):
                 return {"status": "error", "message": "发码失败，本次未扣币，请联系管理员处理"}
             action_desc = f"商城兑换: {target_item.get('name')} → {new_code}"
 
-        c.execute("INSERT INTO point_logs (user_id, username, action, amount, balance) VALUES (?, ?, ?, ?, ?)", (user['Id'], user['Name'], action_desc, -cost, new_points))
+        c.execute("INSERT INTO point_logs (user_id, username, action, amount, balance) VALUES (?, ?, ?, ?, ?)", (uid, user['Name'], action_desc, -cost, new_points))
         conn.commit(); conn.close()
 
         # 🔥 发送机器人提醒给管理员和通知中心
@@ -398,21 +434,32 @@ def _days_since(ts) -> int:
 
 
 def _identity_payload(uid, use_cache=True, which=1, raw_uid="", name=""):
-    """数字身份数据。
+    """数字身份数据（按当前来源的 Emby 原始用户 ID 各存一份，互不串台）。
 
-    · 积分 / 勋章 / 称号 / 茉莉号是面板账号共用的（只存一份，挂在规范主键 uid 上）；
-    · 观影时长、观影部数、入驻天数按当前选中的 Emby 来源（which / 该台原始用户 ID）取，
-      这样个人中心切到「常规 / 追新」时数字跟所选那台对应。
+    积分 / 勋章 / 称号 / 茉莉号 / 签到 / 成长读写当前来源那台的行（raw_uid）；
+    观影时长、观影部数按当前选中来源（which）读对应那台的播放数据；
+    入驻天数优先取当前来源 Emby 上该账号的创建时间。
     """
     which = 2 if int(which or 1) == 2 else 1
+    canonical = str(uid)
     raw_uid = str(raw_uid or "").strip()
-    ckey = (str(uid), which, raw_uid)
+    # 个人数据按当前来源的 Emby 原始用户 ID 各存一份（通用号两台互不串数据）
+    uid = raw_uid or canonical
+    ckey = (uid, which, raw_uid)
     if use_cache:
         hit = _IDENT_CACHE.get(ckey)
         if hit and hit[0] + 180 > time.time():
             return hit[1]
     conn = sqlite3.connect(DB_PATH); conn.row_factory = sqlite3.Row; c = conn.cursor()
     c.execute("INSERT OR IGNORE INTO users_meta (user_id, points, req_quota) VALUES (?, 0, -1)", (uid,))
+    if uid != canonical:
+        # 新拆出的来源行沿用该账号的注册时间，茉莉号排序 / 入驻天数才有依据
+        try:
+            c.execute("UPDATE users_meta SET created_at = COALESCE(NULLIF(created_at, ''), "
+                      "(SELECT created_at FROM users_meta WHERE user_id = ?)) WHERE user_id = ?",
+                      (canonical, uid))
+        except Exception:
+            pass
     no = _ensure_jasmine(c, uid)
     c.execute("SELECT growth, worn_title_id, sign_streak, last_checkin_date, created_at, points FROM users_meta WHERE user_id = ?", (uid,))
     row = c.fetchone()
@@ -502,8 +549,9 @@ def get_user_identity(request: Request):
     if not user: return {"status": "error", "message": "未登录"}
     try:
         which, raw_uid, uname = _identity_source(request, user)
+        data_uid, canon, _w = _member_ctx(request, user)
         return {"status": "success", "data": _identity_payload(
-            str(user.get("Id")), which=which, raw_uid=raw_uid, name=uname)}
+            canon or str(user.get("Id")), which=which, raw_uid=raw_uid or data_uid, name=uname)}
     except Exception as e:
         return {"status": "error", "message": str(e)}
 
@@ -515,8 +563,9 @@ async def check_jasmine_no(request: Request):
     try:
         data = await request.json()
         v = str(data.get("no") or "").strip()
-        uid = str(user.get("Id"))
+        uid, _canon, _which = _member_ctx(request, user)
         conn = sqlite3.connect(DB_PATH); c = conn.cursor()
+        c.execute("INSERT OR IGNORE INTO users_meta (user_id, points, req_quota) VALUES (?, 0, -1)", (uid,))
         cur_no = _ensure_jasmine(c, uid)
         code, msg = "ok", "该号码可使用"
         if not v:
@@ -544,8 +593,9 @@ async def change_jasmine_no(request: Request):
     try:
         data = await request.json()
         v = str(data.get("no") or "").strip()
-        uid = str(user.get("Id")); uname = user.get("Name") or ""
+        uid, _canon, _which = _member_ctx(request, user); uname = user.get("Name") or ""
         conn = sqlite3.connect(DB_PATH); c = conn.cursor()
+        c.execute("INSERT OR IGNORE INTO users_meta (user_id, points, req_quota) VALUES (?, 0, -1)", (uid,))
         cur_no = _ensure_jasmine(c, uid)
         if (not v) or (not v.isdigit()) or len(v) < 4 or len(v) > 8:
             conn.close(); return {"status": "error", "message": "号码需为 4–8 位纯数字"}
@@ -581,14 +631,16 @@ async def wear_title(request: Request):
     try:
         data = await request.json()
         tid = str(data.get("title_id") or "").strip()
-        uid = str(user.get("Id"))
+        data_uid, canon, _w = _member_ctx(request, user)
         which, raw_uid, uname = _identity_source(request, user)
-        ident = _identity_payload(uid, use_cache=False, which=which, raw_uid=raw_uid, name=uname)
+        uid = raw_uid or data_uid or canon
+        ident = _identity_payload(canon or uid, use_cache=False, which=which, raw_uid=uid, name=uname)
+        conn = sqlite3.connect(DB_PATH); c = conn.cursor()
+        c.execute("INSERT OR IGNORE INTO users_meta (user_id, points, req_quota) VALUES (?, 0, -1)", (uid,))
         if tid:
             found = [t for t in ident["titles"] if t["id"] == tid and t["unlocked"]]
             if not found:
                 return {"status": "error", "message": "称号尚未解锁，不能佩戴"}
-        conn = sqlite3.connect(DB_PATH); c = conn.cursor()
         c.execute("UPDATE users_meta SET worn_title_id = ? WHERE user_id = ?", (tid, uid))
         conn.commit(); conn.close()
         try: _IDENT_CACHE.clear()
@@ -609,8 +661,9 @@ async def claim_medal_reward(request: Request):
         mid = str(data.get("medal_id") or "").strip()
         tier = str(data.get("tier") or "").strip()
         if not mid: return {"status": "error", "message": "缺少勋章 id"}
-        uid = str(user.get("Id")); uname = user.get("Name") or ""
+        uid, _canon, _which = _member_ctx(request, user); uname = user.get("Name") or ""
         conn = sqlite3.connect(DB_PATH); c = conn.cursor()
+        c.execute("INSERT OR IGNORE INTO users_meta (user_id, points, req_quota) VALUES (?, 0, -1)", (uid,))
         c.execute("SELECT 1 FROM user_medals WHERE user_id = ? AND medal_id = ?", (uid, mid))
         if c.fetchone():
             conn.close()
@@ -649,7 +702,7 @@ def get_user_notify_prefs(request: Request):
     user = request.session.get("req_user")
     if not user: return {"status": "error", "message": "未登录"}
     try:
-        uid = str(user.get("Id") or "")
+        uid, _canon, _which = _member_ctx(request, user)
         if not uid: return {"status": "error", "message": "未登录"}
         prefs = get_notify_prefs(uid)
         tg_bound = False
@@ -670,7 +723,7 @@ async def save_user_notify_prefs(request: Request):
     user = request.session.get("req_user")
     if not user: return {"status": "error", "message": "未登录"}
     try:
-        uid = str(user.get("Id") or "")
+        uid, _canon, _which = _member_ctx(request, user)
         if not uid: return {"status": "error", "message": "未登录"}
         data = await request.json()
         cur = get_notify_prefs(uid)
