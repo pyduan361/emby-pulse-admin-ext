@@ -1837,12 +1837,18 @@ class MyFreqUiApiTest(unittest.TestCase):
         self.assertIn("sortOpt === 'created_desc'", tpl)
         self.assertIn("CreatedAt", tpl)
         self.assertIn('<th class="px-2 py-2.5 text-center whitespace-nowrap">用户信息</th>', tpl)
-        self.assertIn('<th class="px-4 py-2.5 text-center whitespace-nowrap">求片</th>', tpl)
-        self.assertIn('<th class="px-4 py-2.5 text-center whitespace-nowrap">操作管理</th>', tpl)
+        self.assertIn('<th class="px-2.5 py-2.5 text-center whitespace-nowrap">求片</th>', tpl)
+        self.assertIn('<th class="px-2.5 py-2.5 text-center whitespace-nowrap">操作管理</th>', tpl)
         self.assertNotIn('<th class="px-4 py-2.5 text-right whitespace-nowrap">操作管理</th>', tpl)
-        self.assertIn('justify-center gap-3', tpl)
-        self.assertIn('<td class="px-4 py-3 text-center text-[12px] whitespace-nowrap">', tpl)
-        self.assertIn('<td class="px-4 py-3 text-center whitespace-nowrap">', tpl)
+        self.assertIn('justify-center gap-2', tpl)
+        self.assertIn('<td class="px-2.5 py-3 text-center text-[12px] whitespace-nowrap">', tpl)
+        self.assertIn('<td class="px-2.5 py-3 text-center whitespace-nowrap">', tpl)
+        # 操作管理列用紧凑按钮组，避免最右侧「注销」溢出页面
+        self.assertIn('<div class="inline-flex items-center gap-1">', tpl)
+        # 主用户表表头/单元格已统一收紧内边距（弹窗里的其它表格不受影响）
+        self.assertNotIn('<th class="px-4 py-2.5 text-center whitespace-nowrap">所在 Emby</th>', tpl)
+        self.assertNotIn('<th class="px-4 py-2.5 text-center whitespace-nowrap">操作管理</th>', tpl)
+        self.assertNotIn('<td class="px-4 py-3 text-center whitespace-nowrap">\n                    <input type="checkbox"', tpl)
 
 class StatsPushRetryTest(unittest.TestCase):
     """榜单定时推送：发送成功才记「已推」，失败在窗口内重试；无频道时返回失败。"""
@@ -6388,7 +6394,13 @@ class MultiEmbyAdminOpsTest(unittest.TestCase):
         self.assertEqual(rows["bob"]["CategoryLabel"], "常规")
         self.assertEqual(rows["carol"]["Category"], "fresh")
         self.assertEqual(rows["carol"]["CategoryLabel"], "追新")
-        self.assertEqual(resp["category_counts"], {"common": 1, "regular": 1, "fresh": 1})
+        # 标签页口径：常规=在常规台有账号（alice+bob），追新=在追新台有账号（alice+carol），
+        # 通用=两台都有（alice）；标签页之间允许包含通用用户
+        self.assertEqual(resp["category_counts"], {"common": 1, "regular": 2, "fresh": 2})
+        self.assertTrue(rows["alice"]["InEmby1"] and rows["alice"]["InEmby2"])
+        self.assertTrue(rows["bob"]["InEmby1"] and not rows["bob"]["InEmby2"])
+        self.assertFalse(rows["carol"]["InEmby1"] and rows["carol"]["InEmby2"])
+        self.assertTrue(rows["carol"]["InEmby2"])
 
     def test_batch_category_scope_only_affects_current_category(self):
         from app.routers import users as U
@@ -6399,24 +6411,33 @@ class MultiEmbyAdminOpsTest(unittest.TestCase):
         with self._ctx(), mock.patch.object(em, "query_db", side_effect=self.db.q):
             em._save_link("alice", emby1_id="e1_alice", emby2_id="e2_alice", primary_id="e1_alice", q=self.db.q)
             em._save_link("bob", emby1_id="e1_bob", emby2_id=None, primary_id="e1_bob", q=self.db.q)
-            # 当前类别=常规，即使提交里混入通用用户 alice，也只能处理 bob
+            # 常规标签页展示在常规台有账号的用户：通用 alice 与仅常规 bob 都在内；
+            # 批量禁用只改常规台，不得动到 alice 的追新台账号
             out = U.api_manage_users_batch(
                 U.BatchActionModelLocal(user_ids=["e1_alice", "e1_bob"], action="disable", category="regular"),
                 self._req())
             self.assertEqual(out["status"], "success", out)
             self.assertTrue(self.emby.users[1]["e1_bob"]["Policy"].get("IsDisabled"))
-            self.assertFalse(self.emby.users[1]["e1_alice"]["Policy"].get("IsDisabled"),
-                             "常规类别批量操作不得影响通用类别用户")
+            self.assertTrue(self.emby.users[1]["e1_alice"]["Policy"].get("IsDisabled"),
+                            "常规台账号应被当前常规类别操作处理")
             self.assertFalse(self.emby.users[2]["e2_alice"]["Policy"].get("IsDisabled"),
-                             "常规类别批量操作不得影响通用类别用户")
-            # 当前类别=通用：只处理 alice（两台都改），不影响 bob
+                             "常规类别操作不得影响通用用户的追新台账号")
+            # 通用标签页：两台都有的 alice 才处理，且两台一起改；仅常规的 bob 忽略
             U.api_manage_users_batch(
                 U.BatchActionModelLocal(user_ids=["e1_alice", "e1_bob"], action="enable", category="common"),
                 self._req())
             self.assertFalse(self.emby.users[1]["e1_alice"]["Policy"].get("IsDisabled"))
             self.assertFalse(self.emby.users[2]["e2_alice"]["Policy"].get("IsDisabled"))
             self.assertTrue(self.emby.users[1]["e1_bob"]["Policy"].get("IsDisabled"),
-                            "通用类别批量操作不得影响常规类别用户")
+                            "通用类别批量操作不得影响仅在常规台的用户")
+            # 追新标签页：alice 在追新台有账号可被处理（只改追新台）；bob 不在追新台应被忽略
+            out2 = U.api_manage_users_batch(
+                U.BatchActionModelLocal(user_ids=["e1_alice", "e1_bob"], action="disable", category="fresh"),
+                self._req())
+            self.assertEqual(out2["status"], "success", out2)
+            self.assertTrue(self.emby.users[2]["e2_alice"]["Policy"].get("IsDisabled"))
+            self.assertFalse(self.emby.users[1]["e1_alice"]["Policy"].get("IsDisabled"),
+                             "追新类别操作不得影响通用用户的常规台账号")
             # 只提交其它类别用户时直接拒绝，不误伤
             bad = U.api_manage_users_batch(
                 U.BatchActionModelLocal(user_ids=["e1_bob"], action="disable", category="fresh"),
@@ -6441,7 +6462,8 @@ class MultiEmbyAdminOpsTest(unittest.TestCase):
                   "id=\"batch-scope-label\"", "category: currentCategory", "仅作用于"):
             self.assertIn(k, users_tpl)
         # 分类芯片计数必须按当前类别统计（不再用全量 users.length），切类别同步
-        for k in ("const catUsers = users.filter(u => userCategory(u) === currentCategory);",
+        for k in ("function userInCategory(u, cat)", "userFlags(u)",
+                  "const catUsers = users.filter(u => userInCategory(u, currentCategory));",
                   "setN('chip-n-all', catUsers.length)",
                   "setN('chip-n-bound', nBound)",
                   "setN('chip-n-unbound', catUsers.length - nBound)",
@@ -6449,6 +6471,10 @@ class MultiEmbyAdminOpsTest(unittest.TestCase):
                   "const catTotal = currentCategory === 'common' ? nCommon"):
             self.assertIn(k, users_tpl)
         self.assertNotIn("setN('chip-n-all', users.length)", users_tpl)
+        # TG 绑定列不再重复显示中间那行用户名（与用户信息列重复），只保留 @用户名 + TG ID
+        self.assertNotIn("escHtml(u.TgName || '')", users_tpl)
+        # 编辑保存目标由当前标签页决定（通用=两台 / 常规=常规台 / 追新=追新台）
+        self.assertIn("editCategory = currentCategory", users_tpl)
         # 配置弹窗内不再按常规/追新拆分类型；保存目标由用户类别决定
         for gone in ("edit-source-switch", "switchEditSource", "revertEditSource",
                      "editSrcCache", "保存本台配置"):

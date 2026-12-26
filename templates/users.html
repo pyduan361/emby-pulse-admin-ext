@@ -200,19 +200,19 @@
             <table class="w-full text-left text-[13px] text-gray-600 dark:text-gray-300">
                 <thead class="bg-gray-50/50 dark:bg-black/10 text-gray-500 dark:text-gray-400 font-bold border-b border-gray-100 dark:border-white/5 uppercase tracking-wider text-[11px]">
                     <tr>
-                        <th class="px-4 py-2.5 w-12 text-center whitespace-nowrap">
+                        <th class="px-2.5 py-2.5 w-10 text-center whitespace-nowrap">
                             <input type="checkbox" id="selectAll-desktop" onchange="toggleSelectAll(this)" class="w-4 h-4 rounded text-brand-500 focus:ring-brand-500 cursor-pointer">
                         </th>
                         <th class="px-2 py-2.5 text-center whitespace-nowrap">用户信息</th>
-                        <th class="px-4 py-2.5 text-center whitespace-nowrap">所在 Emby</th>
-                        <th class="px-4 py-2.5 text-center whitespace-nowrap">TG 绑定</th>
-                        <th class="px-4 py-2.5 text-center whitespace-nowrap">求片</th>
-                        <th class="px-4 py-2.5 text-center whitespace-nowrap">播放策略</th>
-                        <th class="px-4 py-2.5 text-center whitespace-nowrap">并发限制</th>
-                        <th class="px-4 py-2.5 text-center whitespace-nowrap">账号状态</th>
-                        <th class="px-4 py-2.5 text-center whitespace-nowrap">有效期至</th>
-                        <th class="px-4 py-2.5 text-center whitespace-nowrap">最后登录</th>
-                        <th class="px-4 py-2.5 text-center whitespace-nowrap">操作管理</th>
+                        <th class="px-2.5 py-2.5 text-center whitespace-nowrap">所在 Emby</th>
+                        <th class="px-2.5 py-2.5 text-center whitespace-nowrap">TG 绑定</th>
+                        <th class="px-2.5 py-2.5 text-center whitespace-nowrap">求片</th>
+                        <th class="px-2.5 py-2.5 text-center whitespace-nowrap">播放策略</th>
+                        <th class="px-2.5 py-2.5 text-center whitespace-nowrap">并发限制</th>
+                        <th class="px-2.5 py-2.5 text-center whitespace-nowrap">账号状态</th>
+                        <th class="px-2.5 py-2.5 text-center whitespace-nowrap">有效期至</th>
+                        <th class="px-2.5 py-2.5 text-center whitespace-nowrap">最后登录</th>
+                        <th class="px-2.5 py-2.5 text-center whitespace-nowrap">操作管理</th>
                     </tr>
                 </thead>
                 <tbody class="divide-y divide-gray-50 dark:divide-white/5" id="user-list-body-desktop">
@@ -758,7 +758,7 @@ function renderInvites() {
 
         html += `
             <tr class="border-b border-gray-50 dark:border-white/5 hover:bg-gray-50/50 dark:hover:bg-white/5 transition-colors">
-                <td class="px-4 py-3 text-center whitespace-nowrap">
+                <td class="px-2.5 py-3 text-center whitespace-nowrap">
                     <input type="checkbox" value="${inv.code}" onchange="toggleSelectInvite('${inv.code}', this.checked)" class="invite-checkbox w-4 h-4 text-brand-500 rounded cursor-pointer" ${isChecked}>
                 </td>
                 <td class="px-4 py-3 font-mono text-[12px] font-bold whitespace-nowrap text-center">
@@ -842,9 +842,10 @@ async function loadUsers() {
             if (!window.EMBY2_ENABLED) {
                 currentCategory = 'regular';
             } else if (!categoryTouched) {
-                const _cc = { common: 0, regular: 0, fresh: 0 };
-                users.forEach(u => { const c = userCategory(u); if (_cc[c] !== undefined) _cc[c] += 1; });
-                currentCategory = _cc.common > 0 ? 'common' : (_cc.regular > 0 ? 'regular' : (_cc.fresh > 0 ? 'fresh' : 'common'));
+                const hasC = users.some(u => userInCategory(u, 'common'));
+                const hasR = users.some(u => userInCategory(u, 'regular'));
+                const hasF = users.some(u => userInCategory(u, 'fresh'));
+                currentCategory = hasC ? 'common' : (hasR ? 'regular' : (hasF ? 'fresh' : 'common'));
             }
             const today = new Date();
             today.setHours(0,0,0,0);
@@ -871,16 +872,35 @@ async function loadUsers() {
 }
 
 function userCategory(u) {
+    // 「所在 Emby」互斥标签：两台都有=common / 仅常规=regular / 仅追新=fresh
     if (!u) return 'regular';
     const c = String(u.Category || '').toLowerCase();
     if (c === 'common' || c === 'both') return 'common';
     if (c === 'fresh' || c === '2') return 'fresh';
     if (c === 'regular' || c === '1') return 'regular';
-    // 兜底按两台真实存在状态归类，保证不遗漏、不跨类别
     const in1 = !!u.InEmby1, in2 = !!u.InEmby2;
     if (in1 && in2) return 'common';
     if (!in1 && in2) return 'fresh';
     return 'regular';
+}
+
+function userFlags(u) {
+    // 优先用后端返回的两台真实归属，缺失时用互斥类别兜底
+    if (!u) return { in1: false, in2: false };
+    if (u.InEmby1 !== undefined || u.InEmby2 !== undefined) {
+        return { in1: !!u.InEmby1, in2: !!u.InEmby2 };
+    }
+    const cat = userCategory(u);
+    return { in1: cat === 'common' || cat === 'regular', in2: cat === 'common' || cat === 'fresh' };
+}
+
+function userInCategory(u, cat) {
+    // 标签页口径：通用=两台都有；常规=在常规台有账号；追新=在追新台有账号（常规/追新包含通用用户）
+    const f = userFlags(u);
+    if (cat === 'common') return f.in1 && f.in2;
+    if (cat === 'regular') return f.in1;
+    if (cat === 'fresh') return f.in2;
+    return true;
 }
 
 function setCategory(cat) {
@@ -907,14 +927,16 @@ function syncCategoryTabs() {
     const hint = document.getElementById('category-hint');
     if (hint) {
         const _catTip = currentCategory === 'common' ? '常规台与追新台都有账号'
-            : (currentCategory === 'regular' ? '仅在常规台有账号' : '仅在追新台有账号');
-        hint.textContent = '当前仅展示「' + (CATEGORY_LABELS[currentCategory] || '常规')
-            + '」类别（' + _catTip + '）Emby 用户；批量操作只作用于当前类别';
+            : (currentCategory === 'regular' ? '在常规台有账号（含通用）' : '在追新台有账号（含通用）');
+        const _scopeTip = currentCategory === 'common' ? '通用类别'
+            : (currentCategory === 'regular' ? '常规台' : '追新台');
+        hint.textContent = '当前展示「' + (CATEGORY_LABELS[currentCategory] || '常规')
+            + '」用户（' + _catTip + '）；批量操作仅作用于' + _scopeTip;
     }
     const _catTitles = {
-        common: '同时拥有常规与追新两台账号的用户',
-        regular: '仅在常规台有账号、追新台没有的用户',
-        fresh: '仅在追新台有账号、常规台没有的用户'
+        common: '常规台与追新台都有账号的用户',
+        regular: '在常规台有账号的用户（两台都有也包含在内），操作只改常规台',
+        fresh: '在追新台有账号的用户（两台都有也包含在内），操作只改追新台'
     };
     ['common', 'regular', 'fresh'].forEach(cat => {
         const b = document.getElementById('cat-btn-' + cat);
@@ -961,11 +983,11 @@ function renderUsers() {
     const searchQ = document.getElementById('search-input').value.toLowerCase().trim();
     const sortOpt = document.getElementById('sort-select').value;
 
-    const nCommon = users.filter(u => userCategory(u) === 'common').length;
-    const nRegular = users.filter(u => userCategory(u) === 'regular').length;
-    const nFresh = users.filter(u => userCategory(u) === 'fresh').length;
+    const nCommon = users.filter(u => userInCategory(u, 'common')).length;
+    const nRegular = users.filter(u => userInCategory(u, 'regular')).length;
+    const nFresh = users.filter(u => userInCategory(u, 'fresh')).length;
     // 分类芯片（全部/已绑定/未绑定/会员有效/…）只统计当前类别，切类别时跟着同步
-    const catUsers = users.filter(u => userCategory(u) === currentCategory);
+    const catUsers = users.filter(u => userInCategory(u, currentCategory));
     const nValid = catUsers.filter(u => u.StatusCat === 'normal' || u.StatusCat === 'expiring').length;
     const nExpiring = catUsers.filter(u => u.StatusCat === 'expiring').length;
     const nExpired = catUsers.filter(u => u.StatusCat === 'expired').length;
@@ -991,7 +1013,7 @@ function renderUsers() {
     syncChips();
 
     let filtered = users.filter(u => {
-        if (userCategory(u) !== currentCategory) return false;
+        if (!userInCategory(u, currentCategory)) return false;
         const remarkVal = u.remark || u.Remark || "";
         const tgName = (u.TgName || "").toLowerCase();
         const tgUname = (u.TgUsername || "").toLowerCase();
@@ -1103,11 +1125,11 @@ function renderUsers() {
 
         if (!mobileView) desktopHtml += `
             <tr class="hover:bg-gray-50/50 dark:hover:bg-white/5 transition-all border-b border-gray-50 dark:border-white/5">
-                <td class="px-4 py-3 text-center whitespace-nowrap">
+                <td class="px-2.5 py-3 text-center whitespace-nowrap">
                     <input type="checkbox" value="${u.Id}" onchange="toggleSelectUser('${u.Id}', this.checked)" class="user-checkbox w-4 h-4 rounded text-brand-500 cursor-pointer" ${isChecked}>
                 </td>
                 <td class="px-2 py-3 text-center whitespace-nowrap">
-                    <div class="flex items-center justify-center gap-3">
+                    <div class="flex items-center justify-center gap-2">
                         ${avatarTag}
                         <div>
                             <div class="font-bold text-gray-900 dark:text-white text-[14px] flex items-center">${u.Name} ${vipBadge} ${remarkHtml}</div>
@@ -1116,8 +1138,8 @@ function renderUsers() {
                         </div>
                     </div>
                 </td>
-                <td class="px-4 py-3 text-center text-[12px] whitespace-nowrap">${embyStatusBadge(u)}</td>
-                <td class="px-4 py-3 text-center text-[12px] whitespace-nowrap">
+                <td class="px-2.5 py-3 text-center text-[12px] whitespace-nowrap">${embyStatusBadge(u)}</td>
+                <td class="px-2.5 py-3 text-center text-[12px] whitespace-nowrap">
                     ${u.TgChatId
                         ? `<span class="inline-flex flex-col leading-tight gap-0.5" title="${u.TgSyncedAt ? '资料同步于 ' + escHtml(u.TgSyncedAt) : '尚未同步 TG 资料'}">
                                ${u.TgUsername
@@ -1125,31 +1147,32 @@ function renderUsers() {
                                    : (u.TgSyncedAt
                                        ? `<span class="text-gray-600 dark:text-gray-300 font-bold">${escHtml(u.TgFirstName || '未设用户名')}</span>`
                                        : `<span class="text-amber-600 dark:text-amber-400 font-bold">${u.TgFirstName ? escHtml(u.TgFirstName) : '已绑定·未同步'}</span>`)}
-                               <span class="text-[10px] text-gray-500 dark:text-gray-400">${escHtml(u.TgName || '')}</span>
                                <span class="text-[10px] text-gray-400 font-mono">${escHtml(u.TgChatId)}</span>
                            </span>`
                         : '<span class="text-gray-300 dark:text-gray-600">未绑定</span>'}
                 </td>
-                <td class="px-4 py-3 text-center text-[12px] whitespace-nowrap">
+                <td class="px-2.5 py-3 text-center text-[12px] whitespace-nowrap">
                     ${u.RequestCount > 0
                         ? `<span class="font-bold text-gray-600 dark:text-gray-300">${u.RequestCount}</span><span class="text-gray-400 text-[11px]"> 条</span>`
                         : '<span class="text-gray-300 dark:text-gray-600">—</span>'}
                     <div class="mt-0.5">${quotaHtml}</div>
                 </td>
-                <td class="px-4 py-3 text-center text-[12px] whitespace-nowrap">
+                <td class="px-2.5 py-3 text-center text-[12px] whitespace-nowrap">
                     ${u.EnableVideoTranscoding
                         ? '<span class="px-2 py-0.5 rounded bg-brand-50 dark:bg-brand-500/10 text-brand-600 dark:text-brand-400 text-[11px] font-bold">转码开</span>'
                         : '<span class="px-2 py-0.5 rounded bg-gray-100 dark:bg-white/5 text-gray-500 dark:text-gray-400 text-[11px] font-bold">仅直连</span>'}
                     ${u.EnableDownloading ? '' : '<span class="ml-1 px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-500/10 text-amber-600 dark:text-amber-400 text-[10px] font-bold">禁下载</span>'}
                 </td>
-                <td class="px-4 py-3 text-center text-[12px] whitespace-nowrap">${concurrentText}</td>
-                <td class="px-4 py-3 text-center whitespace-nowrap">${badge}</td>
-                <td class="px-4 py-3 text-center text-[12px] font-mono font-medium text-gray-500 whitespace-nowrap">${u.ExpireDate || '永久有效'}</td>
-                <td class="px-4 py-3 text-center text-[12px] text-gray-500 whitespace-nowrap">${u.LastLoginDate ? new Date(u.LastLoginDate).toLocaleDateString() : '从未'}</td>
-                <td class="px-4 py-3 text-center whitespace-nowrap">
-                    <button onclick="openEditUserModal('${u.Id}')" class="text-brand-500 font-bold transition-all px-3 py-1.5 bg-brand-50 dark:bg-brand-500/10 rounded-lg hover:bg-brand-100">配置</button>
-                    <button onclick="toggleUserDisabled('${u.Id}', ${u.IsDisabled ? 'true' : 'false'})" class="font-medium opacity-70 hover:opacity-100 transition-all ml-1 px-2 py-1.5 ${u.IsDisabled ? 'text-green-600' : 'text-amber-600'}">${u.IsDisabled ? '启用' : '禁用'}</button>
-                    <button onclick="deleteUser('${u.Id}')" class="text-red-500 font-medium opacity-60 hover:opacity-100 transition-all ml-1 px-2 py-1.5">注销</button>
+                <td class="px-2.5 py-3 text-center text-[12px] whitespace-nowrap">${concurrentText}</td>
+                <td class="px-2.5 py-3 text-center whitespace-nowrap">${badge}</td>
+                <td class="px-2.5 py-3 text-center text-[12px] font-mono font-medium text-gray-500 whitespace-nowrap">${u.ExpireDate || '永久有效'}</td>
+                <td class="px-2.5 py-3 text-center text-[12px] text-gray-500 whitespace-nowrap">${u.LastLoginDate ? new Date(u.LastLoginDate).toLocaleDateString() : '从未'}</td>
+                <td class="px-2.5 py-3 text-center whitespace-nowrap">
+                    <div class="inline-flex items-center gap-1">
+                        <button onclick="openEditUserModal('${u.Id}')" class="text-[12px] text-brand-500 font-bold transition-all px-2.5 py-1 bg-brand-50 dark:bg-brand-500/10 rounded-lg hover:bg-brand-100 whitespace-nowrap">配置</button>
+                        <button onclick="toggleUserDisabled('${u.Id}', ${u.IsDisabled ? 'true' : 'false'})" class="text-[12px] font-medium opacity-70 hover:opacity-100 transition-all px-1.5 py-1 ${u.IsDisabled ? 'text-green-600' : 'text-amber-600'} whitespace-nowrap">${u.IsDisabled ? '启用' : '禁用'}</button>
+                        <button onclick="deleteUser('${u.Id}')" class="text-[12px] text-red-500 font-medium opacity-60 hover:opacity-100 transition-all px-1.5 py-1 whitespace-nowrap">注销</button>
+                    </div>
                 </td>
             </tr>`;
 
@@ -1190,16 +1213,14 @@ function renderUsers() {
 
     // 只渲染当前视口可见的列表：另一套（桌面表格 / 移动卡片）在隐藏状态下仍会占用大量 DOM 节点，
     // 手机端用户量大时会明显拖慢滚动；跨断点（如旋屏）时由下方 matchMedia 监听重新渲染。
-    // 当前类别本身没有用户时（例如所有账号都在两台 Emby 上 → 全部归入通用），
-    // 不再只显示一句「无符合条件的用户」，而是说明分类口径，避免误以为数据丢失
+    // 当前类别本身没有用户时，说明分类口径，避免误以为数据丢失
     const catTotal = currentCategory === 'common' ? nCommon : (currentCategory === 'regular' ? nRegular : nFresh);
     const catName = CATEGORY_LABELS[currentCategory] || '常规';
     const emptyText = catTotal === 0
         ? ('「' + catName + '」类别暂无用户：当前 ' + users.length + ' 个账号中，'
-            + (currentCategory === 'regular'
-                ? ('没有「仅在常规台」的账号（通用 ' + nCommon + ' / 追新 ' + nFresh + '）')
-                : ('没有「仅在追新台」的账号（通用 ' + nCommon + ' / 常规 ' + nRegular + '）'))
-            + '；两台 Emby 都有账号的用户归入「通用」')
+            + (currentCategory === 'common' ? '没有同时在常规台与追新台都有账号的用户'
+                : (currentCategory === 'regular' ? '没有在常规台有账号的用户'
+                    : '没有在追新台有账号的用户')))
         : '无符合条件的用户';
     if (mobileView) {
         desktopBody.innerHTML = '';
@@ -1239,7 +1260,8 @@ function updateStickyBar() {
     const bar = document.getElementById('batch-action-bar');
     const countSpan = document.getElementById('batch-count');
     const scopeEl = document.getElementById('batch-scope-label');
-    if (scopeEl) scopeEl.textContent = '仅作用于「' + (CATEGORY_LABELS[currentCategory] || '常规') + '」类别';
+    if (scopeEl) scopeEl.textContent = '仅作用于「' + (CATEGORY_LABELS[currentCategory] || '常规') + '」'
+        + (currentCategory === 'common' ? '（两台）' : (currentCategory === 'regular' ? '（仅常规台）' : '（仅追新台）'));
     if (selectedUsers.size > 0) {
         countSpan.innerText = selectedUsers.size;
         bar.classList.remove('translate-y-24', 'translate-y-32', 'opacity-0');
@@ -1748,8 +1770,8 @@ async function openEditUserModal(uid) {
     switchEditTab('basic');
 
     currentApplyTemplate = null;
-    editCategory = userCategory(user);
-    // 类别决定保存目标：通用=两台一起写；常规=只写常规；追新=只写追新
+    // 保存目标由当前所在标签页决定：通用=两台一起写；常规=只改常规台；追新=只改追新台
+    editCategory = currentCategory;
     editTargetWhich = editCategory === 'regular' ? 1 : (editCategory === 'fresh' ? 2 : null);
     editBaseState = null;
 

@@ -131,6 +131,8 @@ class BatchActionModelLocal(BaseModel):
     # 当前类别作用域：common=通用 / regular=常规 / fresh=追新；只对属于该类别的用户执行
     category: Optional[str] = None
     scope: Optional[str] = None
+    # 按台执行：常规类别只改常规台、追新类别只改追新台（通用类别两台都改）
+    which: Optional[int] = None
 
 class InviteBatchModelLocal(BaseModel):
     codes: List[str]
@@ -413,7 +415,7 @@ def _normalize_category(value):
 
 
 def _category_of_ids(e1_id, e2_id):
-    """按真实所在的 Emby 归类，三类互斥、不遗漏：两台都有=通用，仅常规=常规，仅追新=追新。"""
+    """「所在 Emby」标签（三态互斥）：两台都有=common，仅常规=regular，仅追新=fresh。"""
     in1 = bool(str(e1_id or "").strip())
     in2 = bool(str(e2_id or "").strip())
     if in1 and in2:
@@ -423,16 +425,32 @@ def _category_of_ids(e1_id, e2_id):
     return "regular"
 
 
+def _category_flags(e1_id, e2_id):
+    return (bool(str(e1_id or "").strip()), bool(str(e2_id or "").strip()))
+
+
+def _flags_in_category(in1, in2, cat):
+    """标签页口径（可在多类别同时出现）：
+    common=两台都有；regular=在常规台有账号；fresh=在追新台有账号。"""
+    if cat == "common":
+        return bool(in1 and in2)
+    if cat == "regular":
+        return bool(in1)
+    if cat == "fresh":
+        return bool(in2)
+    return True
+
+
 def _category_by_uid():
-    """返回 uid -> 类别 映射（同时覆盖主键与两台真实 Id），用于批量操作校验作用域。"""
+    """返回 uid -> (in1, in2) 映射（覆盖主键与两台真实 Id），用于批量操作校验作用域。"""
     out = {}
     try:
         merged, _err = _merged_users()
         for rec in (merged or []):
-            cat = _category_of_ids(rec.get("e1_id"), rec.get("e2_id"))
+            flags = _category_flags(rec.get("e1_id"), rec.get("e2_id"))
             for key in (rec.get("primary_id"), rec.get("e1_id"), rec.get("e2_id")):
                 if key:
-                    out[str(key)] = cat
+                    out[str(key)] = flags
     except Exception:
         pass
     return out
@@ -781,11 +799,17 @@ def api_manage_users(request: Request):
                             meta["created_at"] = _hb
             except Exception:
                 pass
+        # 标签页口径：通用=两台都有；常规=常规台有账号；追新=追新台有账号（后两者包含通用用户）
         category_counts = {"common": 0, "regular": 0, "fresh": 0}
         for _row in final_list:
-            _cat = str(_row.get("Category") or "regular")
-            if _cat in category_counts:
-                category_counts[_cat] += 1
+            _in1 = bool(_row.get("InEmby1"))
+            _in2 = bool(_row.get("InEmby2"))
+            if _in1 and _in2:
+                category_counts["common"] += 1
+            if _in1:
+                category_counts["regular"] += 1
+            if _in2:
+                category_counts["fresh"] += 1
         return {
             "status": "success", "data": final_list, "emby_url": public_host,
             "category_counts": category_counts,
@@ -1724,30 +1748,31 @@ def api_manage_users_batch_progress(job_id: str, request: Request):
 @router.post("/api/manage/users/batch")
 def api_manage_users_batch(data: BatchActionModelLocal, request: Request):
     if not request.session.get("user"): return {"status": "error"}
-    # 类别作用域：只处理当前类别下的用户，跨类别提交的 id 直接忽略，避免误伤其它类别
+    # 类别作用域：只处理当前标签页下的用户，不属于当前类别的 id 直接忽略，避免误伤
     _cat = _normalize_category(data.category or data.scope)
     if _cat:
         _cmap = _category_by_uid()
         _scoped, _seen = [], set()
         _skipped = 0
 
-        def _cat_of_uid(_uid):
-            _c = _cmap.get(str(_uid))
-            if _c:
-                return _c
+        def _flags_of_uid(_uid):
+            _f = _cmap.get(str(_uid))
+            if _f:
+                return _f
             try:
                 _ms = _member_ids(_uid)
                 _in1 = any(int(w) == 1 for w, _m in _ms)
                 _in2 = any(int(w) == 2 for w, _m in _ms)
-                return _category_of_ids("1" if _in1 else "", "2" if _in2 else "")
+                return (_in1, _in2)
             except Exception:
-                return ""
+                return (False, False)
 
         for _uid in data.user_ids:
             _key = str(_uid)
             if _key in _seen:
                 continue
-            if _cat_of_uid(_uid) == _cat:
+            _in1, _in2 = _flags_of_uid(_uid)
+            if _flags_in_category(_in1, _in2, _cat):
                 _scoped.append(_uid)
                 _seen.add(_key)
             else:
@@ -1755,6 +1780,13 @@ def api_manage_users_batch(data: BatchActionModelLocal, request: Request):
         if not _scoped:
             return {"status": "error", "message": "当前类别下没有可操作的用户"}
         data.user_ids = _scoped
+    # 常规/追新标签页下按台执行：只改该台账号，不影响另一台的配置与账号状态
+    if _cat == "regular":
+        data.which = 1
+    elif _cat == "fresh":
+        data.which = 2
+    else:
+        data.which = None
     if data.action == "apply_template":
         # 全量克隆：改成后台任务，立刻返回 job_id，前端轮询进度
         with _BATCH_JOBS_LOCK:
@@ -1822,10 +1854,17 @@ def _run_batch_sync(data: BatchActionModelLocal, progress=None):
 
         ok_n = 0
         fail_n = 0
+        _scope_which = data.which if getattr(data, "which", None) in (1, 2) else None
         for uid in data.user_ids:
             uid_ok = False
             try:
-                members = _member_ids(uid)
+                _all_members = _member_ids(uid)
+                members = _all_members
+                if _scope_which is not None:
+                    members = [(w, mu) for w, mu in _all_members if int(w) == _scope_which]
+                    if not members:
+                        # uid 本身可能就是该台的 Id
+                        members = [(_scope_which, uid)]
                 if data.action == "delete":
                     name = _fetch_name_for_uid(uid)
                     any_ok = False
@@ -1836,7 +1875,10 @@ def _run_batch_sync(data: BatchActionModelLocal, progress=None):
                                 any_ok = True
                         except Exception:
                             pass
-                    if any_ok:
+                    # 仅删除单台时：另一台账号与共享权益保留，映射表会在下次同步时自动校正；
+                    # 两台都删（或通用类别）才清理本地权益记录与映射
+                    _partial = bool(_scope_which is not None and len(members) < len(_all_members))
+                    if any_ok and not _partial:
                         try:
                             from app.core import personal as _pm
                             _pm.purge_rows(uid, extra=[mu for _w, mu in members], q=query_db)
