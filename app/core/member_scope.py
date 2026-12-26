@@ -90,8 +90,52 @@ def _link_by_uid(uid: str):
         return None
 
 
+def _real_ids_status(name: str):
+    """按用户名在两台真实用户列表查 Id，返回 (e1, e2, ok1, ok2)。
+
+    ok=False 表示该台用户列表当前取不到（不能据此判定账号不存在，保留映射兜底）。
+    """
+    key = _norm(name)
+    if not key:
+        return "", "", False, False
+    e1, ok1 = "", False
+    try:
+        from app.core import users_cache
+        us, err = users_cache.get_users()
+        if err is None:
+            ok1 = True
+            for u in us or []:
+                if _norm((u or {}).get("Name")) == key:
+                    e1 = str(u.get("Id") or "")
+                    break
+    except Exception:
+        ok1 = False
+    e2, ok2 = "", False
+    try:
+        if not em.emby2_configured():
+            ok2 = True
+        else:
+            from app.core import users_cache
+            us2, err2 = users_cache.get_users2()
+            if err2 is None:
+                ok2 = True
+                for u in us2 or []:
+                    if _norm((u or {}).get("Name")) == key:
+                        e2 = str(u.get("Id") or "")
+                        break
+    except Exception:
+        ok2 = False
+    return e1, e2, ok1, ok2
+
+
 def instances(uid: str, name: str = ""):
-    """该面板账号当前真实所在的 Emby：[(which, emby_user_id), ...]（按 1、2 排序）。"""
+    """该面板账号当前真实所在的 Emby：[(which, emby_user_id), ...]（按 1、2 排序）。
+
+    常规号只返回常规、追新号只返回追新，只有同名两台都有的「通用号」才返回两台。
+    以真实用户列表为准：映射表 emby_user_links 可能滞后（删号/改名后残留另一台 Id），
+    若直接采信会误把常规号当通用号、在线路页放出「追新」切换。只有该台列表
+    暂时拉不到时才退回映射表兜底。
+    """
     link = None
     try:
         link = em.link_row(name) if name else None
@@ -99,18 +143,26 @@ def instances(uid: str, name: str = ""):
         link = None
     if link is None:
         link = _link_by_uid(uid)
+    nm = str(name or "").strip() or str((link or {}).get("name") or "").strip()
     e1 = str((link or {}).get("emby1_id") or "").strip()
     e2 = str((link or {}).get("emby2_id") or "").strip()
-    r1, r2 = real_ids_by_name(name)
-    if r1:
-        e1 = r1
-    if r2:
-        e2 = r2
+    r1, r2, ok1, ok2 = _real_ids_status(nm)
     out = []
-    if e1:
+    if nm and ok1:
+        if r1:
+            out.append((1, r1))
+    elif r1:
+        out.append((1, r1))
+    elif e1:
         out.append((1, e1))
-    if e2 and em.emby2_configured():
-        out.append((2, e2))
+    if em.emby2_configured():
+        if nm and ok2:
+            if r2:
+                out.append((2, r2))
+        elif r2:
+            out.append((2, r2))
+        elif e2:
+            out.append((2, e2))
     return out
 
 

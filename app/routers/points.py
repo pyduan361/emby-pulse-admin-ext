@@ -301,21 +301,67 @@ _TITLE_DEFS = [
 
 
 def _ensure_jasmine(c, uid):
-    c.execute("SELECT user_id FROM users_meta ORDER BY COALESCE(created_at, '9999-12-31') ASC, user_id ASC")
-    ids = [r[0] for r in c.fetchall()]
-    c.execute("SELECT user_id, jasmine_no FROM users_meta WHERE jasmine_no IS NOT NULL AND jasmine_no != ''")
-    have = {}
-    for r in c.fetchall():
-        try: have[r[0]] = int(r[1])
-        except Exception: pass
-    used = set(have.values())
+    """分配茉莉号：按注册时间（users_meta.created_at）排序，不按绑定/首次打开先后。
+
+    · 以前是谁先产生 users_meta 行（先绑定/先打开个人中心）谁就拿 1 号，
+      后来先注册但晚绑定的老账号反而排在后面；现在每次都按注册时间重排，
+      刚补进 users_meta 的老账号也会回到它应有的顺序。
+    · 花茉莉币更换过的专属号（point_logs 有「更换茉莉号」记录）保持不动，
+      自动编号跳过这些已占用的号码。
+    """
+    c.execute("SELECT user_id, jasmine_no, created_at FROM users_meta")
+    rows = c.fetchall()
+
+    def _f(r, key, idx):
+        try:
+            return r[key]
+        except Exception:
+            try:
+                return r[idx]
+            except Exception:
+                return None
+
+    custom = set()
+    try:
+        c.execute("SELECT DISTINCT user_id FROM point_logs WHERE action LIKE '更换茉莉号%'")
+        custom = {r[0] for r in c.fetchall() if r and r[0]}
+    except Exception:
+        custom = set()
+
+    reserved = set()
+    items = []
+    by_uid = {}
+    for r in rows:
+        u = str(_f(r, "user_id", 0) or "")
+        if not u:
+            continue
+        jn = str(_f(r, "jasmine_no", 1) or "").strip()
+        try:
+            jnum = int(jn) if jn else None
+        except Exception:
+            jnum = None
+        by_uid[u] = jnum
+        if u in custom and jnum is not None:
+            reserved.add(jnum)
+            continue
+        cr = str(_f(r, "created_at", 2) or "").strip()
+        cr_key = cr[:19].replace("T", " ") if cr else "9999-12-31 23:59:59"
+        items.append((cr_key, u, jnum))
+
+    items.sort(key=lambda x: (x[0], x[1]))
     nxt = 1
-    for u in ids:
-        if u in have: continue
-        while nxt in used: nxt += 1
-        c.execute("UPDATE users_meta SET jasmine_no = ? WHERE user_id = ?", ("%06d" % nxt, u))
-        have[u] = nxt; used.add(nxt); nxt += 1
-    return "%06d" % have.get(uid, 1)
+    for _cr, u, old in items:
+        while nxt in reserved:
+            nxt += 1
+        cur = nxt
+        if old != cur:
+            c.execute("UPDATE users_meta SET jasmine_no = ? WHERE user_id = ?", ("%06d" % cur, u))
+        by_uid[u] = cur
+        nxt += 1
+    num = by_uid.get(uid)
+    if num is None:
+        num = next((x for x in range(1, len(reserved) + 2) if x not in reserved), 1)
+    return "%06d" % num
 
 
 def _is_pretty_no(v):

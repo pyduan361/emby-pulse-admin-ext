@@ -594,9 +594,8 @@ function syncSourceUI() {
     });
     const desc = document.getElementById('source-desc');
     if (desc) {
-        const s = SOURCES.find(x => Number(x.which) === Number(STATE.which));
         desc.innerHTML = ' · <span class="font-semibold" style="opacity:.92">数据来源 '
-            + esc(libSourceName(STATE.which)) + (s && s.url ? '（' + esc(s.url) + '）' : '') + '</span>';
+            + esc(libSourceName(STATE.which)) + '</span>';
     }
 }
 

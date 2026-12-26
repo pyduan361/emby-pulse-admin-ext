@@ -7839,6 +7839,56 @@ class MemberSourceSwitchTest(unittest.TestCase):
             self.assertFalse(ms.set_active(req, 2), "不在第二台就不允许切过去")
             self.assertNotIn("member_src", req.session)
 
+    def test_stale_link_does_not_expose_second_instance(self):
+        """映射表里残留另一台 Id，但该账号实际只在一台：必须仍按单台处理。"""
+        from app.core import member_scope as ms, emby_multi as em
+        self.emby.add(1, "regular_only", uid="e1_reg")
+        em.ensure_links_schema(self.db.q)
+        em._save_link("regular_only", emby1_id="e1_reg", emby2_id="e2_deleted",
+                      primary_id="e1_reg", q=self.db.q)
+        req = self._Req({"Id": "e1_reg", "Name": "regular_only", "EmbyInstance": 1, "EmbyRawId": "e1_reg"})
+        with self._ctx(), self._patch_scope():
+            a = ms.active(req)
+            self.assertEqual(a["which"], 1)
+            self.assertEqual([x["which"] for x in a["instances"]], [1])
+            self.assertTrue(a["single"])
+            self.assertFalse(ms.set_active(req, 2), "常规号不允许切到追新")
+            # 即使伪造 session 也不能看到追新
+            req.session["member_src"] = 2
+            self.assertEqual(ms.active(req)["which"], 1)
+
+    def test_new_only_account_cannot_switch_to_regular(self):
+        """只存在于追新的账号：只能看追新，不能切到常规。"""
+        from app.core import member_scope as ms, emby_multi as em
+        self.emby.add(2, "new_only", uid="e2_new")
+        em.ensure_links_schema(self.db.q)
+        em._save_link("new_only", emby1_id=None, emby2_id="e2_new",
+                      primary_id="e2_new", q=self.db.q)
+        req = self._Req({"Id": "e1_stale", "Name": "new_only", "EmbyInstance": 2, "EmbyRawId": "e2_new"})
+        with self._ctx(), self._patch_scope():
+            a = ms.active(req)
+            self.assertEqual(a["which"], 2)
+            self.assertEqual([x["which"] for x in a["instances"]], [2])
+            self.assertFalse(ms.set_active(req, 1))
+
+    def test_lines_api_only_exposes_allowed_source(self):
+        """线路接口只返回账号真实可用的来源，常规号看不到追新切换项。"""
+        from app.core import member_scope as ms, emby_multi as em
+        from app.routers import views as V
+        self.emby.add(1, "lines_regular", uid="e1_lr")
+        em.ensure_links_schema(self.db.q)
+        em._save_link("lines_regular", emby1_id="e1_lr", emby2_id="e2_stale",
+                      primary_id="e1_lr", q=self.db.q)
+        req = self._Req({"Id": "e1_lr", "Name": "lines_regular", "EmbyInstance": 1, "EmbyRawId": "e1_lr"})
+        with self._ctx(), self._patch_scope(), \
+                mock.patch.object(V, "_member_routes", return_value=[{"name": "常规主线", "url": "http://e1.test", "main": True}]):
+            resp = V.api_user_lines(req)
+        import json as _json
+        body = _json.loads(resp.body.decode("utf-8"))
+        self.assertEqual([x["which"] for x in body["sources"]], [1])
+        self.assertEqual(len(body["data"]), 1)
+        self.assertEqual(body["data"][0]["name"], "常规主线")
+
     # ---------- 接口：GET/POST /api/user/source ----------
     def test_source_api_and_check_payload_follow_selection(self):
         import asyncio
@@ -7936,6 +7986,54 @@ class MemberSourceSwitchTest(unittest.TestCase):
         finally:
             P.DB_PATH = old_path
             P._IDENT_CACHE.clear()
+            try: os.remove(tmp)
+            except Exception: pass
+
+    def test_dashboard_source_desc_omits_line_url(self):
+        """仪表盘标题下只显示「数据来源 常规/追新」，不要露出线路地址。"""
+        src = open(os.path.join(APP_ROOT, "templates", "index.html"), encoding="utf-8").read()
+        seg = src[src.index("function syncSourceUI()"):src.index("function setSource(")]
+        self.assertIn("数据来源 ", seg)
+        self.assertNotIn("s.url", seg)
+        self.assertNotIn("（' + esc(s.url)", seg)
+
+    def test_jasmine_no_follows_registration_time_not_bind_order(self):
+        """茉莉号按注册时间排序：先绑定的晚注册号不能占 1 号；换过的个性号保留。"""
+        import sqlite3 as _s, tempfile
+        from app.routers import points as P
+        tmp = os.path.join(tempfile.gettempdir(), "ep_jasmine_order_%d.db" % os.getpid())
+        try: os.remove(tmp)
+        except Exception: pass
+        try:
+            conn = _s.connect(tmp)
+            conn.executescript("""
+            CREATE TABLE users_meta (user_id TEXT PRIMARY KEY, created_at TEXT, jasmine_no TEXT);
+            CREATE TABLE point_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT, action TEXT);
+            INSERT INTO users_meta VALUES ('bind_first', '2026-10-19T10:00:00', '000001');
+            INSERT INTO users_meta VALUES ('reg_newest', '2026-11-23T10:00:00', '000002');
+            INSERT INTO users_meta VALUES ('reg_mid',   '2026-10-30T10:00:00', '000003');
+            INSERT INTO users_meta VALUES ('reg_oldest','2026-10-18T10:00:00', '000004');
+            INSERT INTO users_meta VALUES ('custom_no', '2026-10-20T10:00:00', '000888');
+            INSERT INTO point_logs (user_id, action) VALUES ('custom_no', '更换茉莉号: 000888');
+            """)
+            c = conn.cursor()
+            no = P._ensure_jasmine(c, "reg_oldest")
+            got = dict(conn.execute("SELECT user_id, jasmine_no FROM users_meta").fetchall())
+            self.assertEqual(no, "000001")
+            self.assertEqual(got["reg_oldest"], "000001")
+            self.assertEqual(got["bind_first"], "000002")
+            self.assertEqual(got["reg_mid"], "000003")
+            self.assertEqual(got["reg_newest"], "000004")
+            self.assertEqual(got["custom_no"], "000888", "花币换的个性号不能被重排覆盖")
+            # 后来才补进来的更老账号也应排到最前
+            conn.execute("INSERT INTO users_meta VALUES ('registered_early', '2026-10-01T09:00:00', '')")
+            no2 = P._ensure_jasmine(conn.cursor(), "registered_early")
+            self.assertEqual(no2, "000001")
+            got2 = dict(conn.execute("SELECT user_id, jasmine_no FROM users_meta").fetchall())
+            self.assertEqual(got2["reg_oldest"], "000002")
+            self.assertEqual(got2["custom_no"], "000888")
+            conn.close()
+        finally:
             try: os.remove(tmp)
             except Exception: pass
 
