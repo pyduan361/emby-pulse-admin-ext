@@ -431,7 +431,7 @@ def cmd_vip(bot, cid, args, platform):
         return _say(bot, cid, "用法：<code>/vip 用户名 on|off</code>", platform)
     on = args[1].lower() in ("on", "1", "true", "是")
     try:
-        r = admin_ops.set_vip(args[0], on)
+        r = admin_ops.set_vip(args[0], on, by=str(cid))
     except OpError as e:
         return _say(bot, cid, f"❌ {_e(e)}", platform)
     _say(bot, cid, f"💎 <b>{_e(r['name'])}</b> VIP → {'开' if on else '关'}", platform)

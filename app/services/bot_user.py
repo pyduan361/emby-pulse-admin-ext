@@ -981,7 +981,6 @@ def _start_kb(cid, bound=None) -> dict:
         rows = [
             [("🎟 使用注册码", "u_reg_code"), ("👑 创建账户", "u_create")],
             [("🔍 绑定TG", "u_bind_help"), ("⭕ 换绑TG", "u_rebind")],
-            [("❓ 使用帮助", "u_help"), ("📮 工单", "u_ticket")],
         ]
     kb_rows = [[_btn(b[0], b[1]) if isinstance(b, tuple) else b for b in r] for r in rows]
     if bound:
@@ -1058,7 +1057,7 @@ def _emby_auth(username: str, password: str, which=None):
                     'DeviceId="EmbyPulse-TG", Version="1.0.0"'
                 )
             },
-            timeout=12,
+            timeout=6,
         )
         if res.status_code == 200:
             return res.json().get("User") or None
@@ -4850,13 +4849,17 @@ def _panel_text(cid) -> str:
         if bound else
         "🎬 <b>欢迎进入用户面板！</b>"
     )
-    limit_txt, seats = _reg_quota()
-    timing = _timing_left()
-    timing_line = f"⏳ 限时注册 | 🟢 剩 {_fmt_left(timing)}\n" if timing else ""
-    seat_txt = "不限" if (limit_txt == "不限" and _reg_allowed()) else seats
+    # 未绑定：只留「用户ID」「当前状态」两栏信息（注册状态/席位等不再展示）
+    if not bound:
+        return (
+            f"{greet}\n"
+            f"━━━━━━━━━━━━━━\n"
+            f"🆔 用户のID | <code>{_e(str(cid))}</code>\n"
+            f"🪪 当前状态 | {state}"
+        )
     # 到期时间直接取后台 users_meta.expire_date（与网页个人中心/后台一致），
     # 首页不再显示线路栏。
-    exp_txt = _e(_expire_display(_shared_uid(b))) if bound else "—"
+    exp_txt = _e(_expire_display(_shared_uid(b)))
     base = (
         f"{greet}\n"
         f"━━━━━━━━━━━━━━\n"
@@ -4865,29 +4868,13 @@ def _panel_text(cid) -> str:
         f"📅 到期时间 | {exp_txt}\n"
         f"🍒 茉莉币余额 | <b>{points}</b>"
     )
-    # 已经绑定的人不再关心注册名额，那些行只留给未注册的人
-    if bound:
-        # 安全码按钮在「👥 个人中心」里，首页先漏一行状态，免得以为这功能没了
-        try:
-            if not _sec_get(b["user_id"]):
-                base += "\n🔐 安全码 | ⚠️ 未设置 → 点「👤 个人中心」"
-        except Exception:
-            pass
-        return base
-    if not _reg_allowed():
-        return (
-            f"{base}\n"
-            f"🔘 注册状态 | 未注册\n"
-            f"🔒 普通注册 | {REGISTER_CLOSED_MSG}\n"
-            f"🎟 邀请码席位 | {seats}"
-        )
-    return (
-        f"{base}\n"
-        f"🔘 注册状态 | 未注册\n"
-        f"{timing_line}"
-        f"💰 总注册限制 | {limit_txt}\n"
-        f"🎟 可注册席位 | {seat_txt}"
-    )
+    # 安全码按钮在「👥 个人中心」里，首页先漏一行状态，免得以为这功能没了
+    try:
+        if not _sec_get(b["user_id"]):
+            base += "\n🔐 安全码 | ⚠️ 未设置 → 点「👤 个人中心」"
+    except Exception:
+        pass
+    return base
 
 
 def cmd_start(bot, cid, args, platform="tg"):
@@ -4909,9 +4896,28 @@ def cmd_bind(bot, cid, args, platform="tg"):
         if pending:
             return _say(bot, cid, _rebind_pending_notice(pending), platform, _start_kb(cid))
 
-    # 两台 Emby 依次认证：都通过 = 通用账号（两台同名同密码），只在其中一台上 = 对应那台的账号。
-    u1 = _emby_auth(username, password, which=1)
-    u2 = _emby_auth(username, password, which=2) if _em2_on() else None
+    # 两台 Emby 并行认证：都通过 = 通用账号（两台同名同密码），只在其中一台上 = 对应那台的账号。
+    # 并行避免其中一台响应慢时把整个 /bind 拖成两倍超时。
+    if _em2_on():
+        try:
+            from concurrent.futures import ThreadPoolExecutor as _TPE_C
+            with _TPE_C(max_workers=2) as _ex:
+                _f1 = _ex.submit(_emby_auth, username, password, which=1)
+                _f2 = _ex.submit(_emby_auth, username, password, which=2)
+                try:
+                    u1 = _f1.result(timeout=12)
+                except Exception:
+                    u1 = None
+                try:
+                    u2 = _f2.result(timeout=12)
+                except Exception:
+                    u2 = None
+        except Exception:
+            u1 = _emby_auth(username, password, which=1)
+            u2 = _emby_auth(username, password, which=2)
+    else:
+        u1 = _emby_auth(username, password, which=1)
+        u2 = None
     user = u1 or u2
     if not user:
         return _say(
@@ -5188,40 +5194,13 @@ def cmd_register(bot, cid, args, platform="tg"):
 # ==============================================================
 
 def cmd_help(bot, cid, args, platform="tg"):
-    """帮助按身份生成：普通用户只看到自己真的能用的命令，管理指令一条都不出现。"""
+    """帮助只保留三行常用命令（/start、/search、/help）。"""
     L = chr(10)
     lines = ["❓ <b>常用命令</b>", "━━━━━━━━━━━━━━"]
     for m in USER_COMMANDS_META:
         hint = CMD_HINTS.get(m["command"], "")
         lines.append("<code>/%s</code>%s · %s" % (m["command"], hint, m["description"]))
-    lines.append("")
-    lines.append("💡 <b>其余功能不用记命令</b>，发 <code>/start</code> 直接点按钮：")
-    lines.append("　✅ 每日签到　👤 个人中心　🎬 求片　📋 我的求片")
-    lines.append("　📊 媒体库统计　📁 播放记录　🔐 修改密码")
-    lines.append("　🖊 服务器状态　🌐 网页版用户中心")
-    lines.append("　个人中心里：🔐 安全码　🆘 忘记密码　🔑 改密码　💠 我的设备")
-    lines.append("　通用账号：🔁 常规 / 追新 切换；单台账号点另一台可用注册码开通（同名同密码）")
-    if _reg_allowed():
-        lines.append("　未绑定的人：🎟 使用注册码　👑 创建账户　🔍 绑定TG　⭕ 换绑TG")
-    else:
-        lines.append("　未绑定的人：🎟 使用注册码（邀请码注册）　🔍 绑定TG　⭕ 换绑TG")
-    lines.append("")
-    lines.append(
-        "习惯打字的也都能用：<code>/checkin</code> <code>/coins</code> "
-        "<code>/store</code> <code>/rank</code> <code>/requests</code> "
-        "<code>/status</code> <code>/me</code> <code>/mydevices</code> "
-        "<code>/passwd</code> <code>/safecode</code>"
-    )
     _say(bot, cid, L.join(lines), platform)
-
-    if _can_manage(cid):
-        _say(bot, cid, L.join([
-            "👮 <b>你的身份是管理员</b>",
-            "",
-            "管理指令单独一份，发 <code>/adminhelp</code> 查看（要看全量就发 "
-            "<code>/adminhelp all</code>）。",
-            "不想记命令就发 <code>/start</code>，最下面一行是「👮 管理菜单」。",
-        ]), platform)
 
 
 def cmd_whoami(bot, cid, args, platform="tg"):
@@ -5391,21 +5370,52 @@ def _emby_admin(cid) -> bool:
         now = time.time()
         with _emby_admin_lock:
             hit = _emby_admin_cache.get(key)
-            if hit and now - hit[0] < 60:
+            if hit and now - hit[0] < 120:
                 if hit[1]:
                     return True
                 continue
         one = False
+        decided = False
+        # 优先读全站统一的 /Users 缓存（stale-while-revalidate，不阻塞）；
+        # 以前每条带管理按钮的回复都直接打上游 /Users/{id}（超时 10s），
+        # Emby 一慢整只 bot 就跟着卡。
         try:
-            r = requests.get(
-                f"{_emby_base(w)}/emby/Users/{uid}", headers=_emby_headers(w), timeout=10
-            )
-            if r.status_code == 200:
-                one = bool((r.json().get("Policy") or {}).get("IsAdministrator"))
-        except Exception as e:
-            logger.warning(f"[面板] 查询 Emby 管理员身份失败({SRC_LABEL.get(w, w)}): {e}")
-        with _emby_admin_lock:
-            _emby_admin_cache[key] = (now, one)
+            from app.core.config import cfg as _cfg0
+            if w == 2:
+                _host0 = str(_cfg0.get("emby2_host") or "").strip()
+                _key0 = str(_cfg0.get("emby2_api_key") or "").strip()
+            else:
+                _host0 = str(_cfg0.get("emby_host") or "").strip()
+                _key0 = str(_cfg0.get("emby_api_key") or "").strip()
+        except Exception:
+            _host0, _key0 = "", ""
+        if _host0 and _key0:
+            try:
+                from app.core import users_cache as _uc
+                _users, _err = (_uc.get_users2() if w == 2 else _uc.get_users())
+                for _u in (_users or []):
+                    try:
+                        if str(_u.get("Id") or "") == str(uid):
+                            one = bool((_u.get("Policy") or {}).get("IsAdministrator"))
+                            decided = True
+                            break
+                    except Exception:
+                        continue
+            except Exception:
+                decided = False
+        if not decided:
+            try:
+                r = requests.get(
+                    f"{_emby_base(w)}/emby/Users/{uid}", headers=_emby_headers(w), timeout=3
+                )
+                if r.status_code == 200:
+                    one = bool((r.json().get("Policy") or {}).get("IsAdministrator"))
+                    decided = True
+            except Exception as e:
+                logger.warning(f"[面板] 查询 Emby 管理员身份失败({SRC_LABEL.get(w, w)}): {e}")
+        if decided:
+            with _emby_admin_lock:
+                _emby_admin_cache[key] = (now, one)
         ok = ok or one
     return ok
 

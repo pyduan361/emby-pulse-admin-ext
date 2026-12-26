@@ -823,6 +823,9 @@ class NotificationBot:
         self.wecom_token_expires = 0
         self.delete_cache = {}
         self._msg_q = queue.Queue()
+        self._msg_pool = None
+        self._chat_locks = {}
+        self._chat_locks_guard = threading.Lock()
         self._worker_thread = None
         
         bus.subscribe("notify.library.new_episode", self.on_library_new_episode)
@@ -861,6 +864,9 @@ class NotificationBot:
             self.poll_thread.start()
             # 消息处理从轮询线程拆出来：查库/请求 Emby/发 Telegram 偶发变慢时，
             # 轮询线程仍能持续收 update，不会整只 bot 停顿。
+            from concurrent.futures import ThreadPoolExecutor as _TPE
+            if getattr(self, "_msg_pool", None) is None:
+                self._msg_pool = _TPE(max_workers=6, thread_name_prefix="bot-msg")
             self._worker_thread = threading.Thread(target=self._message_worker, daemon=True, name="bot-msg-worker")
             self._worker_thread.start()
             _t = str(cfg.get("tg_bot_token") or "")
@@ -868,14 +874,29 @@ class NotificationBot:
         else:
             logger.warning("⚠️ Notification Bot：未配置 tg_bot_token，TG 轮询线程未启动")
 
-    def _message_worker(self):
-        while self.running:
-            try:
-                text, cid, platform = self._msg_q.get(timeout=1)
-            except queue.Empty:
-                continue
-            except Exception:
-                continue
+    def _chat_lock(self, cid):
+        """同一会话串行、不同会话并行：慢命令不再堵住所有人。"""
+        key = str(cid)
+        with self._chat_locks_guard:
+            lk = self._chat_locks.get(key)
+            if lk is None:
+                lk = threading.Lock()
+                self._chat_locks[key] = lk
+                if len(self._chat_locks) > 2000:
+                    for k in [k for k, v in list(self._chat_locks.items()) if not v.locked()][:500]:
+                        if k != key:
+                            self._chat_locks.pop(k, None)
+        return lk
+
+    def _process_queued_message(self, text, cid, platform, frm=None):
+        try:
+            if frm:
+                bot_user.set_tg_from(frm)
+        except Exception:
+            pass
+        lk = self._chat_lock(cid)
+        with lk:
+            t0 = time.time()
             try:
                 self._handle_message(text, cid, platform)
             except Exception as e:
@@ -884,6 +905,24 @@ class NotificationBot:
                     self.send_message(cid, "❌ 处理消息时出错了，请稍后再试或发 /start。", platform=platform)
                 except Exception:
                     pass
+            dt = time.time() - t0
+            if dt >= 1.5:
+                logger.info(f"[Bot耗时] cid={cid} 处理 {dt:.2f}s text={str(text)[:30]!r}")
+
+    def _message_worker(self):
+        while self.running:
+            try:
+                item = self._msg_q.get(timeout=1)
+            except queue.Empty:
+                continue
+            except Exception:
+                continue
+            text, cid, platform = item[0], item[1], item[2]
+            frm = item[3] if len(item) > 3 else None
+            try:
+                self._msg_pool.submit(self._process_queued_message, text, cid, platform, frm)
+            except Exception:
+                self._process_queued_message(text, cid, platform, frm)
 
     def stop(self): self.running = False
 
@@ -2761,19 +2800,31 @@ class NotificationBot:
             for tg_cid in tg_cids:
                 sent = False
                 if photo_bytes:
-                    try:
-                        data = {"chat_id": tg_cid, "caption": caption, "parse_mode": parse_mode}
-                        if reply_markup: data["reply_markup"] = json.dumps(reply_markup)
-                        r = requests.post(f"https://api.telegram.org/bot{token}/sendPhoto", data=data, files={"photo": ("image.jpg", io.BytesIO(photo_bytes), "image/jpeg")}, proxies=self._get_proxies(), timeout=25)
-                        sent = (r.status_code == 200)
-                        if not sent:
-                            try:
-                                desc = (r.json() or {}).get("description") or ""
-                            except Exception:
-                                desc = ""
-                            logger.warning(f"[Bot发送] chat={tg_cid} 图片面板 HTTP {r.status_code} {desc or str(r.text)[:120]}，改发文本")
-                    except Exception as e:
-                        logger.warning(f"[Bot发送] chat={tg_cid} 图片面板异常 {_safe_err(e)}，改发文本")
+                    data = {"chat_id": tg_cid, "caption": caption, "parse_mode": parse_mode}
+                    if reply_markup: data["reply_markup"] = json.dumps(reply_markup)
+                    # 图片发送走短超时 + 一次网络重试：原先 25s 超时无重试，
+                    # 线路被重置时要干等很久才退回文本，表现为「发完指令半天没反应」。
+                    for _att in range(2):
+                        try:
+                            r = requests.post(
+                                f"https://api.telegram.org/bot{token}/sendPhoto", data=data,
+                                files={"photo": ("image.jpg", io.BytesIO(photo_bytes), "image/jpeg")},
+                                proxies=self._get_proxies(), timeout=(4, 10))
+                            sent = (r.status_code == 200)
+                            if not sent:
+                                try:
+                                    desc = (r.json() or {}).get("description") or ""
+                                except Exception:
+                                    desc = ""
+                                logger.warning(f"[Bot发送] chat={tg_cid} 图片面板 HTTP {r.status_code} {desc or str(r.text)[:120]}，改发文本")
+                            break
+                        except Exception as e:
+                            if _att == 0:
+                                try: tgnet.rotate()
+                                except Exception: pass
+                                time.sleep(0.25)
+                                continue
+                            logger.warning(f"[Bot发送] chat={tg_cid} 图片面板异常 {_safe_err(e)}，改发文本")
                 if not sent:
                     self.send_message(tg_cid, caption, parse_mode, reply_markup, platform="tg", token=token)
 
@@ -2816,8 +2867,14 @@ class NotificationBot:
             for tg_cid in tg_cids:
                 if self._tg_send_text(tg_cid, text, parse_mode, reply_markup, token):
                     continue
-                # HTML 实体没配对时 Telegram 直接 400 拒收，这里退成纯文本再发一次
-                if parse_mode and self._tg_send_text(tg_cid, _strip_tags(text), None, reply_markup, token):
+                # 只有 HTML 被 Telegram 拒收（400 解析错）才退成纯文本重发；
+                # 网络断开已经在上层重试过，这里再发一次只会更慢。
+                _err_l = (self._last_send_err or "").lower()
+                _parse_err = any(k in _err_l for k in (
+                    "can't parse", "parse entities", "unsupported start tag",
+                    "can't find end", "entity", "unclosed", "invalid", "bad request"))
+                if parse_mode and _parse_err and self._tg_send_text(
+                        tg_cid, _strip_tags(text), None, reply_markup, token):
                     logger.warning(f"[Bot发送] chat={tg_cid} HTML 解析失败，已按纯文本重发")
                     continue
                 # 显式指定了别的 bot（如运营 bot 发任务通知）却没会话时，只记日志，
@@ -2834,7 +2891,11 @@ class NotificationBot:
                                       "user is deactivated", "can't initiate"))
 
     def _tg_send_text(self, tg_cid, text, parse_mode=None, reply_markup=None, token=None):
-        """发一条文本并如实回报成败，失败原因必须落日志。"""
+        """发一条文本并如实回报成败，失败原因必须落日志。
+
+        网络类错误（ConnectionReset/超时）快速重试 3 次，避免偶发断连把回复直接吞掉；
+        只有 Telegram 明确报 HTML 解析失败时才返回 False 让上层退成纯文本重发。
+        """
         token = token or (cfg.get("tg_bot_token") or "").strip()
         self._last_send_err = ""
         params = {"chat_id": tg_cid, "text": text}
@@ -2842,20 +2903,33 @@ class NotificationBot:
             params["parse_mode"] = parse_mode
         if reply_markup:
             params["reply_markup"] = json.dumps(reply_markup)
-        try:
-            r = requests.post(f"https://api.telegram.org/bot{token}/sendMessage", json=params, proxies=self._get_proxies(), timeout=10)
-        except Exception as e:
-            self._last_send_err = _safe_err(e)
-            logger.warning(f"[Bot发送] chat={tg_cid} 发送异常 {self._last_send_err}")
+        for attempt in range(3):
+            try:
+                r = requests.post(f"https://api.telegram.org/bot{token}/sendMessage", json=params,
+                                  proxies=self._get_proxies(), timeout=(4, 8))
+            except Exception as e:
+                self._last_send_err = _safe_err(e)
+                if attempt < 2:
+                    try:
+                        tgnet.rotate()
+                    except Exception:
+                        pass
+                    time.sleep(0.25 * (attempt + 1))
+                    continue
+                logger.warning(f"[Bot发送] chat={tg_cid} 发送异常(已重试3次) {self._last_send_err}")
+                return False
+            if r.status_code == 200:
+                return True
+            if r.status_code in (429, 500, 502, 503, 504) and attempt < 2:
+                time.sleep(0.4 * (attempt + 1))
+                continue
+            try:
+                desc = (r.json() or {}).get("description") or ""
+            except Exception:
+                desc = ""
+            self._last_send_err = desc or str(r.text)[:120]
+            logger.warning(f"[Bot发送] chat={tg_cid} HTTP {r.status_code} {self._last_send_err}")
             return False
-        if r.status_code == 200:
-            return True
-        try:
-            desc = (r.json() or {}).get("description") or ""
-        except Exception:
-            desc = ""
-        self._last_send_err = desc or str(r.text)[:120]
-        logger.warning(f"[Bot发送] chat={tg_cid} HTTP {r.status_code} {self._last_send_err}")
         return False
 
     def send_private(self, chat_id, text, parse_mode="HTML") -> bool:
@@ -2937,8 +3011,9 @@ class NotificationBot:
                             # 入队给独立工作线程处理：即使查库/请求 Emby 偶发慢，
                             # 轮询线程也不会被卡住，后续消息与按钮还能继续收。
                             _mt = u["message"].get("text", "")
+                            _frm_q = _frm if isinstance(_frm, dict) else {}
                             try:
-                                self._msg_q.put_nowait((_mt, cid, "tg"))
+                                self._msg_q.put_nowait((_mt, cid, "tg", _frm_q))
                             except Exception:
                                 self._handle_message(_mt, cid, "tg")
                         elif "callback_query" in u:

@@ -3212,31 +3212,41 @@ class BotStartKeyboardTest(unittest.TestCase):
     def test_unbound_keeps_register_and_bind_entries(self):
         kb = self._kb(bound=False, manage=False)
         flat = [b["callback_data"] for row in kb for b in row]
-        for k in ("u_reg_code", "u_create", "u_bind_help", "u_rebind", "u_help", "u_ticket"):
+        for k in ("u_reg_code", "u_create", "u_bind_help", "u_rebind"):
             self.assertIn(k, flat)
-        for gone in ("p_members", "u_status", "p_req_new", "u_checkin", "u_count"):
+        # 未绑定面板不再提供「使用帮助」「工单」入口
+        for gone in ("u_help", "u_ticket", "p_members", "u_status", "p_req_new", "u_checkin", "u_count"):
             self.assertNotIn(gone, flat)
 
     def test_unbound_keeps_create_entry_when_closed(self):
         kb = self._kb(bound=False, manage=False, reg_open=False)
         flat = [b["callback_data"] for row in kb for b in row]
         # 未开放普通注册时菜单不隐藏「创建账户」（点击由后端拒绝并提示），邀请码入口同样保留
-        for k in ("u_reg_code", "u_create", "u_bind_help", "u_rebind", "u_help", "u_ticket"):
+        for k in ("u_reg_code", "u_create", "u_bind_help", "u_rebind"):
             self.assertIn(k, flat)
+        for gone in ("u_help", "u_ticket"):
+            self.assertNotIn(gone, flat)
 
-    def test_help_text_lists_new_panel_buttons(self):
+    def test_help_text_only_keeps_three_command_lines(self):
+        """使用帮助精简：只保留 /start、/search、/help 三行命令。"""
+        from app.services import bot_user as B
+        bot = mock.Mock()
+        with mock.patch.object(B, "_say") as say, \
+                mock.patch.object(B, "_can_manage", return_value=False):
+            B.cmd_help(bot, "c1", [], "tg")
+        txt = say.call_args[0][2]
+        self.assertIn("常用命令", txt)
+        for k in ("<code>/start</code>", "<code>/search</code> 关键词", "<code>/help</code>"):
+            self.assertIn(k, txt)
+        # 旧的长篇帮助（其余功能说明 / 打字命令清单 / 管理员提示）不再发送
+        self.assertNotIn("其余功能不用记命令", txt)
+        self.assertNotIn("习惯打字的也都能用", txt)
+        self.assertNotIn("未绑定的人", txt)
         with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                                "app", "services", "bot_user.py"), encoding="utf-8") as f:
             src = f.read()
-        block = src[src.find("其余功能不用记命令"): src.find("其余功能不用记命令") + 800]
-        for k in ("每日签到", "个人中心", "🎬 求片", "我的求片", "媒体库统计",
-                  "修改密码", "服务器状态", "播放记录", "网页版用户中心"):
-            self.assertIn(k, block)
-        self.assertNotIn("积分商城", block)
-        self.assertNotIn("我要请求片", block)
-        self.assertNotIn("观看统计", block)
-        self.assertNotIn("兑换商店", block)
-        self.assertNotIn("观看排行", block)
+        self.assertNotIn("其余功能不用记命令", src)
+        self.assertNotIn("习惯打字的也都能用", src)
 
     def test_member_panel_removed_request_progress_entry(self):
         from app.services import bot_user as BU
@@ -3995,8 +4005,11 @@ class RegistrationGateTest(unittest.TestCase):
                 mock.patch.object(B, "_timing_left", return_value=0), \
                 mock.patch.object(B, "_reg_allowed", return_value=False):
             txt = B._panel_text("c1")
-        self.assertIn(self.CLOSED_MSG, txt)
-        self.assertIn("邀请码席位", txt)
+        # 未绑定只保留「用户ID」「当前状态」两栏
+        self.assertIn("用户のID | <code>c1</code>", txt)
+        self.assertIn("当前状态 | 未注册", txt)
+        for gone in ("到期时间", "茉莉币余额", "注册状态", "普通注册", "邀请码席位", self.CLOSED_MSG):
+            self.assertNotIn(gone, txt)
 
     def test_bot_panel_shows_backend_expire_not_line(self):
         """首屏去掉了「线路」栏，改为展示后台 users_meta.expire_date 原值（含时间）。"""
@@ -4027,8 +4040,10 @@ class RegistrationGateTest(unittest.TestCase):
                 mock.patch.object(B, "_timing_left", return_value=0), \
                 mock.patch.object(B, "_reg_allowed", return_value=True):
             txt = B._panel_text("c1")
-        self.assertIn("总注册限制", txt)
-        self.assertNotIn(self.CLOSED_MSG, txt)
+        self.assertIn("用户のID | <code>c1</code>", txt)
+        self.assertIn("当前状态 | 未注册", txt)
+        for gone in ("总注册限制", "可注册席位", "到期时间", "茉莉币余额", self.CLOSED_MSG):
+            self.assertNotIn(gone, txt)
 
     def test_bot_invite_register_works_when_closed_and_quota_full(self):
         """未开放普通注册 + reg_limit 满额时，有效邀请码仍可建号。"""
@@ -11117,3 +11132,77 @@ class Round6ConfigIsolationTest(unittest.TestCase):
             C.cfg.config.clear()
             C.cfg.config.update(backup)
 
+
+
+class BotLatencyOptimizationTest(unittest.TestCase):
+    """Bot 响应速度优化：网络抖动重试、失败不误退纯文本、不同会话并行处理。"""
+
+    def test_tg_send_text_retries_network_reset_then_succeeds(self):
+        from app.services import bot_service as BS
+        b = BS.NotificationBot()
+        ok_resp = mock.Mock(status_code=200)
+        calls = []
+
+        def fake_post(url, json=None, proxies=None, timeout=None, **kw):
+            calls.append(json)
+            if len(calls) < 3:
+                raise __import__("requests").exceptions.ConnectionError(
+                    "Connection aborted.', ConnectionResetError(104, 'Connection reset by peer')")
+            return ok_resp
+
+        with mock.patch.object(BS.requests, "post", side_effect=fake_post), \
+                mock.patch.object(BS.time, "sleep", return_value=None):
+            ok = b._tg_send_text("c1", "hello", token="1:t")
+        self.assertTrue(ok, "前两次被重置后第三次成功，应判定发送成功")
+        self.assertEqual(len(calls), 3)
+        self.assertTrue(all(c["text"] == "hello" for c in calls), "重试必须仍带 HTML，不能丢 parse_mode")
+
+    def test_send_message_does_not_fallback_plain_on_network_error(self):
+        from app.services import bot_service as BS
+        b = BS.NotificationBot()
+        cnt = []
+
+        def fake_post(url, json=None, proxies=None, timeout=None, **kw):
+            cnt.append(json.get("text"))
+            raise __import__("requests").exceptions.ConnectionError("reset by peer")
+
+        def _cfg(k, d=None):
+            return {"tg_bot_token": "1:t", "tg_chat_id": "999"}.get(k, d)
+
+        with mock.patch.object(BS.requests, "post", side_effect=fake_post), \
+                mock.patch.object(BS.time, "sleep", return_value=None), \
+                mock.patch.object(BS.cfg, "get", side_effect=_cfg):
+            b.send_message("c1", "<b>hi</b>", platform="tg")
+        self.assertEqual(len(cnt), 3, "只做 3 次网络重试，不应因网络错误再退纯文本多打一轮")
+        self.assertTrue(all("<b>" in t for t in cnt))
+
+    def test_message_worker_processes_different_chats_concurrently(self):
+        from app.services import bot_service as BS
+        from concurrent.futures import ThreadPoolExecutor as TPE
+        import threading
+        b = BS.NotificationBot()
+        b.running = True
+        b._msg_pool = TPE(max_workers=4, thread_name_prefix="bot-msg-test")
+        barrier = threading.Barrier(2, timeout=2.0)
+        errs = []
+        done = threading.Event()
+
+        def fake_handle(text, cid, platform):
+            try:
+                barrier.wait()
+            except Exception as e:
+                errs.append(e)
+            if text == "b":
+                done.set()
+
+        wk = threading.Thread(target=b._message_worker, daemon=True)
+        with mock.patch.object(b, "_handle_message", side_effect=fake_handle):
+            wk.start()
+            b._msg_q.put(("a", "c1", "tg", {"id": 1}))
+            b._msg_q.put(("b", "c2", "tg", {"id": 2}))
+            self.assertTrue(done.wait(3.0), "两条不同会话的消息应并行处理完成")
+        b.running = False
+        self.assertEqual(errs, [], "串行处理会让 Barrier 超时；两条不同会话必须并行")
+        # 同一会话仍串行：拿到的锁对象一致
+        self.assertIs(b._chat_lock("c9"), b._chat_lock("c9"))
+        self.assertIsNot(b._chat_lock("c9"), b._chat_lock("c10"))

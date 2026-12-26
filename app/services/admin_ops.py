@@ -811,7 +811,7 @@ def delete_user(key: str, which=None) -> dict:
     return {"name": user.get("Name")}
 
 
-def set_vip(key: str, on: bool, which=None) -> dict:
+def set_vip(key: str, on: bool, which=None, by: str = "") -> dict:
     targets = _rows_for_account(key, which)
     if not targets:
         raise OpError(f"找不到用户「{key}」")
@@ -823,7 +823,8 @@ def set_vip(key: str, on: bool, which=None) -> dict:
     _upsert_meta(canon, is_vip=1 if on else 0)
     for _w, user in targets:
         _upsert_meta(str(user.get("Id") or ""), is_vip=1 if on else 0)
-    audit("set_vip", primary_name, str(on))
+    _detail = str(on) + (f" by 管理员 {by}" if by else "")
+    audit("set_vip", primary_name, _detail)
     return {"name": primary_name, "vip": bool(on)}
 
 

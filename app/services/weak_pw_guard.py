@@ -138,9 +138,19 @@ def ensure_guard_schema() -> None:
         logger.warning(f"[弱密码管控] 表初始化失败: {e}")
 
 
+def _as_dict(row):
+    """query_db 在线上返回 sqlite3.Row，测试里返回 dict：统一转成 dict 再取字段。"""
+    if row is None:
+        return None
+    try:
+        return dict(row)
+    except Exception:
+        return row
+
+
 def _db_get(uid: str):
     try:
-        return query_db(f"SELECT * FROM {GUARD_TABLE} WHERE user_id = ?", (str(uid),), one=True)
+        return _as_dict(query_db(f"SELECT * FROM {GUARD_TABLE} WHERE user_id = ?", (str(uid),), one=True))
     except Exception as e:
         logger.warning(f"[弱密码管控] 读取 {uid} 失败: {e}")
         return None
@@ -148,7 +158,8 @@ def _db_get(uid: str):
 
 def _db_list_pending() -> list:
     try:
-        return query_db(f"SELECT * FROM {GUARD_TABLE} WHERE status = 'pending'") or []
+        rows = query_db(f"SELECT * FROM {GUARD_TABLE} WHERE status = 'pending'") or []
+        return [_as_dict(r) for r in rows]
     except Exception as e:
         logger.warning(f"[弱密码管控] 读取待办列表失败: {e}")
         return []
