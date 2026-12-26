@@ -863,8 +863,6 @@ class NotificationBot:
             # 轮询线程仍能持续收 update，不会整只 bot 停顿。
             self._worker_thread = threading.Thread(target=self._message_worker, daemon=True, name="bot-msg-worker")
             self._worker_thread.start()
-            if self._ops_token() and self._ops_token() != str(cfg.get("tg_bot_token") or "").strip():
-                threading.Thread(target=self._ops_polling_loop, daemon=True, name="ops-bot-poll").start()
             _t = str(cfg.get("tg_bot_token") or "")
             logger.info(f"🤖 Notification Bot Started（TG 轮询线程已启动，token 尾号 …{_t[-4:]}）")
         else:
@@ -2784,99 +2782,24 @@ class NotificationBot:
         return (cfg.get("channel_bot_token") or "").strip()
 
     def _tg_token_for(self, chat_id, platform, reply_markup=None) -> str:
-        """这条消息该用哪个 bot 发。
+        """普通管理员通知/工单推送/风控/登录提醒等一律用主 bot（@moli_pulse_bot）。
 
-        主 bot（tg_bot_token）是会员命令用的（私聊高频），管理员通知从它发出去
-        会把用户私聊刷满：任务执行完成、登录/播放提醒、商城兑换、风控告警……
-        所以 chat_id == "sys_notify" 的管理员通知改走运营 bot（channel_bot_token）。
-
-        两个例外必须留在主 bot：
-        ① 带 callback_data 的键盘（求片审批、资源报错工单）—— callback 只有主 bot
-           的轮询在收，换 bot 发出去按钮就点不动了；
-        ② platform != "all"：发给某个具体用户 / 企微，那是会员私聊。
+        只有「任务执行完成/失败」这类纯任务状态通知改走运营 bot（@mlhrkuBot），
+        由调用方显式走 send_ops_message()，不经过这里，避免把工单等通知也搬走。
         """
-        main = (cfg.get("tg_bot_token") or "").strip()
+        return (cfg.get("tg_bot_token") or "").strip()
+
+    def send_ops_message(self, chat_id, text, parse_mode="HTML", reply_markup=None, platform="all"):
+        """任务执行状态通知专用：只走运营 bot（channel_bot_token），不发到会员主 bot。
+
+        未配置运营 bot，或管理员还没跟它 /start（chat not found）时只记日志，
+        绝不回落到 @moli_pulse_bot（用户明确要求这类通知不要发给会员 bot）。
+        """
         ops = self._ops_token()
-        if platform != "all" or str(chat_id) != "sys_notify":
-            return main
-        if "callback_data" in json.dumps(reply_markup or {}, ensure_ascii=False):
-            return main
-        # 纯文本管理员系统通知只走运营 bot；没配就是空串（宁可不发，也不发到会员 bot）
-        return ops
-
-    def _ops_polling_loop(self):
-        """运营 bot（channel_bot_token）专用轮询：只服务管理员工单处理。
-
-        主 bot 轮询只给会员，管理员通知改走运营 bot 后，工单推送里的
-        「🛠 在 Bot 处理」按钮、`/tickets` 都必须由运营 bot 自己收更新，
-        否则 callback 永远没人应答。首次启动跳过历史积压，避免旧消息风暴。
-        """
-        token = self._ops_token()
-        if not token:
+        if not ops:
+            logger.warning(f"[Bot发送] 未配置运营 bot（channel_bot_token），任务通知未发送：{str(text)[:40]}")
             return
-        offset = 0
-        try:
-            r0 = requests.get(f"https://api.telegram.org/bot{token}/getUpdates",
-                              params={"offset": -1, "limit": 1}, timeout=15)
-            if r0.status_code == 200:
-                us = r0.json().get("result") or []
-                if us:
-                    offset = int(us[-1].get("update_id") or 0) + 1
-                logger.info(f"[运营Bot] 已跳过历史积压，从 offset {offset} 开始")
-            else:
-                logger.warning(f"[运营Bot] 初始化跳过积压失败 HTTP {r0.status_code}")
-        except Exception as e:
-            logger.warning(f"[运营Bot] 初始化异常 {_safe_err(e)}")
-        while self.running:
-            try:
-                res = requests.get(
-                    f"https://api.telegram.org/bot{token}/getUpdates",
-                    params={
-                        "offset": offset,
-                        "timeout": 20,
-                        "allowed_updates": json.dumps(["message", "callback_query"]),
-                    },
-                    proxies=self._get_proxies(), timeout=28,
-                )
-                if res.status_code != 200:
-                    logger.warning(f"[运营Bot轮询] HTTP {res.status_code} - {str(res.text)[:160]}")
-                    time.sleep(3)
-                    continue
-                ups = res.json().get("result", []) or []
-                for u in ups:
-                    offset = int(u.get("update_id") or 0) + 1
-                    try:
-                        from app.services import bot_admin as _ba
-                        if "callback_query" in u:
-                            cq = u["callback_query"]
-                            cid = str((((cq.get("message") or {}).get("chat") or {}).get("id")) or "")
-                            data = str(cq.get("data") or "")
-                            if data.startswith("tkt_") and _ba._can_manage_cmd(cid):
-                                threading.Thread(target=self._handle_callback, args=(cq,), daemon=True).start()
-                        elif "message" in u:
-                            m = u["message"]
-                            cid = str((m.get("chat") or {}).get("id") or "")
-                            if not _ba._can_manage_cmd(cid):
-                                continue
-                            txt = (m.get("text") or "").strip()
-                            from app.services import bot_user as _bu
-                            pst = _bu._pending_get(cid)
-                            if pst and str(pst.get("action") or "") == "a_ticket_reply":
-                                threading.Thread(target=self._handle_message, args=(txt, cid, "tg"), daemon=True).start()
-                            elif txt.startswith("/tickets") or txt.startswith("/ticket"):
-                                from app.services import tickets_bot as _tb
-                                _tb.cmd_tickets(self, cid, txt.split()[1:], "tg")
-                            elif txt.startswith("/start"):
-                                from app.services import tickets_bot as _tb
-                                _tb._send(self, cid, "tg",
-                                          "🛠 <b>茉莉运营通知 Bot 已连通</b>\n\n"
-                                          "这里会收到新工单等管理员通知；发 /tickets 可查看并处理用户工单。\n"
-                                          "<i>会员用户请使用 @moli_pulse_bot。</i>", None)
-                    except Exception as e:
-                        logger.warning(f"[运营Bot] 处理 update 异常: {_safe_err(e)}")
-            except Exception as e:
-                logger.warning(f"[运营Bot轮询] 异常 {_safe_err(e)}；1s 后重试")
-                time.sleep(1)
+        self.send_message(chat_id, text, parse_mode, reply_markup, platform=platform, token=ops)
 
     def send_message(self, chat_id, text, parse_mode="HTML", reply_markup=None, platform="all", token=None):
         if platform in ["all", "wecom"] and cfg.get("wecom_corpid"):
@@ -2887,7 +2810,7 @@ class NotificationBot:
             tg_cids = [chat_id] if platform == "tg" else [c.strip() for c in raw_cids.replace('，', ',').split(',') if c.strip()]
             token = token or self._tg_token_for(chat_id, platform, reply_markup)
             if not token:
-                logger.warning(f"[Bot发送] 管理员通知未配置运营 bot（channel_bot_token），本条未发送：{str(text)[:40]}")
+                logger.warning(f"[Bot发送] 未配置可用 bot token，本条未发送：{str(text)[:40]}")
                 return
 
             for tg_cid in tg_cids:
@@ -2897,9 +2820,8 @@ class NotificationBot:
                 if parse_mode and self._tg_send_text(tg_cid, _strip_tags(text), None, reply_markup, token):
                     logger.warning(f"[Bot发送] chat={tg_cid} HTML 解析失败，已按纯文本重发")
                     continue
-                # 运营 bot 与管理员还没会话时只记日志，绝不回落到主（会员）bot：
-                # 之前回落把任务完成/工单通知全发到 @moli_pulse_bot，用户明确要求
-                # 这类管理员通知只走运营 bot（去 @mlhrkuBot 发一次 /start 即可）。
+                # 显式指定了别的 bot（如运营 bot 发任务通知）却没会话时，只记日志，
+                # 绝不把这类通知回落到 @moli_pulse_bot（会员 bot）。
                 main = (cfg.get("tg_bot_token") or "").strip()
                 if token != main and self._ops_unreachable():
                     logger.warning(f"[Bot发送] 运营 bot 与 chat={tg_cid} 还没有会话，本条未发送；"
@@ -4296,6 +4218,10 @@ class EmbyPulseOrchestrator:
 
     def _handle_callback(self, cq):
         self.notifier._handle_callback(cq)
+
+    def send_ops_message(self, chat_id, text, parse_mode="HTML", reply_markup=None, platform="all"):
+        """任务执行状态通知专用通道（运营 bot，不回落会员主 bot）。"""
+        self.notifier.send_ops_message(chat_id, text, parse_mode, reply_markup, platform)
 
     def send_message(self, chat_id, text, parse_mode="HTML", reply_markup=None, platform="all", token=None):
         self.notifier.send_message(chat_id, text, parse_mode, reply_markup, platform, token)

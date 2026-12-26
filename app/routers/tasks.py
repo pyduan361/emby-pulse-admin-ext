@@ -184,13 +184,15 @@ async def poll_emby_tasks():
                                     try: add_sys_notification("system", f"任务完成: {display_name}", f"Emby 后台作业正常执行完毕", "/tasks")
                                     except: pass
                                     if notify_enabled:
-                                        try: bot.send_message("sys_notify", f"✅ <b>任务执行完成</b>\n\n📌 <b>任务</b>: {display_name}\n⏱️ <b>时间</b>: {now_str}\n📊 <b>状态</b>: 成功", platform="all")
+                                        # 任务执行状态属于系统通知：走运营 bot，不发到会员主 bot @moli_pulse_bot
+                                        try: bot.send_ops_message("sys_notify", f"✅ <b>任务执行完成</b>\n\n📌 <b>任务</b>: {display_name}\n⏱️ <b>时间</b>: {now_str}\n📊 <b>状态</b>: 成功", platform="all")
                                         except: pass
                                 elif status == "Failed":
                                     try: add_sys_notification("system", f"任务失败: {display_name}", f"Emby 后台作业执行异常，请检查", "/tasks")
                                     except: pass
                                     if notify_enabled:
-                                        try: bot.send_message("sys_notify", f"❌ <b>任务执行失败</b>\n\n📌 <b>任务</b>: {display_name}\n⏱️ <b>时间</b>: {now_str}\n⚠️ <b>警告</b>: 运行异常，请前往后台检查 Emby 日志", platform="all")
+                                        # 任务执行状态属于系统通知：走运营 bot，不发到会员主 bot @moli_pulse_bot
+                                        try: bot.send_ops_message("sys_notify", f"❌ <b>任务执行失败</b>\n\n📌 <b>任务</b>: {display_name}\n⏱️ <b>时间</b>: {now_str}\n⚠️ <b>警告</b>: 运行异常，请前往后台检查 Emby 日志", platform="all")
                                         except: pass
                         
                         if end_time:

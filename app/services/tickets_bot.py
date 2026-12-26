@@ -14,9 +14,14 @@ from app.services import tickets as tk
 logger = logging.getLogger("uvicorn")
 
 
-def _ops_token() -> str:
-    """管理员工单通知/操作走运营 bot（channel_bot_token），不占用会员 bot。"""
-    return str(cfg.get("channel_bot_token") or "").strip() or str(cfg.get("tg_bot_token") or "").strip()
+def _bot_token() -> str:
+    """工单推送与 Bot 内处理统一走主 bot（@moli_pulse_bot）。
+
+    权限判断仍由 _can_manage 限制为管理员，普通会员无法操作工单。
+    工单推送从主 bot 发出，回调与 /tickets 也由主 bot 轮询接收，
+    这样按钮/回复和推送落在同一个对话里，管理员不用切换 bot。
+    """
+    return str(cfg.get("tg_bot_token") or "").strip()
 
 _STATUS = {0: "🟡 待处理", 1: "🔵 处理中", 2: "🟢 已解决", 3: "⚪ 已忽略"}
 
@@ -117,10 +122,10 @@ def cmd_tickets(bot, cid, args, platform="tg"):
 
 
 def _send(bot, cid, platform, text, kb):
-    """用运营 bot 发回管理员会话（与工单推送同一个 bot，保证按钮/回复落在同一对话）。"""
-    tok = str(cfg.get("channel_bot_token") or "").strip()
+    """用主 bot 发回管理员会话（与工单推送同一个 bot，保证按钮/回复落在同一对话）。"""
+    tok = _bot_token()
     if not tok:
-        logger.warning("[工单] 未配置 channel_bot_token，管理员工单交互消息未发送（不会发到用户 bot）")
+        logger.warning("[工单] 未配置 tg_bot_token，管理员工单交互消息未发送")
         return
     try:
         notifier = getattr(bot, "notifier", bot)
@@ -128,8 +133,8 @@ def _send(bot, cid, platform, text, kb):
         if fn and fn(str(cid), text, "HTML", kb, tok):
             return
     except Exception as e:
-        logger.warning(f"[工单] 运营 bot 发送失败 cid={cid}: {e}")
-    logger.warning(f"[工单] 运营 bot 发送未成功 cid={cid}（管理员需先给 @mlhrkuBot 发 /start）")
+        logger.warning(f"[工单] Bot 发送失败 cid={cid}: {e}")
+    logger.warning(f"[工单] Bot 发送未成功 cid={cid}（管理员需先给 @moli_pulse_bot 发过 /start）")
 
 
 def _show_view(bot, cid, tid, platform="tg"):
@@ -153,9 +158,9 @@ def handle_callback(cq, bot) -> bool:
     if not cid:
         return True
     if not _bu._can_manage(cid):
-        _bu._answer_cb_query_async(cq.get("id"), "⛔ 仅管理员可处理工单", token=_ops_token())
+        _bu._answer_cb_query_async(cq.get("id"), "⛔ 仅管理员可处理工单")
         return True
-    _bu._answer_cb_query_async(cq.get("id"), token=_ops_token())
+    _bu._answer_cb_query_async(cq.get("id"))
     parts = data.split(":")
     op = parts[0][4:]
     try:

@@ -8655,7 +8655,7 @@ def _answer_cb_query_async(cq_id, text: str = "", token: str = "") -> None:
     """及时应答按钮回执，但不让 Telegram 网络耗时阻塞后面的页面处理。
 
     text 非空时会在 TG 顶部弹一条轻提示（切线路这种「原地改页」看不出反馈时用）。
-    token 留空用会员主 bot；运营 bot 发来的工单按钮必须传 channel_bot_token。
+    token 留空用主 bot（tg_bot_token）；工单按钮也走主 bot，无需额外传参。
     """
     _tok = str(token or cfg.get("tg_bot_token") or "").strip()
     def _work():

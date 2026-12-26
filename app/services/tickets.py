@@ -235,19 +235,19 @@ def format_admin_message(t: dict) -> str:
 
 
 def notify_ticket_admins(t: dict) -> dict:
-    """把新工单推送到管理员 Telegram bot（运营 bot）。返回 {sent, failed, skipped}。
+    """把新工单推送到管理员 Telegram bot（主 bot @moli_pulse_bot）。返回 {sent, failed, skipped}。
 
-    绝不使用 tg_bot_token（会员命令用的 @moli_pulse_bot）：管理员通知发到那里
-    等于混进用户机器人。没配 channel_bot_token 就只留日志，不回落主 bot。
+    工单推送属于需要管理员及时处理的通知，按要求继续发到 @moli_pulse_bot
+    （不是任务执行完成那类系统状态通知）；按钮回调与 /tickets 也由主 bot 接收。
     """
     result = {"sent": 0, "failed": 0, "skipped": 0}
-    token = str(cfg.get("channel_bot_token") or "").strip()
+    token = str(cfg.get("tg_bot_token") or "").strip()
     admins = list(dict.fromkeys(_admin_ids()))
     if not admins:
         result["skipped"] = 1
         return result
     if not token:
-        logger.warning("[工单] 未配置 channel_bot_token（运营 bot），新工单未推送管理员（不会发到用户 bot）")
+        logger.warning("[工单] 未配置 tg_bot_token，无法推送管理员")
         result["failed"] = len(admins)
         return result
     text = format_admin_message(t)
