@@ -2351,10 +2351,16 @@ class WeakPwBindingGuardTest(unittest.TestCase):
                 mock.patch.object(BU, "get_binding", return_value=None), \
                 mock.patch.object(BU, "_emby_auth", return_value=user), \
                 mock.patch.object(BU, "_save_binding", side_effect=lambda *a: saved.append(a)), \
+                mock.patch.object(BU, "_has_safecode", return_value=False), \
+                mock.patch.object(BU, "_sec_save", return_value=True), \
                 mock.patch.object(BU, "_start_kb", return_value=None):
             BU.cmd_bind(bot, "c1", ["alice", "12345678"], "tg")
+            # 绑定时必须先设安全码：此时尚未绑定
+            self.assertEqual(saved, [])
+            self.assertIn("安全码", bot.sent[0][1])
+            BU.handle_pending("safe7711", "c1", "tg", bot)
         self.assertEqual(saved, [("c1", "u1", "alice")])
-        msg = bot.sent[0][1]
+        msg = bot.sent[-1][1]
         self.assertIn("绑定成功", msg)
         self.assertIn("自动封禁", msg)
         self.assertEqual(rows["u1"].get("status"), "pending")
@@ -2370,11 +2376,15 @@ class WeakPwBindingGuardTest(unittest.TestCase):
                 mock.patch.object(BU, "get_binding", return_value=None), \
                 mock.patch.object(BU, "_emby_auth", return_value=user2), \
                 mock.patch.object(BU, "_save_binding", side_effect=lambda *a: saved.append(a)), \
+                mock.patch.object(BU, "_has_safecode", return_value=False), \
+                mock.patch.object(BU, "_sec_save", return_value=True), \
                 mock.patch.object(BU, "_start_kb", return_value=None):
             BU.cmd_bind(bot, "c2", ["bob", "Pulse2026!@"], "tg")
+            self.assertEqual(saved, [])
+            BU.handle_pending("safe7722", "c2", "tg", bot)
         self.assertEqual(saved, [("c2", "u2", "bob")])
-        self.assertIn("绑定成功", bot.sent[0][1])
-        self.assertTrue("自动封禁" not in bot.sent[0][1])
+        self.assertIn("绑定成功", bot.sent[-1][1])
+        self.assertTrue("自动封禁" not in bot.sent[-1][1])
         self.assertTrue("u2" not in rows)
 
     def test_enforce_bans_only_overdue_pending_and_skips_cleared(self):
@@ -3067,13 +3077,16 @@ class BotAutoStrongPasswordTest(unittest.TestCase):
                 mock.patch.object(B, "sqlite3", FakeSql()), \
                 mock.patch.object(B, "_create_emby_user", side_effect=create_user), \
                 mock.patch.object(B, "_save_binding", side_effect=lambda *a: saved.append(a)), \
+                mock.patch.object(B, "_has_safecode", return_value=False), \
+                mock.patch.object(B, "_sec_save", return_value=True), \
                 mock.patch.object(B, "_start_kb", return_value=None):
             B.cmd_register(bot, "c1", ["ABC123", "newbie"], "tg")
         self.assertEqual(len(created), 1)
         self.assertEqual(created[0][0], "newbie")
         pw = created[0][1]
         self.assertTrue(check_password(pw, "newbie")[0])
-        self.assertEqual(saved[0][1], "uid-new1")
+        # 绑定时必须先设置安全码：注册后还没绑定，下一步才绑
+        self.assertEqual(saved, [])
         msg = bot.sent[0][1]
         self.assertIn("注册成功", msg)
         self.assertIn("密码：<code>" + pw + "</code>", msg)
@@ -3084,6 +3097,17 @@ class BotAutoStrongPasswordTest(unittest.TestCase):
         self.assertNotIn("382751", msg)
         # 不再要求用户传密码参数：只给 邀请码+用户名 即可
         self.assertIn("无需自己设密码", "无需自己设密码：bot 会随机生成强密码")
+        self.assertEqual((B._pending_get("c1") or {}).get("action"), "bind_safe")
+        with mock.patch.object(B, "get_binding", return_value=None), \
+                mock.patch.object(B, "_save_binding", side_effect=lambda *a: saved.append(a)), \
+                mock.patch.object(B, "_has_safecode", return_value=False), \
+                mock.patch.object(B, "_sec_save", return_value=True) as sec_save2, \
+                mock.patch.object(B, "_start_kb", return_value=None):
+            B.handle_pending("safe7788", "c1", "tg", bot)
+        self.assertEqual(saved[0][1], "uid-new1")
+        self.assertTrue(sec_save2.called)
+        self.assertIn("安全码已设置", bot.sent[-1][1])
+        self.assertIsNone(B._pending_get("c1"))
 
     def test_cmd_register_usage_without_username(self):
         from app.services import bot_user as B
@@ -4120,11 +4144,21 @@ class RegistrationGateTest(unittest.TestCase):
                 mock.patch.object(B, "sqlite3", FakeSql()), \
                 mock.patch.object(B, "_create_emby_user", side_effect=create_user), \
                 mock.patch.object(B, "_save_binding", side_effect=lambda *a: saved.append(a)), \
+                mock.patch.object(B, "_has_safecode", return_value=False), \
+                mock.patch.object(B, "_sec_save", return_value=True), \
                 mock.patch.object(B, "_start_kb", return_value=None):
             B.cmd_register(bot, "c-inv", ["ABC123", "invitee"], "tg")
         self.assertEqual(len(created), 1)
         self.assertEqual(created[0][0], "invitee")
         self.assertIn("注册成功", bot.sent[0][1])
+        self.assertEqual(saved, [])
+        self.assertEqual((B._pending_get("c-inv") or {}).get("action"), "bind_safe")
+        with mock.patch.object(B, "get_binding", return_value=None), \
+                mock.patch.object(B, "_save_binding", side_effect=lambda *a: saved.append(a)), \
+                mock.patch.object(B, "_has_safecode", return_value=False), \
+                mock.patch.object(B, "_sec_save", return_value=True), \
+                mock.patch.object(B, "_start_kb", return_value=None):
+            B.handle_pending("safe7799", "c-inv", "tg", bot)
         self.assertEqual(saved[0][1], "uid-inv")
 
     def test_web_api_closed_rejects_plain_register_with_exact_message(self):
@@ -9481,6 +9515,7 @@ class BotDualInstanceTest(unittest.TestCase):
                 mock.patch.object(B, "get_binding", return_value=None), \
                 mock.patch.object(B, "_emby_auth", side_effect=fake_auth), \
                 mock.patch.object(B, "_save_binding", side_effect=fake_save), \
+                mock.patch.object(B, "_has_safecode", return_value=True), \
                 mock.patch.object(B, "_weak_pw_bind_note", return_value=""), \
                 mock.patch.object(B, "_start_kb", return_value={}):
             B.cmd_bind(bot, "c1", ["alice", "Pulse2026!@"], "tg")
@@ -9506,6 +9541,7 @@ class BotDualInstanceTest(unittest.TestCase):
                 mock.patch.object(B, "get_binding", return_value=None), \
                 mock.patch.object(B, "_emby_auth", side_effect=fake_auth), \
                 mock.patch.object(B, "_save_binding", side_effect=fake_save), \
+                mock.patch.object(B, "_has_safecode", return_value=True), \
                 mock.patch.object(B, "_weak_pw_bind_note", return_value=""), \
                 mock.patch.object(B, "_start_kb", return_value={}):
             B.cmd_bind(bot, "c2", ["bob", "Pulse2026!@"], "tg")
@@ -11558,3 +11594,120 @@ class RebindApprovalGuardTest(unittest.TestCase):
         finally:
             self._cleanup(chats=(holder, newcomer))
 
+
+
+class BindRequiresSafecodeTest(unittest.TestCase):
+    """Bot 绑定/注册/换绑必须先设置安全码，设置完成后才真正生效。"""
+
+    class _Bot:
+        def __init__(self):
+            self.sent = []
+
+        def send_message(self, cid, text, platform="tg", reply_markup=None):
+            self.sent.append((str(cid), text))
+
+    def setUp(self):
+        from app.services import bot_user as BU
+        BU._pending_clear("c-safe")
+
+    def tearDown(self):
+        from app.services import bot_user as BU
+        BU._pending_clear("c-safe")
+
+    def test_first_bind_without_safecode_waits_for_safecode_then_binds(self):
+        from app.services import bot_user as BU
+        bot = self._Bot()
+        saved = []
+        user = {"Id": "u-safe-1", "Name": "safeboy", "Policy": {}}
+        with mock.patch.object(BU, "get_binding", return_value=None), \
+                mock.patch.object(BU, "_em2_on", return_value=False), \
+                mock.patch.object(BU, "_emby_auth", return_value=user), \
+                mock.patch.object(BU, "_binding_holder_of_user", return_value=None), \
+                mock.patch.object(BU, "_weak_pw_bind_note", return_value=""), \
+                mock.patch.object(BU, "_save_binding", side_effect=lambda *a, **k: saved.append((a, k))), \
+                mock.patch.object(BU, "_has_safecode", return_value=False), \
+                mock.patch.object(BU, "_sec_save", return_value=True) as sec_save, \
+                mock.patch.object(BU, "_start_kb", return_value=None):
+            BU.cmd_bind(bot, "c-safe", ["safeboy", "Pulse2026!@"], "tg")
+            self.assertEqual(saved, [])
+            st = BU._pending_get("c-safe")
+            self.assertEqual((st or {}).get("action"), "bind_safe")
+            self.assertEqual((st or {}).get("extra", {}).get("mode"), "bind")
+            self.assertIn("安全码", bot.sent[0][1])
+            # 格式不合法的安全码：拒绝并重新等待输入，仍未绑定
+            BU.handle_pending("abc", "c-safe", "tg", bot)
+            self.assertEqual(saved, [])
+            self.assertEqual((BU._pending_get("c-safe") or {}).get("action"), "bind_safe")
+            # 合法安全码：保存成功后完成首次绑定
+            BU.handle_pending("Mj7k2p9q", "c-safe", "tg", bot)
+        sec_save.assert_called_once_with("u-safe-1", "Mj7k2p9q", which="1")
+        self.assertEqual(len(saved), 1)
+        self.assertEqual(saved[0][0][:3], ("c-safe", "u-safe-1", "safeboy"))
+        self.assertIn("绑定成功", bot.sent[-1][1])
+        self.assertIn("安全码", bot.sent[-1][1])
+        self.assertIsNone(BU._pending_get("c-safe"))
+
+    def test_bind_skips_gate_when_safecode_already_set(self):
+        from app.services import bot_user as BU
+        bot = self._Bot()
+        saved = []
+        user = {"Id": "u-safe-2", "Name": "oldboy", "Policy": {}}
+        with mock.patch.object(BU, "get_binding", return_value=None), \
+                mock.patch.object(BU, "_em2_on", return_value=False), \
+                mock.patch.object(BU, "_emby_auth", return_value=user), \
+                mock.patch.object(BU, "_binding_holder_of_user", return_value=None), \
+                mock.patch.object(BU, "_weak_pw_bind_note", return_value=""), \
+                mock.patch.object(BU, "_save_binding", side_effect=lambda *a, **k: saved.append((a, k))), \
+                mock.patch.object(BU, "_has_safecode", return_value=True), \
+                mock.patch.object(BU, "_start_kb", return_value=None):
+            BU.cmd_bind(bot, "c-safe", ["oldboy", "Pulse2026!@"], "tg")
+        self.assertEqual(len(saved), 1)
+        self.assertIn("绑定成功", bot.sent[0][1])
+        self.assertIsNone(BU._pending_get("c-safe"))
+
+    def test_rebind_gate_submits_after_safecode(self):
+        from app.services import bot_user as BU
+        bot = self._Bot()
+        old = {"user_id": "u-old", "username": "oldname"}
+        user = {"Id": "u-new", "Name": "newname", "Policy": {}}
+        with mock.patch.object(BU, "get_binding", return_value=old), \
+                mock.patch.object(BU, "_pending_rebind", return_value=None), \
+                mock.patch.object(BU, "_em2_on", return_value=False), \
+                mock.patch.object(BU, "_emby_auth", return_value=user), \
+                mock.patch.object(BU, "_has_safecode", return_value=False), \
+                mock.patch.object(BU, "_sec_save", return_value=True) as sec_save, \
+                mock.patch.object(BU, "_submit_rebind_with_user") as submit, \
+                mock.patch.object(BU, "_start_kb", return_value=None):
+            BU.cmd_bind(bot, "c-safe", ["newname", "Pulse2026!@"], "tg")
+            submit.assert_not_called()
+            st = BU._pending_get("c-safe")
+            self.assertEqual((st or {}).get("extra", {}).get("mode"), "rebind")
+            BU.handle_pending("Mj7k2p9q", "c-safe", "tg", bot)
+        sec_save.assert_called_once_with("u-new", "Mj7k2p9q", which="1")
+        submit.assert_called_once()
+        args = submit.call_args[0]
+        self.assertEqual(args[3]["user_id"], "u-old")
+        self.assertEqual(args[4]["Id"], "u-new")
+
+    def test_create_flow_requires_safecode_before_binding(self):
+        from app.services import bot_user as BU
+        bot = self._Bot()
+        saved = []
+        cmap = {"open_days": 30, "open_reg_emby_scope": "both"}
+        with mock.patch.object(BU, "get_binding", return_value=None), \
+                mock.patch.object(BU, "_reg_allowed", return_value=True), \
+                mock.patch.object(BU, "_reg_quota", return_value=("不限", 5)), \
+                mock.patch.object(BU, "_create_emby_user", return_value=(True, "u-create")), \
+                mock.patch.object(BU, "_save_binding_src", side_effect=lambda *a: saved.append(a)), \
+                mock.patch.object(BU, "_has_safecode", return_value=False), \
+                mock.patch.object(BU, "_sec_save", return_value=True), \
+                mock.patch.object(BU, "_notify_admins", return_value=1), \
+                mock.patch.object(BU.cfg, "get", side_effect=lambda k, default=None: cmap.get(k, default)), \
+                mock.patch.object(BU, "_start_kb", return_value=None):
+            BU._flow_create(bot, "c-safe", "tg", "newbob")
+            self.assertEqual(saved, [])
+            self.assertIn("开通成功", bot.sent[0][1])
+            self.assertEqual((BU._pending_get("c-safe") or {}).get("extra", {}).get("mode"), "create")
+            BU.handle_pending("Mj7k2p9q", "c-safe", "tg", bot)
+        self.assertEqual(saved, [("c-safe", "u-create", "newbob", "both")])
+        self.assertIn("安全码已设置", bot.sent[-1][1])

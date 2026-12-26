@@ -5004,6 +5004,161 @@ def cmd_start(bot, cid, args, platform="tg"):
     _say_photo(bot, cid, _panel_text(cid), platform, _start_kb(cid))
 
 
+def _has_safecode(uid) -> bool:
+    """该账号是否已设置安全码（绑定/注册/换绑前必须设置）。"""
+    try:
+        return bool(_sec_get(uid))
+    except Exception:
+        return False
+
+
+def _ask_bind_safecode(bot, cid, platform, extra, head=""):
+    """绑定/注册/换绑流程中账号尚无安全码：强制先设置安全码再继续。"""
+    extra = {k: v for k, v in (extra or {}).items() if k != "page_mid"}
+    uname = str(extra.get("username") or "")
+    prefix = (head.strip() + "\n\n") if head else ""
+    text = (
+        f"{prefix}🔐 <b>绑定前必须设置安全码</b>\n\n"
+        f"账号：<b>{_e(uname)}</b>\n"
+        "绑定前必须先设置一个安全码（忘记密码时凭它自助重置，不用找管理员）。\n\n"
+        "请直接回复你想设的安全码（6-20 位字母或数字，纯数字也行）：\n"
+        "例：<code>自己设的6位安全码</code>（由你自己想，不要照抄）\n\n"
+        "⚠️ 安全码只能设一次、设完不能自己改，请记牢；\n"
+        "别用 123456、666666、生日、手机号这类容易猜到的码。\n"
+        "回复 /cancel 可放弃本次操作（绑定关系不会变更）。"
+    )
+    _ask(bot, cid, platform, "bind_safe", text, **extra)
+
+
+def _flow_bind_safecode(bot, cid, platform, text, extra):
+    """用户回复安全码：保存成功后完成绑定/注册/换绑申请。"""
+    extra = dict(extra or {})
+    extra.pop("page_mid", None)
+    mode = str(extra.get("mode") or "bind")
+    uid = str(extra.get("uid") or "")
+    username = str(extra.get("username") or "")
+    input_username = str(extra.get("input_username") or username)
+    which = extra.get("which")
+    code = (text or "").strip()
+    ok, why = _code_error(code)
+    if not ok:
+        return _ask_bind_safecode(bot, cid, platform, extra, head=f"❌ {_e(why)}")
+    saved = False
+    try:
+        saved = _sec_save(uid, code, which=which)
+    except Exception as e:
+        logger.warning(f"[安全码] 绑定设码失败: {e}")
+    if not saved and not _has_safecode(uid):
+        return _ask_bind_safecode(bot, cid, platform, extra,
+                                  head="❌ 安全码保存失败，请稍后重试。")
+    try:
+        from app.services import admin_ops
+        admin_ops.audit("user_set_safecode", username, f"chat_id={cid} via={mode}", source="bot")
+    except Exception:
+        pass
+
+    if mode == "rebind":
+        old = {"user_id": str(extra.get("old_uid") or ""),
+               "username": str(extra.get("old_username") or "")}
+        user = {"Id": uid, "Name": username}
+        return _submit_rebind_with_user(
+            bot, cid, platform, old, user, input_username,
+            weak_pw=bool(extra.get("weak_pw")),
+        )
+
+    if mode in ("register", "create"):
+        scope = str(extra.get("scope") or "1")
+        try:
+            _save_binding_src(cid, uid, username, scope)
+        except ValueError as e:
+            return _say(bot, cid, f"❌ 绑定失败：{_e(str(e))}\n请稍后联系管理员。",
+                        platform, _start_kb(cid))
+        pw = str(extra.get("password") or "")
+        days = extra.get("days") or 30
+        if mode == "register":
+            return _say(
+                bot, cid,
+                f"✅ <b>安全码已设置，注册成功</b>\n\n"
+                f"账号：<b>{_e(username)}</b>\n"
+                f"密码：<code>{_e(pw)}</code>\n"
+                f"（已随机生成强密码，请妥善保存）\n"
+                f"有效期：<b>{days}</b> 天\n"
+                f"线路：<b>{_scope_label(scope)}</b>\n"
+                f"🔐 安全码：<b>已设置</b>\n"
+                f"已自动为你绑定。\n\n"
+                f"现在可以在 Emby 客户端登录观看了。",
+                platform, _start_kb(cid),
+            )
+        _say(
+            bot, cid,
+            f"✅ <b>安全码已设置，开通成功</b>\n\n"
+            f"👤 账号：<b>{_e(username)}</b>\n"
+            f"🔑 密码：<code>{_e(pw)}</code>\n"
+            f"（已随机生成强密码，请妥善保存）\n"
+            f"📅 有效期：<b>{days}</b> 天\n"
+            f"线路：<b>{_scope_label(scope)}</b>\n"
+            f"🔐 安全码：<b>已设置</b>\n"
+            f"已自动绑定本 Telegram 号。\n\n"
+            f"现在可以在 Emby 客户端登录了。",
+            platform, _start_kb(cid),
+        )
+        try:
+            _notify_admins(bot, f"🆕 <b>自助建号</b>\n\n👤 {_e(username)}\n📅 {days} 天\nTG：<code>{_e(str(cid))}</code>")
+        except Exception:
+            pass
+        return
+
+    # bind（首次绑定）/ same（已绑定同账号补设安全码）
+    save_kw = dict(extra.get("save_kw") or {})
+    old = get_binding(cid)
+    user_obj = {"Id": uid, "Name": username}
+    if mode != "same" and not old:
+        holder = _binding_holder_of_user(
+            cid, user=user_obj, username=input_username,
+            e1=str(extra.get("e1") or ""), e2=str(extra.get("e2") or ""),
+        )
+        if holder:
+            return _submit_takeover_with_user(
+                bot, cid, platform, holder, user_obj, input_username,
+                weak_pw=bool(extra.get("weak_pw")),
+            )
+    if old and str(_row_val(old, "user_id", "") or "") != str(uid):
+        return _say(
+            bot, cid,
+            "❌ 当前绑定关系已变化，本次未完成绑定。\n请重新发送 <code>/bind 用户名 密码</code>。",
+            platform, _start_kb(cid),
+        )
+    try:
+        _save_binding(cid, uid, username, **save_kw)
+    except ValueError as e:
+        return _say(bot, cid, f"❌ 绑定失败：{_e(str(e))}\n当前绑定关系未变更。",
+                    platform, _start_kb(cid))
+    guard_note = ""
+    try:
+        guard_note = _weak_pw_bind_note(uid, username, cid, str(extra.get("password") or ""))
+    except Exception:
+        pass
+    if mode == "same" or old:
+        return _say(
+            bot, cid,
+            f"ℹ️ 你当前绑定的就是 <b>{_e(username)}</b>，无需换绑。\n"
+            f"🔐 安全码：<b>已设置</b>。{guard_note}",
+            platform, _start_kb(cid),
+        )
+    src = str(save_kw.get("emby_src") or "1")
+    role = "管理员" if extra.get("is_admin") else "会员"
+    src_note = (f"\n线路：<b>{'常规 + 追新（可切换）' if src == 'both' else SRC_LABEL.get(int(src), src)}</b>"
+                if src in ("2", "both") else "")
+    return _say(
+        bot, cid,
+        f"✅ <b>绑定成功</b>\n\n"
+        f"账号：<b>{_e(username)}</b>（{role}）{src_note}\n"
+        f"🔐 安全码：<b>已设置</b>（忘密码时发 <code>/resetpw 安全码 新密码</code> 自助重置）\n"
+        f"现在可以查看到期时间、配额、签到和求片进度了。{guard_note}",
+        platform, _start_kb(cid),
+    )
+
+
 def cmd_bind(bot, cid, args, platform="tg"):
     if len(args) < 2:
         return _say(
@@ -5075,6 +5230,22 @@ def cmd_bind(bot, cid, args, platform="tg"):
             return _submit_takeover_with_user(
                 bot, cid, platform, holder, user, username, weak_pw=weak_pw_flag,
             )
+        if not _has_safecode(uid):
+            return _ask_bind_safecode(
+                bot, cid, platform,
+                {
+                    "mode": "bind",
+                    "uid": uid,
+                    "username": real_name,
+                    "input_username": username,
+                    "which": "1" if u1 else "2",
+                    "save_kw": _save_kw,
+                    "is_admin": bool((user.get("Policy") or {}).get("IsAdministrator")),
+                    "password": password,
+                    "weak_pw": weak_pw_flag,
+                    "e1": e1, "e2": e2,
+                },
+            )
         try:
             _save_binding(cid, uid, real_name, **_save_kw)
         except ValueError as e:
@@ -5094,6 +5265,22 @@ def cmd_bind(bot, cid, args, platform="tg"):
 
     # 已绑定同一账号：无需换绑，只刷新资料（顺手补齐来源信息）。
     if str(old["user_id"]) == str(uid):
+        if not _has_safecode(uid):
+            return _ask_bind_safecode(
+                bot, cid, platform,
+                {
+                    "mode": "same",
+                    "uid": uid,
+                    "username": real_name,
+                    "input_username": username,
+                    "which": "1" if u1 else "2",
+                    "save_kw": _save_kw,
+                    "is_admin": bool((user.get("Policy") or {}).get("IsAdministrator")),
+                    "password": password,
+                    "weak_pw": weak_pw_flag,
+                    "e1": e1, "e2": e2,
+                },
+            )
         try:
             _save_binding(cid, uid, real_name, **_save_kw)
         except ValueError as e:
@@ -5111,6 +5298,20 @@ def cmd_bind(bot, cid, args, platform="tg"):
         weak_pw = not check_password(password, real_name)[0]
     except Exception:
         weak_pw = False
+    if not _has_safecode(uid):
+        return _ask_bind_safecode(
+            bot, cid, platform,
+            {
+                "mode": "rebind",
+                "uid": uid,
+                "username": real_name,
+                "input_username": username,
+                "which": "1" if u1 else "2",
+                "weak_pw": weak_pw,
+                "old_uid": str(old["user_id"]),
+                "old_username": str(old["username"] or ""),
+            },
+        )
     return _submit_rebind_with_user(bot, cid, platform, old, user, username, weak_pw=weak_pw)
 
 
@@ -5309,21 +5510,33 @@ def cmd_register(bot, cid, args, platform="tg"):
     conn.commit()
     conn.close()
 
-    _save_binding_src(cid, result, username, _scope)
-    _say(
-        bot, cid,
-        f"🎉 <b>注册成功</b>\n\n"
+    head = (
+        f"🎉 <b>注册成功，账号已创建</b>\n\n"
         f"账号：<b>{_e(username)}</b>\n"
         f"密码：<code>{_e(password)}</code>\n"
         f"（已随机生成强密码，请妥善保存）\n"
         f"有效期：<b>{days}</b> 天\n"
         f"线路：<b>{_scope_label(_scope)}</b>\n"
-        f"已自动为你绑定。\n\n"
-        f"现在可以在 Emby 客户端登录观看了。\n\n"
-        f"🔐 <b>顺手设个安全码</b>（由你自己想，6 位数字就行，不要照抄示例）\n"
-        f"<code>/safecode set 你的登录密码 自己设的6位安全码</code>\n"
-        f"设了以后忘记密码不用找人，自己发 <code>/resetpw 安全码 新密码</code> 就能改。\n"
-        f"只能设一次、设完不能改，想好再发。",
+        "最后一步：设置安全码后自动绑定到本 Telegram 号。"
+    )
+    if not _has_safecode(result):
+        return _ask_bind_safecode(
+            bot, cid, platform,
+            {
+                "mode": "register",
+                "uid": result,
+                "username": username,
+                "which": "2" if str(_scope).strip().lower() == "2" else "1",
+                "scope": _scope,
+                "password": password,
+                "days": days,
+            },
+            head=head,
+        )
+    _save_binding_src(cid, result, username, _scope)
+    _say(
+        bot, cid,
+        head + "\n\n🔐 安全码：<b>已设置</b>\n已自动为你绑定。\n\n现在可以在 Emby 客户端登录观看了。",
         platform, _start_kb(cid),
     )
 
@@ -5385,7 +5598,7 @@ def _bind_help(bot, cid, platform="tg"):
         "例：<code>/bind zhangsan 123456</code>\n\n"
         "• 密码只用于这一次验证，不会保存\n"
         "• 一个 Telegram 号只能绑定一个 Emby 账号\n"
-        "• 首次绑定直接生效\n"
+        "• 首次绑定必须先设置安全码，设完才生效（安全码用于忘密码时自助重置，只能设一次）\n"
         "• 已绑定后换号：发送 <code>/bind 新用户名 新密码</code> 或点「🔁 换绑 Emby 账号」提交换绑申请，"
         "管理员审批通过后才会切换，拒绝或待审时原绑定保持不变",
         platform,
@@ -6103,6 +6316,21 @@ def _flow_rebind(bot, cid, platform, text):
         weak_pw = not check_password(password, user.get("Name") or username)[0]
     except Exception:
         weak_pw = False
+    _new_uid = str(user.get("Id") or "")
+    if _new_uid and not _has_safecode(_new_uid):
+        return _ask_bind_safecode(
+            bot, cid, platform,
+            {
+                "mode": "rebind",
+                "uid": _new_uid,
+                "username": str(user.get("Name") or username),
+                "input_username": username,
+                "which": None,
+                "weak_pw": weak_pw,
+                "old_uid": str(b["user_id"]),
+                "old_username": str(b["username"] or ""),
+            },
+        )
     return _submit_rebind_with_user(bot, cid, platform, b, user, username, weak_pw=weak_pw)
 
 
@@ -8561,17 +8789,35 @@ def _flow_create(bot, cid, platform, text):
             f"❌ 创建失败：{_e(res)}\n\n换个用户名再发一次：<code>用户名</code>",
         )
 
-    _save_binding_src(cid, res, username, _open_scope)
-    _say(
-        bot, cid,
-        f"🎉 <b>开通成功</b>\n\n"
+    head = (
+        f"🎉 <b>开通成功，账号已创建</b>\n\n"
         f"👤 账号：<b>{_e(username)}</b>\n"
         f"🔑 密码：<code>{_e(password)}</code>\n"
         f"（已随机生成强密码，请妥善保存）\n"
         f"📅 有效期：<b>{days}</b> 天\n"
         f"线路：<b>{_scope_label(_open_scope)}</b>\n"
-        f"已自动绑定本 Telegram 号。\n\n"
-        f"现在可以在 Emby 客户端登录了。",
+        "最后一步：设置安全码后自动绑定本 Telegram 号。"
+    )
+    _open_scope_s = str(_open_scope or "1").strip().lower()
+    _open_which = "2" if _open_scope_s == "2" else "1"
+    if not _has_safecode(res):
+        return _ask_bind_safecode(
+            bot, cid, platform,
+            {
+                "mode": "create",
+                "uid": res,
+                "username": username,
+                "which": _open_which,
+                "scope": _open_scope,
+                "password": password,
+                "days": days,
+            },
+            head=head,
+        )
+    _save_binding_src(cid, res, username, _open_scope)
+    _say(
+        bot, cid,
+        head + "\n\n🔐 安全码：<b>已设置</b>\n已自动绑定本 Telegram 号。\n\n现在可以在 Emby 客户端登录了。",
         platform, _start_kb(cid),
     )
     _notify_admins(bot, f"🆕 <b>自助建号</b>\n\n👤 {_e(username)}\n📅 {days} 天\nTG：<code>{_e(str(cid))}</code>")
@@ -8752,6 +8998,8 @@ def handle_pending(text, cid, platform, bot) -> bool:
             _upgrade_pw_flow(bot, cid, platform, text, st.get("extra") or {})
         elif action == "rebind":
             _flow_rebind(bot, cid, platform, text)
+        elif action == "bind_safe":
+            _flow_bind_safecode(bot, cid, platform, text, st.get("extra") or {})
         elif action == "request":
             _flow_request(bot, cid, platform, text)
         elif action == "ticket":
