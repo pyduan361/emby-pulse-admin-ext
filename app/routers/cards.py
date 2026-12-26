@@ -142,8 +142,9 @@ def api_user_redeem(data: RedeemIn, request: Request):
         return {"status": "error", "message": "请先登录用户中心"}
     try:
         from app.core import personal as _personal
-        uid, _canon, _which = _personal.resolve_request(request, user, q=query_db)
-        res = svc.redeem(data.code, uid or user.get("Id"), user.get("Name"))
+        _uid, _canon, _which = _personal.resolve_request(request, user, q=query_db)
+        # 到期 / 额度 / 卡密记录按账号共享（canonical）
+        res = svc.redeem(data.code, _canon or _uid or user.get("Id"), user.get("Name"))
         if not res.get("ok"):
             return {"status": "error", "message": res.get("message")}
         try:
@@ -166,9 +167,12 @@ def api_my_cards(request: Request):
         return {"status": "error", "message": "未登录"}
     from app.core import personal as _personal
     uid, _canon, _which = _personal.resolve_request(request, user, q=query_db)
+    # 兼容历史上记在任一台原始 Id 的记录与新的 canonical 记录
+    _ids = list(dict.fromkeys([x for x in (uid, _canon, user.get("Id")) if x]))
+    _marks = ",".join("?" for _ in _ids)
     rows = query_db(
         "SELECT code, kind, days, quota, used_at FROM redeem_cards "
-        "WHERE used_by = ? ORDER BY used_at DESC LIMIT 30", (uid or user.get("Id"),)) or []
+        "WHERE used_by IN (%s) ORDER BY used_at DESC LIMIT 30" % _marks, tuple(_ids)) or []
     out = []
     for r in rows:
         d = dict(r)

@@ -455,6 +455,18 @@ def _member_data(request, user=None):
     return uid, canon, int(which or 1)
 
 
+def _set_shared(c, sid, **fields):
+    """写账号共享的求片/钱包字段（canonical + 同账号另一台已建行保持一致）。"""
+    from app.core import personal as _personal
+    try:
+        _personal.update_shared(sid, fields, canonical=sid, cur=c)
+    except Exception:
+        keys = list(fields.keys())
+        sets = ", ".join("%s = ?" % k for k in keys)
+        c.execute("UPDATE users_meta SET %s WHERE user_id = ?" % sets,
+                  tuple(fields[k] for k in keys) + (sid,))
+
+
 @router.get("/api/user/source")
 def get_user_source(request: Request):
     """当前会话选中的 Emby 来源，以及该账号可切换的来源列表。"""
@@ -493,38 +505,42 @@ def check_auth(request: Request):
         _raw_uid = str(_src.get("uid") or user.get("EmbyRawId") or user.get("Id") or "")
         _canon = str(_src.get("canonical") or user.get("Id") or _raw_uid)
         user_id = _raw_uid or user.get("Id")
+        shared_id = _canon or user_id
         try:
             from app.core import personal as _pm
             _pm.ensure_row(user_id, canonical=_canon, q=query_db)
+            # 创建时间按当前来源那台自己的 Emby DateCreated（两台分别校正）
+            _pm.heal_created_at(user_id, which=_which, name=str(user.get("Name") or ""), q=query_db)
         except Exception:
             pass
         expire_date = "永久有效"
         created_at = ""
         points = 0
         req_quota = -1
-        # 到期日按当前选中来源那台账号自己的那一份（两台数据完全分开）
-        if user_id:
-            try:
-                erow = query_db("SELECT expire_date FROM users_meta WHERE user_id = ?", (user_id,), one=True)
-                if erow:
-                    expire_date = dict(erow).get("expire_date") or "永久有效"
-            except Exception:
-                pass
-        if user_id:
+        # 到期 / 茉莉币 / 求片额度：账号共享（两台一致），读规范主键行
+        if shared_id:
             try:
                 rows = query_db(
-                    "SELECT created_at, points, req_quota FROM users_meta WHERE user_id = ?",
-                    (user_id,), one=True)
+                    "SELECT expire_date, points, req_quota FROM users_meta WHERE user_id = ?",
+                    (shared_id,), one=True)
                 if rows:
                     try:
                         row = dict(rows)
                     except Exception:
                         row = {}
                     if row:
-                        created_at = row.get("created_at") or ""
+                        expire_date = row.get("expire_date") or "永久有效"
                         points = int(row.get("points") or 0)
                         q = row.get("req_quota")
                         req_quota = -1 if q is None else int(q)
+            except Exception:
+                pass
+        # 创建时间 / 入驻天数：按来源独立，读当前来源那台行
+        if user_id:
+            try:
+                crow = query_db("SELECT created_at FROM users_meta WHERE user_id = ?", (user_id,), one=True)
+                if crow:
+                    created_at = dict(crow).get("created_at") or ""
             except Exception:
                 pass
         # 入驻时间兜底：老用户的 users_meta.created_at 可能为空，回查 Emby 的
@@ -825,6 +841,7 @@ async def submit_media_request(request: Request):
     if not user: return {"status": "error", "message": "请先绑定 Emby 账号"}
     
     uid, _canon, _which = _member_data(request, user)
+    shared_id = _canon or uid  # 求片相关信息账号通用
     uname = user['Name']
 
     try:
@@ -860,14 +877,14 @@ async def submit_media_request(request: Request):
         enable_cost = (enable_cost_row[0] == "1") if enable_cost_row else False
         
         req_cost = 0
-        c.execute("SELECT points FROM users_meta WHERE user_id = ?", (uid,))
+        c.execute("SELECT points FROM users_meta WHERE user_id = ?", (shared_id,))
         pt_row = c.fetchone()
         points_before = pt_row[0] if pt_row else 0
         current_points = points_before
         charged = 0
 
         # 🔥 求片额度：-1（或空）= 不限；0 = 已用尽。扣费前先判定，无限额度不消耗茉莉币。
-        c.execute("SELECT req_quota FROM users_meta WHERE user_id = ?", (uid,))
+        c.execute("SELECT req_quota FROM users_meta WHERE user_id = ?", (shared_id,))
         q_row = c.fetchone()
         quota = -1
         if q_row and q_row[0] is not None:
@@ -896,26 +913,26 @@ async def submit_media_request(request: Request):
         if enable_cost and not unlimted_quota and req_cost > 0:
             new_points = current_points - req_cost
             charged = req_cost
-            c.execute("UPDATE users_meta SET points = ? WHERE user_id = ?", (new_points, uid))
+            _set_shared(c, shared_id, points=new_points)
             c.execute("INSERT INTO point_logs (user_id, username, action, amount, balance) VALUES (?, ?, ?, ?, ?)",
-                      (uid, uname, f"提交求片心愿: {title}", -req_cost, new_points))
+                      (shared_id, uname, f"提交求片心愿: {title}", -req_cost, new_points))
 
         c.execute("INSERT OR IGNORE INTO media_requests (tmdb_id, media_type, title, year, poster_path, status, season) VALUES (?, ?, ?, ?, ?, 0, ?)",
                   (tmdb_id, media_type, title, year, poster_path, season))
                   
         c.execute("INSERT OR IGNORE INTO request_users (tmdb_id, user_id, username, season) VALUES (?, ?, ?, ?)",
-                  (tmdb_id, uid, uname, season))
+                  (tmdb_id, shared_id, uname, season))
 
         # 扣一次额度（-1 表示不限，不扣）
         if quota > 0:
-            c.execute("UPDATE users_meta SET req_quota = ? WHERE user_id = ?", (quota - 1, uid))
+            _set_shared(c, shared_id, req_quota=quota - 1)
 
         # 票根信息：排队号取当前待处理/接单中的工单总数（含刚建这一张），
         # 扣币前后余额一并回给前端做滚动扣减动画，不影响旧字段。
         c.execute("SELECT COUNT(*) AS cnt FROM media_requests WHERE status IN (0, 4)")
         q_row2 = c.fetchone()
         queue_no = int(q_row2[0] or 0) if q_row2 else 1
-        c.execute("SELECT points FROM users_meta WHERE user_id = ?", (uid,))
+        c.execute("SELECT points FROM users_meta WHERE user_id = ?", (shared_id,))
         pt2 = c.fetchone()
         points_after = pt2[0] if pt2 else (points_before - charged)
         submitted_at = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -951,9 +968,10 @@ def get_my_requests(request: Request):
     user = request.session.get("req_user")
     if not user: return {"status": "error", "message": "未登录"}
     uid, _canon, _which = _member_data(request, user)
+    shared_id = _canon or uid  # 求片记录账号通用
     conn = sqlite3.connect(DB_PATH); c = conn.cursor()
     query = "SELECT m.tmdb_id, m.title, m.year, m.poster_path, m.status, m.season, m.media_type, r.requested_at, m.reject_reason FROM request_users r JOIN media_requests m ON r.tmdb_id = m.tmdb_id AND r.season = m.season WHERE r.user_id = ? ORDER BY r.requested_at DESC"
-    c.execute(query, (uid,))
+    c.execute(query, (shared_id,))
     rows = c.fetchall()
     conn.close()
     
@@ -1054,6 +1072,7 @@ async def app_submit_request(request: Request):
     user = request.session.get("req_user")
     if not user: return {"status": "error", "message": "请先绑定 Emby 账号"}
     uid, _canon, _which = _member_data(request, user); uname = user.get("Name") or ""
+    shared_id = _canon or uid  # 求片/币/额度/成长账号共享
     try:
         data = await request.json()
         title = " ".join(str(data.get("title") or "").split()).strip()
@@ -1119,7 +1138,7 @@ async def app_submit_request(request: Request):
         if cf and cf[0] is not None:
             try: cost = max(0, int(cf[0]))
             except Exception: cost = 5
-        c.execute("SELECT points, req_quota, growth FROM users_meta WHERE user_id = ?", (uid,))
+        c.execute("SELECT points, req_quota, growth FROM users_meta WHERE user_id = ?", (shared_id,))
         prow = c.fetchone()
         points_before = int(prow[0] or 0) if prow else 0
         quota = -1 if (not prow or prow[1] is None) else int(prow[1])
@@ -1152,25 +1171,24 @@ async def app_submit_request(request: Request):
             c.execute("UPDATE media_requests SET poster_path = CASE WHEN COALESCE(poster_path,'')='' THEN ? ELSE poster_path END, year = CASE WHEN COALESCE(year,'')='' THEN ? ELSE year END, rating = CASE WHEN COALESCE(rating,'')='' THEN ? ELSE rating END WHERE tmdb_id = ? AND season = 0",
                       (req_poster, req_year, req_rating, req_tid))
         c.execute("INSERT OR IGNORE INTO request_users (tmdb_id, user_id, username, season) VALUES (?, ?, ?, 0)",
-                  (req_tid, uid, uname))
+                  (req_tid, shared_id, uname))
         c.execute("INSERT INTO app_requests (tmdb_id, user_id, username, title, type, note) VALUES (?, ?, ?, ?, ?, ?)",
-                  (req_tid, uid, uname, title, typ, note))
+                  (req_tid, shared_id, uname, title, typ, note))
 
         points_after = points_before
         if cost > 0:
             points_after = points_before - cost
-            c.execute("UPDATE users_meta SET points = ?, growth = ? WHERE user_id = ?",
-                      (points_after, growth + 10, uid))
+            _set_shared(c, shared_id, points=points_after, growth=growth + 10)
             c.execute("INSERT INTO point_logs (user_id, username, action, amount, balance) VALUES (?, ?, ?, ?, ?)",
-                      (uid, uname, "提交求片: " + title, -cost, points_after))
+                      (shared_id, uname, "提交求片: " + title, -cost, points_after))
         else:
-            c.execute("UPDATE users_meta SET growth = ? WHERE user_id = ?", (growth + 10, uid))
+            _set_shared(c, shared_id, growth=growth + 10)
         if quota > 0:
-            c.execute("UPDATE users_meta SET req_quota = ? WHERE user_id = ?", (quota - 1, uid))
+            _set_shared(c, shared_id, req_quota=quota - 1)
 
         c.execute("SELECT COUNT(*) AS cnt FROM media_requests WHERE status IN (0, 4)")
         qc = c.fetchone(); queue_no = int(qc[0] or 0) if qc else 1
-        c.execute("SELECT COUNT(*) AS cnt FROM request_users WHERE user_id = ?", (uid,))
+        c.execute("SELECT COUNT(*) AS cnt FROM request_users WHERE user_id = ?", (shared_id,))
         tc = c.fetchone(); total = int(tc[0] or 0) if tc else 1
         submitted_at = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         conn.commit(); conn.close()
@@ -1259,11 +1277,12 @@ def get_app_my_requests(request: Request, scope: str = "mine"):
     user = request.session.get("req_user")
     if not user: return {"status": "error", "message": "未登录"}
     uid, _canon, _which = _member_data(request, user)
+    shared_id = _canon or uid  # 我的求片账号通用
     is_admin = bool(request.session.get("user"))
     if str(scope or "mine").lower() == "all":
         if not is_admin:
             return {"status": "error", "message": "无权查看全站求片"}
-        return _app_req_all_scope(uid)
+        return _app_req_all_scope(shared_id)
     try:
         conn = sqlite3.connect(DB_PATH); conn.row_factory = sqlite3.Row; c = conn.cursor()
         c.execute(
@@ -1273,7 +1292,7 @@ def get_app_my_requests(request: Request, scope: str = "mine"):
             "COALESCE(m.year, '') AS year, COALESCE(m.media_type, '') AS media_type, "
             "COALESCE(m.reject_reason, '') AS reject_reason "
             "FROM app_requests a LEFT JOIN media_requests m ON a.tmdb_id = m.tmdb_id AND m.season = COALESCE(a.season, 0) "
-            "WHERE a.user_id = ? ORDER BY a.created_at DESC LIMIT 60", (uid,))
+            "WHERE a.user_id = ? ORDER BY a.created_at DESC LIMIT 60", (shared_id,))
         rows = [dict(r) for r in c.fetchall()]
         seen = set()
         for r in rows:
@@ -1287,7 +1306,7 @@ def get_app_my_requests(request: Request, scope: str = "mine"):
             "COALESCE(m.rating, '') AS rating, COALESCE(m.year, '') AS year, "
             "COALESCE(m.genre, '') AS genre, COALESCE(m.reject_reason, '') AS reject_reason "
             "FROM request_users r JOIN media_requests m ON r.tmdb_id = m.tmdb_id AND r.season = m.season "
-            "WHERE r.user_id = ? ORDER BY r.requested_at DESC LIMIT 60", (uid,))
+            "WHERE r.user_id = ? ORDER BY r.requested_at DESC LIMIT 60", (shared_id,))
         for x in c.fetchall():
             r = dict(x)
             key = (int(r.get("id") or 0), int(r.get("season") or 0))
@@ -1411,6 +1430,7 @@ def get_hot_requests(request: Request, limit: str = "6"):
     user = request.session.get("req_user")
     if not user: return {"status": "error", "message": "未登录"}
     uid, _canon, _which = _member_data(request, user)
+    shared_id = _canon or uid
     try: lim = max(1, min(20, int(limit or 6)))
     except Exception: lim = 6
 
@@ -1423,9 +1443,9 @@ def get_hot_requests(request: Request, limit: str = "6"):
             rcnt = {(int(r["tmdb_id"]), int(r["season"] or 0)): int(r["cnt"] or 0) for r in c.fetchall()}
             c.execute("SELECT tmdb_id, season, COUNT(DISTINCT user_id) AS cnt FROM req_wants GROUP BY tmdb_id, season")
             wcnt = {(int(r["tmdb_id"]), int(r["season"] or 0)): int(r["cnt"] or 0) for r in c.fetchall()}
-            c.execute("SELECT tmdb_id, season FROM req_wants WHERE user_id = ?", (uid,))
+            c.execute("SELECT tmdb_id, season FROM req_wants WHERE user_id = ?", (shared_id,))
             mine = {(int(r["tmdb_id"]), int(r["season"] or 0)) for r in c.fetchall()}
-            c.execute("SELECT COUNT(*) AS cnt FROM req_wants WHERE user_id = ?", (uid,))
+            c.execute("SELECT COUNT(*) AS cnt FROM req_wants WHERE user_id = ?", (shared_id,))
             trow = c.fetchone()
             my_total = int(trow["cnt"] or 0) if trow else 0
             conn.close()
@@ -1449,7 +1469,7 @@ def get_hot_requests(request: Request, limit: str = "6"):
             it["mine"] = (it["tmdb_id"], it["season"]) in mine
         return {"status": "success", "data": items, "my_total": my_total, "goal": 5}
 
-    return _cached_call(("hot", uid, lim), 20, _work)
+    return _cached_call(("hot", shared_id, lim), 20, _work)
 
 
 @router.post("/api/requests/want")
@@ -1458,30 +1478,31 @@ async def want_media_request(request: Request):
     user = request.session.get("req_user")
     if not user: return {"status": "error", "message": "未登录"}
     uid, _canon, _which = _member_data(request, user); uname = user.get("Name") or ""
+    shared_id = _canon or uid  # 想看票账号通用
     try:
         data = await request.json()
         tmdb_id = int(data.get("tmdb_id") or 0); season = int(data.get("season") or 0)
         title = data.get("title") or ""
         if tmdb_id <= 0: return {"status": "error", "message": "缺少片名 id"}
         conn = sqlite3.connect(DB_PATH); c = conn.cursor()
-        c.execute("SELECT 1 FROM req_wants WHERE tmdb_id = ? AND season = ? AND user_id = ?", (tmdb_id, season, uid))
+        c.execute("SELECT 1 FROM req_wants WHERE tmdb_id = ? AND season = ? AND user_id = ?", (tmdb_id, season, shared_id))
         exists = bool(c.fetchone())
         if exists:
-            c.execute("DELETE FROM req_wants WHERE tmdb_id = ? AND season = ? AND user_id = ?", (tmdb_id, season, uid))
+            c.execute("DELETE FROM req_wants WHERE tmdb_id = ? AND season = ? AND user_id = ?", (tmdb_id, season, shared_id))
             wanted = False
         else:
             if check_request_policy(title).get("blocked"):
                 conn.close()
                 return {"status": "error", "message": _req_policy_block_message(False)}
             c.execute("INSERT OR IGNORE INTO req_wants (tmdb_id, season, user_id, username, title, year, poster_path, media_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                      (tmdb_id, season, uid, uname, title, data.get("year") or "",
+                      (tmdb_id, season, shared_id, uname, title, data.get("year") or "",
                        data.get("poster_path") or "", data.get("media_type") or "movie"))
             wanted = True
         c.execute("SELECT COUNT(DISTINCT user_id) AS cnt FROM req_wants WHERE tmdb_id = ? AND season = ?", (tmdb_id, season))
         wrow = c.fetchone(); wants_w = int(wrow[0] or 0) if wrow else 0
         c.execute("SELECT COUNT(DISTINCT user_id) AS cnt FROM request_users WHERE tmdb_id = ? AND season = ?", (tmdb_id, season))
         rrow = c.fetchone(); wants_r = int(rrow[0] or 0) if rrow else 0
-        c.execute("SELECT COUNT(*) AS cnt FROM req_wants WHERE user_id = ?", (uid,))
+        c.execute("SELECT COUNT(*) AS cnt FROM req_wants WHERE user_id = ?", (shared_id,))
         trow = c.fetchone(); my_total = int(trow[0] or 0) if trow else 0
         conn.commit(); conn.close()
         try: _API_CACHE.clear()
@@ -1706,6 +1727,7 @@ def submit_feedback(data: FeedbackSubmitModel, request: Request):
     user = request.session.get("req_user")
     if not user: return {"status": "error", "message": "请重新登录"}
     uid, _canon, _which = _member_data(request, user); uname = user.get("Name") or "未知用户"
+    shared_id = _canon or uid  # 反馈记录账号通用
     
     actual_poster = data.poster_path
     if actual_poster and actual_poster.startswith("/"):
@@ -1723,7 +1745,7 @@ def submit_feedback(data: FeedbackSubmitModel, request: Request):
 
     conn = sqlite3.connect(DB_PATH); c = conn.cursor()
     c.execute("INSERT INTO media_feedback (item_name, user_id, username, issue_type, description, poster_path) VALUES (?, ?, ?, ?, ?, ?)",
-              (data.item_name, uid, uname, data.issue_type, data.description, actual_poster))
+              (data.item_name, shared_id, uname, data.issue_type, data.description, actual_poster))
     feed_id = c.lastrowid
     conn.commit(); conn.close()
     
@@ -1760,8 +1782,9 @@ def get_my_feedback(request: Request):
     user = request.session.get("req_user")
     if not user: return {"status": "error", "message": "未登录"}
     uid, _canon, _which = _member_data(request, user)
+    shared_id = _canon or uid
     conn = sqlite3.connect(DB_PATH); c = conn.cursor()
-    c.execute("SELECT id, item_name, issue_type, description, status, created_at FROM media_feedback WHERE user_id = ? ORDER BY created_at DESC", (uid,))
+    c.execute("SELECT id, item_name, issue_type, description, status, created_at FROM media_feedback WHERE user_id = ? ORDER BY created_at DESC", (shared_id,))
     rows = c.fetchall(); conn.close()
     results = [{"id": r[0], "item_name": r[1], "issue_type": r[2], "description": r[3], "status": r[4], "created_at": r[5]} for r in rows]
     return {"status": "success", "data": results}

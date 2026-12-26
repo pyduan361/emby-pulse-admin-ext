@@ -2775,26 +2775,42 @@ class UsersConfigFlixPilotTest(unittest.TestCase):
             if n.startswith("SELECT * FROM users_meta"):
                 r = meta.get(a[0]) if a else None
                 return dict(r) if r else None
+            if n.startswith("SELECT points, req_quota, expire_date"):
+                r = meta.get(a[0]) if a else None
+                return dict(r) if r else None
             if n.startswith("SELECT points FROM users_meta"):
                 r = meta.get(a[0]) or {}
                 return {"points": r.get("points", 0)}
-            if n.startswith("SELECT 1 FROM users_meta"):
+            if n.startswith("SELECT max_concurrent FROM users_meta"):
+                r = meta.get(a[0]) or {}
+                return {"max_concurrent": r.get("max_concurrent")}
+            if n.startswith("SELECT 1 FROM users_meta") or n.startswith("SELECT 1 AS x FROM users_meta"):
                 return {"1": 1} if a and a[0] in meta else None
+            if n.startswith("SELECT user_id FROM users_meta WHERE user_id IN"):
+                return [{"user_id": x} for x in a if x in meta]
             if n.startswith("SELECT created_at FROM users_meta"):
                 r = meta.get(a[0]) if a else None
                 return {"created_at": (r or {}).get("created_at", "")} if r else None
-            if n.startswith("UPDATE users_meta SET expire_date"):
-                exp, mc, vip, rem, uid = a
-                meta[uid].update({"expire_date": exp, "max_concurrent": mc,
-                                  "is_vip": vip, "remark": rem})
+            if n.startswith("UPDATE users_meta SET "):
+                head = n[len("UPDATE users_meta SET "):]
+                set_part, _, tail = head.partition(" WHERE ")
+                keys = [c.split("=")[0].strip() for c in set_part.split(",")]
+                vals = list(a[:-1])
+                uid = a[-1]
+                if uid not in meta:
+                    meta[uid] = {"user_id": uid, "points": 0, "req_quota": -1, "remark": "",
+                                 "expire_date": None, "max_concurrent": None, "is_vip": 0,
+                                 "created_at": ""}
+                meta[uid].update(dict(zip(keys, vals)))
                 return None
-            if n.startswith("UPDATE users_meta SET req_quota"):
-                qv, uid = a
-                meta[uid]["req_quota"] = qv
-                return None
-            if n.startswith("UPDATE users_meta SET points"):
-                pv, uid = a
-                meta[uid]["points"] = pv
+            if n.startswith("INSERT OR IGNORE INTO users_meta"):
+                cols = [c.strip() for c in n[n.index("(") + 1:n.index(")")].split(",")]
+                uid = a[0]
+                if uid not in meta:
+                    meta[uid] = {"user_id": uid, "points": 0, "req_quota": -1, "remark": "",
+                                 "expire_date": None, "max_concurrent": None, "is_vip": 0,
+                                 "created_at": ""}
+                meta[uid].update({c: v for c, v in zip(cols, a)})
                 return None
             if n.startswith("INSERT INTO point_logs"):
                 logs.append(a)
@@ -6262,10 +6278,84 @@ class MultiEmbyAdminOpsTest(unittest.TestCase):
         rows = {r["user_id"]: dict(r) for r in self.db.conn.execute("SELECT * FROM users_meta")}
         for k in ("e1_alice", "e2_alice"):
             self.assertEqual(rows[k]["expire_date"], "2027-01-01")
-            self.assertEqual(rows[k]["max_concurrent"], 3)
             self.assertEqual(rows[k]["is_vip"], 1)
             self.assertEqual(rows[k]["remark"], "note")
-        self.assertEqual(rows["e1_alice"]["req_quota"], 8, "求片额度属于常规主行")
+            self.assertEqual(rows[k]["req_quota"], 8)
+        self.assertEqual(rows["e1_alice"]["max_concurrent"], 3)
+        self.assertIsNone(rows["e2_alice"]["max_concurrent"],
+                          "并发上限按台独立，不随共享字段同步")
+
+    def test_admin_update_target_which_only_touches_that_source(self):
+        from app.core import emby_multi as em
+        from app.core import personal as pm
+        self.emby.add(1, "alice", uid="e1_alice")
+        self.emby.add(2, "alice", uid="e2_alice")
+        with self._ctx(), mock.patch.object(em, "query_db", side_effect=self.db.q):
+            em._save_link("alice", emby1_id="e1_alice", emby2_id="e2_alice", primary_id="e1_alice", q=self.db.q)
+            self.db.conn.execute(
+                "INSERT INTO users_meta (user_id, points, req_quota, max_concurrent, expire_date, remark, is_vip, created_at) "
+                "VALUES ('e1_alice', 10, 5, 2, '2027-01-01', 'old', 0, '2026-01-01')")
+            self.db.conn.execute(
+                "INSERT INTO users_meta (user_id, points, req_quota, max_concurrent, expire_date, remark, is_vip, created_at) "
+                "VALUES ('e2_alice', 10, 5, 5, '2027-01-01', 'old', 0, '2026-02-01')")
+            self.db.conn.commit()
+        from app.routers import users as U
+
+        class _Req:
+            session = {"user": {"id": "adm1", "is_admin": True}}
+        with self._ctx(), mock.patch.object(em, "query_db", side_effect=self.db.q):
+            # 只保存追新：并发 / 禁用状态只写追新那台，不动常规
+            out = U.api_manage_user_update(
+                U.UserUpdateModelEx(user_id="e1_alice", target_which=2, max_concurrent=7,
+                                    is_disabled=True, enable_downloading=False), _Req())
+            self.assertEqual(out["status"], "success", out)
+            rows = {r["user_id"]: dict(r) for r in self.db.conn.execute("SELECT * FROM users_meta")}
+            self.assertEqual(rows["e1_alice"]["max_concurrent"], 2, "保存追新不得改动常规并发")
+            self.assertEqual(rows["e2_alice"]["max_concurrent"], 7)
+            self.assertEqual(rows["e1_alice"]["expire_date"], "2027-01-01")
+            self.assertEqual(rows["e2_alice"]["remark"], "old")
+            self.assertTrue(self.emby.users[2]["e2_alice"]["Policy"].get("IsDisabled"))
+            self.assertFalse(self.emby.users[2]["e2_alice"]["Policy"].get("EnableContentDownloading"))
+            self.assertFalse(self.emby.users[1]["e1_alice"]["Policy"].get("IsDisabled"),
+                             "保存追新不得改动常规 Emby 策略")
+            self.assertIsNone(self.emby.users[1]["e1_alice"]["Policy"].get("EnableContentDownloading"))
+            # 只改常规的并发：追新行保持原值
+            out2 = U.api_manage_user_update(
+                U.UserUpdateModelEx(user_id="e1_alice", target_which=1, max_concurrent=4,
+                                    is_disabled=False), _Req())
+            self.assertEqual(out2["status"], "success", out2)
+            rows = {r["user_id"]: dict(r) for r in self.db.conn.execute("SELECT * FROM users_meta")}
+            self.assertEqual(rows["e1_alice"]["max_concurrent"], 4)
+            self.assertEqual(rows["e2_alice"]["max_concurrent"], 7)
+            self.assertFalse(self.emby.users[1]["e1_alice"]["Policy"].get("IsDisabled"))
+            self.assertTrue(self.emby.users[2]["e2_alice"]["Policy"].get("IsDisabled"),
+                            "保存常规不得联动修改追新策略")
+            # 共享字段显式提交时两台一致
+            out3 = U.api_manage_user_update(
+                U.UserUpdateModelEx(user_id="e1_alice", target_which=2, expire_date="2028-01-01",
+                                    is_vip=True, remark="shared"), _Req())
+            self.assertEqual(out3["status"], "success", out3)
+            rows = {r["user_id"]: dict(r) for r in self.db.conn.execute("SELECT * FROM users_meta")}
+            for k in ("e1_alice", "e2_alice"):
+                self.assertEqual(rows[k]["expire_date"], "2028-01-01")
+                self.assertEqual(rows[k]["remark"], "shared")
+                self.assertEqual(rows[k]["is_vip"], 1)
+            self.assertEqual(rows["e1_alice"]["max_concurrent"], 4)
+            self.assertEqual(rows["e2_alice"]["max_concurrent"], 7)
+            # 单用户详情按 which 返回各自配置
+            g2 = U.api_get_single_user("e1_alice", _Req(), which=2)
+            self.assertEqual(g2["status"], "success", g2)
+            self.assertEqual(g2["data"]["Which"], 2)
+            self.assertEqual(g2["data"]["EmbyUid"], "e2_alice")
+            self.assertEqual(g2["data"]["MaxConcurrent"], 7)
+            self.assertTrue(g2["data"]["IsDisabled"])
+            self.assertEqual(g2["data"]["ExpireDate"], "2028-01-01")
+            g1 = U.api_get_single_user("e1_alice", _Req(), which=1)
+            self.assertEqual(g1["status"], "success", g1)
+            self.assertEqual(g1["data"]["Which"], 1)
+            self.assertEqual(g1["data"]["EmbyUid"], "e1_alice")
+            self.assertEqual(g1["data"]["MaxConcurrent"], 4)
+            self.assertFalse(g1["data"]["IsDisabled"])
 
     def test_frontend_exposes_emby_status_and_scope_controls(self):
         users_tpl = open(os.path.join(TEMPLATES_DIR, "users.html"), encoding="utf-8").read()
@@ -6277,6 +6367,13 @@ class MultiEmbyAdminOpsTest(unittest.TestCase):
                   "id=\"edit-emby-status-badge\"", "id=\"new-emby1\"", "id=\"new-emby2\"",
                   "id=\"invite-emby-scope\"", "emby_scope:", "emby1: document.getElementById('edit-emby1').checked",
                   "emby2: document.getElementById('edit-emby2').checked"):
+            self.assertIn(k, users_tpl)
+        # 编辑弹窗：常规 / 追新分离设置（按台独立查看/编辑/保存 + 还原本台，不改另一台）
+        for k in ("id=\"edit-source-switch\"", "id=\"edit-src-btn-1\"", "id=\"edit-src-btn-2\"",
+                  "switchEditSource(1)", "switchEditSource(2)", "revertEditSource()",
+                  "id=\"revert-src-btn\"", "id=\"edit-disabled-scope\"",
+                  "id=\"edit-concurrent-scope\"", "id=\"edit-stream-scope\"",
+                  "editSrcCache", "target_which:", "?which=", "保存本台配置"):
             self.assertIn(k, users_tpl)
         # 用户端：用户名后展示所在 Emby 状态
         self.assertIn("id=\"me-emby-badge\"", me_tpl)
@@ -7970,9 +8067,11 @@ class MemberSourceSwitchTest(unittest.TestCase):
         rows = {r["user_id"]: dict(r) for r in self.db.conn.execute("SELECT * FROM users_meta")}
         self.assertEqual(set(rows), {"e1_alice", "e2_alice"})
         self.assertEqual(rows["e1_alice"]["points"], 100, "常规台保留历史数据")
-        self.assertEqual(rows["e2_alice"]["points"], 0, "追新台首次访问独立建行，不复制积分")
-        self.assertEqual(rows["e2_alice"]["req_quota"], -1)
-        self.assertEqual(rows["e2_alice"]["created_at"], "2026-01-01T00:00:00", "沿用账号注册时间")
+        self.assertEqual(rows["e2_alice"]["points"], 100, "茉莉币账号共享：新行复制共享值，不叠加")
+        self.assertEqual(rows["e2_alice"]["req_quota"], 5, "求片额度账号通用")
+        self.assertNotEqual(rows["e2_alice"]["created_at"], "2026-01-01T00:00:00",
+                            "创建时间按来源独立，不沿用另一台时间")
+        self.assertFalse(rows["e2_alice"]["created_at"])
         self.assertEqual(pm.canonical_of("e2_alice", q=self.db.q), "e1_alice")
         self.assertEqual(set(pm.linked_uids("e2_alice", q=self.db.q)), {"e1_alice", "e2_alice"})
         pm.purge_rows("e1_alice", q=self.db.q)
@@ -7991,7 +8090,8 @@ class MemberSourceSwitchTest(unittest.TestCase):
             uid, canon, which = pm.resolve_request(req, q=self.db.q)
             self.assertEqual((uid, canon, which), ("e2_alice", "e1_alice", 2))
             self.assertEqual(
-                self.db.conn.execute("SELECT points FROM users_meta WHERE user_id='e2_alice'").fetchone()[0], 0)
+                self.db.conn.execute("SELECT points FROM users_meta WHERE user_id='e2_alice'").fetchone()[0], 100,
+                "共享字段按 canonical 复制/一致")
             # 伪造 member_src=2 但账号只在常规：仍落回常规那台
             req_bad = self._Req({"Id": "e1_alice", "Name": "alice", "EmbyInstance": 1, "EmbyRawId": "e1_alice"})
             req_bad.session["member_src"] = 2
@@ -8011,21 +8111,26 @@ class MemberSourceSwitchTest(unittest.TestCase):
         with self._patch_scope():
             pm.ensure_row("e2_alice", canonical="e1_alice", q=self.db.q)
         r2 = dict(self.db.conn.execute("SELECT * FROM users_meta WHERE user_id='e2_alice'").fetchone())
-        self.assertEqual(r2["expire_date"], "2026-06-30", "追新首次建行沿用当下到期日，避免刚切过去权益突变")
-        self.assertEqual(r2["max_concurrent"], 3)
+        self.assertEqual(r2["expire_date"], "2026-06-30", "到期时间账号共享，新行复制一致")
+        self.assertEqual(r2["max_concurrent"], None, "并发上限按台独立，不复制另一台的值")
         self.assertEqual(r2["is_vip"], 1)
-        self.assertEqual(r2["points"], 0, "个人数据不复制")
-        # 老数据回填：追新行先建好但 expire_date 为 NULL → 从常规行补齐；已单独设过的不覆盖
+        self.assertEqual(r2["points"], 100, "茉莉币账号共享，新行复制共享值")
+        # 老数据回填：追新行被改乱 → 共享字段统一成 canonical 值；并发保持各台独立
         self.db.conn.execute(
-            "UPDATE users_meta SET expire_date = NULL, max_concurrent = NULL, is_vip = 0 WHERE user_id='e2_alice'")
+            "UPDATE users_meta SET expire_date = NULL, max_concurrent = 9, is_vip = 0, points = 1 WHERE user_id='e2_alice'")
         self.db.conn.commit()
         self.assertEqual(pm.backfill_membership(q=self.db.q), 1)
         r2b = dict(self.db.conn.execute("SELECT * FROM users_meta WHERE user_id='e2_alice'").fetchone())
-        self.assertEqual((r2b["expire_date"], r2b["max_concurrent"], r2b["is_vip"]),
-                         ("2026-06-30", 3, 1))
+        self.assertEqual((r2b["expire_date"], r2b["points"], r2b["is_vip"]),
+                         ("2026-06-30", 100, 1))
+        self.assertEqual(r2b["max_concurrent"], 9, "并发上限不同步，回填也不覆盖")
+        # 两台共享字段不一致（历史脏数据）→ 回填统一成 canonical 值
         self.db.conn.execute("UPDATE users_meta SET expire_date = '2026-03-01' WHERE user_id='e2_alice'")
         self.db.conn.commit()
-        self.assertEqual(pm.backfill_membership(q=self.db.q), 0, "已有独立到期日不覆盖")
+        self.assertEqual(pm.backfill_membership(q=self.db.q), 1, "共享字段以 canonical 为准统一")
+        r2c = dict(self.db.conn.execute("SELECT * FROM users_meta WHERE user_id='e2_alice'").fetchone())
+        self.assertEqual(r2c["expire_date"], "2026-06-30")
+        self.assertEqual(r2c["max_concurrent"], 9)
         self.assertEqual(pm.instance_of("e1_alice", q=self.db.q), 1)
         self.assertEqual(pm.instance_of("e2_alice", q=self.db.q), 2)
 
@@ -8046,7 +8151,8 @@ class MemberSourceSwitchTest(unittest.TestCase):
             self.assertEqual(c1["user"]["expire_date"], "2026-12-31")
             req.session["member_src"] = 2
             c2 = M.check_auth(req)
-            self.assertEqual(c2["user"]["expire_date"], "2027-06-30", "切到追新看到期时间是追新账号自己的")
+            self.assertEqual(c2["user"]["expire_date"], "2026-12-31",
+                             "到期时间账号共享：切到追新也读规范主键（两台一致）的到期日")
 
     def test_admin_renew_expire_scope_by_source(self):
         from app.services import admin_ops as A
@@ -8067,12 +8173,14 @@ class MemberSourceSwitchTest(unittest.TestCase):
             A.set_concurrent("e2_alice", 5, which=2)
             A.set_vip("e2_alice", True, which=2)
         rows = {x["user_id"]: dict(x) for x in self.db.conn.execute("SELECT * FROM users_meta")}
-        self.assertEqual(rows["e1_alice"]["expire_date"], "2026-12-31", "which 指定追新时常规行不受影响")
+        # 到期 / VIP 账号共享：两台行一致
+        self.assertEqual(rows["e1_alice"]["expire_date"], "2027-08-01")
         self.assertEqual(rows["e2_alice"]["expire_date"], "2027-08-01")
-        self.assertEqual(rows["e2_alice"]["max_concurrent"], 5)
         self.assertEqual(rows["e2_alice"]["is_vip"], 1)
+        self.assertEqual(rows["e1_alice"]["is_vip"], 1)
+        # 并发上限按台独立：只改指定那台
+        self.assertEqual(rows["e2_alice"]["max_concurrent"], 5)
         self.assertEqual(rows["e1_alice"]["max_concurrent"], None)
-        self.assertEqual(rows["e1_alice"]["is_vip"], 0)
 
     # ---------- 数字身份：个人数据按来源分离，入驻天数/观影按来源 ----------
     def test_identity_payload_join_days_follow_source(self):
@@ -8119,15 +8227,17 @@ class MemberSourceSwitchTest(unittest.TestCase):
                 d1 = P._identity_payload("e1_alice", which=1, raw_uid="e1_alice", name="alice")
                 d2 = P._identity_payload("e1_alice", which=2, raw_uid="e2_alice", name="alice")
             self.assertEqual(d1["coins"], 742, "常规台沿用历史数据")
-            self.assertEqual(d2["coins"], 0, "追新台个人数据独立，首次访问从 0 币开始")
+            self.assertEqual(d2["coins"], 742, "茉莉币账号共享：两台一致、不叠加")
+            self.assertEqual(d1["signed"], d2["signed"], "签到状态账号共享")
             self.assertNotEqual(d1["jasmine_no"], d2["jasmine_no"],
                                 "两台各自按注册时间分配独立茉莉号")
             self.assertEqual(d1["jasmine_no"], "000001")
             self.assertEqual(d2["jasmine_no"], "000002")
-            # 改一台的币/签到不会串到另一台
+            # 共享数据写在 canonical 行 → 两台一致；茉莉号仍按来源独立
             conn = _s.connect(tmp)
-            conn.execute("UPDATE users_meta SET points = 888, jasmine_no = '000777' WHERE user_id = 'e2_alice'")
-            conn.execute("INSERT INTO point_logs (user_id, username, action, amount, balance) VALUES ('e2_alice','alice','每日签到',10,10)")
+            conn.execute("UPDATE users_meta SET points = 888 WHERE user_id = 'e1_alice'")
+            conn.execute("UPDATE users_meta SET jasmine_no = '000777' WHERE user_id = 'e2_alice'")
+            conn.execute("INSERT INTO point_logs (user_id, username, action, amount, balance) VALUES ('e1_alice','alice','每日签到',10,888)")
             conn.execute("INSERT INTO point_logs (user_id, username, action, amount, balance) VALUES ('e2_alice','alice','更换茉莉号: 000777',-20,888)")
             conn.commit(); conn.close()
             with mock.patch.object(P, "_watch_stats", return_value=(12.0, 3)), \
@@ -8135,12 +8245,12 @@ class MemberSourceSwitchTest(unittest.TestCase):
                 P._IDENT_CACHE.clear()
                 d1b = P._identity_payload("e1_alice", which=1, raw_uid="e1_alice", name="alice")
                 d2b = P._identity_payload("e1_alice", which=2, raw_uid="e2_alice", name="alice")
-            self.assertEqual(d1b["coins"], 742, "追新台改币不影响常规台")
-            self.assertEqual(d2b["coins"], 888)
+            self.assertEqual(d1b["coins"], 888)
+            self.assertEqual(d2b["coins"], 888, "两台看到同一份共享余额")
             self.assertEqual(d1b["jasmine_no"], "000001")
             self.assertEqual(d2b["jasmine_no"], "000777")
-            self.assertFalse(d1b["signed"])
-            self.assertTrue(d2b["signed"])
+            self.assertTrue(d1b["signed"])
+            self.assertTrue(d2b["signed"], "签到状态账号共享（每天仅一次）")
             self.assertEqual(d1["source"]["label"], "常规")
             self.assertEqual(d2["source"]["label"], "追新")
             self.assertGreaterEqual(d1["join_days"], 29)
@@ -8778,6 +8888,61 @@ class BotDualInstanceTest(unittest.TestCase):
         return mock.patch.object(em, "emby2_configured", return_value=on)
 
     # ---------- 绑定与来源识别 ----------
+
+    def test_binding_source_auto_upgrades_when_second_emby_added(self):
+        from app.services import bot_user as B
+        from app.core import users_cache as uc
+        row = {"chat_id": "c1", "user_id": "u1", "username": "alice",
+               "emby_src": "1", "active_src": "1", "emby1_id": "u1", "emby2_id": None}
+        ups = []
+
+        def fake_q(sql, params=None, one=False, **kw):
+            if str(sql).strip().startswith("UPDATE tg_bindings"):
+                ups.append((str(sql), params))
+                return True
+            return None
+
+        # 一开始只有常规：单台不显示切换按钮
+        with self._em2(True), \
+                mock.patch.object(uc, "get_users", return_value=([{"Id": "u1", "Name": "alice"}], None)), \
+                mock.patch.object(uc, "get_users2", return_value=([], None)), \
+                mock.patch.object(B, "query_db", side_effect=fake_q):
+            r1 = B._sync_binding_sources(row)
+        self.assertEqual(B._src_of(r1), "1")
+        self.assertEqual(B._src_switch_row(r1), [])
+        # 后来在追新也开通了同名账号：无需重新绑定，自动升级 both 并出现切换按钮
+        with self._em2(True), \
+                mock.patch.object(uc, "get_users", return_value=([{"Id": "u1", "Name": "alice"}], None)), \
+                mock.patch.object(uc, "get_users2", return_value=([{"Id": "u2", "Name": "alice"}], None)), \
+                mock.patch.object(B, "query_db", side_effect=fake_q):
+            r2 = B._sync_binding_sources(row)
+        self.assertEqual(B._src_of(r2), "both")
+        self.assertEqual(r2.get("emby1_id"), "u1")
+        self.assertEqual(r2.get("emby2_id"), "u2")
+        with self._em2(True):
+            sw_row = B._src_switch_row(r2)
+        self.assertEqual(len(sw_row), 1)
+        self.assertEqual([x["callback_data"] for x in sw_row[0]], ["p_src:1:home", "p_src:2:home"])
+        self.assertTrue(any("UPDATE tg_bindings" in x[0] and "emby_src" in x[0] for x in ups))
+        # 原先只有追新的用户后来加了常规：保持原先选中的追新来源，同时出现切换按钮
+        row2 = dict(row, emby_src="2", active_src="1", user_id="u2",
+                    emby1_id=None, emby2_id="u2")
+        with self._em2(True), \
+                mock.patch.object(uc, "get_users", return_value=([{"Id": "u1", "Name": "alice"}], None)), \
+                mock.patch.object(uc, "get_users2", return_value=([{"Id": "u2", "Name": "alice"}], None)), \
+                mock.patch.object(B, "query_db", side_effect=fake_q):
+            r3 = B._sync_binding_sources(row2)
+        self.assertEqual(B._src_of(r3), "both")
+        with self._em2(True):
+            self.assertEqual(B._bind_which(r3), 2, "升级后保持原选中的追新")
+        # 某一台名单取不到：不误改绑定
+        with self._em2(True), \
+                mock.patch.object(uc, "get_users", return_value=(None, "timeout")), \
+                mock.patch.object(uc, "get_users2", return_value=([{"Id": "u2", "Name": "alice"}], None)), \
+                mock.patch.object(B, "query_db", side_effect=fake_q):
+            r4 = B._sync_binding_sources(row)
+        self.assertEqual(r4.get("emby_src"), "1")
+        self.assertIsNone(r4.get("emby2_id"))
 
     def test_bind_source_helpers(self):
         from app.services import bot_user as B

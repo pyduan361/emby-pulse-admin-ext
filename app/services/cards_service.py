@@ -151,24 +151,30 @@ def _canon_of(user_id: str) -> str:
 
 
 def _expire_of(user_id: str) -> str:
-    """该来源账号自己的到期日（两台数据完全分开，各存一份）。"""
-    row = query_db("SELECT expire_date FROM users_meta WHERE user_id = ?", (user_id,), one=True)
+    """账号共享的到期日（canonical 行；两台一致）。"""
+    canon = _canon_of(user_id)
+    row = query_db("SELECT expire_date FROM users_meta WHERE user_id = ?", (canon,), one=True)
     return (dict(row).get("expire_date") or "") if row else ""
 
 
 def _add_quota(user_id: str, n: int) -> int:
-    """求片额度是个人数据：只加在当前来源那台 Emby 账号（user_id = 该台原始 Id）上。"""
-    row = query_db("SELECT req_quota FROM users_meta WHERE user_id = ?", (user_id,), one=True)
+    """求片额度账号通用：加到 canonical 并同步同账号另一台已存在的行。"""
+    from app.core import personal as _pm
+    canon = _canon_of(user_id)
+    row = query_db("SELECT req_quota FROM users_meta WHERE user_id = ?", (canon,), one=True)
     if not row:
         query_db("INSERT OR IGNORE INTO users_meta (user_id, points, req_quota, created_at) VALUES (?, 0, -1, ?)",
-                 (user_id, _now()))
-    cur = query_db("SELECT req_quota FROM users_meta WHERE user_id = ?", (user_id,), one=True)
+                 (canon, _now()))
+    cur = query_db("SELECT req_quota FROM users_meta WHERE user_id = ?", (canon,), one=True)
     base = -1 if (not cur or dict(cur).get("req_quota") is None) else int(dict(cur)["req_quota"])
     # -1 = 不限，本来就不限的话加额度没意义，直接保持
     if base < 0:
         return -1
     new = base + int(n)
-    query_db("UPDATE users_meta SET req_quota = ? WHERE user_id = ?", (new, user_id))
+    try:
+        _pm.update_shared(canon, {"req_quota": new}, canonical=canon, q=query_db)
+    except Exception:
+        query_db("UPDATE users_meta SET req_quota = ? WHERE user_id = ?", (new, canon))
     return new
 
 
@@ -194,23 +200,25 @@ def redeem(code: str, user_id: str, user_name: str) -> dict:
     kind = card.get("kind") or "renew"
     days = int(card.get("days") or 0)
     quota = int(card.get("quota") or 0)
+    # 到期 / 求片额度 / 续期均为账号共享（canonical），卡密使用记录也记 canonical
+    canon = _canon_of(user_id)
 
-    # 永久账号先拦掉，避免把 2099 越叠越远（按当前来源那台账号自己的到期日判断）
+    # 永久账号先拦掉，避免把 2099 越叠越远（账号共享到期日）
     if kind == "renew":
-        cur_exp = _expire_of(user_id)
+        cur_exp = _expire_of(canon)
         if any(h in str(cur_exp) for h in _PERMANENT_HINTS):
             return {"ok": False, "message": "你的账号是永久有效，不需要续期卡"}
 
     # 求片本来就不限次数的人，用额度卡是白扔，直接拦下不消耗
     if kind == "quota":
-        qrow = query_db("SELECT req_quota FROM users_meta WHERE user_id = ?", (user_id,), one=True)
+        qrow = query_db("SELECT req_quota FROM users_meta WHERE user_id = ?", (canon,), one=True)
         cur_q = -1 if (not qrow or dict(qrow).get("req_quota") is None) else int(dict(qrow)["req_quota"])
         if cur_q < 0:
             return {"ok": False, "message": "你当前求片不限次数，这张额度卡用不上，留着送朋友吧"}
 
     claimed = query_db(
         "UPDATE redeem_cards SET status=1, used_at=?, used_by=?, used_by_name=? "
-        "WHERE code=? AND status=0", (_now(), user_id, user_name or "", code))
+        "WHERE code=? AND status=0", (_now(), canon, user_name or "", code))
     if not claimed:
         return {"ok": False, "message": "手慢了，这张卡刚被别人用掉"}
 
@@ -219,13 +227,8 @@ def redeem(code: str, user_id: str, user_name: str) -> dict:
     if kind == "renew":
         from app.services.admin_ops import renew_user
         try:
-            # 只续当前来源这台账号（user_id 就是该台原始 Id），另一台看它自己的到期日
-            try:
-                from app.core import personal as _pm
-                _w = _pm.instance_of(user_id, q=query_db) or None
-            except Exception:
-                _w = None
-            info = renew_user(user_id, days, which=_w)
+            # 续期账号共享：canonical 到期 + 同步同账号另一台行（两台一致）
+            info = renew_user(canon, days, which=None)
             result["expire"] = info.get("expire")
             result["message"] = f"续期成功！账号有效期延长到 {info.get('expire')}"
         except Exception as e:
@@ -235,7 +238,7 @@ def redeem(code: str, user_id: str, user_name: str) -> dict:
             return {"ok": False, "message": f"续期失败：{e}"}
 
     elif kind == "quota":
-        new_q = _add_quota(user_id, quota)
+        new_q = _add_quota(canon, quota)
         result["quota"] = new_q
         result["message"] = (f"兑换成功！已增加 {quota} 次求片额度"
                              + ("（你当前不限次数）" if new_q < 0 else f"，剩余 {new_q} 次"))

@@ -314,7 +314,10 @@ def cmd_users(bot, cid, args, platform):
     lines = []
     for w, u in shown:
         try:
-            meta = admin_ops.get_meta(admin_ops._canon_uid(u))
+            # 并发上限按台独立：优先读该实例自己的行；共享字段（到期/VIP）两台已镜像一致
+            meta = admin_ops.get_meta(u.get("Id"))
+            if not meta:
+                meta = admin_ops.get_meta(admin_ops._canon_uid(u))
         except Exception:
             meta = admin_ops.get_meta(u.get("Id"))
         tag = f"[{'追新' if w == 2 else '常规'}] " if multi else ""
@@ -331,7 +334,8 @@ def cmd_user(bot, cid, args, platform):
         w, u = admin_ops.resolve_user_any(args[0])
         canon = admin_ops._canon_uid(u)
         st = admin_ops.get_device_state(u["Id"], which=w)
-        meta = admin_ops.get_meta(canon)
+        # 当前详情这台 Emby 的行：并发上限按台独立
+        meta = admin_ops.get_meta(u["Id"]) or admin_ops.get_meta(canon)
         devices = admin_ops.list_devices(u["Id"], which=w)
         try:
             sibs = admin_ops._siblings(u, exclude=w)
@@ -352,7 +356,7 @@ def cmd_user(bot, cid, args, platform):
         f"播放权限：{'✅ 允许' if st['playback'] else '🚫 已关闭'}",
         f"设备限制：{device_rule}",
         f"到期：{_e(meta.get('expire_date')) or '长期'}",
-        f"并发上限：{cap if cap is not None else '默认'}",
+        f"并发上限：{cap if cap is not None else '默认'}（{'追新' if w == 2 else '常规'}独立）",
         f"VIP：{'💎 是' if meta.get('is_vip') else '否'}",
         f"设备数：{len(devices)}",
         f"管理员：{'是' if policy.get('IsAdministrator') else '否'}",
@@ -397,14 +401,29 @@ def cmd_del(bot, cid, args, platform):
 
 def cmd_cap(bot, cid, args, platform):
     if len(args) < 2:
-        return _say(bot, cid, "用法：<code>/cap 用户名 并发数</code>", platform)
+        return _say(bot, cid, "用法：<code>/cap 用户名 并发数 [常规|追新]</code>\n例：<code>/cap zhangsan 3 追新</code>（不写默认常规；并发按台独立）", platform)
+    which = None
+    rest = []
+    for tok in args:
+        k = str(tok or "").strip().lower()
+        if k in ("2", "追新", "仅追新"):
+            which = 2
+        elif k in ("1", "常规", "仅常规"):
+            which = 1
+        elif k in ("both", "通用"):
+            which = None
+        else:
+            rest.append(tok)
+    if len(rest) < 2:
+        return _say(bot, cid, "用法：<code>/cap 用户名 并发数 [常规|追新]</code>", platform)
     try:
-        r = admin_ops.set_concurrent(args[0], int(args[1]))
+        r = admin_ops.set_concurrent(rest[0], int(rest[1]), which=which)
     except ValueError:
         return _say(bot, cid, "❌ 并发数必须是数字", platform)
     except OpError as e:
         return _say(bot, cid, f"❌ {_e(e)}", platform)
-    _say(bot, cid, f"🎚 <b>{_e(r['name'])}</b> 并发上限 → {r['max_concurrent']}", platform)
+    _w_lbl = "追新" if int(r.get("which") or 1) == 2 else "常规"
+    _say(bot, cid, f"🎚 <b>{_e(r['name'])}</b>（{_w_lbl}）并发上限 → {r['max_concurrent']}（仅此台生效）", platform)
 
 
 def cmd_vip(bot, cid, args, platform):

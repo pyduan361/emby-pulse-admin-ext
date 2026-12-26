@@ -55,8 +55,10 @@ except Exception:
 # ==========================================
 class UserUpdateModelEx(BaseModel):
     user_id: str
-    is_disabled: bool = False
+    is_disabled: Optional[bool] = None
     expire_date: Optional[str] = None
+    # 只保存某一台 Emby 的独立配置：1=常规 / 2=追新；不传=旧的整账号保存
+    target_which: Optional[int] = None
     password: Optional[str] = None
     enable_all_folders: bool = True
     enabled_folders: List[str] = []
@@ -172,22 +174,39 @@ def check_expired_users(force: bool = False):
         rows = query_db("SELECT user_id, expire_date FROM users_meta WHERE expire_date IS NOT NULL")
         if not rows: return
         now_str = datetime.datetime.now().strftime("%Y-%m-%d")
+        seen = set()
         for row in rows:
-            if row['expire_date'] < now_str: 
+            if row['expire_date'] and row['expire_date'] < now_str:
                 uid = row['user_id']
-                # 到期日各台各存一份：只停用这条到期记录所属的那台账号，不连坐另一台
+                # 到期时间账号共享（通用号两台一致）：按账号规范主键去重，过期时该账号在
+                # 几台 Emby 上存在就一起停用；单台账号只停自己那台。
                 try:
                     from app.core import personal as _pm
+                    canon = _pm.canonical_of(uid, q=query_db) or uid
                     _inst = _pm.instance_of(uid, q=query_db)
                 except Exception:
-                    _inst = 0
-                if _inst in (1, 2):
-                    members = [(_inst, uid)]
-                else:
-                    try:
+                    canon, _inst = uid, 0
+                if canon in seen:
+                    continue
+                eff = row['expire_date']
+                try:
+                    crow = query_db("SELECT expire_date FROM users_meta WHERE user_id = ?", (canon,), one=True)
+                    if crow and dict(crow).get('expire_date'):
+                        eff = dict(crow).get('expire_date')
+                except Exception:
+                    pass
+                if not (eff and eff < now_str):
+                    continue
+                seen.add(canon)
+                try:
+                    if _find_link_by_uid(canon) is not None:
+                        members = _member_ids(canon)
+                    elif _inst in (1, 2):
+                        members = [(_inst, uid)]
+                    else:
                         members = _member_ids(uid)
-                    except Exception:
-                        members = [(1, uid)]
+                except Exception:
+                    members = [(_inst if _inst in (1, 2) else 1, uid)]
                 for w, mu in members:
                     try:
                         api = _adapter(w)
@@ -698,18 +717,22 @@ def api_manage_users(request: Request):
                 "Emby1Disabled": bool(((e1.get('Policy') or {}).get('IsDisabled', False)) if rec["e1"] is not None else False),
                 "Emby2Disabled": bool(((e2.get('Policy') or {}).get('IsDisabled', False)) if rec["e2"] is not None else False),
             })
-            # 顺手自愈：面板里的注册时间与 Emby 真实建号日期不一致就改回来。
-            # 一次批量导入曾把几百个老用户刷成同一天，不修的话「注册时间」永远是假的。
+            # 顺手自愈：创建时间按来源独立，每台用自己 Emby 的真实建号时间校正
+            # （历史沿用另一台时间的行会被改正；缺行的其它字段不动）。
             try:
-                real_born = _emby_born_str(u)
-                uid_keys = [k for k in (uid, e1_id, e2_id) if k]
-                if real_born and str(real_born)[:10] != str(meta.get('created_at') or '')[:10]:
-                    for k in uid_keys:
-                        hit = meta_map.get(k)
-                        if hit is not None and str(hit.get('created_at') or '')[:10] != str(real_born)[:10]:
-                            query_db("UPDATE users_meta SET created_at = ? WHERE user_id = ?", (real_born, k))
-                            meta["created_at"] = real_born
-                            break
+                for _hw, _hu in ((1, rec.get("e1")), (2, rec.get("e2"))):
+                    if not _hu:
+                        continue
+                    _hk = str(_hu.get("Id") or "")
+                    _hb = _emby_born_str(_hu)
+                    if not (_hk and _hb):
+                        continue
+                    _hit = meta_map.get(_hk)
+                    if _hit is not None and str(_hit.get('created_at') or '')[:10] != str(_hb)[:10]:
+                        query_db("UPDATE users_meta SET created_at = ? WHERE user_id = ?", (_hb, _hk))
+                        _hit["created_at"] = _hb
+                        if _hit is meta:
+                            meta["created_at"] = _hb
             except Exception:
                 pass
         return {
@@ -741,16 +764,21 @@ def api_sync_tg_profiles(request: Request, force: bool = False):
 
 
 @router.get("/api/manage/user/{user_id}")
-def api_get_single_user(user_id: str, request: Request):
+def api_get_single_user(user_id: str, request: Request, which: int = None):
     if not request.session.get("user"): return {"status": "error"}
     try:
         # ===== 多 Emby：按映射找到该用户所在的 Emby 实例并取策略 =====
         members = _member_ids(user_id)   # [(which, emby_uid)]；无映射默认 [(1, user_id)]
-        # 主显示实例：优先常规（若存在），否则追新
+        # 主显示实例：优先常规（若存在），否则追新；传入 which 时只取该台独立配置
         members_sorted = sorted(members, key=lambda x: 0 if x[0] == 1 else 1)
+        fetch_list = members_sorted
+        if which in (1, 2):
+            fetch_list = [(w, mu) for w, mu in members_sorted if int(w) == int(which)]
+            if not fetch_list:
+                return {"status": "error", "message": ("该账号不在追新 Emby" if int(which) == 2 else "该账号不在常规 Emby")}
         user_data = None
-        fetched_which = members_sorted[0][0] if members_sorted else 1
-        for which, muid in members_sorted:
+        fetched_which = fetch_list[0][0] if fetch_list else 1
+        for which, muid in fetch_list:
             try:
                 r = _adapter(which).get(f"/Users/{muid}", timeout=5)
             except Exception:
@@ -773,7 +801,21 @@ def api_get_single_user(user_id: str, request: Request):
         else:
             e2_id = str(user_data.get("Id") or e2_id)
         policy = user_data.get('Policy', {})
-        meta_row = query_db("SELECT * FROM users_meta WHERE user_id = ?", (user_id,), one=True)
+        # 共享字段（到期/VIP/备注/币/额度）读账号规范主键行；并发等按台独立字段读当前这台行
+        try:
+            from app.core import personal as _pm
+            canon_id = _pm.canonical_of(user_id, q=query_db) or user_id
+        except Exception:
+            canon_id = user_id
+        meta_row = query_db("SELECT * FROM users_meta WHERE user_id = ?", (canon_id,), one=True)
+        if meta_row is None:
+            meta_row = query_db("SELECT * FROM users_meta WHERE user_id = ?", (user_id,), one=True)
+        # 并发上限按台独立：只读当前这台自己的行，不拿 canonical 行的值兜底，
+        # 否则没单独设置过的那台会错误显示另一台的并发上限（展示与已保存状态不一致）
+        inst_uid = str(user_data.get('Id') or (e2_id if fetched_which == 2 else e1_id) or user_id)
+        inst_row = query_db("SELECT * FROM users_meta WHERE user_id = ?", (inst_uid,), one=True)
+        if inst_row is None and inst_uid == canon_id:
+            inst_row = meta_row
 
         def _pb(key, default=True):
             v = policy.get(key, default)
@@ -781,6 +823,16 @@ def api_get_single_user(user_id: str, request: Request):
         tags = policy.get('BlockedTags') or policy.get('AllowedTags') or []
         if isinstance(tags, str):
             tags = [x.strip() for x in re.split(r"[,，\s]+", tags) if x.strip()]
+        _cap_by_emby = {"1": None, "2": None}
+        for _cw, _cuid in ((1, e1_id), (2, e2_id)):
+            if not _cuid:
+                continue
+            try:
+                _cr = query_db("SELECT max_concurrent FROM users_meta WHERE user_id = ?", (_cuid,), one=True)
+                if _cr is not None:
+                    _cap_by_emby[str(_cw)] = _cr['max_concurrent']
+            except Exception:
+                pass
         return {
             "status": "success",
             "data": {
@@ -791,11 +843,19 @@ def api_get_single_user(user_id: str, request: Request):
                 "EnableVideoTranscoding": _pb('EnableVideoPlaybackTranscoding', True),
                 "EnableAudioTranscoding": _pb('EnableAudioPlaybackTranscoding', True),
                 "MaxParentalRating": policy.get('MaxParentalRating'),
-                "MaxConcurrent": meta_row['max_concurrent'] if meta_row else None,
+                "MaxConcurrent": inst_row['max_concurrent'] if inst_row else None,
+                # 账号状态按当前这台 Emby 的独立策略返回（常规/追新互不影响）
+                "IsDisabled": bool(policy.get('IsDisabled', False)),
                 "IsVIP": bool(meta_row['is_vip']) if meta_row and meta_row['is_vip'] else False,
                 "Remark": meta_row['remark'] if meta_row and 'remark' in meta_row.keys() else "",
                 "Points": int(meta_row['points'] or 0) if meta_row and 'points' in meta_row.keys() else 0,
                 "ReqQuota": (-1 if meta_row['req_quota'] is None else int(meta_row['req_quota'])) if meta_row and 'req_quota' in meta_row.keys() else -1,
+                "ExpireDate": meta_row['expire_date'] if meta_row and 'expire_date' in meta_row.keys() else None,
+                # ===== 多 Emby：当前展示的是哪一台的独立配置 =====
+                "Which": fetched_which,
+                "EmbyUid": inst_uid,
+                "MaxConcurrent1": _cap_by_emby["1"],
+                "MaxConcurrent2": _cap_by_emby["2"],
                 # FlixPilot 对标的 Emby 细项权限
                 "EnableMediaPlayback": _pb('EnableMediaPlayback', True),
                 "EnablePlaybackRemuxing": _pb('EnablePlaybackRemuxing', False),
@@ -1227,11 +1287,20 @@ def api_manage_user_update(data: UserUpdateModelEx, request: Request):
             if not ok_pw:
                 return {"status": "error", "message": "密码强度不足：" + why_pw}
 
+        # 显式传入了哪些字段（Pydantic v2/v1 兼容）：只更新真正提交的字段，
+        # 这样「只保存常规 / 只保存追新」的局部提交不会覆盖另一类配置。
+        try:
+            _fs = set(getattr(data, "model_fields_set", None) or getattr(data, "__fields_set__", set()) or set())
+        except Exception:
+            _fs = set()
+        target_which = data.target_which if data.target_which in (1, 2) else None
+
         # ===== 多 Emby：先按勾选结果同步该用户名在两台 Emby 中的存在状态 =====
         uname = ""
         member_override = None
         member_warn = ""
-        if data.emby1 is not None or data.emby2 is not None:
+        _mem_submitted = ("emby1" in _fs) or ("emby2" in _fs) or (data.emby1 is not None) or (data.emby2 is not None)
+        if _mem_submitted:
             uname = _fetch_name_for_uid(data.user_id)
             cur_members = _member_ids(data.user_id)
             cur1 = any(w == 1 for w, _ in cur_members)
@@ -1262,41 +1331,67 @@ def api_manage_user_update(data: UserUpdateModelEx, request: Request):
                     member_override = members_now
                     member_warn = msgm
 
-        # ===== 多 Emby：密码 / 策略写入该用户所在的每一台 Emby（两台都有则两台同时更新） =====
+        # ===== 多 Emby：密码 / 策略目标 =====
         members = member_override if member_override is not None else _member_ids(data.user_id)
+        if target_which is not None:
+            # 只处理被编辑的那一台
+            _target_member = next(((w, mu) for w, mu in members if int(w) == target_which and mu), None)
+            if _target_member is None:
+                return {"status": "error",
+                        "message": ("该账号不在追新 Emby" if target_which == 2 else "该账号不在常规 Emby")}
+            policy_members = [_target_member]
+            target_uid = str(_target_member[1])
+        else:
+            policy_members = sorted(members, key=lambda x: 0 if x[0] == 1 else 1)
+            target_uid = str(data.user_id)
 
-        # ===== 面板权益：常规 / 追新各存一份（users_meta 按 raw uid 分行）=====
-        # 后台这里按「账号」统一设置：该账号在各台的成员行一起写入同一份到期/VIP/并发/备注。
-        v_exp = data.expire_date if data.expire_date else None
-        v_max = data.max_concurrent
-        v_vip = 1 if data.is_vip else 0
-        v_remark = data.remark if data.remark else ""
-        row_keys = []
-        for _k in [data.user_id] + [mu for _w, mu in (members or []) if mu]:
-            if _k and _k not in row_keys:
-                row_keys.append(_k)
+        # ===== 面板权益：共享字段两台一致，并发上限按台独立（只改当前编辑的这台） =====
+        from app.core import personal as _pm
+        canon = _pm.canonical_of(target_uid, q=query_db) or target_uid
+        for _w, _mu in (members or []):
+            if _mu:
+                try:
+                    _pm.ensure_row(_mu, canonical=canon, q=query_db, name=uname or "", which=_w)
+                except Exception:
+                    pass
         try:
-            _cr = query_db("SELECT created_at FROM users_meta WHERE user_id = ?", (data.user_id,), one=True)
-            _created0 = str(dict(_cr).get("created_at") or "") if _cr else ""
+            _pm.ensure_row(target_uid, canonical=canon, q=query_db, name=uname or "")
         except Exception:
-            _created0 = ""
-        for _k in row_keys:
-            exist = query_db("SELECT 1 FROM users_meta WHERE user_id = ?", (_k,), one=True)
-            if exist:
-                query_db("UPDATE users_meta SET expire_date = ?, max_concurrent = ?, is_vip = ?, remark = ? WHERE user_id = ?",
-                         (v_exp, v_max, v_vip, v_remark, _k))
-            else:
-                query_db("INSERT INTO users_meta (user_id, expire_date, max_concurrent, is_vip, remark, req_quota, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                         (_k, v_exp, v_max, v_vip, v_remark, -1, _created0 or datetime.datetime.now().isoformat()))
-        # 求片额度属于该台账号的个人数据：只改后台主行（常规优先那行）
+            pass
+        if not query_db("SELECT 1 FROM users_meta WHERE user_id = ?", (canon,), one=True):
+            query_db("INSERT OR IGNORE INTO users_meta (user_id, points, req_quota) VALUES (?, 0, -1)", (canon,))
+        # 到期 / VIP / 备注：账号共享；只写本次提交了的字段（未传字段保持已保存值）
+        shared_updates = {}
+        if "expire_date" in _fs:
+            shared_updates["expire_date"] = data.expire_date if data.expire_date else None
+        if "is_vip" in _fs:
+            shared_updates["is_vip"] = 1 if data.is_vip else 0
+        if "remark" in _fs:
+            shared_updates["remark"] = data.remark or ""
+        if shared_updates:
+            try:
+                _pm.update_shared(canon, shared_updates, canonical=canon, q=query_db)
+            except Exception:
+                _sets = ", ".join("%s = ?" % k for k in shared_updates.keys())
+                query_db("UPDATE users_meta SET %s WHERE user_id = ?" % _sets,
+                         tuple(shared_updates.values()) + (canon,))
+        # 并发上限不同步：只写当前编辑的这台对应的那一行（另一台保持自己的值）
+        if "max_concurrent" in _fs:
+            query_db("UPDATE users_meta SET max_concurrent = ? WHERE user_id = ?",
+                     (data.max_concurrent, target_uid))
+        # 求片额度账号通用（canonical 同步另一台行）
         if data.req_quota is not None:
             queta_val = max(-1, int(data.req_quota))
-            query_db("UPDATE users_meta SET req_quota = ? WHERE user_id = ?", (queta_val, data.user_id))
-        members_sorted = sorted(members, key=lambda x: 0 if x[0] == 1 else 1)
+            try:
+                _pm.update_shared(canon, {"req_quota": queta_val}, canonical=canon, q=query_db)
+            except Exception:
+                query_db("UPDATE users_meta SET req_quota = ? WHERE user_id = ?", (queta_val, canon))
+        members_sorted = policy_members
         # 下载/播放权限这类「用户以为自己已经禁掉了」的开关，顺手在本地记一份。
         # 后面若某台写入失败，列表页能据此提示「其实没生效」，而不是静默骗人。
         _policy_fail = []
         if data.password:
+            # 密码是两台共用的：改密同步该账号所在的所有 Emby（唯一的联动例外）
             for which, muid in members:
                 if not muid:
                     continue
@@ -1306,11 +1401,13 @@ def api_manage_user_update(data: UserUpdateModelEx, request: Request):
                     pass
             try:
                 from app.services import weak_pw_guard as _wpg
-                _wpg.clear_weak(data.user_id, "admin_legacy_update")
+                _wpg.clear_weak(canon or data.user_id, "admin_legacy_update")
+                if canon and canon != data.user_id:
+                    _wpg.clear_weak(data.user_id, "admin_legacy_update")
             except Exception:
                 pass
 
-        # 取主实例（常规优先）用于获取用户名与模板策略
+        # 取主实例用于获取用户名与模板策略
         uname = str(data.user_id)
         src_policy = None
         if data.apply_template_id:
@@ -1347,28 +1444,40 @@ def api_manage_user_update(data: UserUpdateModelEx, request: Request):
             except Exception as e:
                 _policy_fail.append(f"{'常规' if which == 1 else '追新'} {e}")
 
-        # ===== 保留会员赠送茉莉币（对标 FlixPilot 的“赠送爆米花（本次）”） =====
+        # ===== 保留会员赠送茉莉币（账号共享：canonical 余额 + 同步另一台行） =====
         if data.gift_points:
             try:
                 g = int(data.gift_points)
             except Exception:
                 g = 0
             if g != 0:
-                pr = query_db("SELECT points FROM users_meta WHERE user_id = ?", (data.user_id,), one=True)
+                pr = query_db("SELECT points FROM users_meta WHERE user_id = ?", (canon,), one=True)
                 cur_p = 0
                 try: cur_p = int(pr['points'] or 0) if pr else 0
                 except Exception: cur_p = 0
                 new_p = max(0, cur_p + g)
-                query_db("UPDATE users_meta SET points = ? WHERE user_id = ?", (new_p, data.user_id))
+                try:
+                    _pm.update_shared(canon, {"points": new_p}, canonical=canon, q=query_db)
+                except Exception:
+                    query_db("UPDATE users_meta SET points = ? WHERE user_id = ?", (new_p, canon))
                 try:
                     query_db("INSERT INTO point_logs (user_id, username, action, amount, balance) VALUES (?, ?, ?, ?, ?)",
-                             (data.user_id, uname, "管理员赠送茉莉币" if g > 0 else "管理员扣减茉莉币", g, new_p))
+                             (canon, uname, "管理员赠送茉莉币" if g > 0 else "管理员扣减茉莉币", g, new_p))
                 except Exception:
                     pass
                 try:
-                    add_sys_notification("points", "管理员调整了你的茉莉币",
-                                         f"本次 {'+' if g > 0 else ''}{g} 茉莉币，当前余额 {new_p}。", "/me",
-                                         user_id=data.user_id)
+                    _ntargets = [canon]
+                    try:
+                        _ntargets = _pm.link_member_uids(canon, q=query_db) or [canon]
+                    except Exception:
+                        _ntargets = [canon]
+                    for _nt in _ntargets:
+                        try:
+                            add_sys_notification("points", "管理员调整了你的茉莉币",
+                                                 f"本次 {'+' if g > 0 else ''}{g} 茉莉币，当前余额 {new_p}。", "/me",
+                                                 user_id=_nt)
+                        except Exception:
+                            pass
                 except Exception:
                     pass
 
@@ -1378,8 +1487,10 @@ def api_manage_user_update(data: UserUpdateModelEx, request: Request):
             msg += "（注意：策略未写入 " + "、".join(_policy_fail) + "，请重试）"
         if member_warn:
             msg += "（" + member_warn + "）"
-        return {"status": "success", "message": msg, "policy_failed": _policy_fail}
+        return {"status": "success", "message": msg, "policy_failed": _policy_fail,
+                "which": target_which}
     except Exception as e: return {"status": "error", "message": str(e)}
+
 
 def _gen_strong_password(username: str = "") -> str:
     """生成满足强密码规则（且不含用户名）的初始密码。"""
@@ -1479,9 +1590,37 @@ def api_manage_user_new(data: NewUserModelEx, request: Request):
         v_max = data.max_concurrent
         v_vip = 1 if data.is_vip else 0
         v_remark = data.remark if data.remark else ""
-        _new_rows = [x for x in (e1_id, e2_id) if x] or [new_id]
-        for _k in _new_rows:
-            query_db("INSERT OR IGNORE INTO users_meta (user_id, expire_date, max_concurrent, is_vip, remark, created_at) VALUES (?, ?, ?, ?, ?, ?)", (_k, v_exp, v_max, v_vip, v_remark, datetime.datetime.now().isoformat()))
+        from app.core import personal as _pm
+        canon = e1_id or e2_id or new_id
+        # 每台各建自己的行：创建时间取各自 Emby 的 DateCreated；共享字段（到期/VIP/备注）一致；
+        # 并发上限只作初始值，之后两台分别设置不同步。
+        for _w, _k in ((1, e1_id), (2, e2_id)):
+            if not _k:
+                continue
+            _born = ""
+            try:
+                _ur = _adapter(_w).get(f"/Users/{_k}", timeout=5)
+                if _ur is not None and getattr(_ur, "status_code", 0) == 200:
+                    _born = _pm.born_str(_ur.json() or {})
+            except Exception:
+                _born = ""
+            _pm.ensure_row(_k, canonical=canon, q=query_db, name=nm, which=_w, born=_born)
+            if _born:
+                try:
+                    query_db("UPDATE users_meta SET created_at = ? WHERE user_id = ?", (_born, _k))
+                except Exception:
+                    pass
+        if not query_db("SELECT 1 FROM users_meta WHERE user_id = ?", (canon,), one=True):
+            query_db("INSERT OR IGNORE INTO users_meta (user_id, points, req_quota) VALUES (?, 0, -1)", (canon,))
+        try:
+            _pm.ensure_row(canon, canonical=canon, q=query_db, name=nm, which=1)
+            _pm.update_shared(canon, {"expire_date": v_exp, "is_vip": v_vip, "remark": v_remark},
+                              canonical=canon, q=query_db)
+        except Exception:
+            pass
+        for _w, _k in ((1, e1_id), (2, e2_id)):
+            if _k:
+                query_db("UPDATE users_meta SET max_concurrent = ? WHERE user_id = ?", (v_max, _k))
 
         invalidate_users()   # 新建用户后列表要立刻能看到
         msg = "用户创建成功"
@@ -1635,37 +1774,39 @@ def _run_batch_sync(data: BatchActionModelLocal, progress=None):
                         except Exception:
                             pass
                 elif data.action == "renew":
-                    # 通用账号两台各存一份到期日：逐台从自己的到期日往后延
+                    # 到期时间账号共享：按 canonical 到期统一延展后同步两台行
+                    from app.core import personal as _pm
+                    _canon = _pm.canonical_of(uid, q=query_db) or uid
                     for _w_r, _mu in (members or [(1, uid)]):
-                        new_date = None
-                        if data.value and data.value.startswith('+'):
-                            days_to_add = int(data.value[1:])
-                            row = query_db("SELECT expire_date FROM users_meta WHERE user_id = ?", (_mu,), one=True)
-                            current_expire = row['expire_date'] if row and row['expire_date'] else None
-                            if current_expire:
-                                try:
-                                    base_date = datetime.datetime.strptime(current_expire, "%Y-%m-%d")
-                                    if base_date < datetime.datetime.now(): base_date = datetime.datetime.now()
-                                except: base_date = datetime.datetime.now()
-                            else: base_date = datetime.datetime.now()
-                            new_date = (base_date + datetime.timedelta(days=days_to_add)).strftime("%Y-%m-%d")
-                        else: new_date = data.value if data.value else None
-
-                        exist = query_db("SELECT 1 FROM users_meta WHERE user_id = ?", (_mu,), one=True)
-                        if exist: query_db("UPDATE users_meta SET expire_date = ? WHERE user_id = ?", (new_date, _mu))
-                        else: query_db("INSERT INTO users_meta (user_id, expire_date, created_at) VALUES (?, ?, ?)", (_mu, new_date, datetime.datetime.now().isoformat()))
+                        _pm.ensure_row(_mu, canonical=_canon, q=query_db, which=_w_r)
+                    new_date = None
+                    if data.value and data.value.startswith('+'):
+                        days_to_add = int(data.value[1:])
+                        row = query_db("SELECT expire_date FROM users_meta WHERE user_id = ?", (_canon,), one=True)
+                        current_expire = row['expire_date'] if row and row['expire_date'] else None
+                        if current_expire:
+                            try:
+                                base_date = datetime.datetime.strptime(str(current_expire)[:10], "%Y-%m-%d")
+                                if base_date < datetime.datetime.now(): base_date = datetime.datetime.now()
+                            except: base_date = datetime.datetime.now()
+                        else: base_date = datetime.datetime.now()
+                        new_date = (base_date + datetime.timedelta(days=days_to_add)).strftime("%Y-%m-%d")
+                    else: new_date = data.value if data.value else None
+                    try:
+                        _pm.update_shared(_canon, {"expire_date": new_date}, canonical=_canon, q=query_db)
+                    except Exception:
+                        pass
                     uid_ok = True
                 elif data.action in ("vip_on", "vip_off"):
                     v = 1 if data.action == "vip_on" else 0
+                    from app.core import personal as _pm
+                    _canon = _pm.canonical_of(uid, q=query_db) or uid
                     for _w_v, _mu in (members or [(1, uid)]):
-                        exist = query_db("SELECT 1 FROM users_meta WHERE user_id = ?", (_mu,), one=True)
-                        if exist:
-                            query_db("UPDATE users_meta SET is_vip = ? WHERE user_id = ?", (v, _mu))
-                        else:
-                            query_db(
-                                "INSERT INTO users_meta (user_id, is_vip, created_at) VALUES (?, ?, ?)",
-                                (_mu, v, datetime.datetime.now().isoformat()),
-                            )
+                        _pm.ensure_row(_mu, canonical=_canon, q=query_db, which=_w_v)
+                    try:
+                        _pm.update_shared(_canon, {"is_vip": v}, canonical=_canon, q=query_db)
+                    except Exception:
+                        pass
                     uid_ok = True
                 elif data.action == "points_add":
                     try:
@@ -1673,25 +1814,33 @@ def _run_batch_sync(data: BatchActionModelLocal, progress=None):
                     except ValueError:
                         delta = 0
                     if delta:
-                        exist = query_db("SELECT 1 FROM users_meta WHERE user_id = ?", (uid,), one=True)
-                        if exist:
-                            query_db(
-                                "UPDATE users_meta SET points = COALESCE(points, 0) + ? WHERE user_id = ?",
-                                (delta, uid),
-                            )
-                        else:
-                            query_db(
-                                "INSERT INTO users_meta (user_id, points, created_at) VALUES (?, ?, ?)",
-                                (uid, max(0, delta), datetime.datetime.now().isoformat()),
-                            )
+                        from app.core import personal as _pm
+                        _canon = _pm.canonical_of(uid, q=query_db) or uid
+                        for _w_p, _mu in (members or [(1, uid)]):
+                            _pm.ensure_row(_mu, canonical=_canon, q=query_db, which=_w_p)
+                        pr = query_db("SELECT points FROM users_meta WHERE user_id = ?", (_canon,), one=True)
+                        cur_pts = 0
+                        try:
+                            cur_pts = int(pr['points'] or 0) if pr else 0
+                        except Exception:
+                            cur_pts = 0
+                        new_p = max(0, cur_pts + delta)
+                        try:
+                            _pm.update_shared(_canon, {"points": new_p}, canonical=_canon, q=query_db)
+                        except Exception:
+                            pass
                     uid_ok = True
                 elif data.action in ("req_quota_add", "req_quota_set"):
-                    # 求片额度：-1 = 不限；>=0 = 剩余次数
+                    # 求片额度账号通用：-1 = 不限；>=0 = 剩余次数
                     try:
                         n = int(str(data.value if data.value is not None else "0").strip())
                     except ValueError:
                         n = 0
-                    row = query_db("SELECT req_quota FROM users_meta WHERE user_id = ?", (uid,), one=True)
+                    from app.core import personal as _pm
+                    _canon = _pm.canonical_of(uid, q=query_db) or uid
+                    for _w_q, _mu in (members or [(1, uid)]):
+                        _pm.ensure_row(_mu, canonical=_canon, q=query_db, which=_w_q)
+                    row = query_db("SELECT req_quota FROM users_meta WHERE user_id = ?", (_canon,), one=True)
                     cur = -1
                     try:
                         if row and row["req_quota"] is not None:
@@ -1704,14 +1853,10 @@ def _run_batch_sync(data: BatchActionModelLocal, progress=None):
                         # 不限(-1) 的用户追加 N 次 → 直接设为 N 次
                         newq = n if cur < 0 else cur + n
                     newq = max(-1, newq)
-                    exist = query_db("SELECT 1 FROM users_meta WHERE user_id = ?", (uid,), one=True)
-                    if exist:
-                        query_db("UPDATE users_meta SET req_quota = ? WHERE user_id = ?", (newq, uid))
-                    else:
-                        query_db(
-                            "INSERT INTO users_meta (user_id, req_quota, created_at) VALUES (?, ?, ?)",
-                            (uid, newq, datetime.datetime.now().isoformat()),
-                        )
+                    try:
+                        _pm.update_shared(_canon, {"req_quota": newq}, canonical=_canon, q=query_db)
+                    except Exception:
+                        pass
                     uid_ok = True
                 elif data.action == "apply_template":
                     # 多 Emby：模板策略按实例对应（两台都有同名账号则两台同时套用）
@@ -1732,12 +1877,19 @@ def _run_batch_sync(data: BatchActionModelLocal, progress=None):
                                 uid_ok = True
                         except Exception:
                             pass
-                    # 其他本地专属属性(VIP,并发)按成员行同步（常规 / 追新各一份）
+                    # 其他本地专属属性：VIP 账号共享（两台一致）；并发上限按台独立，
+                    # 模板里的并发只写到各台自己的行（分别保存，不互相覆盖）
                     if data.copy_policy:
+                        from app.core import personal as _pm
+                        _canon = _pm.canonical_of(uid, q=query_db) or uid
                         for _w_c, _mu in (members or [(1, uid)]):
-                            exist = query_db("SELECT 1 FROM users_meta WHERE user_id = ?", (_mu,), one=True)
-                            if exist: query_db("UPDATE users_meta SET max_concurrent = ?, is_vip = ? WHERE user_id = ?", (src_max_concurrent, src_is_vip, _mu))
-                            else: query_db("INSERT INTO users_meta (user_id, max_concurrent, is_vip, created_at) VALUES (?, ?, ?, ?)", (_mu, src_max_concurrent, src_is_vip, datetime.datetime.now().isoformat()))
+                            _pm.ensure_row(_mu, canonical=_canon, q=query_db, which=_w_c)
+                        try:
+                            _pm.update_shared(_canon, {"is_vip": src_is_vip}, canonical=_canon, q=query_db)
+                        except Exception:
+                            pass
+                        for _w_c, _mu in (members or [(1, uid)]):
+                            query_db("UPDATE users_meta SET max_concurrent = ? WHERE user_id = ?", (src_max_concurrent, _mu))
             except Exception:
                 uid_ok = False
             finally:
@@ -1783,7 +1935,7 @@ def api_manage_users_sync(request: Request):
         now = datetime.datetime.now().isoformat()
         added = 0
 
-        def _register(u, which, e1_id=None, e2_id=None):
+        def _register(u, which, e1_id=None, e2_id=None, u_other=None):
             nonlocal added
             uid = u.get("Id")
             if not uid:
@@ -1795,6 +1947,11 @@ def api_manage_users_sync(request: Request):
                 return
             if uid in existing:
                 return
+            # 创建时间按来源独立：每台用自己的 Emby DateCreated
+            born_by_id = {}
+            for _uu in (u, u_other):
+                if isinstance(_uu, dict) and _uu.get("Id"):
+                    born_by_id[str(_uu.get("Id"))] = _emby_born_str(_uu) or now
             born = _emby_born_str(u) or now
             # 通用账号两台各存一份个人行
             for _k in [x for x in (e1_id, e2_id) if x] or [uid]:
@@ -1802,7 +1959,7 @@ def api_manage_users_sync(request: Request):
                     continue
                 query_db(
                     "INSERT OR IGNORE INTO users_meta (user_id, expire_date, created_at) VALUES (?, NULL, ?)",
-                    (_k, born),
+                    (_k, born_by_id.get(str(_k), born)),
                 )
                 existing.add(_k)
             if nm:
@@ -1822,7 +1979,7 @@ def api_manage_users_sync(request: Request):
         for rec in by_name.values():
             u1, u2 = rec.get("e1"), rec.get("e2")
             if u1 is not None:
-                _register(u1, 1, e1_id=u1.get("Id"), e2_id=(u2 or {}).get("Id"))
+                _register(u1, 1, e1_id=u1.get("Id"), e2_id=(u2 or {}).get("Id"), u_other=u2)
             elif u2 is not None:
                 _register(u2, 2, e1_id=None, e2_id=u2.get("Id"))
 

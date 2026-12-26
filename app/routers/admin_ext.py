@@ -81,6 +81,8 @@ class DisableBody(BaseModel):
 class ConcurrentBody(BaseModel):
     user: str
     max_concurrent: int
+    # 1=常规 / 2=追新；不传按账号定位（常规优先）。并发上限按台独立，只写目标这台
+    which: Optional[int] = None
 
 
 class DeviceBody(BaseModel):
@@ -245,7 +247,7 @@ def ext_user_disable(body: DisableBody, request: Request):
 def ext_user_concurrent(body: ConcurrentBody, request: Request):
     try:
         _guard(request)
-        return _ok(admin_ops.set_concurrent(body.user, body.max_concurrent))
+        return _ok(admin_ops.set_concurrent(body.user, body.max_concurrent, which=body.which))
     except OpError as e:
         return _err(e)
 

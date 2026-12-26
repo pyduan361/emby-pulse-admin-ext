@@ -346,6 +346,16 @@
         </div>
         <input type="hidden" id="edit-userid">
         <div class="p-6 overflow-y-auto mac-scrollbar flex-1 bg-gray-50/30 dark:bg-black/10">
+            <div id="edit-source-switch" class="mb-4 p-3 rounded-xl border border-brand-200/70 dark:border-brand-500/30 bg-brand-50/50 dark:bg-brand-500/5">
+                <div class="flex flex-wrap items-center gap-2">
+                    <span class="text-[11px] font-bold text-gray-600 dark:text-gray-300 uppercase tracking-wider"><i class="fa-solid fa-code-branch mr-1 text-brand-500"></i>配置类型</span>
+                    <div class="inline-flex p-1 rounded-xl bg-white dark:bg-black/25 border border-gray-200/80 dark:border-white/10 shadow-sm">
+                        <button type="button" id="edit-src-btn-1" onclick="switchEditSource(1)" class="px-3 py-1.5 rounded-lg text-[12px] font-bold transition-all">常规</button>
+                        <button type="button" id="edit-src-btn-2" onclick="switchEditSource(2)" class="px-3 py-1.5 rounded-lg text-[12px] font-bold transition-all">追新</button>
+                    </div>
+                    <span id="edit-src-hint" class="text-[10.5px] text-gray-500 dark:text-gray-400">常规 / 追新配置相互独立，仅保存当前所选类型</span>
+                </div>
+            </div>
             <div id="edit-tab-basic" class="block space-y-6">
                 <div class="flex flex-col items-center pb-6 border-b border-gray-100 dark:border-white/5">
                     <div class="relative group mb-4">
@@ -374,22 +384,22 @@
                         <input type="text" id="edit-username" class="w-full px-4 py-2.5 rounded-xl border border-transparent bg-gray-100/50 dark:bg-black/20 text-gray-500 cursor-not-allowed text-[13px]" disabled>
                     </div>
                     <div>
-                        <label class="block text-[11px] font-bold text-gray-500 mb-1.5 uppercase tracking-wider">用户备注 (选填)</label>
+                        <label class="block text-[11px] font-bold text-gray-500 mb-1.5 uppercase tracking-wider">用户备注 (选填) <span class="text-[10px] font-medium normal-case text-gray-400">（账号通用）</span></label>
                         <input type="text" id="edit-remark" class="w-full px-4 py-2.5 rounded-xl border border-gray-200/80 dark:border-white/10 bg-white dark:bg-black/20 focus:ring-2 focus:ring-brand-500 outline-none transition-all text-[13px] shadow-sm" placeholder="添加备注，仅管理员可见...">
                     </div>
                     <div class="grid grid-cols-2 gap-4">
                         <div>
-                            <label class="block text-[11px] font-bold text-gray-500 mb-1.5 uppercase tracking-wider">每月求片额度</label>
+                            <label class="block text-[11px] font-bold text-gray-500 mb-1.5 uppercase tracking-wider">每月求片额度 <span class="text-[10px] font-medium normal-case text-gray-400">（账号通用）</span></label>
                             <input type="number" id="edit-req-quota" class="w-full px-4 py-2.5 rounded-xl border border-gray-200/80 dark:border-white/10 bg-white dark:bg-black/20 focus:ring-2 focus:ring-brand-500 outline-none transition-all text-[13px] shadow-sm" placeholder="留空 = 不限；0 = 禁止求片">
                             <div class="text-[10px] text-gray-400 mt-1">-1 / 留空 = 不限 · 0 = 不允许求片 · N = 剩余 N 次</div>
                         </div>
                         <div>
-                            <label class="block text-[11px] font-bold text-gray-500 mb-1.5 uppercase tracking-wider">当前余额（茉莉币）</label>
+                            <label class="block text-[11px] font-bold text-gray-500 mb-1.5 uppercase tracking-wider">当前余额（茉莉币） <span class="text-[10px] font-medium normal-case text-gray-400">（账号通用）</span></label>
                             <div class="w-full px-4 py-2.5 rounded-xl border border-gray-200/80 dark:border-white/10 bg-gray-50 dark:bg-black/20 text-[13px] font-bold text-gray-800 dark:text-gray-100 shadow-inner"><span id="edit-points">—</span></div>
                         </div>
                     </div>
                     <div>
-                        <label class="block text-[11px] font-bold text-gray-500 mb-1.5 uppercase tracking-wider">赠送茉莉币（本次）</label>
+                        <label class="block text-[11px] font-bold text-gray-500 mb-1.5 uppercase tracking-wider">赠送茉莉币（本次） <span class="text-[10px] font-medium normal-case text-gray-400">（账号通用）</span></label>
                         <input type="number" id="edit-gift-points" class="w-full px-4 py-2.5 rounded-xl border border-gray-200/80 dark:border-white/10 bg-white dark:bg-black/20 focus:ring-2 focus:ring-brand-500 outline-none transition-all text-[13px] shadow-sm" placeholder="留空或 0 = 本次不赠送；负数可扣减">
                         <div class="text-[10px] text-gray-400 mt-1">保存时同步记入茉莉币流水并站内通知用户；余额通过本次赠送追加，不直接覆盖上面显示的余额。</div>
                     </div>
@@ -416,22 +426,22 @@
                                 <input type="checkbox" id="edit-emby2" class="w-4 h-4 rounded text-brand-500 cursor-pointer">
                             </label>
                         </div>
-                        <div class="mt-2 text-[10.5px] text-gray-400 leading-relaxed">勾选但不存在会自动用当前用户名在该台 Emby 注册并同步面板权益；已存在则直接关联；取消勾选保存后会删除该台 Emby 中的同名账号。</div>
+                        <div class="mt-2 text-[10.5px] text-gray-400 leading-relaxed">所在 Emby 属于账号级归属：勾选但不存在会自动用当前用户名在该台 Emby 注册并同步面板权益；已存在则直接关联；取消勾选保存后会删除该台 Emby 中的同名账号。常规 / 追新各自的权限与并发上限需分别切换到对应配置类型设置。</div>
                     </div>
                     <div>
-                        <label class="block text-[11px] font-bold text-gray-500 mb-1.5 uppercase tracking-wider">重置密码</label>
+                        <label class="block text-[11px] font-bold text-gray-500 mb-1.5 uppercase tracking-wider">重置密码 <span class="text-[10px] font-medium normal-case text-gray-400">（常规 / 追新两台同步）</span></label>
                         <input type="password" id="edit-password" autocomplete="new-password" class="w-full px-4 py-2.5 rounded-xl border border-gray-200/80 dark:border-white/10 bg-white dark:bg-black/20 focus:ring-2 focus:ring-brand-500 outline-none transition-all text-[13px] shadow-sm" placeholder="如需修改请输入新密码，否则留空">
                     </div>
                     <div class="grid grid-cols-2 gap-4">
                         <div>
-                            <label class="block text-[11px] font-bold text-gray-500 mb-1.5 uppercase tracking-wider">账号状态</label>
+                            <label class="block text-[11px] font-bold text-gray-500 mb-1.5 uppercase tracking-wider">账号状态 <span id="edit-disabled-scope" class="text-[10px] font-medium normal-case text-brand-500">（常规独立）</span></label>
                             <select id="edit-disabled" class="w-full px-3 py-2.5 rounded-xl border border-gray-200/80 dark:border-white/10 bg-white dark:bg-black/20 focus:ring-2 focus:ring-brand-500 outline-none cursor-pointer transition-all text-[13px] shadow-sm">
                                 <option value="false">✅ 活跃正常</option>
                                 <option value="true">🚫 禁止访问</option>
                             </select>
                         </div>
                         <div>
-                            <label class="block text-[11px] font-bold text-gray-500 mb-1.5 uppercase tracking-wider">到期日期</label>
+                            <label class="block text-[11px] font-bold text-gray-500 mb-1.5 uppercase tracking-wider">到期日期 <span class="text-[10px] font-medium normal-case text-gray-400">（账号通用）</span></label>
                             <input type="date" id="edit-expire" class="w-full px-3 py-2.5 rounded-xl border border-gray-200/80 dark:border-white/10 bg-white dark:bg-black/20 focus:ring-2 focus:ring-brand-500 outline-none transition-all text-[13px] shadow-sm">
                         </div>
                     </div>
@@ -475,7 +485,7 @@
             </div>
 
             <div id="edit-tab-policy" class="hidden space-y-4">
-                <p class="text-[11.5px] text-gray-500 dark:text-gray-400" style="line-height:1.6">对标 FlixPilot：下面的 Emby 细项权限写入用户的 Emby 策略；只改你动过的字段，未列出的策略保持原样。</p>
+                <p class="text-[11.5px] text-gray-500 dark:text-gray-400" style="line-height:1.6">对标 FlixPilot：下面的 Emby 细项权限写入当前配置类型对应的那台 Emby 策略，常规与追新互不影响；只改你动过的字段，未列出的策略保持原样。</p>
                 <div id="edit-policy-toggles" class="space-y-4"></div>
 
                 <div class="p-4 border border-gray-200/80 dark:border-white/10 bg-white dark:bg-apple-cardDark rounded-xl shadow-sm">
@@ -494,12 +504,12 @@
                 </div>
 
                 <div class="p-4 border border-gray-200/80 dark:border-white/10 bg-white dark:bg-apple-cardDark rounded-xl shadow-sm">
-                    <label class="block text-[11px] font-bold text-gray-500 mb-1.5 uppercase tracking-wider"><i class="fa-solid fa-film mr-1"></i>同时播放流数（SimultaneousStreamLimit）</label>
+                    <label class="block text-[11px] font-bold text-gray-500 mb-1.5 uppercase tracking-wider"><i class="fa-solid fa-film mr-1"></i>同时播放流数（SimultaneousStreamLimit） <span id="edit-stream-scope" class="text-[10px] font-medium normal-case text-brand-500">（常规独立）</span></label>
                     <div class="flex items-center gap-3">
                         <input type="number" id="edit-stream-limit" min="0" placeholder="留空保持原值；0 = 不限制" class="w-full px-4 py-3 rounded-xl border border-gray-200/80 dark:border-white/10 bg-gray-50 dark:bg-black/20 focus:ring-2 focus:ring-brand-500 outline-none transition-all text-[13px] font-bold text-gray-800 dark:text-gray-100 shadow-inner">
                         <span class="text-[12px] text-gray-500 font-bold shrink-0">路</span>
                     </div>
-                    <label class="block text-[11px] font-bold text-gray-500 mb-1.5 mt-3 uppercase tracking-wider"><i class="fa-solid fa-users-viewfinder mr-1"></i>专属并发控制（覆盖全局，面板侧）</label>
+                    <label class="block text-[11px] font-bold text-gray-500 mb-1.5 mt-3 uppercase tracking-wider"><i class="fa-solid fa-users-viewfinder mr-1"></i>专属并发控制（<span id="edit-concurrent-scope" class="text-brand-500">常规独立</span>，覆盖全局，面板侧）</label>
                     <div class="flex items-center gap-3">
                         <input type="number" id="edit-max-concurrent" min="1" placeholder="留空则使用全局限制" class="w-full px-4 py-3 rounded-xl border border-gray-200/80 dark:border-white/10 bg-gray-50 dark:bg-black/20 focus:ring-2 focus:ring-brand-500 outline-none transition-all text-[13px] font-bold text-gray-800 dark:text-gray-100 shadow-inner">
                         <span class="text-[12px] text-gray-500 font-bold shrink-0">台设备</span>
@@ -508,7 +518,7 @@
 
                 <label class="flex items-center justify-between p-4 border border-brand-200/80 dark:border-brand-500/30 bg-brand-50 dark:bg-brand-900/10 rounded-xl cursor-pointer hover:bg-brand-100 dark:hover:bg-brand-900/20 transition-all shadow-sm">
                     <div>
-                        <div class="text-[13px] font-bold text-brand-700 dark:text-brand-400"><i class="fa-solid fa-crown mr-1"></i>设为 VIP / 白名单账号（永久会员）</div>
+                        <div class="text-[13px] font-bold text-brand-700 dark:text-brand-400"><i class="fa-solid fa-crown mr-1"></i>设为 VIP / 白名单账号（永久会员） <span class="text-[10px] font-medium normal-case text-brand-500">（账号通用）</span></div>
                         <div class="text-[11px] text-brand-500 mt-1">开启后拥有免踢护身符及大盘专属标识</div>
                     </div>
                     <div class="relative">
@@ -519,9 +529,10 @@
             </div>
         </div>
 
-<div class="p-5 border-t border-gray-100 dark:border-white/5 flex justify-end gap-3 shrink-0 bg-white dark:bg-apple-cardDark rounded-b-2xl shadow-[0_-4px_10px_rgba(0,0,0,0.02)]">
+<div class="p-5 border-t border-gray-100 dark:border-white/5 flex flex-wrap justify-end gap-3 shrink-0 bg-white dark:bg-apple-cardDark rounded-b-2xl shadow-[0_-4px_10px_rgba(0,0,0,0.02)]">
+            <button type="button" onclick="revertEditSource()" id="revert-src-btn" class="px-5 py-2.5 bg-white dark:bg-apple-hoverDark text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-white/10 hover:bg-gray-100 dark:hover:bg-apple-activeDark rounded-xl font-bold text-[13px] transition-colors">还原当前类型</button>
             <button onclick="closeEditUserModal()" class="px-5 py-2.5 bg-gray-100 dark:bg-apple-hoverDark text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-apple-activeDark rounded-xl font-bold text-[13px] transition-colors">取消</button>
-            <button onclick="submitEditUser()" id="save-user-btn" class="px-8 py-2.5 bg-brand-500 hover:bg-brand-600 text-white rounded-xl font-bold text-[13px] shadow-md active:scale-95 transition-all"><span id="save-user-text">保存配置</span></button>
+            <button onclick="submitEditUser()" id="save-user-btn" class="px-8 py-2.5 bg-brand-500 hover:bg-brand-600 text-white rounded-xl font-bold text-[13px] shadow-md active:scale-95 transition-all"><span id="save-user-text">保存本台配置</span></button>
         </div>
     </div>
 </div>
@@ -682,6 +693,10 @@ let currentApplyTemplate = null;
 // 编辑弹窗打开时的原始 Emby 归属（用来判断本次哪台是新勾上的，未勾选时需要密码）
 let editOriginIn1 = false;
 let editOriginIn2 = false;
+// 常规 / 追新 分离配置编辑：当前配置类型、账号所在台、按台缓存（data/state/draft/tpl）
+let editSrc = 1;
+let editUsersIn = { 1: false, 2: false };
+let editSrcCache = {};
 
 document.addEventListener('DOMContentLoaded', function() {
     renderPolicyTogles();
@@ -1545,21 +1560,188 @@ function switchEditTab(tabName) {
     });
 }
 
+function _srcName(w) { return w === 2 ? '追新' : '常规'; }
+function _cloneEditState(st) { return JSON.parse(JSON.stringify(st || {})); }
+
+function _blankEditState() {
+    const st = {
+        is_disabled: 'false', expire_date: '', remark: '', req_quota: '-1',
+        max_concurrent: '', max_parental_rating: '-1', blocked_tags: '', stream_limit: '',
+        is_vip: false, enable_all: true, libs: [], excluded: []
+    };
+    POLICY_TOGGLES.forEach(t => { st[t[1]] = true; });
+    return st;
+}
+
+function _stateFromDetail(data) {
+    data = data || {};
+    const st = {
+        is_disabled: data.IsDisabled === true ? 'true' : 'false',
+        expire_date: data.ExpireDate || '',
+        remark: data.Remark || data.remark || '',
+        req_quota: String(data.ReqQuota == null ? -1 : data.ReqQuota),
+        max_concurrent: (data.MaxConcurrent == null ? '' : String(data.MaxConcurrent)),
+        max_parental_rating: (data.MaxParentalRating == null ? '-1' : String(data.MaxParentalRating)),
+        blocked_tags: (data.BlockedTags || []).join(', '),
+        stream_limit: (data.SimultaneousStreamLimit == null ? '' : String(data.SimultaneousStreamLimit)),
+        is_vip: data.IsVIP === true,
+        enable_all: data.EnableAllFolders === true,
+        libs: (data.EnabledFolders || []).slice(),
+        excluded: (data.ExcludedSubFolders || []).slice()
+    };
+    POLICY_TOGGLES.forEach(t => { st[t[1]] = data[t[2]] === true; });
+    return st;
+}
+
+function _editFormState() {
+    const st = {
+        is_disabled: document.getElementById('edit-disabled').value === 'true' ? 'true' : 'false',
+        expire_date: document.getElementById('edit-expire').value || '',
+        remark: document.getElementById('edit-remark').value || '',
+        req_quota: String(document.getElementById('edit-req-quota').value == null ? '' : document.getElementById('edit-req-quota').value),
+        max_concurrent: document.getElementById('edit-max-concurrent').value || '',
+        max_parental_rating: String(document.getElementById('edit-max-parental-rating').value),
+        blocked_tags: document.getElementById('edit-blocked-tags').value || '',
+        stream_limit: document.getElementById('edit-stream-limit').value || '',
+        is_vip: document.getElementById('edit-is-vip').checked,
+        enable_all: document.getElementById('edit-enable-all').checked,
+        libs: Array.from(document.querySelectorAll('.lib-checkbox:checked')).map(b => b.value),
+        excluded: (currentExcludedSubFolders || []).slice()
+    };
+    POLICY_TOGGLES.forEach(t => {
+        const el = document.getElementById(t[0]);
+        st[t[1]] = !!(el && el.checked);
+    });
+    return st;
+}
+
+function _applyEditFormState(st) {
+    st = st || _blankEditState();
+    document.getElementById('edit-disabled').value = st.is_disabled === 'true' ? 'true' : 'false';
+    document.getElementById('edit-expire').value = st.expire_date || '';
+    document.getElementById('edit-remark').value = st.remark || '';
+    document.getElementById('edit-req-quota').value = (st.req_quota == null || st.req_quota === '') ? -1 : st.req_quota;
+    document.getElementById('edit-max-concurrent').value = st.max_concurrent == null ? '' : st.max_concurrent;
+    document.getElementById('edit-max-parental-rating').value = st.max_parental_rating == null ? '-1' : st.max_parental_rating;
+    document.getElementById('edit-blocked-tags').value = st.blocked_tags || '';
+    document.getElementById('edit-stream-limit').value = st.stream_limit == null ? '' : st.stream_limit;
+    document.getElementById('edit-is-vip').checked = !!st.is_vip;
+    POLICY_TOGGLES.forEach(t => {
+        const el = document.getElementById(t[0]);
+        if (el) el.checked = !!st[t[1]];
+    });
+    currentExcludedSubFolders = (st.excluded || []).slice();
+    renderLibraryCheckboxes({ enable_all: !!st.enable_all, libs: (st.libs || []) });
+    document.getElementById('edit-gift-points').value = '';
+    document.getElementById('edit-password').value = '';
+}
+
+function updateEditSourceUI() {
+    const has1 = !!editUsersIn[1];
+    const has2 = !!editUsersIn[2] && !!window.EMBY2_ENABLED;
+    const btn1 = document.getElementById('edit-src-btn-1');
+    const btn2 = document.getElementById('edit-src-btn-2');
+    const activeCls = 'bg-brand-500 text-white shadow';
+    const idleCls = 'text-gray-600 dark:text-gray-300 hover:bg-white/70 dark:hover:bg-white/10';
+    if (btn1) {
+        btn1.disabled = !has1;
+        btn1.className = 'px-3 py-1.5 rounded-lg text-[12px] font-bold transition-all '
+            + ((editSrc === 1 && has1) ? activeCls : idleCls)
+            + (!has1 ? ' opacity-40 cursor-not-allowed' : '');
+    }
+    if (btn2) {
+        btn2.disabled = !has2;
+        btn2.className = 'px-3 py-1.5 rounded-lg text-[12px] font-bold transition-all '
+            + ((editSrc === 2 && has2) ? activeCls : idleCls)
+            + (!has2 ? ' opacity-40 cursor-not-allowed' : '');
+    }
+    const hint = document.getElementById('edit-src-hint');
+    if (hint) {
+        if (has1 && has2) hint.textContent = '常规 / 追新配置相互独立；当前正在编辑「' + _srcName(editSrc) + '」，保存只写入该类型（密码两台同步）';
+        else if (has1) hint.textContent = '该账号仅在常规 Emby，保存只写入常规配置';
+        else if (has2) hint.textContent = '该账号仅在追新 Emby，保存只写入追新配置';
+        else hint.textContent = '未检测到该账号所在 Emby';
+    }
+    const sn = _srcName(editSrc);
+    const ds = document.getElementById('edit-disabled-scope');
+    if (ds) ds.textContent = '（' + sn + '独立）';
+    const cs = document.getElementById('edit-concurrent-scope');
+    if (cs) cs.textContent = sn + '独立';
+    const ss = document.getElementById('edit-stream-scope');
+    if (ss) ss.textContent = '（' + sn + '独立）';
+}
+
+async function _loadEditSource(w) {
+    const uid = document.getElementById('edit-userid').value;
+    try {
+        const res = await fetch("/api/manage/user/" + encodeURIComponent(uid) + "?which=" + w);
+        const json = await res.json();
+        if (json.status !== 'success' || !json.data) return false;
+        const data = json.data;
+        const st = _stateFromDetail(data);
+        editSrcCache[w] = { data: data, state: st, saved: _cloneEditState(st), draft: null, tpl: null };
+        if (data.InEmby1 !== undefined) editUsersIn[1] = !!data.InEmby1;
+        if (data.InEmby2 !== undefined) editUsersIn[2] = !!data.InEmby2 && !!window.EMBY2_ENABLED;
+        return true;
+    } catch (e) { return false; }
+}
+
+async function _renderEditSource(w) {
+    const cache = editSrcCache[w];
+    if (!cache) return false;
+    editSrc = w;
+    updateEditSourceUI();
+    const st = cache.draft ? cache.draft : cache.state;
+    _applyEditFormState(st);
+    const data = cache.data || {};
+    document.getElementById('edit-emby-id').textContent = data.EmbyUid || data.Id || '';
+    document.getElementById('edit-emby-name').textContent = data.Name || document.getElementById('edit-username').value || '—';
+    const pts = data.Points;
+    document.getElementById('edit-points').textContent = String(pts == null ? 0 : pts);
+    currentApplyTemplate = cache.tpl || null;
+    return true;
+}
+
+async function switchEditSource(w) {
+    w = parseInt(w, 10);
+    if (w !== 1 && w !== 2) return;
+    if (w === editSrc) return;
+    if (!editUsersIn[w]) return;
+    // 只把当前台未保存的输入存回当前台自己的内存草稿，不改动另一台的配置
+    if (editSrcCache[editSrc]) {
+        editSrcCache[editSrc].draft = _editFormState();
+        editSrcCache[editSrc].tpl = currentApplyTemplate;
+    }
+    if (!editSrcCache[w]) {
+        const ok = await _loadEditSource(w);
+        if (!ok) { updateEditSourceUI(); return; }
+    }
+    await _renderEditSource(w);
+}
+
+function revertEditSource() {
+    const cache = editSrcCache[editSrc];
+    if (!cache) return;
+    cache.draft = null;
+    cache.tpl = null;
+    currentApplyTemplate = null;
+    _applyEditFormState(cache.state);
+    updateEditSourceUI();
+}
+
 async function openEditUserModal(uid) {
     const user = users.find(u => u.Id === uid);
     if (!user) return;
     switchEditTab('basic');
 
     currentApplyTemplate = null;
+    editSrcCache = {};
+    editSrc = 1;
 
     document.getElementById('edit-userid').value = uid;
-    document.getElementById('edit-username').value = user.Name;
-    document.getElementById('edit-disabled').value = String(user.IsDisabled);
-    document.getElementById('edit-expire').value = user.ExpireDate || '';
+    document.getElementById('edit-username').value = user.Name || '';
     document.getElementById('edit-password').value = '';
     document.getElementById('edit-gift-points').value = '';
-    document.getElementById('edit-req-quota').value = (user.ReqQuota == null ? -1 : user.ReqQuota);
-    document.getElementById('edit-points').textContent = String(user.Points || 0);
     document.getElementById('edit-emby-name').textContent = user.Name || '—';
     document.getElementById('edit-emby-id').textContent = user.Id || uid;
     document.getElementById('edit-emby1').checked = !!user.InEmby1;
@@ -1567,14 +1749,15 @@ async function openEditUserModal(uid) {
     // 记录打开弹窗时的原始归属，保存时据此判断「哪台是这次新勾上的」
     editOriginIn1 = !!user.InEmby1;
     editOriginIn2 = !!user.InEmby2;
+    editUsersIn = { 1: editOriginIn1, 2: editOriginIn2 && !!window.EMBY2_ENABLED };
     const _stEl = document.getElementById('edit-emby-status-badge');
     if (_stEl) _stEl.textContent = user.EmbyStatus || '—';
     if (!window.EMBY2_ENABLED) {
         const wrap2 = document.getElementById('edit-emby-members');
         if (wrap2 && wrap2.children[1]) wrap2.children[1].style.opacity = '.55';
     }
-    document.getElementById('edit-blocked-tags').value = '';
-    document.getElementById('edit-stream-limit').value = '';
+    _applyEditFormState(_blankEditState());
+    updateEditSourceUI();
 
     const preview = document.getElementById('edit-avatar-preview');
     const avatarFb = document.getElementById('edit-avatar-fallback');
@@ -1591,48 +1774,58 @@ async function openEditUserModal(uid) {
     modal.classList.remove('hidden');
     setTimeout(() => { modal.classList.add('flex'); }, 10);
 
-    try {
-        const res = await fetch("/api/manage/user/" + uid);
-        const json = await res.json();
-        if (json.status === 'success') {
-            renderPolicyTogles();
-            user.EnableAllFolders = json.data.EnableAllFolders;
-            user.EnabledFolders = json.data.EnabledFolders;
-            currentExcludedSubFolders = json.data.ExcludedSubFolders || [];
-            POLICY_TOGGLES.forEach(t => {
-                const el = document.getElementById(t[0]);
-                if (el) el.checked = json.data[t[2]] === true;
-            });
-            document.getElementById('edit-max-parental-rating').value = (json.data.MaxParentalRating !== null && json.data.MaxParentalRating !== undefined) ? json.data.MaxParentalRating : "-1";
-            document.getElementById('edit-max-concurrent').value = (json.data.MaxConcurrent !== null && json.data.MaxConcurrent !== undefined) ? json.data.MaxConcurrent : "";
-            document.getElementById('edit-stream-limit').value = (json.data.SimultaneousStreamLimit !== null && json.data.SimultaneousStreamLimit !== undefined) ? json.data.SimultaneousStreamLimit : "";
-            document.getElementById('edit-blocked-tags').value = (json.data.BlockedTags || []).join(', ');
-            document.getElementById('edit-is-vip').checked = json.data.IsVIP === true;
-            document.getElementById('edit-remark').value = json.data.Remark || json.data.remark || "";
-            document.getElementById('edit-points').textContent = String(json.data.Points == null ? (user.Points || 0) : json.data.Points);
-            document.getElementById('edit-req-quota').value = (json.data.ReqQuota == null ? -1 : json.data.ReqQuota);
-            document.getElementById('edit-emby-name').textContent = json.data.Name || user.Name || '—';
-            document.getElementById('edit-emby-id').textContent = json.data.Id || uid;
-            if (json.data.InEmby1 !== undefined) document.getElementById('edit-emby1').checked = !!json.data.InEmby1;
-            if (json.data.InEmby2 !== undefined) document.getElementById('edit-emby2').checked = !!json.data.InEmby2;
-            // 详情接口回来的是实时归属，以它为准更新「原始归属」
-            if (json.data.InEmby1 !== undefined) editOriginIn1 = !!json.data.InEmby1;
-            if (json.data.InEmby2 !== undefined) editOriginIn2 = !!json.data.InEmby2;
-            if (_stEl) _stEl.textContent = json.data.EmbyStatus || user.EmbyStatus || '—';
+    // 按账号实际所在的每台 Emby 分别拉取独立配置（常规/追新各一份，互不覆盖）
+    const targets = [];
+    if (editUsersIn[1]) targets.push(1);
+    if (editUsersIn[2]) targets.push(2);
+    if (!targets.length) targets.push(1);
+    for (const w of targets) { await _loadEditSource(w); }
+    // 详情返回的实时归属可能比列表新：补拉另一台
+    if (editUsersIn[2] && !editSrcCache[2] && window.EMBY2_ENABLED) await _loadEditSource(2);
+    if (editUsersIn[1] && !editSrcCache[1]) await _loadEditSource(1);
+
+    const firstSrc = editUsersIn[1] ? 1 : (editUsersIn[2] ? 2 : (editSrcCache[1] ? 1 : (editSrcCache[2] ? 2 : 1)));
+    if (!editSrcCache[firstSrc]) {
+        // 兜底：无 which 的老接口
+        try {
+            const res = await fetch("/api/manage/user/" + encodeURIComponent(uid));
+            const json = await res.json();
+            if (json.status === 'success' && json.data) {
+                const st = _stateFromDetail(json.data);
+                editSrcCache[firstSrc] = { data: json.data, state: st, saved: _cloneEditState(st), draft: null, tpl: null };
+            }
+        } catch (e) {}
+    }
+    if (editSrcCache[firstSrc]) {
+        await _renderEditSource(firstSrc);
+        const d = editSrcCache[firstSrc].data || {};
+        if (d.InEmby1 !== undefined || d.Emby1Id !== undefined) {
+            const _in1 = (d.Emby1Id !== undefined) ? !!d.Emby1Id : !!d.InEmby1;
+            const _in2 = (d.Emby2Id !== undefined) ? !!d.Emby2Id : !!d.InEmby2;
+            editOriginIn1 = _in1;
+            editOriginIn2 = _in2;
+            editUsersIn = { 1: _in1, 2: _in2 && !!window.EMBY2_ENABLED };
+            document.getElementById('edit-emby1').checked = _in1;
+            document.getElementById('edit-emby2').checked = _in2;
+            updateEditSourceUI();
         }
-    } catch(err) {}
-    renderLibraryCheckboxes(user);
+        if (_stEl && d.EmbyStatus) _stEl.textContent = d.EmbyStatus;
+    } else {
+        updateEditSourceUI();
+    }
     populateTemplates('edit-template-select', uid);
 }
 
 function renderLibraryCheckboxes(user) {
     const container = document.getElementById('edit-library-list');
+    const enabledFolders = (user && user.libs !== undefined) ? (user.libs || []) : ((user && user.EnabledFolders) || []);
+    const enableAll = !!(user && (user.enable_all !== undefined ? user.enable_all : user.EnableAllFolders));
     container.innerHTML = "";
     if (allLibraries.length === 0) {
         container.innerHTML = '<div class="p-4 text-center text-gray-400 text-xs italic col-span-2">未获取到数据</div>';
     } else {
         allLibraries.forEach(lib => {
-            const isChecked = user.EnabledFolders.includes(lib.Id) ? 'checked' : '';
+            const isChecked = enabledFolders.includes(lib.Id) ? 'checked' : '';
             container.innerHTML += `
                 <label class="flex items-center gap-3 p-2.5 bg-gray-50 dark:bg-apple-hoverDark border border-gray-100 dark:border-white/5 rounded-xl cursor-pointer hover:shadow-sm transition-all">
                     <input type="checkbox" value="${lib.Id}" class="lib-checkbox w-4 h-4 text-brand-500 rounded cursor-pointer" ${isChecked}>
@@ -1640,7 +1833,7 @@ function renderLibraryCheckboxes(user) {
                 </label>`;
         });
     }
-    document.getElementById('edit-enable-all').checked = user.EnableAllFolders;
+    document.getElementById('edit-enable-all').checked = enableAll;
     toggleLibraryCheckboxes();
 }
 
@@ -1663,8 +1856,13 @@ async function applyEditTemplate() {
     const tid = document.getElementById('edit-template-select').value;
     if (!tid) return;
     try {
-        const res = await fetch("/api/manage/user/" + tid);
-        const json = await res.json();
+        // 按当前配置类型取模板在该台的独立配置；该台没有模板账号时回退主实例
+        let res = await fetch("/api/manage/user/" + encodeURIComponent(tid) + "?which=" + editSrc);
+        let json = await res.json();
+        if (json.status !== 'success') {
+            res = await fetch("/api/manage/user/" + encodeURIComponent(tid));
+            json = await res.json();
+        }
         if (json.status === 'success') {
             const tData = json.data;
             if (document.getElementById('apply-opt-lib').checked) {
@@ -1687,14 +1885,18 @@ async function applyEditTemplate() {
                 document.getElementById('edit-blocked-tags').value = (tData.BlockedTags || []).join(', ');
             }
 
-            currentApplyTemplate = {
+            const _tpl = {
                 id: tid,
                 lib: document.getElementById('apply-opt-lib').checked,
                 pol: document.getElementById('apply-opt-pol').checked,
                 par: document.getElementById('apply-opt-par').checked
             };
+            currentApplyTemplate = _tpl;
+            if (editSrcCache[editSrc]) editSrcCache[editSrc].tpl = _tpl;
 
-            alert("✅ 已获得模板参数！请点击底部保存生效");
+            alert("✅ 已获得模板参数！请点击底部保存当前台生效");
+        } else {
+            alert("获取模板失败: " + (json.message || '未知错误'));
         }
     } catch(err) {}
 }
@@ -1704,6 +1906,7 @@ async function submitEditUser() {
     const labelSpan = document.getElementById('save-user-text');
     const uid = document.getElementById('edit-userid').value;
     const isEnableAll = document.getElementById('edit-enable-all').checked;
+    const targetWhich = editSrc;
 
     // 勾选了原本不在的那台 Emby → 后端会在该台新建账号。Emby 密码不可读取，
     // 只能两端同时设成同一个值，所以这里必须先要到密码，否则建出来的号登不了。
@@ -1721,11 +1924,73 @@ async function submitEditUser() {
         document.getElementById('edit-password').focus();
         return;
     }
+    // 正在编辑的这台配置不能在同一个弹窗里被同时取消勾选
+    if (targetWhich === 1 && _was1 && !_w1) {
+        alert("当前正在编辑「常规」配置，不能同时取消常规 Emby 账号；如需移除请先切换到「追新」保存。");
+        return;
+    }
+    if (targetWhich === 2 && _was2 && !_w2) {
+        alert("当前正在编辑「追新」配置，不能同时取消追新 Emby 账号；如需移除请先切换到「常规」保存。");
+        return;
+    }
 
     let guids = [];
     if (!isEnableAll) {
         document.querySelectorAll('.lib-checkbox:checked').forEach(b => guids.push(b.value));
     }
+
+    // 当前台表单快照与打开/上次保存时的快照对比，用于只提交真正改过的共享字段
+    const cur = _editFormState();
+    const cache = editSrcCache[targetWhich] || {};
+    const base = cache.saved || cache.state || _blankEditState();
+    const quRaw = String(document.getElementById('edit-req-quota').value || '').trim();
+    const giftRaw = String(document.getElementById('edit-gift-points').value || '').trim();
+    const streamRaw = String(document.getElementById('edit-stream-limit').value || '').trim();
+    const maxRaw = String(document.getElementById('edit-max-concurrent').value || '').trim();
+    const _normQuota = v => {
+        const s0 = String(v == null ? '' : v).trim();
+        if (s0 === '') return -1;
+        const n = parseInt(s0, 10);
+        return isNaN(n) ? -1 : n;
+    };
+
+    // 只提交「当前配置类型」的独立字段；共享字段仅在本台表单被改过时才提交。
+    const payload = {
+        user_id: uid,
+        target_which: targetWhich,
+        is_disabled: cur.is_disabled === 'true',
+        enable_all_folders: isEnableAll,
+        enabled_folders: guids,
+        excluded_sub_folders: currentExcludedSubFolders,
+        enable_downloading: document.getElementById('edit-enable-downloading').checked,
+        enable_video_transcoding: document.getElementById('edit-enable-video-transcode').checked,
+        enable_audio_transcoding: document.getElementById('edit-enable-audio-transcode').checked,
+        max_parental_rating: parseInt(document.getElementById('edit-max-parental-rating').value),
+        max_concurrent: maxRaw === '' ? null : parseInt(maxRaw, 10),
+        // req_quota 仅在本次改过时才提交（undefined 会被 JSON.stringify 省略）
+        req_quota: _normQuota(quRaw) !== _normQuota(base.req_quota) ? (quRaw === '' ? -1 : parseInt(quRaw, 10)) : undefined,
+        gift_points: giftRaw === '' ? 0 : parseInt(giftRaw, 10),
+        simultaneous_stream_limit: streamRaw === '' ? null : parseInt(streamRaw, 10),
+        blocked_tags: document.getElementById('edit-blocked-tags').value.trim(),
+        apply_template_id: currentApplyTemplate ? currentApplyTemplate.id : null,
+        copy_library: currentApplyTemplate ? currentApplyTemplate.lib : true,
+        copy_policy: currentApplyTemplate ? currentApplyTemplate.pol : true,
+        copy_parental: currentApplyTemplate ? currentApplyTemplate.par : true
+    };
+    if (String(cur.expire_date || '') !== String(base.expire_date || '')) payload.expire_date = cur.expire_date || '';
+    if (!!cur.is_vip !== !!base.is_vip) payload.is_vip = !!cur.is_vip;
+    if (String(cur.remark || '').trim() !== String(base.remark || '').trim()) payload.remark = String(cur.remark || '').trim();
+    if (_pwVal) payload.password = _pwVal;
+    // Emby 归属是账号级的：只有勾选相对打开时发生变化才提交
+    const _memPayload = {
+        emby1: document.getElementById('edit-emby1').checked,
+        emby2: document.getElementById('edit-emby2').checked
+    };
+    if (!!_memPayload.emby1 !== _was1 || !!_memPayload.emby2 !== _was2) {
+        payload.emby1 = _memPayload.emby1;
+        payload.emby2 = _memPayload.emby2;
+    }
+    POLICY_TOGGLES.forEach(t => { payload[t[1]] = document.getElementById(t[0]).checked; });
 
     saveBtn.disabled = true;
     labelSpan.textContent = "保存中...";
@@ -1741,38 +2006,6 @@ async function submitEditUser() {
     }
 
     try {
-        const quRaw = String(document.getElementById('edit-req-quota').value || '').trim();
-        const giftRaw = String(document.getElementById('edit-gift-points').value || '').trim();
-        const streamRaw = String(document.getElementById('edit-stream-limit').value || '').trim();
-        const payload = {
-            user_id: uid,
-            is_disabled: (document.getElementById('edit-disabled').value === "true"),
-            expire_date: document.getElementById('edit-expire').value || "",
-            password: document.getElementById('edit-password').value || null,
-            enable_all_folders: isEnableAll,
-            enabled_folders: guids,
-            excluded_sub_folders: currentExcludedSubFolders,
-            enable_downloading: document.getElementById('edit-enable-downloading').checked,
-            enable_video_transcoding: document.getElementById('edit-enable-video-transcode').checked,
-            enable_audio_transcoding: document.getElementById('edit-enable-audio-transcode').checked,
-            max_parental_rating: parseInt(document.getElementById('edit-max-parental-rating').value),
-            max_concurrent: document.getElementById('edit-max-concurrent').value ? parseInt(document.getElementById('edit-max-concurrent').value) : null,
-            is_vip: document.getElementById('edit-is-vip').checked,
-            remark: document.getElementById('edit-remark').value.trim(),
-            req_quota: quRaw === '' ? -1 : parseInt(quRaw, 10),
-            gift_points: giftRaw === '' ? 0 : parseInt(giftRaw, 10),
-            simultaneous_stream_limit: streamRaw === '' ? null : parseInt(streamRaw, 10),
-            blocked_tags: document.getElementById('edit-blocked-tags').value.trim(),
-
-            emby1: document.getElementById('edit-emby1').checked,
-            emby2: document.getElementById('edit-emby2').checked,
-            apply_template_id: currentApplyTemplate ? currentApplyTemplate.id : null,
-            copy_library: currentApplyTemplate ? currentApplyTemplate.lib : true,
-            copy_policy: currentApplyTemplate ? currentApplyTemplate.pol : true,
-            copy_parental: currentApplyTemplate ? currentApplyTemplate.par : true
-        };
-
-        POLICY_TOGGLES.forEach(t => { payload[t[1]] = document.getElementById(t[0]).checked; });
         const res = await fetch('/api/manage/user/update', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
@@ -1788,7 +2021,7 @@ async function submitEditUser() {
     } catch (err) {}
     finally {
         saveBtn.disabled = false;
-        labelSpan.textContent = "保存配置";
+        labelSpan.textContent = "保存本台配置";
     }
 }
 
@@ -1940,6 +2173,13 @@ function previewFileAvatar() {
 function closeEditUserModal() {
     document.getElementById('edit-user-modal').classList.remove('flex');
     document.getElementById('edit-user-modal').classList.add('hidden');
+    // 关闭即丢弃未保存的各台内存草稿，避免下次打开串用
+    editSrcCache = {};
+    editSrc = 1;
+    currentApplyTemplate = null;
+    editUsersIn = { 1: false, 2: false };
+    currentAvatarUrl = "";
+    currentAvatarFile = null;
 }
 
 let batchTplPollSeq = 0;

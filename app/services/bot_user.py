@@ -222,6 +222,10 @@ def sync_tg_usernames(force: bool = False, limit: int = 0) -> dict:
     return {"ok": True, "checked": len(todo), "got": got, "updated": upd, "failed": fail}
 
 
+_BIND_SYNC_AT: dict = {}
+_BIND_SYNC_TTL = 20.0
+
+
 def get_binding(cid):
     ensure_bind_schema()
     try:
@@ -230,7 +234,21 @@ def get_binding(cid):
         return None
     if row is None:
         return None
-    return _upgrade_binding_row(row)
+    row = _upgrade_binding_row(row)
+    # 绑定来源自动识别 + 节流同步：后续另一台也开通了同名账号时，无需重新绑定，
+    # 自动升级为 both 并刷新切换按钮（20 秒最多查一次名单，避免每条命令都读缓存）
+    try:
+        _cid = str(cid)
+        _now_ts = time.time()
+        if _now_ts - float(_BIND_SYNC_AT.get(_cid, 0.0)) >= _BIND_SYNC_TTL:
+            _BIND_SYNC_AT[_cid] = _now_ts
+            row = _sync_binding_sources(row)
+            if len(_BIND_SYNC_AT) > 5000:
+                for _k in [k for k, v in _BIND_SYNC_AT.items() if _now_ts - float(v) > 3600]:
+                    _BIND_SYNC_AT.pop(_k, None)
+    except Exception:
+        pass
+    return row
 
 
 # ==============================================================
@@ -397,6 +415,60 @@ def _data_uid(b) -> str:
         return str(_bget(b, "user_id", "") or "").strip()
 
 
+def _shared_uid(b) -> str:
+    """账号级共享数据（币 / 到期 / VIP / 额度 / 签到 / 求片）的键：canonical。
+
+    同一账号常规 / 追新两台共用一份共享数据，不叠加；并发上限、茉莉号、
+    勋章、订阅、播放记录等仍按来源（_data_uid）各自独立。
+    """
+    if not b:
+        return ""
+    raw = str(_bget(b, "user_id", "") or "").strip()
+    try:
+        probe = str(_data_uid(b) or raw).strip()
+    except Exception:
+        probe = raw
+    if not probe:
+        return raw
+    return _shared_key(probe) or probe or raw
+
+
+def _shared_key(uid) -> str:
+    """把任意一台的原始用户 Id 归一到账号规范主键（共享数据键）。"""
+    u = str(uid or "").strip()
+    if not u:
+        return ""
+    try:
+        from app.core import personal as _pm
+        return str(_pm.canonical_of(u, q=None) or u)
+    except Exception:
+        return u
+
+
+def _ensure_shared_row(uid) -> None:
+    u = str(uid or "").strip()
+    if not u:
+        return
+    try:
+        from app.core import personal as _pm
+        _pm.ensure_row(u, canonical=u, q=query_db)
+    except Exception:
+        pass
+
+
+def _mirror_shared(uid, fields: dict, cur=None) -> None:
+    """把共享字段镜像到同账号另一台已存在的 users_meta 行（两台一致）。"""
+    u = str(uid or "").strip()
+    if not u or not fields:
+        return
+    try:
+        from app.core import personal as _pm
+        _pm.update_shared(u, fields, canonical=u, cur=cur,
+                          q=(query_db if cur is None else None))
+    except Exception:
+        pass
+
+
 def _ctx_which() -> int:
     """当前线程正在处理的会话来源（供 _emby_base / _usage_query 等底层默认值使用）。"""
     return 2 if getattr(_SRC_CTX, "which", 1) == 2 else 1
@@ -476,6 +548,104 @@ def _upgrade_binding_row(row):
     except Exception:
         pass
     return _d
+
+
+def _membership_of_name(username):
+    """按两台 Emby 当前用户名单查同名账号的真实 Id。
+
+    返回 ({1: e1_id, 2: e2_id}, {1: known, 2: known})。某台名单拿不到时
+    known=False，调用方保留该台原有信息，绝不误清空。
+    """
+    name = str(username or "").strip().lower()
+    ids = {1: "", 2: ""}
+    known = {1: False, 2: False}
+    if not name:
+        return ids, known
+    try:
+        from app.core import users_cache as _uc
+        for w in (1, 2):
+            if w == 2 and not _em2_on():
+                known[2] = True
+                continue
+            try:
+                us, err = (_uc.get_users2() if w == 2 else _uc.get_users())
+            except Exception:
+                us, err = None, "err"
+            if us is None or err:
+                continue
+            known[w] = True
+            for u in us:
+                try:
+                    if str(u.get("Name") or "").strip().lower() == name:
+                        ids[w] = str(u.get("Id") or "").strip()
+                        break
+                except Exception:
+                    continue
+    except Exception:
+        return ids, known
+    return ids, known
+
+
+def _sync_binding_sources(row):
+    """绑定来源自动识别 + 动态同步。
+
+    用户之后在另一台 Emby 也开通了同名账号（例如先有常规、后来加了追新）时，
+    无需重新绑定：自动把 emby_src 升级为 both 并刷新两台 Id，主菜单/个人中心
+    的「常规 / 追新」切换按钮也会随之出现；只有一台时按钮不显示。
+    """
+    try:
+        d = dict(row)
+    except Exception:
+        return row
+    name = str(d.get("username") or "").strip()
+    if not name:
+        return d if isinstance(row, dict) else row
+    ids, known = _membership_of_name(name)
+    # 只有两台名单都确认拿到才做同步，任一台取不到时维持原状
+    if not (known.get(1) and known.get(2)):
+        return d
+    e1 = str(ids.get(1) or "").strip()
+    e2 = str(ids.get(2) or "").strip()
+    if not e1 and not e2:
+        # 两台都查不到（改名/被删）：保留原绑定，不擅自清空来源
+        return d
+    cur_e1 = str(d.get("emby1_id") or "").strip()
+    cur_e2 = str(d.get("emby2_id") or "").strip()
+    uid = str(d.get("user_id") or "").strip()
+    old_src = str(d.get("emby_src") or "").strip().lower()
+    if old_src not in ("1", "2", "both"):
+        old_src = "both" if (cur_e1 and cur_e2) else ("2" if cur_e2 and not cur_e1 else "1")
+    if not cur_e1 and not cur_e2 and uid:
+        if uid == e1:
+            cur_e1 = e1
+        elif uid == e2:
+            cur_e2 = e2
+    new_src = "both" if (e1 and e2) else ("1" if e1 else "2")
+    old_active = str(d.get("active_src") or "").strip()
+    if new_src != "both":
+        new_active = new_src
+    elif old_src == "2":
+        new_active = "2"
+    elif old_active in ("1", "2"):
+        new_active = old_active
+    else:
+        new_active = "1"
+    if (str(d.get("emby_src") or "") == new_src and e1 == cur_e1 and e2 == cur_e2
+            and str(d.get("active_src") or "") == new_active):
+        return d
+    d.update({"emby_src": new_src, "emby1_id": e1 or None,
+              "emby2_id": e2 or None, "active_src": new_active})
+    try:
+        cid = str(d.get("chat_id") or "")
+        if cid:
+            query_db(
+                f"UPDATE {BIND_TABLE} SET emby_src = ?, emby1_id = ?, emby2_id = ?, active_src = ? "
+                f"WHERE chat_id = ?",
+                (new_src, e1 or None, e2 or None, new_active, cid),
+            )
+    except Exception:
+        pass
+    return d
 
 
 def _save_binding(cid, user_id, username, emby_src=None, emby1_id=None, emby2_id=None) -> None:
@@ -941,8 +1111,8 @@ def _user_row(user_id):
 
 
 def _expire_info(user_id) -> tuple:
-    """返回 (到期日字符串, 剩余天数或 None, 是否已过期)。"""
-    row = _user_row(user_id)
+    """返回 (到期日字符串, 剩余天数或 None, 是否已过期)。到期时间账号共享。"""
+    row = _user_row(_shared_key(user_id))
     if not row:
         return ("未设置", None, False)
     exp = row["expire_date"] if "expire_date" in row.keys() else None
@@ -962,7 +1132,7 @@ def _expire_display(user_id) -> str:
     直接展示 users_meta.expire_date 原值（不截断日期后的时间），
     空白或 2099/3000/永久 与网页个人中心一样显示「永久有效」。
     """
-    row = _user_row(user_id)
+    row = _user_row(_shared_key(user_id))
     raw = ""
     if row and "expire_date" in row.keys():
         raw = str(row["expire_date"] or "").strip()
@@ -2297,14 +2467,16 @@ def cmd_me(bot, cid, args, platform="tg"):
     b = get_binding(cid)
     _enter_src(b)
     canon, uname = b["user_id"], b["username"]
-    uid = _data_uid(b)
+    uid = _data_uid(b)          # 当前来源原始 Id：并发上限、观看记录按台独立
+    shared = _shared_uid(b)     # 账号共享：到期 / VIP / 茉莉币 / 签到
     ew = _bind_which(b)
     euid = _bind_uid(b, ew)
-    exp_str, left, expired = _expire_info(uid)
+    exp_str, left, expired = _expire_info(shared)
+    srow = _user_row(shared)
     row = _user_row(uid)
-    points = _points_balance(uid)
+    points = _points_balance(shared)
     conc = (row["max_concurrent"] if row and "max_concurrent" in row.keys() else None)
-    vip = bool(row["is_vip"]) if row and "is_vip" in row.keys() else False
+    vip = bool(srow["is_vip"]) if srow and "is_vip" in srow.keys() else False
 
     if expired:
         exp_line = f"⛔ <b>已过期</b>（{exp_str}）"
@@ -2321,7 +2493,7 @@ def cmd_me(bot, cid, args, platform="tg"):
         checked = bool(query_db(
             "SELECT 1 FROM point_logs WHERE user_id = ? AND action = '每日签到' "
             "AND date(created_at, 'localtime') = date('now', 'localtime')",
-            (uid,), one=True,
+            (shared,), one=True,
         ))
     except Exception:
         pass
@@ -2811,7 +2983,8 @@ def cmd_checkin(bot, cid, args, platform="tg"):
     if not _require_bind(bot, cid, platform):
         return
     b = get_binding(cid)
-    uid, uname = _data_uid(b), b["username"]
+    uid, uname = _shared_uid(b), b["username"]   # 账号共享：每天只能签一次，两台币不叠加
+    _ensure_shared_row(uid)
 
     conn = sqlite3.connect(DB_PATH, timeout=15)
     try:
@@ -2837,12 +3010,30 @@ def cmd_checkin(bot, cid, args, platform="tg"):
         hi = int(cfg_rows.get("checkin_max", 30) or 30)
         reward = random.randint(lo, hi)
 
-        row = c.execute("SELECT points FROM users_meta WHERE user_id = ?", (uid,)).fetchone()
-        balance = ((row[0] or 0) if row else 0) + reward
+        row = c.execute(
+            "SELECT points, sign_streak, last_checkin_date, growth FROM users_meta WHERE user_id = ?",
+            (uid,)).fetchone()
+        balance = int((row[0] if row else 0) or 0) + reward
+        today = datetime.datetime.now().strftime("%Y-%m-%d")
+        yday = (datetime.datetime.now() - datetime.timedelta(days=1)).strftime("%Y-%m-%d")
+        last_d = str(row[2] or "") if row else ""
+        streak = (int(row[1] or 0) + 1) if (row and last_d[:10] == yday) else 1
+        growth = (int(row[3] or 0) + 5) if row else 5
+        shared_fields = {"points": balance, "sign_streak": streak,
+                         "last_checkin_date": today, "growth": growth}
         if row:
-            c.execute("UPDATE users_meta SET points = ? WHERE user_id = ?", (balance, uid))
+            c.execute(
+                "UPDATE users_meta SET points = ?, sign_streak = ?, last_checkin_date = ?, growth = ? "
+                "WHERE user_id = ?",
+                (balance, streak, today, growth, uid),
+            )
         else:
-            c.execute("INSERT INTO users_meta (user_id, points) VALUES (?, ?)", (uid, balance))
+            c.execute(
+                "INSERT INTO users_meta (user_id, points, sign_streak, last_checkin_date, growth) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (uid, balance, streak, today, growth),
+            )
+        _mirror_shared(uid, shared_fields, cur=c)
         c.execute(
             "INSERT INTO point_logs (user_id, username, action, amount, balance) VALUES (?, ?, ?, ?, ?)",
             (uid, uname, "每日签到", reward, balance),
@@ -2857,7 +3048,6 @@ def cmd_checkin(bot, cid, args, platform="tg"):
             pass
         logger.error(f"[用户命令] 签到异常: {e}")
         _say(bot, cid, f"❌ 签到失败：{_e(e)}", platform)
-
 
 # ==============================================================
 # 茉莉币：余额 / 流水 / 商城
@@ -2887,6 +3077,7 @@ def _store_items() -> list:
 
 
 def _points_balance(uid) -> int:
+    uid = _shared_key(uid)
     row = _user_row(uid)
     if not row or "points" not in row.keys():
         return 0
@@ -2897,7 +3088,9 @@ def _points_balance(uid) -> int:
 
 
 def _add_points(uid, uname, amount: int, action: str) -> int:
-    """加减茉莉币并写流水，返回新余额。"""
+    """加减茉莉币并写流水，返回新余额（账号共享，两台一致不叠加）。"""
+    uid = _shared_key(uid)
+    _ensure_shared_row(uid)
     conn = sqlite3.connect(DB_PATH, timeout=15)
     try:
         c = conn.cursor()
@@ -2907,6 +3100,7 @@ def _add_points(uid, uname, amount: int, action: str) -> int:
             c.execute("UPDATE users_meta SET points = ? WHERE user_id = ?", (bal, uid))
         else:
             c.execute("INSERT INTO users_meta (user_id, points) VALUES (?, ?)", (uid, bal))
+        _mirror_shared(uid, {"points": bal}, cur=c)
         c.execute(
             "INSERT INTO point_logs (user_id, username, action, amount, balance) VALUES (?,?,?,?,?)",
             (uid, uname, action, int(amount), bal),
@@ -3063,12 +3257,19 @@ def _push_inapp_request_notice(uid, tid, season, status, media_title, reason=Non
         msg = "状态已更新。"
     ok = False
     err = None
+    # 求片相关两台通用：站内铃铛按来源独立，所以给同账号每台原始 Id 各写一条
     try:
-        add_sys_notification("request", title, msg, "/me", user_id=str(uid))
-        ok = True
-    except Exception as e:
-        err = str(e)[:200]
-        logger.warning(f"[求片通知] 写站内通知失败 uid={uid}: {e}")
+        from app.core import personal as _pm
+        _targets = _pm.link_member_uids(str(uid), q=query_db) or [str(uid)]
+    except Exception:
+        _targets = [str(uid)]
+    for _tu in _targets:
+        try:
+            add_sys_notification("request", title, msg, "/me", user_id=str(_tu))
+            ok = True
+        except Exception as e:
+            err = str(e)[:200]
+            logger.warning(f"[求片通知] 写站内通知失败 uid={_tu}: {e}")
     try:
         conn = sqlite3.connect(DB_PATH, timeout=15)
         conn.execute(
@@ -3298,11 +3499,11 @@ def sync_request_admin_messages(tid, season, status, reason=None, title=None) ->
 
 
 def cmd_coins(bot, cid, args, platform="tg"):
-    """我的茉莉币余额 + 最近流水。"""
+    """我的茉莉币余额 + 最近流水（账号共享）。"""
     if not _require_bind(bot, cid, platform):
         return
     b = get_binding(cid)
-    uid, uname = _data_uid(b), b["username"]
+    uid, uname = _shared_uid(b), b["username"]
     if not _points_on():
         return _say(bot, cid, "⚠️ 茉莉币系统当前未开启", platform)
 
@@ -3352,7 +3553,7 @@ def _store_all_page(bot, cid, platform="tg"):
     if not _require_bind(bot, cid, platform):
         return
     b = get_binding(cid)
-    uid = _data_uid(b)
+    uid = _shared_uid(b)
     if not _points_on():
         return _say(bot, cid, "⚠️ 茉莉币系统当前未开启", platform)
 
@@ -3395,7 +3596,7 @@ def _do_buy(bot, cid, item_id, platform="tg"):
     b = get_binding(cid)
     if not b:
         return _say(bot, cid, "🔒 请先在 /start 面板绑定账号（🔍 绑定TG）再兑换。", platform)
-    uid, uname = _data_uid(b), b["username"]
+    uid, uname = _shared_uid(b), b["username"]
     if not _points_on():
         return _say(bot, cid, "⚠️ 茉莉币系统当前未开启", platform)
 
@@ -3425,7 +3626,8 @@ def _do_buy(bot, cid, item_id, platform="tg"):
             return _say(bot, cid, "ℹ️ 你的账号是<b>长期有效</b>，不需要续期，币省着点花。", platform)
         days = int(item.get("val") or 30)
         try:
-            r = admin_ops.renew_user(uid, days, which=_bind_which(b))
+            # 到期时间账号共享：续期同时顺延该账号所在的两台 Emby
+            r = admin_ops.renew_user(uid, days, which=None)
         except OpError as e:
             return _say(bot, cid, f"❌ 续期失败：{_e(e)}\n本次未扣币。", platform)
         except Exception as e:
@@ -3600,9 +3802,9 @@ def _req_block_kb() -> dict:
 
 
 def _req_quota(user_id) -> int:
-    """求片额度：-1 = 不限（默认），>=0 = 剩余可求片次数。"""
+    """求片额度：-1 = 不限（默认），>=0 = 剩余可求片次数（账号通用）。"""
     try:
-        row = query_db("SELECT req_quota FROM users_meta WHERE user_id = ?", (str(user_id),), one=True)
+        row = query_db("SELECT req_quota FROM users_meta WHERE user_id = ?", (_shared_key(user_id),), one=True)
     except Exception:
         return -1
     if not row:
@@ -3627,7 +3829,7 @@ def _my_req_rows(cid, limit=10):
             "SELECT r.tmdb_id, r.title, r.season, r.status, r.created_at, r.reject_reason, r.media_type "
             "FROM media_requests r JOIN request_users u ON u.tmdb_id = r.tmdb_id AND u.season = r.season "
             "WHERE u.user_id = ? ORDER BY r.created_at DESC LIMIT ?",
-            (_data_uid(b), limit),
+            (_shared_uid(b), limit),
         ) or []
     except Exception as e:
         logger.warning(f"[求片] 读我的求片失败: {e}")
@@ -3657,7 +3859,7 @@ def _req_panel(cid) -> tuple:
     rows = _my_req_rows(cid)
     lines = ["📋 <b>求片进度查询</b>", "━━━━━━━━━━━━━━"]
     lines.append(f"👤 用户：<b>{_e(str(_b['username'] or '') or '未命名')}</b>")
-    lines.append(f"🎟 求片额度：<b>{_req_quota_txt(_req_quota(_data_uid(_b)))}</b>")
+    lines.append(f"🎟 求片额度：<b>{_req_quota_txt(_req_quota(_shared_uid(_b)))}</b>")
     lines.append(f"📊 已提交：<b>{len(rows)}</b> 条")
     lines.append("")
     if not rows:
@@ -4070,7 +4272,7 @@ def handle_request_intent(text: str, cid, platform, bot) -> bool:
         items = res.get("items") or []
         dup_map = {}
         for it in items:
-            inf = _req_existing_info(_data_uid(b), it)
+            inf = _req_existing_info(_shared_uid(b), it)
             if inf and it.get("tmdb"):
                 dup_map[str(it["tmdb"])] = inf
 
@@ -4349,7 +4551,7 @@ def _submit_tmdb(bot, cid, platform, item, season: int = 0):
     b = get_binding(cid)
     if not b:
         return _require_bind(bot, cid, platform)
-    _data_uid_b = _data_uid(b)
+    _data_uid_b = _shared_uid(b)   # 求片相关账号通用（两台共享）
 
     tid = str(item.get("tmdb") or "").strip()
     title = str(item.get("title") or "").strip()
@@ -4435,7 +4637,7 @@ def _submit_tmdb(bot, cid, platform, item, season: int = 0):
     # 扣一次额度（-1 不限则不扣）
     if left > 0:
         try:
-            query_db("UPDATE users_meta SET req_quota = ? WHERE user_id = ?", (left - 1, _data_uid_b))
+            _mirror_shared(_data_uid_b, {"req_quota": left - 1})
         except Exception as e:
             logger.warning(f"[求片] 扣额度失败: {e}")
 
@@ -4631,8 +4833,9 @@ def _panel_text(cid) -> str:
     points = 0
     expired = False
     if bound:
-        points = _points_balance(_data_uid(b))
-        _, _, expired = _expire_info(_data_uid(b))
+        _shared = _shared_uid(b)
+        points = _points_balance(_shared)
+        _, _, expired = _expire_info(_shared)
 
     if not bound:
         state = "未注册"
@@ -4653,7 +4856,7 @@ def _panel_text(cid) -> str:
     seat_txt = "不限" if (limit_txt == "不限" and _reg_allowed()) else seats
     # 到期时间直接取后台 users_meta.expire_date（与网页个人中心/后台一致），
     # 首页不再显示线路栏。
-    exp_txt = _e(_expire_display(_data_uid(b))) if bound else "—"
+    exp_txt = _e(_expire_display(_shared_uid(b))) if bound else "—"
     base = (
         f"{greet}\n"
         f"━━━━━━━━━━━━━━\n"
@@ -5964,7 +6167,7 @@ def _member_panel(cid) -> tuple:
         # 兜底：没绑定就直接给主面板，别让「个人中心」把未注册的人卡住
         return (_panel_text(cid), _start_kb(cid))
     canon = b["user_id"]
-    data_uid = _data_uid(b)
+    data_uid = _shared_uid(b)
     name = b["username"]
     exp, left, expired = _expire_info(data_uid)
     if exp in ("未设置", "未设置（长期）"):
@@ -6012,7 +6215,7 @@ def _store_panel(cid) -> tuple:
         return ("⚠️ 茉莉币系统当前未开启，请联系管理员。", _cancel_kb())
     ensure_invite_schema()
     b = get_binding(cid)
-    uid = _data_uid(b) if b else None
+    uid = _shared_uid(b) if b else None
     bal = _points_balance(uid) if uid else 0
 
     u_renew = _unit_price("renew")
@@ -7573,7 +7776,7 @@ def _flow_renew(bot, cid, platform, text):
         return _say(bot, cid, "🔒 请先绑定账号再续期。", platform, _start_kb(cid))
     _enter_src(b)
     uname = b["username"]
-    uid = _data_uid(b)
+    uid = _shared_uid(b)   # 到期时间账号共享
 
     exp, _left, _expired = _expire_info(uid)
     if exp in ("未设置", "未设置（长期）") or any(k in str(exp) for k in ("2099", "3000", "永久")):
@@ -7601,8 +7804,8 @@ def _flow_renew(bot, cid, platform, text):
 
     from app.services import admin_ops
     try:
-        # 只续当前来源这台账号（两台数据完全分开），解停也只解当前台
-        r = admin_ops.renew_user(uid, days, which=_bind_which(b))
+        # 到期时间账号共享：续期两台同步顺延并解停
+        r = admin_ops.renew_user(uid, days, which=None)
     except Exception as e:
         return _say(bot, cid, f"❌ 续期失败：{_e(e)}\n本次未扣币。", platform, _cancel_kb())
 
@@ -7622,7 +7825,7 @@ def _flow_invite(bot, cid, platform, text):
     b = get_binding(cid)
     if not b:
         return _say(bot, cid, "🔒 请先绑定账号再兑换注册码。", platform, _start_kb(cid))
-    uid, uname = _data_uid(b), b["username"]
+    uid, uname = _shared_uid(b), b["username"]
 
     plan, count = _parse_plan(text)
     if not plan:
@@ -7807,12 +8010,27 @@ def _upgrade_create_on(cid, b, want, code, password):
                 e1, e2 = rid, (e2_old or old_uid)
             _em._save_link(uname, emby1_id=e1, emby2_id=e2,
                            primary_id=old_uid or e1 or e2, q=query_db)
+            _canon_up = _shared_key(old_uid) or old_uid or e1 or e2
             conn = sqlite3.connect(DB_PATH, timeout=15)
             conn.execute(
                 "UPDATE invitations SET used_count = COALESCE(used_count,0) + 1, "
                 "used_by = ?, used_at = ?, status = 1 WHERE code = ?",
                 (rid, _now(), code),
             )
+            # 新开通的那台建独立个人行：共享字段（币/额度/到期/成长/VIP/备注）从 canonical 复制一致；
+            # 创建时间与并发上限等独立字段不复制。
+            try:
+                conn.execute(
+                    "INSERT OR IGNORE INTO users_meta "
+                    "(user_id, points, req_quota, expire_date, growth, sign_streak, "
+                    "last_checkin_date, is_vip, remark, created_at) "
+                    "SELECT ?, COALESCE(points,0), COALESCE(req_quota,-1), expire_date, "
+                    "COALESCE(growth,0), COALESCE(sign_streak,0), COALESCE(last_checkin_date,''), "
+                    "COALESCE(is_vip,0), COALESCE(remark,''), ? FROM users_meta WHERE user_id = ?",
+                    (rid, _now(), _canon_up),
+                )
+            except Exception:
+                pass
             conn.execute(
                 f"UPDATE {BIND_TABLE} SET emby_src = 'both', emby1_id = ?, emby2_id = ?, "
                 f"active_src = ? WHERE chat_id = ?",
@@ -7831,8 +8049,15 @@ def _upgrade_create_on(cid, b, want, code, password):
                         except Exception:
                             cur_exp = ""
                     if cur_exp and exp_new > cur_exp:
-                        conn.execute("UPDATE users_meta SET expire_date = ? WHERE user_id = ?",
-                                     (exp_new, old_uid))
+                        # 到期时间账号共享：两台行一起顺延
+                        _upd_ids = []
+                        for _ru in (_canon_up, old_uid, e1, e2, rid):
+                            _ru = str(_ru or "").strip()
+                            if _ru and _ru not in _upd_ids:
+                                _upd_ids.append(_ru)
+                        for _ru in _upd_ids:
+                            conn.execute("UPDATE users_meta SET expire_date = ? WHERE user_id = ?",
+                                         (exp_new, _ru))
             except Exception:
                 pass
             conn.commit()
@@ -7998,7 +8223,7 @@ def _flow_unban(bot, cid, platform):
         return _say(bot, cid, "🔒 请先绑定账号。", platform, _start_kb(cid))
     _enter_src(b)
     uname = b["username"]
-    uid = _data_uid(b)
+    uid = _shared_uid(b)   # 到期 / 余额账号共享
     ew = _bind_which(b)
     euid = _bind_uid(b, ew)
 
@@ -8054,7 +8279,7 @@ def _flow_whitelist(bot, cid, platform):
         return _say(bot, cid, "🔒 请先绑定账号。", platform, _start_kb(cid))
     _enter_src(b)
     uname = b["username"]
-    uid = _data_uid(b)
+    uid = _shared_uid(b)   # 到期 / VIP 账号共享
 
     exp, _left, _expired = _expire_info(uid)
     if exp in ("未设置", "未设置（长期）") or "2099" in str(exp):
@@ -8071,7 +8296,7 @@ def _flow_whitelist(bot, cid, platform):
 
     from app.services import admin_ops
     try:
-        # 白名单只作用于当前来源那台账号（两台数据完全分开）；停用态也只解当前台
+        # 白名单到期 / VIP 账号共享（两台一致）；停用态按当前来源那台解停
         admin_ops._upsert_meta(uid, expire_date="2099-12-31", is_vip=1)
         _w_t = _bind_which(b)
         admin_ops.set_disabled_by_id(_bind_uid(b, _w_t), False, which=_w_t, username=uname)
@@ -8867,7 +9092,7 @@ def cmd_redeem(bot, cid, args, platform="tg"):
                     platform, _cancel_kb())
     try:
         from app.services import cards_service
-        res = cards_service.redeem(code, _data_uid(b), b["username"])
+        res = cards_service.redeem(code, _shared_uid(b), b["username"])
     except Exception as e:
         return _say(bot, cid, f"❌ 兑换失败：{_e(e)}", platform, _cancel_kb())
 

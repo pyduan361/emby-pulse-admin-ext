@@ -1,13 +1,22 @@
-"""每个 Emby 账号独立的个人数据键与懒建行。
+"""多 Emby 个人数据键：共享钱包 / 到期、按来源独立的数据行。
 
-多 Emby 合并后，通用账号在常规 / 追新各有一个 Emby 用户（raw_uid）。两台账号的
-数据完全分开：茉莉币、求片额度、茉莉号、成长、称号、签到、通知偏好、到期日、
-VIP、并发上限、备注等全部按「该台 Emby 的原始用户 ID」各存一份 users_meta 行；
-只有账号密码（改密两台同步）和安全码（挂在面板规范主键上）保持一致。
+同一面板账号可能在常规、追新两台 Emby 上各有一个原始用户（raw_uid）。
 
-历史数据都在 canonical 行上；canonical 通常就是常规台 Id（即来源 1 的 raw_uid），
-来源 2 第一次访问时按需懒建一行，默认 0 币 / -1 不限额度 / 独立茉莉号，
-并把当下常规行的到期 / VIP / 并发复制一份作为初始值（避免刚切过去权益突变）。
+【账号级共享（两台一致）】
+  · 账号密码（改密两台同步）与安全码（挂规范主键 canonical）
+  · 茉莉币余额 / 流水、签到状态（成长 / 连胜 / 最后签到日）——签到每天只能一次，币不叠加
+  · 到期时间、VIP、备注
+  · 求片相关：求片额度、提交记录、想看、反馈、app 求片单
+  这些数据存在 canonical 行，并镜像到同账号的另一台行，保证「两台一致」。
+
+【按来源独立（各存各的）】
+  · 创建时间（各台 Emby 的 DateCreated）、茉莉号、勋章（user_medals）、佩戴称号
+  · 播放记录 / 观影统计 / 报表、收藏、线路、追剧订阅、站内通知、请求频率
+  · 通知偏好、并发上限 max_concurrent（不自动同步，需分别设置）
+  · 风险等级等
+
+历史数据全在 canonical 行；另一台行在首次访问时懒建：复制共享字段（保证刚切过去
+到期 / 余额不发生突变），但创建时间、并发等独立字段不复制。
 """
 from __future__ import annotations
 
@@ -20,7 +29,10 @@ def canonical_of(uid, q=None) -> str:
     if not uid:
         return ""
     if q is None:
-        from app.core.database import query_db as q
+        try:
+            from app.core.database import query_db as q
+        except Exception:
+            return uid
     try:
         row = q(
             "SELECT primary_id, emby1_id, emby2_id FROM emby_user_links "
@@ -34,49 +46,269 @@ def canonical_of(uid, q=None) -> str:
     return uid
 
 
-def ensure_row(uid, canonical="", q=None) -> None:
-    """确保该 raw_uid 在 users_meta 有个人数据行；不存在才插入（不覆盖已有数据）。"""
+def born_str(u) -> str:
+    """Emby 的 DateCreated（UTC）→ 面板惯用的北京时间 ISO 串（与 users._emby_born_str 一致）。"""
+    raw = str((u or {}).get("DateCreated") or "").strip()
+    if not raw:
+        return ""
+    try:
+        s = raw[:-1] if raw.endswith("Z") else raw
+        if "." in s:
+            head, frac = s.split(".", 1)
+            frac = "".join(ch for ch in frac if ch.isdigit())[:6].ljust(6, "0")
+            s = head + "." + frac
+        dt = datetime.datetime.fromisoformat(s)
+        raw_is_utc = raw.endswith("Z")
+        if dt.tzinfo is not None:
+            dt = dt.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+            raw_is_utc = True
+        if raw_is_utc:
+            dt = dt + datetime.timedelta(hours=8)
+        return dt.isoformat()
+    except Exception:
+        return raw
+
+
+def _emby_users_for(which: int) -> list:
+    try:
+        from app.core import users_cache as _uc
+        if int(which) == 2:
+            us, _err = _uc.get_users2()
+        else:
+            us, _err = _uc.get_users()
+        return us or []
+    except Exception:
+        return []
+
+
+def emby_born_of(uid: str, which: int = 0, name: str = "") -> tuple:
+    """在该账号所在 Emby 里按 id（退而按用户名）查 DateCreated，返回 (born, which)。"""
+    uid = str(uid or "").strip()
+    nm = str(name or "").strip().lower()
+    if not uid:
+        return "", 0
+    insts = [int(which)] if int(which or 0) in (1, 2) else [1, 2]
+    for w in insts:
+        for u in _emby_users_for(w):
+            try:
+                if str(u.get("Id") or "") == uid:
+                    b = born_str(u)
+                    if b:
+                        return b, w
+            except Exception:
+                continue
+        if nm:
+            for u in _emby_users_for(w):
+                try:
+                    if str(u.get("Name") or "").strip().lower() == nm:
+                        b = born_str(u)
+                        if b:
+                            return b, w
+                except Exception:
+                    continue
+    return "", 0
+
+
+def _exec(cur, q, sql, params=(), fetch=False):
+    """用 cursor（优先）或 query_db 执行；fetch=True 时返回结果行列表。"""
+    if cur is None and q is None:
+        from app.core.database import query_db as _q
+        q = _q
+    if cur is not None:
+        cur.execute(sql, tuple(params))
+        if fetch:
+            return cur.fetchall()
+        return None
+    if fetch:
+        return q(sql, tuple(params)) or []
+    q(sql, tuple(params))
+    return None
+
+
+def link_member_uids(uid, q=None, cur=None) -> list:
+    """该账号在两台 Emby 上的全部原始 Id（canonical + e1 + e2），含自身。"""
+    uid = str(uid or "").strip()
+    if not uid:
+        return []
+    out = {uid}
+    try:
+        rows = _exec(cur, q,
+                     "SELECT primary_id, emby1_id, emby2_id FROM emby_user_links "
+                     "WHERE primary_id = ? OR emby1_id = ? OR emby2_id = ? LIMIT 1",
+                     (uid, uid, uid), fetch=True)
+        if rows:
+            r = rows[0]
+            try:
+                keys = r.keys()
+            except Exception:
+                keys = ()
+            def _g(k, i):
+                try:
+                    return r[k] if keys and k in keys else r[i]
+                except Exception:
+                    return ""
+            for k, i in (("primary_id", 0), ("emby1_id", 1), ("emby2_id", 2)):
+                v = str(_g(k, i) or "").strip()
+                if v:
+                    out.add(v)
+    except Exception:
+        pass
+    return sorted(out)
+
+
+def shared_member_uids(uid, q=None, cur=None) -> list:
+    """共享字段需要同步写入的行：同账号在两台 Emby 中已经建好的 users_meta 行。"""
+    uid = str(uid or "").strip()
+    if not uid:
+        return []
+    member_ids = link_member_uids(uid, q=q, cur=cur)
+    if not member_ids:
+        return [uid]
+    try:
+        marks = ",".join("?" for _ in member_ids)
+        rows = _exec(cur, q,
+                     "SELECT user_id FROM users_meta WHERE user_id IN (%s)" % marks,
+                     tuple(member_ids), fetch=True) or []
+        existing = []
+        for r in rows:
+            try:
+                v = r[0] if not isinstance(r, dict) else r.get("user_id")
+            except Exception:
+                try:
+                    v = r["user_id"]
+                except Exception:
+                    v = None
+            if v:
+                existing.append(str(v))
+    except Exception:
+        existing = []
+    if not existing:
+        existing = [uid]
+    return sorted(set(existing))
+
+
+def update_shared(uid, fields: dict, canonical: str = "", q=None, cur=None, mirror: bool = True) -> list:
+    """写账号级共享字段：canonical 行 + 同账号另一台已存在的行一起写（两台保持一致）。"""
+    uid = str(uid or "").strip()
+    if not uid or not fields:
+        return []
+    if q is None and cur is None:
+        from app.core.database import query_db as q
+    canon = str(canonical or "").strip() or canonical_of(uid, q=q)
+    targets = shared_member_uids(canon or uid, q=q, cur=cur) if mirror else [canon or uid]
+    keys = [k for k in fields.keys()]
+    sets = ", ".join("%s = ?" % k for k in keys)
+    vals = [fields[k] for k in keys]
+    done = []
+    for t in targets:
+        try:
+            _exec(cur, q, "UPDATE users_meta SET %s WHERE user_id = ?" % sets, vals + [t])
+            done.append(t)
+        except Exception:
+            continue
+    return done
+
+
+def ensure_row(uid, canonical="", q=None, cur=None, name: str = "", which: int = 0, born: str = "") -> None:
+    """确保该 raw_uid 在 users_meta 有个人数据行（缺行才插入）。
+
+    · 共享字段（币 / 额度 / 到期 / VIP / 备注 / 签到成长）从 canonical 复制一份初始值，
+      以后由 update_shared 同步保持一致；
+    · 创建时间取该台 Emby 自己的 DateCreated（不沿用 canonical 的注册时间）；
+    · 并发上限等按台独立字段不复制。
+    """
     uid = str(uid or "").strip()
     if not uid:
         return
-    if q is None:
+    if q is None and cur is None:
         from app.core.database import query_db as q
     try:
-        if q("SELECT 1 AS x FROM users_meta WHERE user_id = ?", (uid,), one=True):
+        exists = _exec(cur, q, "SELECT 1 AS x FROM users_meta WHERE user_id = ?", (uid,), fetch=True)
+        if exists:
             return
         canon = str(canonical or "").strip() or canonical_of(uid, q=q)
-        created = ""
-        exp, maxc, vip = None, None, 0
+        shared = {}
         if canon and canon != uid:
             try:
-                r = q(
-                    "SELECT created_at, expire_date, max_concurrent, is_vip FROM users_meta WHERE user_id = ?",
-                    (canon,), one=True)
-                if r:
-                    rd = dict(r) if not isinstance(r, dict) else r
-                    created = str(rd.get("created_at") or "")
-                    exp = rd.get("expire_date")
-                    maxc = rd.get("max_concurrent")
-                    vip = int(rd.get("is_vip") or 0)
+                # SELECT * + 按可用列取：老库可能缺列（如尚未迁移 growth / remark）
+                rows = _exec(cur, q,
+                             "SELECT * FROM users_meta WHERE user_id = ?",
+                             (canon,), fetch=True)
+                if rows:
+                    r = rows[0]
+                    try:
+                        d = dict(r)
+                    except Exception:
+                        try:
+                            d = {k: r[k] for k in r.keys()}
+                        except Exception:
+                            d = {}
+                    for k in ("points", "req_quota", "expire_date", "growth",
+                              "sign_streak", "last_checkin_date", "is_vip", "remark"):
+                        if k in d:
+                            shared[k] = d.get(k)
             except Exception:
-                created = ""
+                shared = {}
+        own_born = str(born or "").strip()
+        if not own_born:
+            try:
+                own_born, _w = emby_born_of(uid, which=which, name=name)
+            except Exception:
+                own_born = ""
+        if not own_born:
+            # 所属 Emby 暂时取不到：留空，后续查看/同步时再回填真实建号时间
+            own_born = ""
+        cols = ["user_id", "points", "req_quota", "created_at"]
+        vals = [uid, shared.get("points", 0), shared.get("req_quota", -1), own_born]
+        for k in ("expire_date", "growth", "sign_streak", "last_checkin_date", "is_vip", "remark"):
+            if k in shared:
+                cols.append(k)
+                vals.append(shared[k])
+        marks = ",".join("?" for _ in cols)
+        sql = "INSERT OR IGNORE INTO users_meta (%s) VALUES (%s)" % (",".join(cols), marks)
         try:
-            q(
-                "INSERT OR IGNORE INTO users_meta "
-                "(user_id, points, req_quota, created_at, expire_date, max_concurrent, is_vip) "
-                "VALUES (?, 0, -1, ?, ?, ?, ?)",
-                (uid, created or datetime.datetime.now().isoformat(timespec="seconds"),
-                 exp, maxc, vip),
-            )
+            _exec(cur, q, sql, vals)
         except Exception:
             # 老库缺列兜底：至少保证个人行存在
-            q(
-                "INSERT OR IGNORE INTO users_meta (user_id, points, req_quota, created_at) "
-                "VALUES (?, 0, -1, ?)",
-                (uid, created or datetime.datetime.now().isoformat(timespec="seconds")),
-            )
+            _exec(cur, q,
+                  "INSERT OR IGNORE INTO users_meta (user_id, points, req_quota, created_at) "
+                  "VALUES (?, ?, ?, ?)", (uid, shared.get("points", 0),
+                                          shared.get("req_quota", -1), own_born))
     except Exception:
         pass
+
+
+def heal_created_at(uid, which: int = 0, name: str = "", q=None, cur=None) -> str:
+    """用当前来源 Emby 的 DateCreated 校正该行 created_at（各台创建时间独立）。"""
+    uid = str(uid or "").strip()
+    if not uid:
+        return ""
+    if q is None and cur is None:
+        try:
+            from app.core.database import query_db as q
+        except Exception:
+            return ""
+    try:
+        born, w = emby_born_of(uid, which=which, name=name)
+    except Exception:
+        born, w = "", 0
+    if born:
+        try:
+            _exec(cur, q, "UPDATE users_meta SET created_at = ? WHERE user_id = ?", (born, uid))
+        except Exception:
+            pass
+        return born
+    try:
+        rows = _exec(cur, q, "SELECT created_at FROM users_meta WHERE user_id = ?", (uid,), fetch=True)
+        if rows:
+            r = rows[0]
+            try:
+                return str(dict(r).get("created_at") or "")
+            except Exception:
+                return str(r[0] or "")
+    except Exception:
+        pass
+    return ""
 
 
 def instance_of(uid, q=None) -> int:
@@ -85,7 +317,10 @@ def instance_of(uid, q=None) -> int:
     if not uid:
         return 0
     if q is None:
-        from app.core.database import query_db as q
+        try:
+            from app.core.database import query_db as q
+        except Exception:
+            return 0
     try:
         row = q(
             "SELECT primary_id, emby1_id, emby2_id FROM emby_user_links "
@@ -109,15 +344,16 @@ def instance_of(uid, q=None) -> int:
 
 
 def backfill_membership(q=None) -> int:
-    """一次性补齐历史追新个人行的到期 / 并发 / VIP。
+    """一次性把历史数据归一成新规则（可重复执行）：
 
-    上一版分离时追新行只带了积分/额度/茉莉号，到期与权益还挂在常规行；这里把
-    「追新行 expire_date 仍为 NULL（从未单独设过）」的行从常规行复制一份初始值。
-    已经单独设过（含管理员清空成 ''）的行不会被覆盖，可安全重复执行。
+    1) 通用号两台行存在时：共享字段（币/额度/到期/成长/签到/VIP/备注）统一成 canonical 的值；
+    2) 第二台行的 created_at 不再沿用 canonical，留待 heal_created_at 按 Emby2 实际时间回填。
     """
     if q is None:
         from app.core.database import query_db as q
     n = 0
+    shared_cols = ("points", "req_quota", "expire_date", "growth",
+                   "sign_streak", "last_checkin_date", "is_vip", "remark")
     try:
         links = q(
             "SELECT primary_id, emby1_id, emby2_id FROM emby_user_links "
@@ -127,37 +363,102 @@ def backfill_membership(q=None) -> int:
     for row in links:
         try:
             d = dict(row) if not isinstance(row, dict) else row
-            e1 = str(d.get("emby1_id") or d.get("primary_id") or "").strip()
+            canon = str(d.get("primary_id") or d.get("emby1_id") or "").strip()
+            emby1 = str(d.get("emby1_id") or "").strip()
             e2 = str(d.get("emby2_id") or "").strip()
-            if not e1 or not e2 or e1 == e2:
+            if not canon or not e2 or canon == e2:
                 continue
-            r1 = q("SELECT expire_date, max_concurrent, is_vip FROM users_meta WHERE user_id = ?", (e1,), one=True)
-            if not r1:
+            others = [e2] + ([emby1] if emby1 and emby1 not in (canon, e2) else [])
+            r1 = q("SELECT * FROM users_meta WHERE user_id = ?", (canon,), one=True)
+            r2 = q("SELECT * FROM users_meta WHERE user_id = ?", (e2,), one=True)
+            if not r1 or not r2:
+                # 即使缺 users_meta 行，也把已落在第二台 Id 下的求片/流水迁回 canonical
+                _merge_data_to_canon(q, canon, others)
                 continue
             s1 = dict(r1) if not isinstance(r1, dict) else r1
-            if s1.get("expire_date") is None:
-                continue
-            r2 = q("SELECT expire_date FROM users_meta WHERE user_id = ?", (e2,), one=True)
-            if not r2:
-                continue
             s2 = dict(r2) if not isinstance(r2, dict) else r2
-            if s2.get("expire_date") is not None:
-                continue
-            q(
-                "UPDATE users_meta SET expire_date = ?, max_concurrent = ?, is_vip = ? "
-                "WHERE user_id = ? AND expire_date IS NULL",
-                (s1.get("expire_date"), s1.get("max_concurrent"), int(s1.get("is_vip") or 0), e2),
-            )
-            n += 1
+            updates = {}
+            for c in shared_cols:
+                if c in s1 and s2.get(c) != s1.get(c):
+                    updates[c] = s1.get(c)
+            # 第二台创建时间若仍是复制第一台的（同一时间戳），清空待按 Emby2 DateCreated 校正
+            try:
+                t1 = str(s1.get("created_at") or "").strip()
+                t2 = str(s2.get("created_at") or "").strip()
+                if t1 and t2 and t1 == t2 and "created_at" not in updates:
+                    updates["created_at"] = ""
+            except Exception:
+                pass
+            if updates:
+                sets = ", ".join("%s = ?" % k for k in updates.keys())
+                q("UPDATE users_meta SET %s WHERE user_id = ?" % sets,
+                  tuple(updates.values()) + (e2,))
+                n += 1
+            # 求片/流水等账号共享数据：从第二台原始 Id 归并回 canonical
+            _merge_data_to_canon(q, canon, others)
         except Exception:
             continue
+    # 也处理只存在于链接表但有多台记录的历史数据（通用号已归一）
+    try:
+        _merge_known_orphans(q)
+    except Exception:
+        pass
     return n
 
 
+def _merge_data_to_canon(q, canon, others):
+    """把 others 上的个人记录迁到 canonical（共享数据）。冲突的同键记录保留一份。"""
+    canon = str(canon or "").strip()
+    others = [str(x or "").strip() for x in (others or ()) if str(x or "").strip() and str(x or "").strip() != canon]
+    if not canon or not others:
+        return
+    marks = ",".join("?" for _ in others)
+    # 非唯一键表：直接改归属
+    for tbl in ("point_logs", "app_requests", "media_feedback"):
+        try:
+            q("UPDATE %s SET user_id = ? WHERE user_id IN (%s)" % (tbl, marks),
+              tuple([canon] + others))
+        except Exception:
+            continue
+    # 有唯一键的表：优先迁移不冲突的，冲突的重复行删除
+    for tbl in ("request_users", "req_wants"):
+        try:
+            q("UPDATE OR IGNORE %s SET user_id = ? WHERE user_id IN (%s)" % (tbl, marks),
+              tuple([canon] + others))
+        except Exception:
+            pass
+        try:
+            q("DELETE FROM %s WHERE user_id IN (%s)" % (tbl, marks), tuple(others))
+        except Exception:
+            pass
+
+
+def _merge_known_orphans(q):
+    """扫描 users_meta / 链接表中属于同账号多台 Id 的历史记录并归并。"""
+    try:
+        rows = q("SELECT primary_id, emby1_id, emby2_id FROM emby_user_links "
+                 "WHERE emby2_id IS NOT NULL AND emby2_id != ''") or []
+    except Exception:
+        return
+    for row in rows:
+        try:
+            d = dict(row) if not isinstance(row, dict) else row
+            canon = str(d.get("primary_id") or d.get("emby1_id") or "").strip()
+            others = [str(d.get("emby2_id") or "").strip()]
+            e1 = str(d.get("emby1_id") or "").strip()
+            if e1 and e1 != canon:
+                others.append(e1)
+            if canon:
+                _merge_data_to_canon(q, canon, others)
+        except Exception:
+            continue
+
+
 def resolve_request(request, user=None, q=None):
-    """当前请求的个人数据键：(raw_uid, canonical, which)。
+    """当前请求的数据键：(raw_uid, canonical, which)。
 
     优先按会话选中的 Emby 来源（member_scope.active）；解析失败退回登录那台。
+    raw_uid 用于按来源独立的个人数据；canonical 用于共享的钱包/到期/求片。
     """
     ru = user
     if ru is None:
@@ -170,6 +471,7 @@ def resolve_request(request, user=None, q=None):
     canon = str(ru.get("Id") or ru.get("id") or "").strip()
     raw = str(ru.get("EmbyRawId") or canon).strip()
     which = 2 if str(ru.get("EmbyInstance") or "1") == "2" else 1
+    name = str(ru.get("Name") or "").strip()
     try:
         from app.core import member_scope as ms
         a = ms.active(request) or {}
@@ -179,6 +481,8 @@ def resolve_request(request, user=None, q=None):
             canon = c2
         if u2:
             raw = u2
+        if a.get("name"):
+            name = str(a.get("name"))
         try:
             which = int(a.get("which") or which)
         except Exception:
@@ -189,7 +493,7 @@ def resolve_request(request, user=None, q=None):
         raw = canon
     if raw:
         try:
-            ensure_row(raw, canonical=canon, q=q)
+            ensure_row(raw, canonical=canon, q=q, name=name, which=which)
         except Exception:
             pass
     return raw, canon, which
@@ -202,21 +506,7 @@ def linked_uids(uid, q=None) -> list:
         return []
     if q is None:
         from app.core.database import query_db as q
-    out = {uid}
-    try:
-        row = q(
-            "SELECT primary_id, emby1_id, emby2_id FROM emby_user_links "
-            "WHERE primary_id = ? OR emby1_id = ? OR emby2_id = ? LIMIT 1",
-            (uid, uid, uid), one=True)
-        if row:
-            d = dict(row)
-            for k in ("primary_id", "emby1_id", "emby2_id"):
-                v = str(d.get(k) or "").strip()
-                if v:
-                    out.add(v)
-    except Exception:
-        pass
-    return sorted(out)
+    return link_member_uids(uid, q=q)
 
 
 def purge_rows(uid, extra=(), q=None) -> int:
