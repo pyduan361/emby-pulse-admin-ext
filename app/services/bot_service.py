@@ -3372,6 +3372,9 @@ class NotificationBot:
         return " | ".join(info_parts) if info_parts else "📼 未知"
 
     def _cmd_search(self, chat_id, text, platform):
+        if not bot_user.get_binding(chat_id):
+            bot_user._require_bind(self, chat_id, platform)
+            return
         parts = text.split(' ', 1)
         if len(parts) < 2: return self.send_message(chat_id, "🔍 请使用: /search 关键词", platform=platform)
         keyword = parts[1].strip()

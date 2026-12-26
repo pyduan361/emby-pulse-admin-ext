@@ -1211,7 +1211,8 @@ def _require_bind(bot, cid, platform="tg") -> bool:
         _say(
             bot, cid,
             "🔒 <b>请先绑定账号</b>\n\n"
-            "点 <code>/start</code> 面板里的「🔍 绑定TG」，按提示输入用户名和密码即可。\n\n"
+            "未绑定账号暂时不能使用该功能。\n"
+            "点 <code>/start</code> 面板里的「🎟 使用注册码」「👑 创建账户」或「🔍 绑定TG」，\n"
             "也可以一条命令搞定：<code>/bind 用户名 密码</code>\n"
             "例：<code>/bind zhangsan 123456</code>\n\n"
             "绑定只需一次，密码仅用于验证，不会保存。",
@@ -4787,6 +4788,8 @@ def _submit_tmdb(bot, cid, platform, item, season: int = 0):
 
 def _flow_ticket(bot, cid, platform, text):
     """Bot 工单：收下用户描述 → 写入 support_tickets（source=bot）→ 推送管理员 bot。"""
+    if not _require_bind(bot, cid, platform):
+        return
     raw = " ".join(str(text or "").split()).strip()
     if len(raw) < 2:
         return _ask(bot, cid, platform, "ticket",
@@ -8983,6 +8986,16 @@ def handle_pending(text, cid, platform, bot) -> bool:
     _page_mid = (st.get("extra") or {}).get("page_mid")
     if _page_mid:
         _consume_msg(cid, int(_page_mid))
+    # 未绑定只允许「创建账户」「绑定时设安全码」这两条注册/绑定流程；
+    # 其它功能流程（求片、工单、改密、续期等）一律拦下。
+    if action not in ("create", "bind_safe") and not str(action or "").startswith("a_"):
+        try:
+            _bound = bool(get_binding(cid))
+        except Exception:
+            _bound = False
+        if not _bound:
+            _require_bind(bot, cid, platform)
+            return True
     try:
         if action == "renew":
             _flow_renew(bot, cid, platform, text)
@@ -9123,8 +9136,16 @@ _GONE_CMDS = {
     "mydevices", "device", "dev", "passwd", "pass",
 }
 
-# 这些命令是所有会员都能用的（不需要绑定）
-PUBLIC_CMDS = {"start", "help", "bind", "reqrules", "register", "status", "latest", "hot", "unbind", "count", "cancel", "whoami", "resetpw", "resetpwd"}
+# 未绑定账号只允许注册/绑定/找回密码/帮助这类入口指令；
+# 其余所有功能指令（含查询、搜片、求片、签到、状态、工单等）一律要求先绑定。
+UNBOUND_ALLOWED_CMDS = {"start", "help", "bind", "register", "resetpw", "resetpwd", "cancel"}
+
+# 兼容旧常量名：现在等价于「未绑定也能用的入口」
+PUBLIC_CMDS = set(UNBOUND_ALLOWED_CMDS)
+
+# 未绑定账号在面板按钮里也只允许注册/绑定/返回入口；其它按钮一律拦下
+UNBOUND_ALLOWED_PANEL = {"home", "help", "reg_code", "bind_help", "create", "cancel", "noop", "forgot"}
+UNBOUND_ALLOWED_U_ACTIONS = {"reg_code", "create", "bind_help", "help"}
 
 
 def handle_command(text: str, cid, platform: str, bot) -> bool:
@@ -9147,6 +9168,16 @@ def handle_command(text: str, cid, platform: str, bot) -> bool:
     handler = _HANDLERS.get(cmd)
     if not handler:
         return False
+
+    # 未绑定：除注册/绑定/找回密码/帮助外，所有功能指令都拒绝
+    if cmd not in UNBOUND_ALLOWED_CMDS:
+        try:
+            _bound = bool(get_binding(cid))
+        except Exception:
+            _bound = False
+        if not _bound:
+            _require_bind(bot, cid, platform)
+            return True
 
     # start 每次都允许，保证任何时候都能回到主菜单
     try:
@@ -9397,6 +9428,16 @@ def _consume_msg(cid, mid) -> bool:
 
 def _handle_panel_cb(action: str, cid, bot, platform="tg", mid=None):
     """多级面板按钮（p_ 前缀）。"""
+    # 未绑定账号只允许入口类按钮；管理菜单/admin 回调走各自的管理员校验。
+    if action not in UNBOUND_ALLOWED_PANEL and action != "admin" and not action.startswith("a_"):
+        try:
+            _bound = bool(get_binding(cid))
+        except Exception:
+            _bound = False
+        if not _bound:
+            _pending_clear(cid)
+            _require_bind(bot, cid, platform)
+            return
     if action == "home":
         _pending_clear(cid)
         cmd_start(bot, cid, [], platform)
@@ -9616,6 +9657,16 @@ def handle_callback(cq, bot) -> bool:
     if _u_mid:
         _edit_begin(cid, _u_mid, "tg", photo=bool(_u_msg.get("photo")))
     try:
+        # 未绑定账号只允许入口类按钮；旧消息里的功能按钮一律拦下
+        if action not in UNBOUND_ALLOWED_U_ACTIONS:
+            try:
+                _ubound = bool(get_binding(cid))
+            except Exception:
+                _ubound = False
+            if not _ubound:
+                _pending_clear(cid)
+                _require_bind(bot, cid, "tg")
+                return True
         if action.startswith("buy:"):
             _do_buy(bot, cid, action.split(":", 1)[1], "tg")
         elif action == "me":

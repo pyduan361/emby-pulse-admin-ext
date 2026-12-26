@@ -3272,6 +3272,7 @@ class BotStartKeyboardTest(unittest.TestCase):
         cq = {"id": "cb-count", "data": "u_count",
               "message": {"chat": {"id": 10001}, "message_id": 900}}
         with mock.patch.object(BU, "_answer_cb_query_async"), \
+                mock.patch.object(BU, "get_binding", return_value={"user_id": "u1", "username": "u"}), \
                 mock.patch.object(BU, "cmd_count") as cnt, \
                 mock.patch.object(BU, "_consume_msg"):
             self.assertTrue(BU.handle_callback(cq, bot))
@@ -3550,6 +3551,7 @@ class BotCancelDeletesSubpageTest(unittest.TestCase):
         cq = {"id": "cb3", "data": "u_checkin",
               "message": {"chat": {"id": 10001}, "message_id": 789}}
         with mock.patch.object(BU, "_answer_cb_query_async"), \
+                mock.patch.object(BU, "get_binding", return_value={"user_id": "u1", "username": "u"}), \
                 mock.patch.object(BU, "cmd_checkin") as checkin, \
                 mock.patch.object(BU, "_consume_msg") as consume:
             self.assertTrue(BU.handle_callback(cq, object()))
@@ -3623,6 +3625,7 @@ class BotRequestSinglePageTest(_BotTokenMixin, unittest.TestCase):
         st = {"action": "request", "at": 1, "extra": {"page_mid": 777}}
         with mock.patch.object(BU, "_pending_get", return_value=st), \
                 mock.patch.object(BU, "_pending_clear"), \
+                mock.patch.object(BU, "get_binding", return_value={"user_id": "u1", "username": "u"}), \
                 mock.patch.object(BU, "_consume_msg", side_effect=lambda *a: order.append(("consume", a))) as con, \
                 mock.patch.object(BU, "_flow_request", side_effect=lambda *a: order.append(("flow", a))) as flow:
             self.assertTrue(BU.handle_pending("沙丘2", "10001", "tg", object()))
@@ -9725,6 +9728,7 @@ class BotDualInstanceTest(unittest.TestCase):
               "message": {"chat": {"id": 10001}, "message_id": 900}}
         bot = object()
         with mock.patch.object(B, "_answer_cb_query_async"), \
+                mock.patch.object(B, "get_binding", return_value={"user_id": "u1", "username": "u"}), \
                 mock.patch.object(B, "_enter_src"), \
                 mock.patch.object(B, "cmd_status") as st, \
                 mock.patch.object(B, "_consume_msg"):
@@ -9875,7 +9879,8 @@ class BotDualInstanceTest(unittest.TestCase):
             return _R()
 
         bot = object.__new__(BS.NotificationBot)
-        with mock.patch.object(BS, "_allowed_whichs", return_value=[1]), \
+        with mock.patch.object(BS.bot_user, "get_binding", return_value={"user_id": "u1", "username": "u"}), \
+                mock.patch.object(BS, "_allowed_whichs", return_value=[1]), \
                 mock.patch.object(BS, "_emby_conn", side_effect=lambda w=1: ("http://w.example:5895" if w == 2 else "http://em.example:5895", "k")), \
                 mock.patch.object(BS, "get_admin_id", return_value="adm"), \
                 mock.patch.object(BS.requests, "get", side_effect=fake_get), \
@@ -11711,3 +11716,101 @@ class BindRequiresSafecodeTest(unittest.TestCase):
             BU.handle_pending("Mj7k2p9q", "c-safe", "tg", bot)
         self.assertEqual(saved, [("c-safe", "u-create", "newbob", "both")])
         self.assertIn("安全码已设置", bot.sent[-1][1])
+
+
+class UnboundFeatureGateTest(unittest.TestCase):
+    """未绑定账号除注册/绑定/找回密码/帮助外，所有功能一律拒绝。"""
+
+    class _Bot:
+        def __init__(self):
+            self.sent = []
+
+        def send_message(self, cid, text, platform="tg", reply_markup=None):
+            self.sent.append((str(cid), text))
+
+    def test_unbound_feature_commands_are_blocked(self):
+        from app.services import bot_user as B
+        for cmd in ("/whoami", "/reqrules", "/redeem ML-1", "/sub 剧名", "/mysubs", "/unbind"):
+            bot = self._Bot()
+            with mock.patch.object(B, "get_binding", return_value=None), \
+                    mock.patch.object(B, "cmd_whoami") as who, \
+                    mock.patch.object(B, "cmd_reqrules") as rules, \
+                    mock.patch.object(B, "cmd_redeem") as redeem, \
+                    mock.patch.object(B, "cmd_sub") as sub:
+                self.assertTrue(B.handle_command(cmd, "c-unbound", "tg", bot), cmd)
+            who.assert_not_called()
+            rules.assert_not_called()
+            redeem.assert_not_called()
+            sub.assert_not_called()
+            self.assertTrue(bot.sent and "请先绑定账号" in bot.sent[-1][1], cmd)
+
+    def test_unbound_onboarding_commands_still_work(self):
+        from app.services import bot_user as B
+        bot = self._Bot()
+        fake_start = mock.Mock()
+        fake_bind = mock.Mock()
+        fake_reg = mock.Mock()
+        fake_reset = mock.Mock()
+        with mock.patch.object(B, "get_binding", return_value=None), \
+                mock.patch.object(B, "_require_bind") as req, \
+                mock.patch.dict(B._HANDLERS, {
+                    "start": fake_start, "bind": fake_bind,
+                    "register": fake_reg, "resetpw": fake_reset,
+                }):
+            for cmd in ("/start", "/bind alice pw", "/register CODE alice", "/resetpw alice 123456 newpass"):
+                self.assertTrue(B.handle_command(cmd, "c-unbound", "tg", bot), cmd)
+        req.assert_not_called()
+        for fn in (fake_start, fake_bind, fake_reg, fake_reset):
+            fn.assert_called_once()
+
+    def test_unbound_search_blocked(self):
+        from app.services import bot_service as BS
+        bot = object.__new__(BS.NotificationBot)
+        with mock.patch.object(BS.bot_user, "get_binding", return_value=None), \
+                mock.patch.object(BS.bot_user, "_require_bind") as req, \
+                mock.patch.object(BS.NotificationBot, "send_message") as sm:
+            bot._cmd_search("c-unbound", "/search 测试", "tg")
+        req.assert_called_once()
+        sm.assert_not_called()
+
+    def test_unbound_pending_flow_blocked(self):
+        from app.services import bot_user as B
+        bot = self._Bot()
+        st = {"action": "ticket", "at": 1, "extra": {}}
+        with mock.patch.object(B, "_pending_get", return_value=st), \
+                mock.patch.object(B, "_pending_clear"), \
+                mock.patch.object(B, "get_binding", return_value=None), \
+                mock.patch.object(B, "_flow_ticket") as ticket:
+            self.assertTrue(B.handle_pending("我的账号登录不了", "c-unbound", "tg", bot))
+        ticket.assert_not_called()
+        self.assertTrue(any("请先绑定账号" in t for _, t in bot.sent))
+
+    def test_unbound_old_callback_buttons_blocked(self):
+        from app.services import bot_user as B
+        bot = self._Bot()
+        cq = {"id": "cb-ub", "data": "u_ticket",
+              "message": {"chat": {"id": 10001}, "message_id": 900}}
+        with mock.patch.object(B, "_answer_cb_query_async"), \
+                mock.patch.object(B, "get_binding", return_value=None), \
+                mock.patch.object(B, "_ask") as ask, \
+                mock.patch.object(B, "_consume_msg"):
+            self.assertTrue(B.handle_callback(cq, bot))
+        ask.assert_not_called()
+        self.assertTrue(any("请先绑定账号" in t for _, t in bot.sent))
+
+        bot2 = self._Bot()
+        with mock.patch.object(B, "get_binding", return_value=None), \
+                mock.patch.object(B, "_ask") as ask2, \
+                mock.patch.object(B, "_pending_clear"):
+            B._handle_panel_cb("req_new", "10001", bot2)
+        ask2.assert_not_called()
+        self.assertTrue(any("请先绑定账号" in t for _, t in bot2.sent))
+
+    def test_bound_user_callbacks_not_blocked(self):
+        from app.services import bot_user as B
+        bot = self._Bot()
+        with mock.patch.object(B, "get_binding", return_value={"user_id": "u1", "username": "u"}), \
+                mock.patch.object(B, "_ask") as ask, \
+                mock.patch.object(B, "_pending_clear"):
+            B._handle_panel_cb("req_new", "10001", bot, "tg", mid=None)
+        ask.assert_called_once()
