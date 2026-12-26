@@ -297,8 +297,17 @@ def get_admin_id(which=1):
     hit = _ADMIN_ID_CACHE.get(ck)
     if hit and time.time() - hit[1] < 600:
         return hit[0]
+    # 先读全站 /Users 缓存（不阻塞、不额外打 Emby 慢接口）
     try:
-        res = requests.get(f"{host}/emby/Users?api_key={key}", timeout=5)
+        from app.core import users_cache as _uc
+        aid = _uc.peek_admin_id(w)
+        if aid:
+            _ADMIN_ID_CACHE[ck] = (aid, time.time())
+            return aid
+    except Exception:
+        pass
+    try:
+        res = requests.get(f"{host}/emby/Users?api_key={key}", timeout=3)
         if res.status_code == 200:
             users = res.json() or []
             aid = None

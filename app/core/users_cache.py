@@ -20,9 +20,13 @@ from app.core.media_adapter import media_api
 
 logger = logging.getLogger("uvicorn")
 
-TTL = 60.0
-STALE_MAX = 600.0
+TTL = 90.0
+# 旧值最长可用 1 小时：常规台 /Users 偶尔要 20~100s 才回（弱机+带宽抖动），
+# 若超时后同步重拉会把 bot 命令拖到 6s 超时；宁可先用旧值、后台慢慢刷新。
+STALE_MAX = 3600.0
 MIN_RETRY = 8.0
+# 后台拉取超时放宽：常规台 1.7MB 实测 3~7s，6s 必然频繁失败
+FETCH_TIMEOUT = 25.0
 
 _LOCK = threading.Lock()
 _REFRESH_LOCK = threading.Lock()
@@ -45,7 +49,7 @@ _LAST_ERR_LOG2 = 0.0
 _REFRESH_LOCK2 = threading.Lock()
 
 
-def _fetch(timeout=6):
+def _fetch(timeout=FETCH_TIMEOUT):
     """真正打一次上游。成功返回 (list, None)，失败返回 (None, err)。"""
     try:
         res = media_api.get("/Users", timeout=timeout)
@@ -59,7 +63,7 @@ def _fetch(timeout=6):
         return None, "%s: %s" % (type(e).__name__, str(e)[:120] or "no message")
 
 
-def _fetch2(timeout=6):
+def _fetch2(timeout=FETCH_TIMEOUT):
     """追新 Emby 的 /Users。成功返回 (list, None)，失败返回 (None, err)。"""
     try:
         from app.core.config import cfg
@@ -87,9 +91,13 @@ def _log_err2(err):
     logger.warning("[用户缓存] 追新 Emby /Users 不可用: %s；5 分钟内不再重复记录", err)
 
 
-def _refresh_now2(seen_ts=0.0, timeout=6):
+def _refresh_now2(seen_ts=0.0, timeout=FETCH_TIMEOUT, wait_lock=True):
     global _DATA2, _TS2, _ERR2, _NEXT_TRY2
-    with _REFRESH_LOCK2:
+    if wait_lock:
+        _REFRESH_LOCK2.acquire()
+    elif not _REFRESH_LOCK2.acquire(False):
+        return False, ""
+    try:
         with _LOCK:
             if _DATA2 is not None and _TS2 > seen_ts:
                 return True, ""
@@ -104,6 +112,8 @@ def _refresh_now2(seen_ts=0.0, timeout=6):
             _NEXT_TRY2 = time.time() + MIN_RETRY
         _log_err2(_ERR2)
         return False, _ERR2
+    finally:
+        _REFRESH_LOCK2.release()
 
 
 def _refresh_worker2():
@@ -141,15 +151,17 @@ def get_users2():
         age = now - ts
         if age <= TTL:
             return data, None
-        if age <= STALE_MAX:
+        if ts > 0:
+            # 过期（包括长时间无人访问超过 STALE_MAX）：先返回旧值，刷新交后台。
+            # 只有 ts == 0 才是 invalidate() 主动失效，必须同步等到新数据。
             _kick_refresh2()
             return data, None
-        _refresh_now2(seen_ts=ts)
+        _refresh_now2(seen_ts=ts, timeout=8.0, wait_lock=False)
         with _LOCK:
             if _DATA2 is not None:
                 return _DATA2, None
             return None, _ERR2 or "媒体服务器无法连接"
-    _refresh_now2()
+    _refresh_now2(timeout=10.0)
     with _LOCK:
         if _DATA2 is not None:
             return _DATA2, None
@@ -166,10 +178,17 @@ def _log_err(err):
     logger.warning("[用户缓存] 上游 /Users 不可用: %s；5 分钟内不再重复记录", err)
 
 
-def _refresh_now(seen_ts=0.0, timeout=6):
-    """同步刷新；同一时刻只有一个线程真正发请求，其余线程复用其结果。"""
+def _refresh_now(seen_ts=0.0, timeout=FETCH_TIMEOUT, wait_lock=True):
+    """同步刷新；同一时刻只有一个线程真正发请求，其余线程复用其结果。
+
+    wait_lock=False：若已有后台刷新在跑，立刻返回（调用方先用旧值），不排队干等。
+    """
     global _DATA, _TS, _ERR, _NEXT_TRY
-    with _REFRESH_LOCK:
+    if wait_lock:
+        _REFRESH_LOCK.acquire()
+    elif not _REFRESH_LOCK.acquire(False):
+        return False, ""
+    try:
         with _LOCK:
             if _DATA is not None and _TS > seen_ts:
                 return True, ""          # 别的线程刚拉完，直接用
@@ -184,6 +203,8 @@ def _refresh_now(seen_ts=0.0, timeout=6):
             _NEXT_TRY = time.time() + MIN_RETRY
         _log_err(_ERR)
         return False, _ERR
+    finally:
+        _REFRESH_LOCK.release()
 
 
 def _refresh_worker():
@@ -216,17 +237,18 @@ def get_users():
         age = now - ts
         if age <= TTL:
             return data, None
-        if age <= STALE_MAX:
-            _kick_refresh()          # 过期了也先给旧值，刷新交给后台
+        if ts > 0:
+            # 过期（包括超过 STALE_MAX）：先旧值、后台刷新，绝不阻塞 bot/面板。
+            _kick_refresh()
             return data, None
-        # 旧值太老（长时间无人访问），同步刷新一次再返回
-        _refresh_now(seen_ts=ts)
+        # ts == 0：invalidate() 主动失效；后台正在刷新就先返回旧值，不排队等
+        _refresh_now(seen_ts=ts, timeout=8.0, wait_lock=False)
         with _LOCK:
             if _DATA is not None:
                 return _DATA, None
             return None, _ERR or "媒体服务器无法连接"
 
-    _refresh_now()
+    _refresh_now(timeout=10.0)
     with _LOCK:
         if _DATA is not None:
             return _DATA, None
@@ -259,6 +281,29 @@ def get_admin_id():
             first = uid
         if uid and (u.get("Policy") or {}).get("IsAdministrator"):
             return uid
+    return first
+
+
+def peek_admin_id(which=1):
+    """非阻塞读当前缓存里的管理员 Id（没有缓存时返回空串，不发任何网络请求）。"""
+    try:
+        w = 2 if str(which).strip() in ("2", "emby2") else 1
+    except Exception:
+        w = 1
+    with _LOCK:
+        data = _DATA2 if w == 2 else _DATA
+    if not data:
+        return ""
+    first = ""
+    for u in data:
+        try:
+            uid = str(u.get("Id") or "")
+            if uid and not first:
+                first = uid
+            if uid and (u.get("Policy") or {}).get("IsAdministrator"):
+                return uid
+        except Exception:
+            continue
     return first
 
 
@@ -346,7 +391,7 @@ def stats():
 # ----- 后台保温线程：让 /Users 缓存始终在 TTL 内，Bot 首条命令/管理员校验不再同步等 Emby -----
 _WARMER_STARTED = False
 _WARMER_LOCK = threading.Lock()
-WARM_INTERVAL = 40.0
+WARM_INTERVAL = 120.0
 
 
 def _warmer_loop(interval=WARM_INTERVAL):

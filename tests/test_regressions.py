@@ -184,6 +184,44 @@ class UsersCacheTest(unittest.TestCase):
         self.assertIsNone(data)
         self.assertTrue(err)
 
+    def test_very_stale_cache_still_returns_old_without_blocking(self):
+        """长时间空闲（>STALE_MAX）也不得同步重拉 Emby：常规台 /Users 可能卡 100s。"""
+        self.uc._DATA = [{"Id": "u1", "Name": "cached"}]
+        self.uc._TS = time.time() - self.uc.STALE_MAX - 100
+        with mock.patch.object(self.uc, "_kick_refresh") as kick, \
+                mock.patch.object(self.uc.media_api, "get") as g:
+            data, err = self.uc.get_users()
+        self.assertIsNone(err)
+        self.assertEqual(data[0]["Name"], "cached")
+        self.assertEqual(kick.call_count, 1, "应安排后台刷新")
+        g.assert_not_called()   # 不应在调用线程同步打 Emby
+
+    def test_invalidate_background_refresh_does_not_make_caller_wait(self):
+        """invalidate 后后台刷新进行中时，调用方立即拿旧值返回，不排队等锁。"""
+        self.uc._DATA = [{"Id": "u1", "Name": "old"}]
+        self.uc._TS = 0.0
+        self.uc._REFRESH_LOCK.acquire()
+        try:
+            t0 = time.time()
+            with mock.patch.object(self.uc.media_api, "get") as g:
+                data, err = self.uc.get_users()
+            self.assertLess(time.time() - t0, 0.5)
+            self.assertIsNone(err)
+            self.assertEqual(data[0]["Name"], "old")
+            g.assert_not_called()
+        finally:
+            self.uc._REFRESH_LOCK.release()
+
+    def test_peek_admin_id_reads_cache_without_network(self):
+        self.uc._DATA = [
+            {"Id": "u1", "Name": "a", "Policy": {}},
+            {"Id": "u2", "Name": "root", "Policy": {"IsAdministrator": True}},
+        ]
+        with mock.patch.object(self.uc.media_api, "get") as g:
+            self.assertEqual(self.uc.peek_admin_id(), "u2")
+            self.assertEqual(self.uc.peek_admin_id(2), "", "追新无缓存返回空")
+        g.assert_not_called()
+
     def test_invalidate_forces_refresh(self):
         self.uc._DATA = [{"Id": "u1", "Name": "old"}]
         self.uc._TS = time.time()
@@ -11403,6 +11441,27 @@ class BotSlowReplyMitigationTest(unittest.TestCase):
             self.assertFalse(BU._emby_admin("c1"))
         rget.assert_not_called()
         BU._emby_admin_cache.clear()
+
+    def test_playback_guard_polls_less_often_and_tolerates_slow_sessions(self):
+        import inspect
+        from app.services import playback_guard as PG
+        sig = inspect.signature(PG.start_monitor)
+        self.assertGreaterEqual(sig.parameters["interval"].default, 15.0,
+                                "兜底轮询不能 5s 一次打爆弱 Emby（/Sessions 每次 500KB+）")
+        sig2 = inspect.signature(PG._fetch_sessions)
+        self.assertGreaterEqual(sig2.parameters["timeout"].default, 5.0,
+                                "常规台 /Sessions 正常要 5s+，4s 超时必然反复失败")
+
+    def test_get_admin_id_prefers_users_cache(self):
+        from app.services import bot_service as BS
+        from app.core import users_cache as uc
+        BS._ADMIN_ID_CACHE.clear()
+        with mock.patch.object(BS, "_emby_conn", return_value=("http://e", "key123456")), \
+                mock.patch.object(uc, "peek_admin_id", return_value="a1"), \
+                mock.patch.object(BS.requests, "get") as rget:
+            self.assertEqual(BS.get_admin_id(1), "a1")
+        rget.assert_not_called()
+        BS._ADMIN_ID_CACHE.clear()
 
     def test_tgnet_rotate_keeps_pool_ttl(self):
         from app.services.bot_service import tgnet

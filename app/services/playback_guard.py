@@ -418,7 +418,7 @@ def stop_session(which, session_id) -> bool:
     return _session_post(which, f"/Sessions/{sid}/Playing/Stop")
 
 
-def _fetch_sessions(which, timeout=4.0):
+def _fetch_sessions(which, timeout=6.0):
     """拉取某台 Emby 的会话列表；失败/未配置返回 None（调用方据此不误判断开）。"""
     host, key = _raw_host_key(which)
     if not host or not key:
@@ -860,8 +860,13 @@ def scan_and_enforce(now=None, sessions_map=None) -> dict:
         _SCAN_LOCK.release()
 
 
-def start_monitor(interval: float = 5.0):
-    """兜底轮询线程：webhook 漏事件/超限状态也能在数秒内被处置。"""
+def start_monitor(interval: float = 20.0):
+    """兜底轮询线程：webhook 漏事件/超限状态也能在数秒内被处置。
+
+    间隔从 5s 放宽到 20s：/Sessions 每次要 Emby 序列化 500KB+，常规台弱机
+    5s 一轮会让 Emby 常年处于高负载、反而拖慢所有 bot 命令；实时性靠 webhook，
+    周期扫描只做兜底（webhook 正常时占位表已实时更新）。
+    """
     global _MONITOR_STARTED
     if _MONITOR_STARTED:
         return
