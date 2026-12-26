@@ -154,6 +154,19 @@ def init_db():
         try: c.execute("CREATE INDEX IF NOT EXISTS idx_card_batch ON redeem_cards(batch)")
         except: pass
 
+        # ===== 播放并发守卫：同一面板账号的常规+追新两个 Emby 账号共享名额 =====
+        # 同一 session 重复事件按主键更新不重复占用；disconnected_at 用于断开十分钟后释放
+        c.execute('''CREATE TABLE IF NOT EXISTS playback_slots (
+            which INTEGER NOT NULL, session_id TEXT NOT NULL,
+            account_key TEXT NOT NULL DEFAULT '', user_id TEXT DEFAULT '',
+            username TEXT DEFAULT '', device_id TEXT DEFAULT '', item_id TEXT DEFAULT '',
+            started_at REAL, last_seen REAL, disconnected_at REAL,
+            PRIMARY KEY (which, session_id))''')
+        try: c.execute("CREATE INDEX IF NOT EXISTS idx_playback_slots_acct ON playback_slots(account_key)")
+        except: pass
+        try: c.execute("CREATE INDEX IF NOT EXISTS idx_playback_slots_disc ON playback_slots(disconnected_at)")
+        except: pass
+
         # ===== 公告中心：后台发布，门户与 TG 同步 =====
         c.execute('''CREATE TABLE IF NOT EXISTS announcements (
             id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, content TEXT,

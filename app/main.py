@@ -128,6 +128,12 @@ async def lifespan(app: FastAPI):
     bot.start()
     # 🔥 唤醒风控天眼
     start_risk_monitor()
+    # ▶️ 播放并发守卫：同账号常规+追新合计限额，先校验再放行；断开 10 分钟释放
+    try:
+        from app.services import playback_guard as _pg
+        _pg.start_monitor()
+    except Exception as _e:
+        print(f"[播放并发] 守卫启动失败（不影响启动）: {_e}")
     # 🔥 客户端封禁守护 + 到期自动停用
     start_enforcer()
     # 🔥 预热 /Users（1.7MB / 约 1.9s）：用户页和报表都靠它，

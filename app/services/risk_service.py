@@ -392,117 +392,25 @@ def scan_playbacks_and_alert():
 
 
 def _scan_once():
-    host = cfg.get("emby_host", "").rstrip('/')
-    api_key = cfg.get("emby_api_key", "")
-    if not host or not api_key: return
+    """并发口径统一交给 playback_guard：同一面板账号的常规 + 追新两个 Emby
+    账号合计计数，共享一个同时播放上限；超限时踢出全部设备 + 暂停 + 提示。
 
+    不再按单个 raw_uid 各自限额（旧口径会出现 2+2=4），也不再因并发越界封号。
+    """
     try:
-        # 上游抖动时这里返回 None（内部已重试+熔断+日志限流），本轮按空数据跳过。
-        res = resilient_get(f"{host}/emby/Sessions",
-                            headers={"X-Emby-Token": api_key},
-                            timeout=(4.0, 12.0), retries=1, key="risk-sessions")
-        if res is None or res.status_code != 200: return
-        sessions = res.json()
-
-        active_playbacks = {}
-        for s in sessions:
-            item = s.get("NowPlayingItem") or {}
-            if not item or item.get("MediaType") != "Video": continue
-            if _is_paused(s): continue          # 暂停不计入并发
-            uid = s.get("UserId")
-            if not uid: continue
-            active_playbacks.setdefault(uid, []).append(s)
-
-        # 按设备去重：同账号同一设备残留多条会话只算一路
-        for uid in active_playbacks:
-            active_playbacks[uid] = _dedupe_sessions(active_playbacks[uid])
-
-        global _alerted_sessions
-        global _last_playback_state
-
-        current_alert_fingerprints = set()
-        current_playback_state = {uid: len(ss) for uid, ss in active_playbacks.items()}
-        state_changed = current_playback_state != _last_playback_state
-
-        if active_playbacks and state_changed:
-            logger.info(f"📡 [天眼雷达] 播放并发状态发生更新... 当前有 {len(active_playbacks)} 名用户在看视频。")
-
-        for uid, user_sessions in active_playbacks.items():
-            limit = get_user_concurrent_limit(uid)
-            current_count = len(user_sessions)
-            username = user_sessions[0].get("UserName", "未知用户")
-
-            if current_count != _last_playback_state.get(uid, 0):
-                logger.info(f"   ▶️ 锁定用户: {username} | 当前并发: {current_count} | 专属限额: {limit}")
-
-            # 只有严格超过限额才触发（等于限额是允许的）
-            if current_count > limit:
-                devices_info = []
-                alert_trigger_ids = []
-                for s in user_sessions:
-                    dev_name = s.get("DeviceName", "未知设备")
-                    client = s.get("Client", "未知客户端")
-                    devices_info.append(f"{dev_name} ({client})")
-                    alert_trigger_ids.append(s.get("Id", ""))
-
-                fingerprint = f"{uid}-" + "-".join(sorted(alert_trigger_ids))
-
-                if fingerprint not in _alerted_sessions:
-                    log_risk_action(uid, username, "warn", f"并发超限: 当前 {current_count} / 限额 {limit}")
-                    devices_text = "\n".join([f"  🔸 {d}" for d in devices_info])
-                    logger.warning(f"🚨 [风控执行] 发现越界！立即通过总线呼叫机器人发送警报！")
-
-                    bus.publish("notify.risk.alert", {
-                        "user_id": uid,
-                        "username": username,
-                        "current": current_count,
-                        "limit": limit,
-                        "devices_info": devices_text
-                    })
-                    # ⚡ 告警之后按配置自动处置：off 只告警；ban/kick 才动手。
-                    # 只有处置「成功」才写入去重集；失败则下一轮重试，避免一次网络抖动
-                    # 让这批会话被永久放行。
-                    handled = False
-                    try:
-                        result = auto_enforce(uid, username, user_sessions, limit)
-                        action = (result or {}).get("action")
-                        if action in (None, "off"):
-                            handled = True  # 只告警模式，无需重试处置
-                        elif action == "ban":
-                            handled = bool((result or {}).get("success"))
-                        elif action == "kick":
-                            handled = (result or {}).get("kicked", 0) > 0
-                    except Exception as e:
-                        logger.error(f"[风控] 自动处置异常: {e}")
-                    if handled:
-                        current_alert_fingerprints.add(fingerprint)
-                    else:
-                        logger.warning(f"[风控] {username} 处置未成功，保留指纹以便下轮重试")
-                else:
-                    if state_changed:
-                        logger.info(f"⚠️ [风控防抖] {username} 的这批设备已在处置中，忽略重复报警...")
-
-        # 更新记忆体状态：只保留已成功处置的指纹
-        _alerted_sessions.clear()
-        _alerted_sessions.update(current_alert_fingerprints)
-        _last_playback_state = current_playback_state
-
+        from app.services import playback_guard as _pg
+        _pg.scan_and_enforce()
     except Exception as e:
-        # 网络类错误已经在 resilient_get 里限流记过；到这里的是解析/业务异常，
-        # 同样 5 分钟最多记一条，避免一个坏数据把日志刷满。
         now = time.time()
         if now - _last_err_log[0] >= 300:
             _last_err_log[0] = now
             logger.error(f"[风控天眼] 扫描异常: {type(e).__name__}: {e}")
 
 def _on_playback_start(data):
-    # 立即扫描一次（尽早拦截），再短延迟复核一次（等 Emby session 完全注册/并发成军）。
-    # 多个 playbackstart 事件会各起一个线程，由 scan 内的非阻塞锁保证不会重复处置。
-    def quick_scan():
-        scan_playbacks_and_alert()
-        time.sleep(1.5)
-        scan_playbacks_and_alert()
-    threading.Thread(target=quick_scan, daemon=True).start()
+    # 播放并发守卫已在 webhook 路由内同步完成「启动前校验/超限处置」，
+    # 这里不再为每个 playback.start 额外触发全量 /Sessions 扫描（避免重复拉取）；
+    # 漏事件/超限状态的兜底由 playback_guard 的 5 秒周期扫描负责。
+    return
 
 def _risk_monitor_loop():
     while True:

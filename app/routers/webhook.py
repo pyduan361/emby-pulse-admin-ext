@@ -76,6 +76,15 @@ async def emby_webhook(request: Request):
         event = data.get("Event", "").lower().strip()
         if event: logger.info(f"🔔 触发事件: {event}")
 
+        # 1.5 播放并发守卫：启动前按同账号两台 Emby 合计校验；超限立即停止/暂停并弹提示
+        # 放到线程池执行，避免 Emby 会话接口抖动时阻塞主事件循环（webhook 本身是 async）
+        try:
+            from starlette.concurrency import run_in_threadpool
+            from app.services import playback_guard as _pg
+            await run_in_threadpool(_pg.handle_webhook_event, event, data)
+        except Exception as _e:
+            logger.warning(f"[播放并发] webhook 处理异常: {_e}")
+
         # 2. 彻底解耦：不再调 bot，而是发布到事件总线
         bus.publish("webhook.received", event, data)
 

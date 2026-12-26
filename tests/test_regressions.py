@@ -6514,33 +6514,13 @@ class ConcurrentPlayBanTest(unittest.TestCase):
         self.assertEqual(len(_dedupe_sessions(ss)), 2)
 
     def test_scan_count_excludes_paused_and_dupes(self):
+        """并发扫描已统一委托 playback_guard（按同账号两台合计计数，不再逐 raw_uid 封号）。"""
         from app.services import risk_service as R
-        # 4 路会话：设备 d1 两条(其一暂停)、d2 一条、d3 暂停 -> 有效 2 路
-        ss = self._sessions(4, devices=["d1", "d1", "d2", "d3"], paused=(1, 3))
-        fake_res = mock.Mock()
-        fake_res.status_code = 200
-        fake_res.json.return_value = ss
-        seen = {}
-        with mock.patch.object(R, "resilient_get", return_value=fake_res), \
-             mock.patch.object(R, "get_user_concurrent_limit", return_value=3), \
-             mock.patch.object(R, "auto_enforce", side_effect=lambda u, n, s, l: (seen.__setitem__("sessions", s) or {"action": "off"})), \
-             mock.patch.object(R, "bus"), \
-             mock.patch.object(R.cfg, "get", side_effect=lambda k, d=None: "u1" if k == "emby_host" else ("k" if k == "emby_api_key" else d)):
-            # limit=3，有效 2 路不超限，auto_enforce 不该被调用
-            R._alerted_sessions.clear()
+        from app.services import playback_guard as PG
+        with mock.patch.object(PG, "scan_and_enforce", return_value={"action": "ok", "enforced": []}) as sc:
             R._scan_once()
-            self.assertNotIn("sessions", seen, "2 路有效并发不应触发处置")
-
-        # 同样数据，limit=1 -> 2 路超限，交给 auto_enforce 的会话应是去重后的 2 路
-        seen.clear()
-        with mock.patch.object(R, "resilient_get", return_value=fake_res), \
-             mock.patch.object(R, "get_user_concurrent_limit", return_value=1), \
-             mock.patch.object(R, "auto_enforce", side_effect=lambda u, n, s, l: (seen.__setitem__("sessions", s) or {"action": "off"})), \
-             mock.patch.object(R, "bus"), \
-             mock.patch.object(R.cfg, "get", side_effect=lambda k, d=None: "u1" if k == "emby_host" else ("k" if k == "emby_api_key" else d)):
-            R._alerted_sessions.clear()
             R._scan_once()
-            self.assertEqual(len(seen["sessions"]), 2)
+        self.assertEqual(sc.call_count, 2)
 
     # ---- 处置链路 ----
     def test_auto_enforce_ban_kicks_each_session(self):
@@ -6580,21 +6560,296 @@ class ConcurrentPlayBanTest(unittest.TestCase):
         self.assertEqual(res["kicked"], 0)
 
     def test_scan_retry_after_failed_ban(self):
+        """扫描异常（上游抖动等）不会抛出，后续轮次仍会继续执行守卫扫描。"""
         from app.services import risk_service as R
-        ss = self._sessions(3)
-        fake_res = mock.Mock(); fake_res.status_code = 200; fake_res.json.return_value = ss
-        calls = []
-        def _cfg(k, d=None):
-            return "ban" if k == "risk_auto_action" else ("u1" if k == "emby_host" else ("k" if k == "emby_api_key" else d))
-        # 第 1 轮 ban 失败，第 2 轮 ban 成功；两轮都应真正调用 auto_enforce（失败未被去重屏蔽）
-        with mock.patch.object(R, "resilient_get", return_value=fake_res), \
-             mock.patch.object(R, "get_user_concurrent_limit", return_value=2), \
-             mock.patch.object(R, "auto_enforce", side_effect=[{"action": "ban", "success": False, "kicked": 0}, {"action": "ban", "success": True, "kicked": 3}]) as enf, \
-             mock.patch.object(R, "bus"), \
-             mock.patch.object(R.cfg, "get", side_effect=_cfg):
-            R._alerted_sessions.clear(); R._scan_once()
+        from app.services import playback_guard as PG
+        with mock.patch.object(PG, "scan_and_enforce", side_effect=RuntimeError("boom")):
             R._scan_once()
-        self.assertEqual(enf.call_count, 2, "首次封禁失败后下一轮必须重试，不能被去重集永久放行")
+        with mock.patch.object(PG, "scan_and_enforce", return_value={"action": "ok", "enforced": []}) as sc:
+            R._scan_once()
+        self.assertEqual(sc.call_count, 1)
+
+
+class PlaybackConcurrencyGuardTest(unittest.TestCase):
+    """播放并发限制：同一面板账号（常规+追新两个账号）共享一个全局同时播放上限。
+
+    · 合计上限默认 2（不是每个账号各 2，也不是 2+2）；
+    · 启动前校验：新增会超限则不得启动 + 播放端提示「超出并发限制」；
+    · 合计已超限：立即踢出全部设备 + 暂停所有播放 + 同样提示；
+    · 正常结束 / 暂停立即释放；会话断开保留 10 分钟后释放；同设备/同会话不重复占用。
+    """
+
+    def setUp(self):
+        import sqlite3 as _s
+        import tempfile
+        from app.core import database as D
+        from app.core.config import cfg
+        from app.services import playback_guard as PG
+        self.PG = PG
+        fd, self.db_path = tempfile.mkstemp(prefix="ep_playguard_", suffix=".db")
+        os.close(fd)
+        conn = _s.connect(self.db_path)
+        conn.executescript(
+            """
+            CREATE TABLE emby_user_links (
+                name TEXT PRIMARY KEY, name_key TEXT, emby1_id TEXT,
+                emby2_id TEXT, primary_id TEXT, updated_at TEXT);
+            CREATE TABLE users_meta (user_id TEXT PRIMARY KEY, max_concurrent INTEGER);
+            CREATE TABLE risk_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT, username TEXT,
+                action TEXT, reason TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP);
+            INSERT INTO emby_user_links VALUES ('alice','alice','e1','e2','e1','');
+            """
+        )
+        conn.commit()
+        conn.close()
+        p = mock.patch.object(D, "DB_PATH", self.db_path)
+        p.start()
+        self.addCleanup(p.stop)
+        p = mock.patch.object(
+            PG, "_canon",
+            side_effect=lambda uid: {"e1": "e1", "e2": "e1"}.get(str(uid), str(uid)),
+        )
+        p.start()
+        self.addCleanup(p.stop)
+        p = mock.patch.object(
+            PG, "_members",
+            side_effect=lambda c: ["e1", "e2"] if str(c) == "e1" else [str(c)],
+        )
+        p.start()
+        self.addCleanup(p.stop)
+        _orig_get = cfg.get
+
+        def _fake_cfg_get(k, d=None):
+            if k == "default_max_concurrent":
+                return 2
+            return _orig_get(k, d)
+
+        p = mock.patch.object(cfg, "get", side_effect=_fake_cfg_get)
+        p.start()
+        self.addCleanup(p.stop)
+        p = mock.patch("app.services.risk_service.log_risk_action")
+        self._log = p.start()
+        self.addCleanup(p.stop)
+        PG._SCHEMA_READY.discard(self.db_path)
+        PG._DENIED.clear()
+        PG._ENFORCE_LAST.clear()
+        PG._SYNC_AT.clear()
+
+    def tearDown(self):
+        try:
+            os.remove(self.db_path)
+        except Exception:
+            pass
+
+    def _sess(self, sid, uid, device, paused=False):
+        return {
+            "Id": sid, "UserId": uid, "UserName": "alice", "DeviceId": device,
+            "PlayState": {"IsPaused": paused},
+            "NowPlayingItem": {"Id": "m1", "MediaType": "Video", "Name": "电影"},
+        }
+
+    # ---------- 1. 两账号合计上限 = 2，不是 2+2 ----------
+    def test_two_accounts_share_one_global_limit_of_2(self):
+        PG = self.PG
+        # 即使两台各自都写了 max_concurrent=2，也必须按合计 2 算，不是 4
+        conn = __import__("sqlite3").connect(self.db_path)
+        conn.execute("INSERT OR REPLACE INTO users_meta VALUES ('e1', 2)")
+        conn.execute("INSERT OR REPLACE INTO users_meta VALUES ('e2', 2)")
+        conn.commit()
+        conn.close()
+        r1 = PG.acquire_slot(1, "s1", "e1", device_id="d1", now=1000)
+        self.assertTrue(r1["allowed"])
+        self.assertEqual((r1["count"], r1["limit"]), (1, 2))
+        r2 = PG.acquire_slot(2, "s2", "e2", device_id="d2", now=1001)
+        self.assertTrue(r2["allowed"], "常规 1 路 + 追新 1 路 = 2 应允许")
+        self.assertEqual(r2["count"], 2)
+        r3 = PG.acquire_slot(1, "s3", "e1", device_id="d3", now=1002)
+        self.assertFalse(r3["allowed"], "再新增第 3 路必须拒绝")
+        self.assertEqual(r3["reason"], "超出并发限制")
+        self.assertEqual((r3["count"], r3["limit"]), (2, 2))
+        # 同一会话重复事件不重复占用
+        r1b = PG.acquire_slot(1, "s1", "e1", device_id="d1", now=1003)
+        self.assertTrue(r1b["allowed"])
+        self.assertEqual(PG.active_count("e1", now=1004)["count"], 2)
+
+    # ---------- 2. 启动前校验：拒绝 + 提示「超出并发限制」----------
+    def test_webhook_start_denied_shows_message_and_stops_new_session(self):
+        PG = self.PG
+        PG.acquire_slot(1, "s1", "e1", device_id="d1", now=1000)
+        PG.acquire_slot(2, "s2", "e2", device_id="d2", now=1001)
+        calls = []
+
+        def fake_post(which, path, payload=None, timeout=3.0):
+            calls.append((int(which), path, payload))
+            return True
+
+        with mock.patch.object(PG, "_session_post", side_effect=fake_post):
+            res = PG.handle_webhook_event("playback.start", {
+                "_Which": 1,
+                "Session": {"Id": "s3", "UserId": "e1", "DeviceId": "d3",
+                            "PlayState": {"IsPaused": False}},
+                "Item": {"Id": "m3", "MediaType": "Video"},
+            })
+        self.assertEqual(res["action"], "denied")
+        self.assertEqual(res["reason"], "超出并发限制")
+        paths = [(w, p) for w, p, _ in calls]
+        self.assertIn((1, "/Sessions/s3/Command"), paths)
+        self.assertIn((1, "/Sessions/s3/Playing/Stop"), paths)
+        cmd = next(pl for _w, pth, pl in calls if pth == "/Sessions/s3/Command")
+        self.assertIn("超出并发限制", cmd["Arguments"]["Text"])
+        # 被拒会话不占名额，原有两路不受影响
+        self.assertEqual(PG.active_count("e1", now=1002)["count"], 2)
+        self.assertEqual(
+            [c for c in calls if c[1].endswith("/Playing/Stop") and "s1" in c[1]], [],
+            "拒绝新播放不应踢掉已有合法播放",
+        )
+
+    def test_start_precheck_counts_live_sessions_across_both_emby_even_without_slots(self):
+        """名额表还没记录历史播放（漏事件/刚部署）时，启动前也要按两台实时会话合计校验。"""
+        PG = self.PG
+        calls = []
+
+        def fake_fetch(which, timeout=6.0):
+            if int(which) == 1:
+                return [self._sess("live1", "e1", "d1")]
+            if int(which) == 2:
+                return [self._sess("live2", "e2", "d2")]
+            return None
+
+        with mock.patch.object(PG, "_fetch_sessions", side_effect=fake_fetch), \
+             mock.patch.object(PG, "_session_post",
+                               side_effect=lambda w, p, payload=None, timeout=3.0: calls.append((w, p, payload)) or True):
+            res = PG.handle_webhook_event("playback.start", {
+                "_Which": 1,
+                "Session": {"Id": "s3", "UserId": "e1", "DeviceId": "d3",
+                            "PlayState": {"IsPaused": False}},
+                "Item": {"Id": "m3", "MediaType": "Video"},
+            })
+        self.assertEqual(res["action"], "denied")
+        self.assertEqual(res["reason"], "超出并发限制")
+        self.assertIn((1, "/Sessions/s3/Playing/Stop"),
+                      [(w, p) for w, p, _ in calls])
+        # 实时会话已被对齐进名额表（两台合计 2），且没有误踢已有合法会话
+        self.assertEqual(PG.active_count("e1", now=time.time() + 1)["count"], 2)
+        self.assertEqual(
+            [(w, p) for w, p, _ in calls if "/Sessions/live" in p], []
+        )
+
+    def test_webhook_start_allowed_when_under_limit(self):
+        PG = self.PG
+        PG.acquire_slot(1, "s1", "e1", device_id="d1", now=1000)
+        calls = []
+        with mock.patch.object(PG, "_session_post",
+                               side_effect=lambda w, p, payload=None, timeout=3.0: calls.append(p) or True):
+            res = PG.handle_webhook_event("playback.start", {
+                "_Which": 2,
+                "Session": {"Id": "s2", "UserId": "e2", "DeviceId": "d2",
+                            "PlayState": {"IsPaused": False}},
+                "Item": {"Id": "m2", "MediaType": "Video"},
+            })
+        self.assertEqual(res["action"], "allowed")
+        self.assertEqual(calls, [])
+        self.assertEqual(PG.active_count("e1", now=1001)["count"], 2)
+
+    # ---------- 3. 检测到合计超过 2：踢出全部设备 + 暂停 + 提示 ----------
+    def test_scan_over_limit_kicks_and_pauses_all_devices_with_message(self):
+        PG = self.PG
+        ss1 = [self._sess("s1", "e1", "d1"), self._sess("s3", "e1", "d3")]
+        ss2 = [self._sess("s2", "e2", "d2")]
+        calls = []
+
+        def fake_post(which, path, payload=None, timeout=3.0):
+            calls.append((int(which), path, payload))
+            return True
+
+        with mock.patch.object(PG, "_session_post", side_effect=fake_post):
+            out = PG.scan_and_enforce(now=2000, sessions_map={1: ss1, 2: ss2})
+        self.assertEqual(len(out.get("enforced") or []), 1, out)
+        ent = out["enforced"][0]
+        self.assertEqual((ent["count"], ent["limit"]), (3, 2))
+        # 所有设备（两台账号、三条会话）都必须收到提示 + 暂停 + 踢出
+        for which, sid in ((1, "s1"), (1, "s3"), (2, "s2")):
+            self.assertIn((which, f"/Sessions/{sid}/Command"), [(w, p) for w, p, _ in calls])
+            self.assertIn((which, f"/Sessions/{sid}/Playing/Pause"), [(w, p) for w, p, _ in calls])
+            self.assertIn((which, f"/Sessions/{sid}/Playing/Stop"), [(w, p) for w, p, _ in calls])
+            cmd = next(pl for w, p, pl in calls if w == which and p == f"/Sessions/{sid}/Command")
+            self.assertIn("超出并发限制", cmd["Arguments"]["Text"])
+        # 处置后名额清空，避免重复占用
+        self.assertEqual(PG.active_count("e1", now=2001)["count"], 0)
+
+    # ---------- 4. 释放：正常结束 / 暂停 -> 立即；断开 -> 10 分钟后 ----------
+    def test_release_on_stop_pause_and_disconnect_after_10_minutes(self):
+        PG = self.PG
+        PG.acquire_slot(1, "s1", "e1", device_id="d1", now=1000)
+        PG.acquire_slot(2, "s2", "e2", device_id="d2", now=1000)
+        # 正常结束事件：立即释放
+        with mock.patch.object(PG, "_session_post", return_value=True):
+            res = PG.handle_webhook_event("playback.stop", {
+                "_Which": 1,
+                "Session": {"Id": "s1", "UserId": "e1", "DeviceId": "d1"},
+            })
+        self.assertEqual(res["action"], "released")
+        self.assertTrue(PG.acquire_slot(1, "s3", "e1", device_id="d3", now=1010)["allowed"])
+        # 暂停事件：立即释放（恢复播放需要重新校验）
+        with mock.patch.object(PG, "_session_post", return_value=True):
+            PG.handle_webhook_event("playback.pause", {
+                "_Which": 2,
+                "Session": {"Id": "s2", "UserId": "e2", "DeviceId": "d2"},
+            })
+        self.assertEqual(PG.active_count("e1", now=1011)["count"], 1)
+        self.assertTrue(PG.acquire_slot(2, "s4", "e2", device_id="d2", now=1020)["allowed"])
+        # 会话断开：s4 从追新会话列表消失，10 分钟内仍占名额
+        PG.scan_and_enforce(now=1030, sessions_map={
+            1: [self._sess("s3", "e1", "d3")],
+            2: [],
+        })
+        self.assertEqual(PG.active_count("e1", now=1030)["count"], 2,
+                         "断开 10 分钟内仍保留名额")
+        denied = PG.acquire_slot(1, "s5", "e1", device_id="d5", now=1030 + 599)
+        self.assertFalse(denied["allowed"], "未满 10 分钟不释放")
+        allowed = PG.acquire_slot(1, "s5", "e1", device_id="d5", now=1030 + 601)
+        self.assertTrue(allowed["allowed"], "断开满 10 分钟必须释放且可重新播放")
+        self.assertEqual(allowed["count"], 2)
+
+    # ---------- 5. 计数准确：同设备多会话只算一路；暂停释放；轮询对账不重复 ----------
+    def test_same_device_dedupes_and_paused_session_releases(self):
+        PG = self.PG
+        r1 = PG.acquire_slot(1, "s1", "e1", device_id="d1", now=1000)
+        self.assertEqual(r1["count"], 1)
+        r2 = PG.acquire_slot(1, "s2", "e1", device_id="d1", now=1001)
+        self.assertTrue(r2["allowed"])
+        self.assertEqual(r2["count"], 1, "同一设备多条会话只算一路，不重复占用")
+        r3 = PG.acquire_slot(1, "s3", "e1", device_id="d2", now=1002)
+        self.assertTrue(r3["allowed"])
+        self.assertEqual(r3["count"], 2)
+        r4 = PG.acquire_slot(1, "s4", "e1", device_id="d3", now=1003)
+        self.assertFalse(r4["allowed"])
+        # 对账发现 s3 暂停 → 立即释放名额；s1/s2 同设备仍只占 1 路
+        PG.scan_and_enforce(now=1010, sessions_map={
+            1: [self._sess("s1", "e1", "d1"), self._sess("s2", "e1", "d1"),
+                self._sess("s3", "e1", "d2", paused=True)],
+            2: [],
+        })
+        self.assertEqual(PG.active_count("e1", now=1011)["count"], 1)
+        r5 = PG.acquire_slot(1, "s5", "e1", device_id="d3", now=1012)
+        self.assertTrue(r5["allowed"], "暂停释放后应能再占一路（合计回到 2）")
+        self.assertEqual(r5["count"], 2)
+
+    # ---------- 6. 入口接线：webhook 路由调用守卫；后台定时兜底启动 ----------
+    def test_webhook_and_lifespan_are_wired_to_guard(self):
+        wh = self._read("app", "routers", "webhook.py")
+        self.assertIn("playback_guard", wh)
+        self.assertIn("handle_webhook_event, event, data", wh)
+        main = self._read("app", "main.py")
+        self.assertIn("playback_guard", main)
+        self.assertIn("start_monitor()", main)
+        db_py = self._read("app", "core", "database.py")
+        self.assertIn("CREATE TABLE IF NOT EXISTS playback_slots", db_py)
+
+    def _read(self, *parts):
+        with open(os.path.join(APP_ROOT, *parts), encoding="utf-8") as f:
+            return f.read()
 
 
 class ClientControlVisibilityTest(unittest.TestCase):
