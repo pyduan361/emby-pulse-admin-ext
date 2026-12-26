@@ -6440,6 +6440,15 @@ class MultiEmbyAdminOpsTest(unittest.TestCase):
                   "setCategory('fresh')", "userCategory", "aria-selected", "syncCategoryTabs",
                   "id=\"batch-scope-label\"", "category: currentCategory", "仅作用于"):
             self.assertIn(k, users_tpl)
+        # 分类芯片计数必须按当前类别统计（不再用全量 users.length），切类别同步
+        for k in ("const catUsers = users.filter(u => userCategory(u) === currentCategory);",
+                  "setN('chip-n-all', catUsers.length)",
+                  "setN('chip-n-bound', nBound)",
+                  "setN('chip-n-unbound', catUsers.length - nBound)",
+                  "类别暂无用户",
+                  "const catTotal = currentCategory === 'common' ? nCommon"):
+            self.assertIn(k, users_tpl)
+        self.assertNotIn("setN('chip-n-all', users.length)", users_tpl)
         # 配置弹窗内不再按常规/追新拆分类型；保存目标由用户类别决定
         for gone in ("edit-source-switch", "switchEditSource", "revertEditSource",
                      "editSrcCache", "保存本台配置"):

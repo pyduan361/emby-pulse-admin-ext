@@ -906,9 +906,20 @@ function syncCategoryTabs() {
     });
     const hint = document.getElementById('category-hint');
     if (hint) {
+        const _catTip = currentCategory === 'common' ? '常规台与追新台都有账号'
+            : (currentCategory === 'regular' ? '仅在常规台有账号' : '仅在追新台有账号');
         hint.textContent = '当前仅展示「' + (CATEGORY_LABELS[currentCategory] || '常规')
-            + '」类别 Emby 用户；批量操作只作用于当前类别';
+            + '」类别（' + _catTip + '）Emby 用户；批量操作只作用于当前类别';
     }
+    const _catTitles = {
+        common: '同时拥有常规与追新两台账号的用户',
+        regular: '仅在常规台有账号、追新台没有的用户',
+        fresh: '仅在追新台有账号、常规台没有的用户'
+    };
+    ['common', 'regular', 'fresh'].forEach(cat => {
+        const b = document.getElementById('cat-btn-' + cat);
+        if (b) b.title = _catTitles[cat];
+    });
 }
 
 function scheduleRenderUsers() {
@@ -950,25 +961,27 @@ function renderUsers() {
     const searchQ = document.getElementById('search-input').value.toLowerCase().trim();
     const sortOpt = document.getElementById('sort-select').value;
 
-    const nValid = users.filter(u => u.StatusCat === 'normal' || u.StatusCat === 'expiring').length;
-    const nExpiring = users.filter(u => u.StatusCat === 'expiring').length;
-    const nExpired = users.filter(u => u.StatusCat === 'expired').length;
-    const nDisabled = users.filter(u => u.StatusCat === 'disabled').length;
-    const nVip = users.filter(u => u.IsVIP).length;
-    const nBound = users.filter(u => !!u.TgChatId).length;
-    const nAdmin = users.filter(u => u.IsAdmin).length;
     const nCommon = users.filter(u => userCategory(u) === 'common').length;
     const nRegular = users.filter(u => userCategory(u) === 'regular').length;
     const nFresh = users.filter(u => userCategory(u) === 'fresh').length;
+    // 分类芯片（全部/已绑定/未绑定/会员有效/…）只统计当前类别，切类别时跟着同步
+    const catUsers = users.filter(u => userCategory(u) === currentCategory);
+    const nValid = catUsers.filter(u => u.StatusCat === 'normal' || u.StatusCat === 'expiring').length;
+    const nExpiring = catUsers.filter(u => u.StatusCat === 'expiring').length;
+    const nExpired = catUsers.filter(u => u.StatusCat === 'expired').length;
+    const nDisabled = catUsers.filter(u => u.StatusCat === 'disabled').length;
+    const nVip = catUsers.filter(u => u.IsVIP).length;
+    const nBound = catUsers.filter(u => !!u.TgChatId).length;
+    const nAdmin = catUsers.filter(u => u.IsAdmin).length;
 
     const setN = (id, v) => { const el = document.getElementById(id); if (el) el.innerText = v; };
     setN('cat-n-common', nCommon);
     setN('cat-n-regular', nRegular);
     setN('cat-n-fresh', nFresh);
     syncCategoryTabs();
-    setN('chip-n-all', users.length);
+    setN('chip-n-all', catUsers.length);
     setN('chip-n-bound', nBound);
-    setN('chip-n-unbound', users.length - nBound);
+    setN('chip-n-unbound', catUsers.length - nBound);
     setN('chip-n-valid', nValid);
     setN('chip-n-expiring', nExpiring);
     setN('chip-n-expired', nExpired);
@@ -1177,11 +1190,22 @@ function renderUsers() {
 
     // 只渲染当前视口可见的列表：另一套（桌面表格 / 移动卡片）在隐藏状态下仍会占用大量 DOM 节点，
     // 手机端用户量大时会明显拖慢滚动；跨断点（如旋屏）时由下方 matchMedia 监听重新渲染。
+    // 当前类别本身没有用户时（例如所有账号都在两台 Emby 上 → 全部归入通用），
+    // 不再只显示一句「无符合条件的用户」，而是说明分类口径，避免误以为数据丢失
+    const catTotal = currentCategory === 'common' ? nCommon : (currentCategory === 'regular' ? nRegular : nFresh);
+    const catName = CATEGORY_LABELS[currentCategory] || '常规';
+    const emptyText = catTotal === 0
+        ? ('「' + catName + '」类别暂无用户：当前 ' + users.length + ' 个账号中，'
+            + (currentCategory === 'regular'
+                ? ('没有「仅在常规台」的账号（通用 ' + nCommon + ' / 追新 ' + nFresh + '）')
+                : ('没有「仅在追新台」的账号（通用 ' + nCommon + ' / 常规 ' + nRegular + '）'))
+            + '；两台 Emby 都有账号的用户归入「通用」')
+        : '无符合条件的用户';
     if (mobileView) {
         desktopBody.innerHTML = '';
-        mobileBody.innerHTML = mobileHtml || '<div class="text-center py-8 text-gray-400 text-[13px]">无符合条件的用户</div>';
+        mobileBody.innerHTML = mobileHtml || '<div class="text-center py-8 text-gray-400 text-[13px] px-6 leading-relaxed">' + escHtml(emptyText) + '</div>';
     } else {
-        desktopBody.innerHTML = desktopHtml || '<tr><td colspan="11" class="text-center py-8 text-gray-400 text-[13px]">无符合条件的用户</td></tr>';
+        desktopBody.innerHTML = desktopHtml || '<tr><td colspan="11" class="text-center py-8 text-gray-400 text-[13px] px-6 leading-relaxed">' + escHtml(emptyText) + '</td></tr>';
         mobileBody.innerHTML = '';
     }
 
