@@ -396,7 +396,15 @@ def request_system_login(data: RequestLoginModel, request: Request):
             try: request.session.pop("member_src", None)
             except Exception: pass
             # 同一个入口：管理员从用户中心登录，也直接拿到后台权限
-            if user_info.get("Policy", {}).get("IsAdministrator"):
+            _is_adm = bool(user_info.get("Policy", {}).get("IsAdministrator"))
+            if _is_adm and which_ok == 2:
+                # 追新台的管理员标记不可单独采信，必须常规台同名账号也是管理员
+                try:
+                    from app.core import emby_multi as _emx
+                    _is_adm = _emx.primary_admin_by_name(user_info.get("Name"))
+                except Exception:
+                    _is_adm = False
+            if _is_adm:
                 request.session["user"] = {
                     "id": canon_uid,
                     "name": user_info.get("Name"),

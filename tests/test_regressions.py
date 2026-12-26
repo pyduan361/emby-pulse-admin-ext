@@ -9027,6 +9027,77 @@ class CreateUserRollbackTest(unittest.TestCase):
         self.assertIn("/emby/Users/nx", delete.call_args[0][0])
 
 
+class AdminPrivilegeGuardTest(unittest.TestCase):
+    """追新 Emby 把全部普通账号误标 IsAdministrator 时，不得把普通用户放行成管理员。"""
+
+    def test_create_user_always_forces_non_admin_policy(self):
+        from app.core import emby_multi as em
+
+        def resp(code=200, data=None):
+            r = mock.Mock(status_code=code)
+            r.json.return_value = data if data is not None else {}
+            return r
+
+        def post_side(url, *a, **kw):
+            if "/Users/New" in url:
+                return resp(200, {"Id": "nx"})
+            return resp(204, {})
+
+        with mock.patch.dict(em.cfg.config, {"emby_host": "http://e1.test", "emby_api_key": "k"}), \
+                mock.patch.object(em, "_fetch_users", return_value=[]), \
+                mock.patch.object(em.requests, "post", side_effect=post_side) as post, \
+                mock.patch.object(em.requests, "get",
+                                  return_value=resp(200, {"Policy": {"IsAdministrator": True, "EnableAllFolders": True}})):
+            ok, uid, st = em._create_user_on(1, "newbie", password="Pulse2026!@",
+                                             policy={"IsAdministrator": True})
+        self.assertTrue(ok)
+        pol_calls = [c for c in post.call_args_list if "/Policy" in c[0][0]]
+        self.assertEqual(len(pol_calls), 1)
+        self.assertIs(pol_calls[0][1]["json"]["IsAdministrator"], False,
+                      "建号写回策略必须强制 IsAdministrator=False，不能继承 Emby 默认/模板")
+
+    def test_bot_emby_admin_only_trusts_primary_emby(self):
+        from app.services import bot_user as BU
+
+        b = {"user_id": "u1", "emby_src": "both", "emby1_id": "u1", "emby2_id": "u2", "username": "normal"}
+
+        def _run(admin_on_e2_only, admin_on_e1):
+            BU._emby_admin_cache.clear()
+
+            def fake_get(url, headers=None, timeout=None):
+                r = mock.Mock(status_code=200)
+                is_e1 = "/emby/Users/u1" in url
+                r.json.return_value = {"Policy": {"IsAdministrator": (admin_on_e1 if is_e1 else admin_on_e2_only)}}
+                return r
+
+            with mock.patch.object(BU, "get_binding", return_value=b), \
+                    mock.patch.object(BU, "_bind_whichs", return_value=[1, 2]), \
+                    mock.patch.object(BU, "_bind_uid", side_effect=lambda bb, w: "u1" if w == 1 else "u2"), \
+                    mock.patch.object(BU, "_emby_base", return_value="http://e.test"), \
+                    mock.patch.object(BU, "_emby_headers", return_value={}), \
+                    mock.patch.object(BU.requests, "get", side_effect=fake_get):
+                return BU._emby_admin("c1")
+
+        self.assertFalse(_run(True, False), "常规台非管理员时，追新台误标管理员不得放行管理菜单")
+        self.assertTrue(_run(True, True), "常规台是管理员时照常放行")
+
+    def test_primary_admin_by_name_only_primary_emby(self):
+        from app.core import emby_multi as em
+        users = [
+            {"Name": "mcqmyxh", "Policy": {"IsAdministrator": False}},
+            {"Name": "sakura", "Policy": {"IsAdministrator": True}},
+        ]
+        with mock.patch("app.core.users_cache.get_users", return_value=(users, None)):
+            self.assertFalse(em.primary_admin_by_name("mcqmyxh"))
+            self.assertTrue(em.primary_admin_by_name("sakura"))
+        with mock.patch("app.core.users_cache.get_users", return_value=(None, "down")):
+            self.assertFalse(em.primary_admin_by_name("sakura"), "常规台不可用时按无权限处理")
+        src = open(os.path.join(APP_ROOT, "app", "routers", "auth.py"), encoding="utf-8").read()
+        self.assertIn("primary_admin_by_name", src)
+        src2 = open(os.path.join(APP_ROOT, "app", "routers", "media_request.py"), encoding="utf-8").read()
+        self.assertIn("primary_admin_by_name", src2)
+
+
 class MemberLinesSourceTest(unittest.TestCase):
     """个人中心「Emby 线路」按账号来源展示：仅常规→面板现有线路，仅追新→追新地址，通用→可切换。"""
     setUp = MultiEmbyMergeTest.setUp

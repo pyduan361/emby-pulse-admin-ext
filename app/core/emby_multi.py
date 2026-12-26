@@ -347,10 +347,16 @@ def _create_user_on(which, name: str, password=None, policy: dict = None, templa
                     policy_obj[k] = v
             policy_obj["IsDisabled"] = False
             policy_obj["LoginAttemptsBeforeLockout"] = -1
+            # 强制普通用户：面板/注册/自助建号创建出来的账号绝不能是管理员。
+            # 某些 Emby 实例的 Users/New 默认会把新账号建成管理员（曾导致追新台
+            # 全部 546 个账号 IsAdministrator=True，普通用户因此进了 Bot 管理菜单、
+            # 还能用追新账号登录面板后台），这里在最终写回策略前无条件压回 False。
+            policy_obj["IsAdministrator"] = False
             if policy:
                 policy_obj.update(policy)
             if extra_policy:
                 policy_obj.update(extra_policy)
+            policy_obj["IsAdministrator"] = False
             if enabled_folders is not None:
                 policy_obj["EnableAllFolders"] = bool(enable_all_folders)
                 policy_obj["EnabledFolders"] = [str(x) for x in (enabled_folders or [])] if not enable_all_folders else []
@@ -538,6 +544,29 @@ def build_register_policy(template_policy=None):
         if "MaxParentalRating" in template_policy:
             policy["MaxParentalRating"] = template_policy["MaxParentalRating"]
     return policy
+
+
+def primary_admin_by_name(username: str) -> bool:
+    """该用户名在常规 Emby 上是否管理员。
+
+    后台管理员身份一律以常规台为准：追新台曾出现全部普通账号被标成管理员，
+    若拿追新台/任意一台的 IsAdministrator 直接判管理员，普通用户就能进管理菜单、
+    甚至用追新账号登录面板后台。查不到（或常规台不可用）时按无权限处理。
+    """
+    nm = str(username or "").strip().lower()
+    if not nm:
+        return False
+    try:
+        from app.core import users_cache as _uc
+        users, err = _uc.get_users()
+        if err or not users:
+            return False
+        for u in users:
+            if str(u.get("Name") or "").strip().lower() == nm:
+                return bool((u.get("Policy") or {}).get("IsAdministrator"))
+    except Exception:
+        pass
+    return False
 
 
 def fetch_template_policy(which, template_id):

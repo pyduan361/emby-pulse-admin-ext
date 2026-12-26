@@ -374,6 +374,15 @@ async def api_login(data: LoginModel, request: Request):
                 uname = user_info.get("Name")
                 img_tag = user_info.get("PrimaryImageTag") or ""
                 is_admin = bool(user_info.get("Policy", {}).get("IsAdministrator", False))
+                if is_admin and which == 2:
+                    # 追新台的管理员标记不可单独采信：必须在常规台同名账号也是管理员。
+                    # 追新台曾把全部普通账号标成管理员，若直接信它，普通用户会以
+                    # 「用追新账号登录」的方式拿到面板后台权限。
+                    try:
+                        from app.core import emby_multi as _emx
+                        is_admin = _emx.primary_admin_by_name(uname)
+                    except Exception:
+                        is_admin = False
 
                 # 同一个入口：管理员进后台，普通会员进主面板的个人中心。
                 # 管理员顺手把 req_user 也写进去，用自己的身份看个人中心时不用再登。

@@ -5372,13 +5372,18 @@ def _emby_admin(cid) -> bool:
 
     这样你自己在 TG 里 /bind 之后，即使没把 chat_id 写进 tg_chat_id 白名单，
     也能用管理菜单——和 Sakura 的「emby 管理员进管理面板」是一个意思。
-    通用账号两台都会查，任意一台是管理员就算。结果缓存 60 秒。
+    管理员身份一律以常规台（which=1）为准：账号在常规台有记录时只查常规台，
+    只有「仅追新」账号才查追新台。追新台历史上出现过全部普通账号被标成
+    IsAdministrator=True 的异常，不能让它单独把人放行成管理员。结果缓存 60 秒。
     """
     b = get_binding(cid)
     if not b:
         return False
+    whichs = _bind_whichs(b)
+    if 1 in whichs:
+        whichs = [1]
     ok = False
-    for w in _bind_whichs(b):
+    for w in whichs:
         uid = _bind_uid(b, w)
         if not uid:
             continue
