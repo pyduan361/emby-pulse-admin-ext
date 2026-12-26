@@ -11928,3 +11928,70 @@ class RequestNotifyYearAndTmdbLinkTest(unittest.TestCase):
         urls = [it[0] for it in tgnet.DOH]
         self.assertTrue(any("1.1.1.1" in u or "8.8.8.8" in u or "223.5.5.5" in u for u in urls),
                         "DoH 必须包含 IP 字面量入口，避免系统 DNS 把 DoH 域名也污染")
+
+
+class BotInteractionPerfTest(unittest.TestCase):
+    """交互提速：/start 横幅复用 file_id 不再每次重传；收到消息/点按钮立即回「正在输入」。"""
+
+    def test_say_photo_caches_file_id_and_reuses(self):
+        from app.services import bot_user as B
+        old_fid = B._BANNER_FILE_ID
+        B._BANNER_FILE_ID = None
+        resp = mock.MagicMock(status_code=200)
+        resp.json.return_value = {"ok": True, "result": {"message_id": 7, "photo": [{"file_id": "FID123"}]}}
+        try:
+            with mock.patch.object(B, "cfg", {"tg_bot_token": "TOK"}), \
+                    mock.patch.object(B, "_edit_active", return_value=None), \
+                    mock.patch.object(B, "_banner_path", return_value=__file__), \
+                    mock.patch.object(B.requests, "post", return_value=resp) as rp, \
+                    mock.patch.object(B, "_tg_api_post", return_value=(resp, None)) as api:
+                bot = mock.MagicMock()
+                B._say_photo(bot, "42", "hi", "tg", {"inline_keyboard": []})
+                self.assertEqual(B._BANNER_FILE_ID, "FID123")
+                self.assertEqual(rp.call_count, 1)
+                self.assertIn("files", rp.call_args.kwargs)
+                B._say_photo(bot, "42", "hi2", "tg", {"inline_keyboard": []})
+                self.assertEqual(rp.call_count, 1, "第二次应复用 file_id，不再上传图片")
+                self.assertEqual(api.call_count, 1)
+                self.assertEqual(api.call_args.args[0], "sendPhoto")
+                self.assertEqual(api.call_args.args[1]["photo"], "FID123")
+                self.assertEqual(api.call_args.args[1]["caption"], "hi2")
+        finally:
+            B._BANNER_FILE_ID = old_fid
+
+    def test_say_photo_falls_back_to_upload_when_file_id_invalid(self):
+        from app.services import bot_user as B
+        old_fid = B._BANNER_FILE_ID
+        B._BANNER_FILE_ID = "STALE"
+        bad = mock.MagicMock(status_code=400)
+        ok = mock.MagicMock(status_code=200)
+        ok.json.return_value = {"ok": True, "result": {"photo": [{"file_id": "NEW"}]}}
+        try:
+            with mock.patch.object(B, "cfg", {"tg_bot_token": "TOK"}), \
+                    mock.patch.object(B, "_edit_active", return_value=None), \
+                    mock.patch.object(B, "_banner_path", return_value=__file__), \
+                    mock.patch.object(B.requests, "post", return_value=ok) as rp, \
+                    mock.patch.object(B, "_tg_api_post", return_value=(bad, None)):
+                B._say_photo(mock.MagicMock(), "42", "hi", "tg", None)
+            self.assertEqual(rp.call_count, 1)
+            self.assertEqual(B._BANNER_FILE_ID, "NEW")
+        finally:
+            B._BANNER_FILE_ID = old_fid
+
+    def test_tg_chat_action_posts_typing(self):
+        from app.services import bot_user as B
+        import threading as _th
+        ev = _th.Event()
+        calls = []
+
+        def _post(url, **kw):
+            calls.append((url, kw))
+            ev.set()
+            return mock.MagicMock(status_code=200)
+
+        with mock.patch.object(B, "cfg", {"tg_bot_token": "TOK"}), \
+                mock.patch.object(B.requests, "post", side_effect=_post):
+            B._tg_chat_action("42", "typing")
+            self.assertTrue(ev.wait(2), "sendChatAction 应在后台线程发出")
+        self.assertIn("/botTOK/sendChatAction", calls[0][0])
+        self.assertEqual(calls[0][1]["json"], {"chat_id": "42", "action": "typing"})

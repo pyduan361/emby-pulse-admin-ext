@@ -1019,15 +1019,77 @@ def _banner_path():
     return None
 
 
+_BANNER_FILE_ID = None
+
+
+def _tg_chat_action(cid, action="typing", token=None):
+    """异步发一次 sendChatAction：用户发完/点完立刻看到「正在输入…」，不用等面板生成。"""
+    def _run():
+        tok = token or str(cfg.get("tg_bot_token") or "").strip()
+        if not tok:
+            return
+        try:
+            requests.post(
+                f"https://api.telegram.org/bot{tok}/sendChatAction",
+                json={"chat_id": cid, "action": action},
+                timeout=(1.5, 2.5),
+            )
+        except Exception:
+            pass
+    try:
+        threading.Thread(target=_run, daemon=True, name="tg-action").start()
+    except Exception:
+        pass
+
+
 def _say_photo(bot, cid, caption: str, platform="tg", keyboard=None):
-    """优先发带图的面板；图缺失或发送失败时退回纯文本，不影响功能。"""
+    """优先发带图的面板；图缺失或发送失败时退回纯文本，不影响功能。
+
+    Telegram 首次上传后返回的 photo file_id 会被缓存，之后再发同一张图只传 file_id，
+    省掉每次 /start 重传整张图片的时间（参考 Bot 的面板能「秒出」主要靠这个）。
+    """
+    global _BANNER_FILE_ID
     ctx = _edit_active(cid, platform)
     if ctx and _try_edit_in_place(ctx, caption, keyboard):
         return
-    path = _banner_path()
-    if platform == "tg" and path and hasattr(bot, "send_photo"):
+    token = str(cfg.get("tg_bot_token") or "").strip() if platform == "tg" else ""
+    if token:
+        if _BANNER_FILE_ID:
+            body = {"chat_id": cid, "photo": _BANNER_FILE_ID,
+                    "caption": caption, "parse_mode": "HTML"}
+            if keyboard:
+                body["reply_markup"] = keyboard
+            r, err = _tg_api_post("sendPhoto", body, token=token, timeout=(3, 6), retries=1)
+            if err is None and r is not None and getattr(r, "status_code", 0) == 200:
+                return
+            _BANNER_FILE_ID = None  # file_id 失效：重新上传换新的
+        path = _banner_path()
+        if path:
+            try:
+                with open(path, "rb") as f:
+                    data = {"chat_id": cid, "caption": caption, "parse_mode": "HTML"}
+                    if keyboard:
+                        data["reply_markup"] = json.dumps(keyboard, ensure_ascii=False)
+                    r = requests.post(
+                        f"https://api.telegram.org/bot{token}/sendPhoto",
+                        data=data,
+                        files={"photo": (os.path.basename(path), f, "image/jpeg")},
+                        timeout=(3, 8),
+                    )
+                if getattr(r, "status_code", 0) == 200:
+                    try:
+                        _ph = (((r.json() or {}).get("result") or {}).get("photo") or [])
+                        if _ph:
+                            _BANNER_FILE_ID = _ph[-1].get("file_id")
+                    except Exception:
+                        pass
+                    return
+                logger.warning(f"[用户命令] 图片面板 HTTP {getattr(r, 'status_code', '?')}，退回其他方式")
+            except Exception as e:
+                logger.warning(f"[用户命令] 图片面板发送异常，退回其他方式: {e}")
+    if platform == "tg" and _banner_path() and hasattr(bot, "send_photo"):
         try:
-            with open(path, "rb") as f:
+            with open(_banner_path(), "rb") as f:
                 bot.send_photo(cid, f, caption, parse_mode="HTML", reply_markup=keyboard, platform=platform)
             return
         except Exception as e:
@@ -9737,6 +9799,7 @@ def handle_callback(cq, bot) -> bool:
         except Exception:
             _toast = ""
     _answer_cb_query_async(cq.get("id"), _toast)
+    _tg_chat_action(cid, "typing")
     try:
         _enter_src(cid=cid)
     except Exception:

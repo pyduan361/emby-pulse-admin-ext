@@ -3344,6 +3344,11 @@ class NotificationBot:
     def _handle_message(self, text, cid, platform="tg"):
         text = (text or "").strip()
         logger.info(f"[Bot收信] cid={cid} text={text[:60]!r}")
+        if platform == "tg":
+            try:
+                bot_user._tg_chat_action(cid, "typing")
+            except Exception:
+                pass
 
         # 先归一化 /stats@MyBot 这类带机器人名的下发形式。
         # 原实现把这一步放在管理命令之后，导致 /new@MyBot 之类根本匹配不到。
