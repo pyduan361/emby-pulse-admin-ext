@@ -9,6 +9,13 @@ services:
     image: embypulse-ext:latest
     container_name: ${APP_CONTAINER:-embypulse-ext}
     restart: unless-stopped
+    # 显式指定国内可达的 DNS：宿主机 docker daemon 默认把 8.8.8.8 配进了
+    # Docker 内嵌 DNS，8.8.8.8 在国内容器里常被丢包，导致 Emby/TG 域名解析
+    # 随机卡 4s 甚至 "Temporary failure in name resolution"，bot 命令与面板
+    # 请求随之变慢。这里绕开 daemon 的 8.8.8.8，直接用阿里 DNS。
+    dns:
+      - ${DNS_PRIMARY:-223.5.5.5}
+      - ${DNS_SECONDARY:-223.6.6.6}
     ports:
       # 主入口；APP_PORT 改这里即可
       - "${APP_PORT:-10309}:10307"

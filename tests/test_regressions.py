@@ -6885,6 +6885,34 @@ class PlaybackConcurrencyGuardTest(unittest.TestCase):
         # 处置后名额清空，避免重复占用
         self.assertEqual(PG.active_count("e1", now=2001)["count"], 0)
 
+    def test_http_during_enforce_does_not_hold_sqlite_write_lock(self):
+        """踢人/暂停走 HTTP 期间不得持有 SQLite 写锁，否则 bot 等写入会 database is locked。"""
+        import sqlite3
+        PG = self.PG
+        ss1 = [self._sess("s1", "e1", "d1"), self._sess("s3", "e1", "d3")]
+        ss2 = [self._sess("s2", "e2", "d2")]
+        writes = []
+
+        def fake_post(which, path, payload=None, timeout=3.0):
+            if "/Playing/Stop" in path:
+                other = sqlite3.connect(self.db_path, timeout=0.3)
+                try:
+                    other.execute(
+                        "INSERT INTO risk_logs(user_id, username, action, reason) "
+                        "VALUES ('u','u','note','concurrent write')"
+                    )
+                    other.commit()
+                    writes.append(path)
+                finally:
+                    other.close()
+            return True
+
+        with mock.patch.object(PG, "_session_post", side_effect=fake_post):
+            out = PG.scan_and_enforce(now=2000, sessions_map={1: ss1, 2: ss2})
+        self.assertEqual(len(out.get("enforced") or []), 1, out)
+        self.assertEqual(len(writes), 3, "3 路设备的 HTTP 调用期间都应能正常写入")
+        self.assertEqual(PG.active_count("e1", now=2001)["count"], 0)
+
     # ---------- 4. 释放：正常结束 / 暂停 -> 立即；断开 -> 10 分钟后 ----------
     def test_release_on_stop_pause_and_disconnect_after_10_minutes(self):
         PG = self.PG

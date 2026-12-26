@@ -759,6 +759,13 @@ def _enforce_account(conn, account: str, count: int, limit: int,
             pass
     # 清空该账号所有占位，让被踢后重新开始按新状态重新计数
     conn.execute("DELETE FROM playback_slots WHERE account_key = ?", (str(account),))
+    # 立刻提交释放写锁：上面的踢人/暂停都是 HTTP 调用（最坏十几秒），
+    # 期间若一直挂着未提交事务，全站其它写入（bot 绑定/资料刷新等）会报
+    # "database is locked" 并卡到超时。
+    try:
+        conn.commit()
+    except Exception:
+        pass
     for key in targets:
         _DENIED.pop(key, None)
     # 同一账号短时冷却，避免 Emby 会话尚未消失导致重复踢/刷日志
@@ -806,6 +813,11 @@ def scan_and_enforce(now=None, sessions_map=None) -> dict:
                     if sessions is None:
                         continue
                     _reconcile_instance(conn, int(w), sessions, now)
+                # 对账写入先提交释放写锁，再做下面可能很慢的踢人 HTTP 调用
+                try:
+                    conn.commit()
+                except Exception:
+                    pass
                 # 重新读取各账号合计名额
                 all_rows = conn.execute(
                     "SELECT * FROM playback_slots"
