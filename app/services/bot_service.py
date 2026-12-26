@@ -368,7 +368,14 @@ class SystemDaemon:
         重新取最新条目当签名，扫描期间新落盘的那一条会被直接吞进签名里，
         探针下一轮不再认为有变化，只能等 10 分钟后的全量兜底。
         """
-        logger.info("[库扫描] 独立扫描线程已启动")
+        # 入库通知只走 Emby Webhook：Emby 推 library.new，面板收到后转发频道，
+        # 不再由面板定时全量扫描/热探针主动探测库（会抢在 Emby 落齐元数据前推送，
+        # 导致缺海报/缺大小、重复推送并和 webhook 撞车抢 DB）。
+        # 如需临时恢复主动兜底，显式配 library_active_scan_enable=true。
+        if not cfg.get("library_active_scan_enable"):
+            logger.info("[库扫描] 主动探测/定时扫描已停用：入库通知只走 Emby Webhook 转发")
+            return
+        logger.info("[库扫描] 独立扫描线程已启动（library_active_scan_enable=true）")
         last_full = 0.0
         sig = None
         while self.running:
