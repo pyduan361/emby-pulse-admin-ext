@@ -186,10 +186,16 @@ class _TgNetwork:
 
     HOST = "api.telegram.org"
     # 149.154.160.0/20 段的 Bot API 入口，DoH 也失联时的最后保险
-    SEED = ("149.154.166.110", "149.154.167.220")
+    SEED = ("149.154.166.110", "149.154.167.220", "149.154.167.222",
+            "149.154.167.191", "149.154.175.50", "149.154.175.53")
+    # DoH 用 IP 字面量 + Host 头访问：服务器/容器的系统 DNS 本身可能把
+    # cloudflare-dns.com / dns.alidns.com 也解析到黑洞，按域名访问 DoH 会失败
+    # （之前 DoH 全挂、线路池只剩两个种子 IP，Telegram 就时通时断）。
     DOH = (
-        ("https://cloudflare-dns.com/dns-query", {"name": HOST, "type": "A"}),
-        ("https://dns.alidns.com/resolve", {"name": HOST, "type": "A"}),
+        ("https://1.1.1.1/dns-query", {"name": HOST, "type": "A"}, {"Host": "cloudflare-dns.com"}),
+        ("https://8.8.8.8/resolve", {"name": HOST, "type": "A"}, {"Host": "dns.google"}),
+        ("https://223.5.5.5/resolve", {"name": HOST, "type": "A"}, {"Host": "dns.alidns.com"}),
+        ("https://cloudflare-dns.com/dns-query", {"name": HOST, "type": "A"}, {}),
     )
     REFRESH_S = 1800
 
@@ -200,10 +206,12 @@ class _TgNetwork:
         self._lock = threading.Lock()
 
     # ---- DoH ----
-    def _doh(self, url, params):
+    def _doh(self, url, params, headers=None):
         try:
-            r = requests.get(url, params=params, timeout=6,
-                             headers={"accept": "application/dns-json"})
+            h = {"accept": "application/dns-json"}
+            if headers:
+                h.update(headers)
+            r = requests.get(url, params=params, timeout=3, headers=h, verify=False)
             if r.status_code != 200:
                 return []
             data = r.json()
@@ -217,22 +225,65 @@ class _TgNetwork:
         except Exception:
             return []
 
+    def _probe(self, ip, timeout=1.6):
+        """TLS 握手探活：确认这个 IP 真能承载 api.telegram.org 的 TLS。"""
+        try:
+            import ssl as _ssl
+            ctx = _ssl.create_default_context()
+            with socket.create_connection((ip, 443), timeout=timeout) as s:
+                with ctx.wrap_socket(s, server_hostname=self.HOST):
+                    return True
+        except Exception:
+            return False
+
+    def _order(self, candidates):
+        """并发探活，能用的排前面；全挂则保留原顺序兜底（不把池清空）。"""
+        uniq = list(dict.fromkeys(candidates))
+        if not uniq:
+            return []
+        ok = {}
+        try:
+            from concurrent.futures import ThreadPoolExecutor as _TPE
+            with _TPE(max_workers=min(6, len(uniq))) as ex:
+                futs = {ex.submit(self._probe, ip): ip for ip in uniq}
+                for f in futs:
+                    ip = futs[f]
+                    try:
+                        ok[ip] = bool(f.result(timeout=3))
+                    except Exception:
+                        ok[ip] = False
+        except Exception:
+            return uniq
+        good = [ip for ip in uniq if ok.get(ip)]
+        bad = [ip for ip in uniq if not ok.get(ip)]
+        if bad:
+            logger.info(f"[Bot网络] 探活淘汰 {len(bad)} 个不可用 IP: {','.join(bad)}")
+        return good + bad
+
     def refresh(self, force=False):
         now = time.time()
         with self._lock:
             if not force and self._ips and now - self._ts < self.REFRESH_S:
                 return list(self._ips)
         ips = []
-        for url, params in self.DOH:
-            ips = self._doh(url, params)
+        try:
+            import urllib3 as _u3
+            _u3.disable_warnings(_u3.exceptions.InsecureRequestWarning)
+        except Exception:
+            pass
+        for item in self.DOH:
+            url, params = item[0], item[1]
+            headers = item[2] if len(item) > 2 else {}
+            ips = self._doh(url, params, headers)
             if ips:
                 break
         if not ips:
             ips = list(self.SEED)
             logger.warning("[Bot网络] DoH 均不可用，回落到种子 IP")
+        # DoH 拿到的真实记录 + 种子 IP 一起探活排序
+        ordered = self._order(list(ips) + list(self.SEED))
         with self._lock:
-            # DoH 通常只回 1 条 A 记录，种子 IP 一起并入池，才有线路可轮换
-            self._ips = list(dict.fromkeys(list(ips) + list(self.SEED)))
+            self._ips = ordered
             self._ts = now
         logger.info(f"[Bot网络] 线路池={','.join(self._ips)}")
         return list(self._ips)
@@ -280,6 +331,41 @@ class _TgNetwork:
 
         socket.getaddrinfo = patched
         self._orig = orig
+
+        # Telegram API 长连接复用：每次 sendMessage/editMessage/answerCallbackQuery
+        # 都重新 TCP+TLS 握手会白花 0.3~0.6s，按钮点击和回复体感发涩。
+        # 只对 api.telegram.org 走线程本地 Session 连接池，其它域名保持 requests 原行为。
+        try:
+            if not getattr(requests, "_ep_tg_pooled", False):
+                _local = threading.local()
+                _orig_post = requests.post
+                _orig_get = requests.get
+
+                def _sess():
+                    s = getattr(_local, "s", None)
+                    if s is None:
+                        s = requests.Session()
+                        ad = requests.adapters.HTTPAdapter(pool_connections=8, pool_maxsize=16, max_retries=0)
+                        s.mount("https://", ad)
+                        s.mount("http://", ad)
+                        _local.s = s
+                    return s
+
+                def _pooled_post(url, *a, **kw):
+                    if "api.telegram.org" in str(url):
+                        return _sess().post(url, *a, **kw)
+                    return _orig_post(url, *a, **kw)
+
+                def _pooled_get(url, *a, **kw):
+                    if "api.telegram.org" in str(url):
+                        return _sess().get(url, *a, **kw)
+                    return _orig_get(url, *a, **kw)
+
+                requests.post = _pooled_post
+                requests.get = _pooled_get
+                requests._ep_tg_pooled = True
+        except Exception as e:
+            logger.warning(f"[Bot网络] 长连接池安装失败: {e}")
 
 
 tgnet = _TgNetwork()
@@ -2919,8 +3005,12 @@ class NotificationBot:
             params["reply_markup"] = json.dumps(reply_markup)
         for attempt in range(3):
             try:
+                _t_send = time.time()
                 r = requests.post(f"https://api.telegram.org/bot{token}/sendMessage", json=params,
                                   proxies=self._get_proxies(), timeout=(3, 6))
+                _send_dt = time.time() - _t_send
+                if _send_dt >= 1.5:
+                    logger.info(f"[Bot发送] chat={tg_cid} 发送耗时 {_send_dt:.2f}s（第 {attempt + 1} 次）")
             except Exception as e:
                 self._last_send_err = _safe_err(e)
                 if attempt < 2:
@@ -2999,7 +3089,7 @@ class NotificationBot:
                             "message_reaction", "pre_checkout_query",
                         ]),
                     },
-                    proxies=self._get_proxies(), timeout=28,
+                    proxies=self._get_proxies(), timeout=(2.5, 28),
                 )
                 if res.status_code == 200:
                     updates = res.json().get("result", [])

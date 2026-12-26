@@ -4417,7 +4417,7 @@ def handle_request_intent(text: str, cid, platform, bot) -> bool:
         return False
 
 
-def _notify_new_request(tid, season, title, username, kind="movie"):
+def _notify_new_request(tid, season, title, username, kind="movie", year=""):
     """统一向每位管理员发送一条新求片卡片，并记录消息 ID 供后续同步。"""
     mp_on = bool(str(cfg.get("moviepilot_url") or "").strip() and str(cfg.get("moviepilot_token") or "").strip())
     web = _admin_web_url()
@@ -4438,14 +4438,19 @@ def _notify_new_request(tid, season, title, username, kind="movie"):
         tid_num = int(tid)
     except Exception:
         tid_num = 0
-    tmdb_line = (f"🆔 TMDB：<code>tmdb.{tid_num}</code>" if tid_num > 0
-                 else "🆔 TMDB：<i>未匹配（人工求片）</i>")
+    if tid_num > 0:
+        _tmlink = _tmdb_link(tid_num, kind)
+        tmdb_line = f'🆔 TMDB：<a href="{_tmlink}">tmdb.{tid_num}</a>'
+    else:
+        tmdb_line = "🆔 TMDB：<i>未匹配（人工求片）</i>"
+    year_txt = f"（{str(year).strip()}）" if str(year or "").strip() else ""
+    season_txt = (f" 第{season}季" if season
+                  else ("（整部剧）" if kind == "tv" else ""))
     text = (
         "🎯 <b>收到新求片</b>\n"
         "━━━━━━━━━━━━━━\n"
         f"👤 用户：{_e(username)}\n"
-        f"📺 内容：<b>{_e(title)}</b>"
-        f"{f' 第{season}季' if season else ('（整部剧）' if kind == 'tv' else '')}\n"
+        f"📺 内容：<b>{_e(title)}</b>{year_txt}{season_txt}\n"
         f"{tmdb_line}\n\n"
         f"{tail}"
     )
@@ -4764,7 +4769,7 @@ def _submit_tmdb(bot, cid, platform, item, season: int = 0):
         except Exception as e:
             logger.warning(f"[求片] 扣额度失败: {e}")
 
-    _notify_new_request(int(tid), season, title, b["username"], kind)
+    _notify_new_request(int(tid), season, title, b["username"], kind, year=year)
 
     icon = "📺" if kind == "tv" else "🎬"
     season_txt = f"　第 {season} 季" if season else ("　整部剧" if kind == "tv" else "")

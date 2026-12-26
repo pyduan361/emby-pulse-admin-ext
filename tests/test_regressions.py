@@ -11814,3 +11814,43 @@ class UnboundFeatureGateTest(unittest.TestCase):
                 mock.patch.object(B, "_pending_clear"):
             B._handle_panel_cb("req_new", "10001", bot, "tg", mid=None)
         ask.assert_called_once()
+
+
+class RequestNotifyYearAndTmdbLinkTest(unittest.TestCase):
+    """新求片通知必须带年份，并把 TMDB 号做成可点击链接方便核对。"""
+
+    def test_notify_includes_year_and_clickable_tmdb_link(self):
+        from app.services import bot_user as B
+        sent = []
+        with mock.patch.object(B, "_admin_ids", return_value=["9001"]), \
+                mock.patch.object(B, "_send_raw", side_effect=lambda cid, text, kb=None: (sent.append((cid, text, kb)) or {"ok": True, "result": {"message_id": 1}})), \
+                mock.patch.object(B, "query_db", return_value=None), \
+                mock.patch.object(B, "sqlite3", mock.MagicMock()):
+            B._notify_new_request(93241, 0, "漩涡", "Cqr100", "tv", year="2024")
+        self.assertTrue(sent)
+        text = sent[0][1]
+        self.assertIn("漩涡", text)
+        self.assertIn("（2024）", text)
+        self.assertIn("（整部剧）", text)
+        self.assertIn('href="https://www.themoviedb.org/tv/93241"', text)
+        self.assertIn("tmdb.93241", text)
+        kb = sent[0][2]
+        flat = [b for row in kb["inline_keyboard"] for b in row]
+        self.assertTrue(any("a_req_take:93241_0" in (b.get("callback_data") or "") for b in flat))
+
+    def test_notify_movie_link_uses_movie_path(self):
+        from app.services import bot_user as B
+        sent = []
+        with mock.patch.object(B, "_admin_ids", return_value=["9001"]), \
+                mock.patch.object(B, "_send_raw", side_effect=lambda cid, text, kb=None: (sent.append(text) or {"ok": True, "result": {"message_id": 2}})), \
+                mock.patch.object(B, "query_db", return_value=None), \
+                mock.patch.object(B, "sqlite3", mock.MagicMock()):
+            B._notify_new_request(603, 0, "黑客帝国", "bob", "movie", year="1999")
+        self.assertIn("（1999）", sent[0])
+        self.assertIn('href="https://www.themoviedb.org/movie/603"', sent[0])
+
+    def test_tgnet_doh_uses_ip_literal_endpoints(self):
+        from app.services.bot_service import tgnet
+        urls = [it[0] for it in tgnet.DOH]
+        self.assertTrue(any("1.1.1.1" in u or "8.8.8.8" in u or "223.5.5.5" in u for u in urls),
+                        "DoH 必须包含 IP 字面量入口，避免系统 DNS 把 DoH 域名也污染")
