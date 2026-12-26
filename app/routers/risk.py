@@ -196,10 +196,21 @@ def get_risk_summary(request: Request):
         cur.execute("SELECT username, COUNT(*) as total_violations FROM risk_logs GROUP BY username ORDER BY total_violations DESC LIMIT 5")
         top_offenders = [dict(r) for r in cur.fetchall()]
 
-        # 3. 统计有多少人拥有“专属并发特权”
-        cur.execute("SELECT COUNT(*) as vip_count FROM users_meta WHERE is_vip = 1")
-        vip_row = cur.fetchone()
-        vip_count = vip_row['vip_count'] if vip_row else 0
+        # 3. 统计有多少人拥有“专属并发特权”（通用账号两台各存一份，按账号去重计数）
+        try:
+            cur.execute(
+                "SELECT COUNT(*) AS vip_count FROM ("
+                " SELECT COALESCE((SELECT l.primary_id FROM emby_user_links l"
+                "   WHERE l.primary_id = m.user_id OR l.emby1_id = m.user_id OR l.emby2_id = m.user_id LIMIT 1),"
+                "   m.user_id) AS acct"
+                " FROM users_meta m WHERE COALESCE(m.is_vip, 0) = 1 GROUP BY acct)"
+            )
+            vip_row = cur.fetchone()
+            vip_count = vip_row['vip_count'] if vip_row else 0
+        except Exception:
+            cur.execute("SELECT COUNT(*) as vip_count FROM users_meta WHERE is_vip = 1")
+            vip_row = cur.fetchone()
+            vip_count = vip_row['vip_count'] if vip_row else 0
 
         conn.close()
         return {

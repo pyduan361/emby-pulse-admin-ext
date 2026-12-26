@@ -175,11 +175,19 @@ def check_expired_users(force: bool = False):
         for row in rows:
             if row['expire_date'] < now_str: 
                 uid = row['user_id']
-                # 多 Emby：到期停用该用户名所在的所有实例
+                # 到期日各台各存一份：只停用这条到期记录所属的那台账号，不连坐另一台
                 try:
-                    members = _member_ids(uid)
+                    from app.core import personal as _pm
+                    _inst = _pm.instance_of(uid, q=query_db)
                 except Exception:
-                    members = [(1, uid)]
+                    _inst = 0
+                if _inst in (1, 2):
+                    members = [(_inst, uid)]
+                else:
+                    try:
+                        members = _member_ids(uid)
+                    except Exception:
+                        members = [(1, uid)]
                 for w, mu in members:
                     try:
                         api = _adapter(w)
@@ -1254,22 +1262,36 @@ def api_manage_user_update(data: UserUpdateModelEx, request: Request):
                     member_override = members_now
                     member_warn = msgm
 
-        exist = query_db("SELECT * FROM users_meta WHERE user_id = ?", (data.user_id,), one=True)
+        # ===== 多 Emby：密码 / 策略写入该用户所在的每一台 Emby（两台都有则两台同时更新） =====
+        members = member_override if member_override is not None else _member_ids(data.user_id)
+
+        # ===== 面板权益：常规 / 追新各存一份（users_meta 按 raw uid 分行）=====
+        # 后台这里按「账号」统一设置：该账号在各台的成员行一起写入同一份到期/VIP/并发/备注。
         v_exp = data.expire_date if data.expire_date else None
         v_max = data.max_concurrent
         v_vip = 1 if data.is_vip else 0
         v_remark = data.remark if data.remark else ""
-        
-        queta_val = -1 if data.req_quota is None else max(-1, int(data.req_quota))
-        if exist: 
-            query_db("UPDATE users_meta SET expire_date = ?, max_concurrent = ?, is_vip = ?, remark = ? WHERE user_id = ?", (v_exp, v_max, v_vip, v_remark, data.user_id))
-            if data.req_quota is not None:
-                query_db("UPDATE users_meta SET req_quota = ? WHERE user_id = ?", (queta_val, data.user_id))
-        else: 
-            query_db("INSERT INTO users_meta (user_id, expire_date, max_concurrent, is_vip, remark, req_quota, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)", (data.user_id, v_exp, v_max, v_vip, v_remark, queta_val, datetime.datetime.now().isoformat()))
-        
-        # ===== 多 Emby：密码 / 策略写入该用户所在的每一台 Emby（两台都有则两台同时更新） =====
-        members = member_override if member_override is not None else _member_ids(data.user_id)
+        row_keys = []
+        for _k in [data.user_id] + [mu for _w, mu in (members or []) if mu]:
+            if _k and _k not in row_keys:
+                row_keys.append(_k)
+        try:
+            _cr = query_db("SELECT created_at FROM users_meta WHERE user_id = ?", (data.user_id,), one=True)
+            _created0 = str(dict(_cr).get("created_at") or "") if _cr else ""
+        except Exception:
+            _created0 = ""
+        for _k in row_keys:
+            exist = query_db("SELECT 1 FROM users_meta WHERE user_id = ?", (_k,), one=True)
+            if exist:
+                query_db("UPDATE users_meta SET expire_date = ?, max_concurrent = ?, is_vip = ?, remark = ? WHERE user_id = ?",
+                         (v_exp, v_max, v_vip, v_remark, _k))
+            else:
+                query_db("INSERT INTO users_meta (user_id, expire_date, max_concurrent, is_vip, remark, req_quota, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                         (_k, v_exp, v_max, v_vip, v_remark, -1, _created0 or datetime.datetime.now().isoformat()))
+        # 求片额度属于该台账号的个人数据：只改后台主行（常规优先那行）
+        if data.req_quota is not None:
+            queta_val = max(-1, int(data.req_quota))
+            query_db("UPDATE users_meta SET req_quota = ? WHERE user_id = ?", (queta_val, data.user_id))
         members_sorted = sorted(members, key=lambda x: 0 if x[0] == 1 else 1)
         # 下载/播放权限这类「用户以为自己已经禁掉了」的开关，顺手在本地记一份。
         # 后面若某台写入失败，列表页能据此提示「其实没生效」，而不是静默骗人。
@@ -1457,7 +1479,9 @@ def api_manage_user_new(data: NewUserModelEx, request: Request):
         v_max = data.max_concurrent
         v_vip = 1 if data.is_vip else 0
         v_remark = data.remark if data.remark else ""
-        query_db("INSERT INTO users_meta (user_id, expire_date, max_concurrent, is_vip, remark, created_at) VALUES (?, ?, ?, ?, ?, ?)", (new_id, v_exp, v_max, v_vip, v_remark, datetime.datetime.now().isoformat()))
+        _new_rows = [x for x in (e1_id, e2_id) if x] or [new_id]
+        for _k in _new_rows:
+            query_db("INSERT OR IGNORE INTO users_meta (user_id, expire_date, max_concurrent, is_vip, remark, created_at) VALUES (?, ?, ?, ?, ?, ?)", (_k, v_exp, v_max, v_vip, v_remark, datetime.datetime.now().isoformat()))
 
         invalidate_users()   # 新建用户后列表要立刻能看到
         msg = "用户创建成功"
@@ -1611,34 +1635,37 @@ def _run_batch_sync(data: BatchActionModelLocal, progress=None):
                         except Exception:
                             pass
                 elif data.action == "renew":
-                    new_date = None
-                    if data.value and data.value.startswith('+'):
-                        days_to_add = int(data.value[1:])
-                        row = query_db("SELECT expire_date FROM users_meta WHERE user_id = ?", (uid,), one=True)
-                        current_expire = row['expire_date'] if row and row['expire_date'] else None
-                        if current_expire:
-                            try:
-                                base_date = datetime.datetime.strptime(current_expire, "%Y-%m-%d")
-                                if base_date < datetime.datetime.now(): base_date = datetime.datetime.now()
-                            except: base_date = datetime.datetime.now()
-                        else: base_date = datetime.datetime.now()
-                        new_date = (base_date + datetime.timedelta(days=days_to_add)).strftime("%Y-%m-%d")
-                    else: new_date = data.value if data.value else None
+                    # 通用账号两台各存一份到期日：逐台从自己的到期日往后延
+                    for _w_r, _mu in (members or [(1, uid)]):
+                        new_date = None
+                        if data.value and data.value.startswith('+'):
+                            days_to_add = int(data.value[1:])
+                            row = query_db("SELECT expire_date FROM users_meta WHERE user_id = ?", (_mu,), one=True)
+                            current_expire = row['expire_date'] if row and row['expire_date'] else None
+                            if current_expire:
+                                try:
+                                    base_date = datetime.datetime.strptime(current_expire, "%Y-%m-%d")
+                                    if base_date < datetime.datetime.now(): base_date = datetime.datetime.now()
+                                except: base_date = datetime.datetime.now()
+                            else: base_date = datetime.datetime.now()
+                            new_date = (base_date + datetime.timedelta(days=days_to_add)).strftime("%Y-%m-%d")
+                        else: new_date = data.value if data.value else None
 
-                    exist = query_db("SELECT 1 FROM users_meta WHERE user_id = ?", (uid,), one=True)
-                    if exist: query_db("UPDATE users_meta SET expire_date = ? WHERE user_id = ?", (new_date, uid))
-                    else: query_db("INSERT INTO users_meta (user_id, expire_date, created_at) VALUES (?, ?, ?)", (uid, new_date, datetime.datetime.now().isoformat()))
+                        exist = query_db("SELECT 1 FROM users_meta WHERE user_id = ?", (_mu,), one=True)
+                        if exist: query_db("UPDATE users_meta SET expire_date = ? WHERE user_id = ?", (new_date, _mu))
+                        else: query_db("INSERT INTO users_meta (user_id, expire_date, created_at) VALUES (?, ?, ?)", (_mu, new_date, datetime.datetime.now().isoformat()))
                     uid_ok = True
                 elif data.action in ("vip_on", "vip_off"):
                     v = 1 if data.action == "vip_on" else 0
-                    exist = query_db("SELECT 1 FROM users_meta WHERE user_id = ?", (uid,), one=True)
-                    if exist:
-                        query_db("UPDATE users_meta SET is_vip = ? WHERE user_id = ?", (v, uid))
-                    else:
-                        query_db(
-                            "INSERT INTO users_meta (user_id, is_vip, created_at) VALUES (?, ?, ?)",
-                            (uid, v, datetime.datetime.now().isoformat()),
-                        )
+                    for _w_v, _mu in (members or [(1, uid)]):
+                        exist = query_db("SELECT 1 FROM users_meta WHERE user_id = ?", (_mu,), one=True)
+                        if exist:
+                            query_db("UPDATE users_meta SET is_vip = ? WHERE user_id = ?", (v, _mu))
+                        else:
+                            query_db(
+                                "INSERT INTO users_meta (user_id, is_vip, created_at) VALUES (?, ?, ?)",
+                                (_mu, v, datetime.datetime.now().isoformat()),
+                            )
                     uid_ok = True
                 elif data.action == "points_add":
                     try:
@@ -1705,11 +1732,12 @@ def _run_batch_sync(data: BatchActionModelLocal, progress=None):
                                 uid_ok = True
                         except Exception:
                             pass
-                    # 其他本地专属属性(VIP,并发)独立同步（面板只存一份）
+                    # 其他本地专属属性(VIP,并发)按成员行同步（常规 / 追新各一份）
                     if data.copy_policy:
-                        exist = query_db("SELECT 1 FROM users_meta WHERE user_id = ?", (uid,), one=True)
-                        if exist: query_db("UPDATE users_meta SET max_concurrent = ?, is_vip = ? WHERE user_id = ?", (src_max_concurrent, src_is_vip, uid))
-                        else: query_db("INSERT INTO users_meta (user_id, max_concurrent, is_vip, created_at) VALUES (?, ?, ?, ?)", (uid, src_max_concurrent, src_is_vip, datetime.datetime.now().isoformat()))
+                        for _w_c, _mu in (members or [(1, uid)]):
+                            exist = query_db("SELECT 1 FROM users_meta WHERE user_id = ?", (_mu,), one=True)
+                            if exist: query_db("UPDATE users_meta SET max_concurrent = ?, is_vip = ? WHERE user_id = ?", (src_max_concurrent, src_is_vip, _mu))
+                            else: query_db("INSERT INTO users_meta (user_id, max_concurrent, is_vip, created_at) VALUES (?, ?, ?, ?)", (_mu, src_max_concurrent, src_is_vip, datetime.datetime.now().isoformat()))
             except Exception:
                 uid_ok = False
             finally:
@@ -1768,10 +1796,15 @@ def api_manage_users_sync(request: Request):
             if uid in existing:
                 return
             born = _emby_born_str(u) or now
-            query_db(
-                "INSERT OR IGNORE INTO users_meta (user_id, expire_date, created_at) VALUES (?, NULL, ?)",
-                (uid, born),
-            )
+            # 通用账号两台各存一份个人行
+            for _k in [x for x in (e1_id, e2_id) if x] or [uid]:
+                if _k in existing:
+                    continue
+                query_db(
+                    "INSERT OR IGNORE INTO users_meta (user_id, expire_date, created_at) VALUES (?, NULL, ?)",
+                    (_k, born),
+                )
+                existing.add(_k)
             if nm:
                 em._save_link(nm, emby1_id=e1_id if e1_id is not None else (uid if which == 1 else None),
                               emby2_id=e2_id if e2_id is not None else (uid if which == 2 else None),

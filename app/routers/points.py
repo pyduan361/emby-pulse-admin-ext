@@ -237,7 +237,7 @@ def user_redeem(data: RedeemModel, request: Request):
     user = request.session.get("req_user")
     if not user: return {"status": "error"}
     try:
-        uid, canon, _which = _member_ctx(request, user)
+        uid, _canon, _which = _member_ctx(request, user)
         conn = sqlite3.connect(DB_PATH); c = conn.cursor()
         config = {r[0]: r[1] for r in c.execute("SELECT key, value FROM point_config").fetchall()}
         try: store_items = json.loads(config.get('store_items', '[]'))
@@ -253,7 +253,8 @@ def user_redeem(data: RedeemModel, request: Request):
 
         if current_points < cost: conn.close(); return {"status": "error", "message": f"余额不足！需要 {cost} 茉莉币。"}
 
-        exp_row = c.execute("SELECT expire_date FROM users_meta WHERE user_id = ?", (canon,)).fetchone()
+        # 到期日按当前来源那台账号自己的那一份（两台数据完全分开）
+        exp_row = c.execute("SELECT expire_date FROM users_meta WHERE user_id = ?", (uid,)).fetchone()
         current_exp = exp_row[0] if exp_row else None
         
         if target_item.get("type") == "renew":
@@ -275,7 +276,7 @@ def user_redeem(data: RedeemModel, request: Request):
 
             new_exp_date = exp_date + datetime.timedelta(days=days)
             new_exp_str = new_exp_date.strftime("%Y-%m-%d")
-            c.execute("UPDATE users_meta SET expire_date = ? WHERE user_id = ?", (new_exp_str, canon))
+            c.execute("UPDATE users_meta SET expire_date = ? WHERE user_id = ?", (new_exp_str, uid))
             action_desc = f"商城兑换: {target_item.get('name')} (至 {new_exp_str})"
             try:
                 if int(_which or 1) == 2:

@@ -2778,6 +2778,11 @@ class UsersConfigFlixPilotTest(unittest.TestCase):
             if n.startswith("SELECT points FROM users_meta"):
                 r = meta.get(a[0]) or {}
                 return {"points": r.get("points", 0)}
+            if n.startswith("SELECT 1 FROM users_meta"):
+                return {"1": 1} if a and a[0] in meta else None
+            if n.startswith("SELECT created_at FROM users_meta"):
+                r = meta.get(a[0]) if a else None
+                return {"created_at": (r or {}).get("created_at", "")} if r else None
             if n.startswith("UPDATE users_meta SET expire_date"):
                 exp, mc, vip, rem, uid = a
                 meta[uid].update({"expire_date": exp, "max_concurrent": mc,
@@ -4124,7 +4129,7 @@ class RegistrationGateTest(unittest.TestCase):
         body = json.loads(resp.body.decode("utf-8"))
         self.assertEqual(body["status"], "success")
         self.assertEqual(post.call_args_list[0][0][0], "http://emby.test/emby/Users/New?api_key=k")
-        self.assertTrue(any("INSERT INTO users_meta" in s for s in sqls))
+        self.assertTrue(any("INSERT" in s and "users_meta" in s for s in sqls))
         self.assertFalse(any("FROM invitations" in s or "UPDATE invitations" in s for s in sqls))
 
     def test_web_api_open_quota_full_rejects_before_creating(self):
@@ -6240,6 +6245,28 @@ class MultiEmbyAdminOpsTest(unittest.TestCase):
             self.assertFalse(self.emby.users[1]["e1_alice"]["Policy"].get("IsDisabled"))
             self.assertFalse(self.emby.users[2]["e2_alice"]["Policy"].get("IsDisabled"))
 
+    def test_admin_update_writes_membership_to_both_source_rows(self):
+        from app.core import emby_multi as em
+        self.emby.add(1, "alice", uid="e1_alice")
+        self.emby.add(2, "alice", uid="e2_alice")
+        with self._ctx(), mock.patch.object(em, "query_db", side_effect=self.db.q):
+            em._save_link("alice", emby1_id="e1_alice", emby2_id="e2_alice", primary_id="e1_alice", q=self.db.q)
+        from app.routers import users as U
+        class _Req:
+            session = {"user": {"id": "adm1", "is_admin": True}}
+        with self._ctx():
+            out = U.api_manage_user_update(
+                U.UserUpdateModelEx(user_id="e1_alice", expire_date="2027-01-01", max_concurrent=3,
+                                    is_vip=True, req_quota=8, remark="note"), _Req())
+        self.assertEqual(out["status"], "success", out)
+        rows = {r["user_id"]: dict(r) for r in self.db.conn.execute("SELECT * FROM users_meta")}
+        for k in ("e1_alice", "e2_alice"):
+            self.assertEqual(rows[k]["expire_date"], "2027-01-01")
+            self.assertEqual(rows[k]["max_concurrent"], 3)
+            self.assertEqual(rows[k]["is_vip"], 1)
+            self.assertEqual(rows[k]["remark"], "note")
+        self.assertEqual(rows["e1_alice"]["req_quota"], 8, "求片额度属于常规主行")
+
     def test_frontend_exposes_emby_status_and_scope_controls(self):
         users_tpl = open(os.path.join(TEMPLATES_DIR, "users.html"), encoding="utf-8").read()
         me_tpl = open(os.path.join(TEMPLATES_DIR, "me.html"), encoding="utf-8").read()
@@ -7973,6 +8000,80 @@ class MemberSourceSwitchTest(unittest.TestCase):
                 uid_b, canon_b, which_b = pm.resolve_request(req_bad, q=self.db.q)
             self.assertEqual((uid_b, canon_b, which_b), ("e1_alice", "e1_alice", 1))
 
+    # ---------- 到期 / VIP / 并发等会员权益也按来源分行（只共享账号密码 + 安全码） ----------
+    def test_membership_rows_split_and_backfill(self):
+        from app.core import personal as pm
+        self._both()
+        self.db.conn.execute(
+            "INSERT INTO users_meta (user_id, points, req_quota, created_at, expire_date, max_concurrent, is_vip) "
+            "VALUES ('e1_alice', 100, 5, '2026-01-01T00:00:00', '2026-06-30', 3, 1)")
+        self.db.conn.commit()
+        with self._patch_scope():
+            pm.ensure_row("e2_alice", canonical="e1_alice", q=self.db.q)
+        r2 = dict(self.db.conn.execute("SELECT * FROM users_meta WHERE user_id='e2_alice'").fetchone())
+        self.assertEqual(r2["expire_date"], "2026-06-30", "追新首次建行沿用当下到期日，避免刚切过去权益突变")
+        self.assertEqual(r2["max_concurrent"], 3)
+        self.assertEqual(r2["is_vip"], 1)
+        self.assertEqual(r2["points"], 0, "个人数据不复制")
+        # 老数据回填：追新行先建好但 expire_date 为 NULL → 从常规行补齐；已单独设过的不覆盖
+        self.db.conn.execute(
+            "UPDATE users_meta SET expire_date = NULL, max_concurrent = NULL, is_vip = 0 WHERE user_id='e2_alice'")
+        self.db.conn.commit()
+        self.assertEqual(pm.backfill_membership(q=self.db.q), 1)
+        r2b = dict(self.db.conn.execute("SELECT * FROM users_meta WHERE user_id='e2_alice'").fetchone())
+        self.assertEqual((r2b["expire_date"], r2b["max_concurrent"], r2b["is_vip"]),
+                         ("2026-06-30", 3, 1))
+        self.db.conn.execute("UPDATE users_meta SET expire_date = '2026-03-01' WHERE user_id='e2_alice'")
+        self.db.conn.commit()
+        self.assertEqual(pm.backfill_membership(q=self.db.q), 0, "已有独立到期日不覆盖")
+        self.assertEqual(pm.instance_of("e1_alice", q=self.db.q), 1)
+        self.assertEqual(pm.instance_of("e2_alice", q=self.db.q), 2)
+
+    def test_check_auth_expire_follows_source(self):
+        from app.routers import media_request as M
+        from app.core import emby_multi as em
+        self._both()
+        self.db.conn.execute(
+            "INSERT INTO users_meta (user_id, expire_date, created_at) VALUES ('e1_alice','2026-12-31','2026-01-01')")
+        self.db.conn.execute(
+            "INSERT INTO users_meta (user_id, expire_date, created_at) VALUES ('e2_alice','2027-06-30','2026-01-01')")
+        self.db.conn.commit()
+        req = self._Req({"Id": "e1_alice", "Name": "alice", "EmbyInstance": 1, "EmbyRawId": "e1_alice"})
+        with self._ctx(), self._patch_scope(), \
+                mock.patch.object(M, "query_db", side_effect=self.db.q), \
+                mock.patch.object(em, "query_db", side_effect=self.db.q):
+            c1 = M.check_auth(req)
+            self.assertEqual(c1["user"]["expire_date"], "2026-12-31")
+            req.session["member_src"] = 2
+            c2 = M.check_auth(req)
+            self.assertEqual(c2["user"]["expire_date"], "2027-06-30", "切到追新看到期时间是追新账号自己的")
+
+    def test_admin_renew_expire_scope_by_source(self):
+        from app.services import admin_ops as A
+        self._both()
+        self.db.conn.execute(
+            "INSERT INTO users_meta (user_id, expire_date, created_at) VALUES ('e1_alice','2026-12-31','2026-01-01')")
+        self.db.conn.execute(
+            "INSERT INTO users_meta (user_id, expire_date, created_at) VALUES ('e2_alice','2026-12-31','2026-01-01')")
+        self.db.conn.commit()
+        with self._ctx(), mock.patch.object(A, "query_db", side_effect=self.db.q), \
+                mock.patch.object(A, "resolve_user", return_value={"Id": "e2_alice", "Name": "alice"}), \
+                mock.patch.object(A, "_pol", return_value={}), \
+                mock.patch.object(A, "_spol", return_value=True), \
+                mock.patch.object(A, "audit"):
+            r = A.renew_user("e2_alice", 30, which=2)
+            self.assertEqual(r["expire"], "2027-01-30")
+            A.set_expire("e2_alice", "2027-08-01", which=2)
+            A.set_concurrent("e2_alice", 5, which=2)
+            A.set_vip("e2_alice", True, which=2)
+        rows = {x["user_id"]: dict(x) for x in self.db.conn.execute("SELECT * FROM users_meta")}
+        self.assertEqual(rows["e1_alice"]["expire_date"], "2026-12-31", "which 指定追新时常规行不受影响")
+        self.assertEqual(rows["e2_alice"]["expire_date"], "2027-08-01")
+        self.assertEqual(rows["e2_alice"]["max_concurrent"], 5)
+        self.assertEqual(rows["e2_alice"]["is_vip"], 1)
+        self.assertEqual(rows["e1_alice"]["max_concurrent"], None)
+        self.assertEqual(rows["e1_alice"]["is_vip"], 0)
+
     # ---------- 数字身份：个人数据按来源分离，入驻天数/观影按来源 ----------
     def test_identity_payload_join_days_follow_source(self):
         import sqlite3 as _s, tempfile, datetime as _dt
@@ -9493,7 +9594,8 @@ class BotDualInstanceTest(unittest.TestCase):
         self.assertEqual(len(links), 1)
         self.assertEqual(links[0].get("emby1_id"), "u1")
         self.assertEqual(links[0].get("emby2_id"), "u2")
-        um.assert_called_once()
+        self.assertEqual(um.call_count, 2, "通用账号常规/追新各建一份个人数据行")
+        self.assertEqual({c.args[0] for c in um.call_args_list}, {"u1", "u2"})
 
     def test_create_user_both_rolls_back_on_second_failure(self):
         from app.services import admin_ops as A

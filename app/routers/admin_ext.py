@@ -121,11 +121,23 @@ def ext_overview(request: Request):
         users = admin_ops.list_emby_users()
         playing = admin_ops.playing_sessions()
         blocked = admin_ops.list_blocked_clients()
-        expired = query_db(
-            "SELECT COUNT(*) AS n FROM users_meta WHERE expire_date IS NOT NULL AND expire_date != '' AND expire_date < ?",
-            (admin_ops.today_str(),),
-            one=True,
-        )
+        try:
+            # 通用账号两台各存一份到期日：按账号去重，避免同一个人算两次
+            expired = query_db(
+                "SELECT COUNT(*) AS n FROM ("
+                " SELECT COALESCE((SELECT l.primary_id FROM emby_user_links l"
+                "   WHERE l.primary_id = m.user_id OR l.emby1_id = m.user_id OR l.emby2_id = m.user_id LIMIT 1),"
+                "   m.user_id) AS acct"
+                " FROM users_meta m"
+                " WHERE m.expire_date IS NOT NULL AND m.expire_date != '' AND m.expire_date < ?"
+                " GROUP BY acct)",
+                (admin_ops.today_str(),), one=True,
+            )
+        except Exception:
+            expired = query_db(
+                "SELECT COUNT(*) AS n FROM users_meta WHERE expire_date IS NOT NULL AND expire_date != '' AND expire_date < ?",
+                (admin_ops.today_str(),), one=True,
+            )
         return _ok({
             "users": len(users),
             "playing": len(playing),

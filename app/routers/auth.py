@@ -284,20 +284,23 @@ async def api_register(data: UserRegisterModel):
             primary_id = e1_id or e2_id
             _em._save_link(data.username, emby1_id=e1_id or None, emby2_id=e2_id or None, primary_id=primary_id, q=query_db)
 
-        # ===== 写面板权益（users_meta 只存一份，以主键挂靠）=====
+        # ===== 写面板权益：常规 / 追新各存一份（两台数据完全分开）=====
         expire_date = None
         inv_days = int(invite['days'] or 0) if invite is not None else open_days()
+        target_uids = [x for x in (e1_id, e2_id) if x] or [primary_id]
         if inv_days > 0:
             expire_dt = datetime.datetime.now() + datetime.timedelta(days=inv_days)
             expire_date = expire_dt.strftime("%Y-%m-%d")
-            query_db("INSERT INTO users_meta (user_id, expire_date, created_at) VALUES (?, ?, ?)",
-                     (primary_id, expire_date, datetime.datetime.now().isoformat()))
+            for _uid_r in target_uids:
+                query_db("INSERT OR IGNORE INTO users_meta (user_id, expire_date, created_at) VALUES (?, ?, ?)",
+                         (_uid_r, expire_date, datetime.datetime.now().isoformat()))
         else:
             # 永久邀请码（白名单卡）：不设到期日，并直接标记为 VIP / 白名单账号
-            query_db(
-                "INSERT INTO users_meta (user_id, expire_date, is_vip, created_at) VALUES (?, NULL, 1, ?)",
-                (primary_id, datetime.datetime.now().isoformat()),
-            )
+            for _uid_r in target_uids:
+                query_db(
+                    "INSERT OR IGNORE INTO users_meta (user_id, expire_date, is_vip, created_at) VALUES (?, NULL, 1, ?)",
+                    (_uid_r, datetime.datetime.now().isoformat()),
+                )
 
         if invite is not None:
             used_at = datetime.datetime.now().isoformat()

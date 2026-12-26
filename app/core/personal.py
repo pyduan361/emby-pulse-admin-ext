@@ -1,11 +1,13 @@
 """每个 Emby 账号独立的个人数据键与懒建行。
 
-多 Emby 合并后，通用账号在常规 / 追新各有一个 Emby 用户（raw_uid）。账号级权益
-（到期日 / VIP / 并发 / 安全码）仍挂在面板规范主键（canonical）一份；而茉莉币、求片额度、
-茉莉号、成长、称号、签到、通知偏好等个人数据按「当前来源的 Emby 原始用户 ID」各存一份。
+多 Emby 合并后，通用账号在常规 / 追新各有一个 Emby 用户（raw_uid）。两台账号的
+数据完全分开：茉莉币、求片额度、茉莉号、成长、称号、签到、通知偏好、到期日、
+VIP、并发上限、备注等全部按「该台 Emby 的原始用户 ID」各存一份 users_meta 行；
+只有账号密码（改密两台同步）和安全码（挂在面板规范主键上）保持一致。
 
 历史数据都在 canonical 行上；canonical 通常就是常规台 Id（即来源 1 的 raw_uid），
-来源 2 第一次访问时按需懒建一行，默认 0 币 / -1 不限额度 / 独立茉莉号。
+来源 2 第一次访问时按需懒建一行，默认 0 币 / -1 不限额度 / 独立茉莉号，
+并把当下常规行的到期 / VIP / 并发复制一份作为初始值（避免刚切过去权益突变）。
 """
 from __future__ import annotations
 
@@ -44,20 +46,112 @@ def ensure_row(uid, canonical="", q=None) -> None:
             return
         canon = str(canonical or "").strip() or canonical_of(uid, q=q)
         created = ""
+        exp, maxc, vip = None, None, 0
         if canon and canon != uid:
             try:
-                r = q("SELECT created_at FROM users_meta WHERE user_id = ?", (canon,), one=True)
+                r = q(
+                    "SELECT created_at, expire_date, max_concurrent, is_vip FROM users_meta WHERE user_id = ?",
+                    (canon,), one=True)
                 if r:
-                    created = str(dict(r).get("created_at") or "")
+                    rd = dict(r) if not isinstance(r, dict) else r
+                    created = str(rd.get("created_at") or "")
+                    exp = rd.get("expire_date")
+                    maxc = rd.get("max_concurrent")
+                    vip = int(rd.get("is_vip") or 0)
             except Exception:
                 created = ""
-        q(
-            "INSERT OR IGNORE INTO users_meta (user_id, points, req_quota, created_at) "
-            "VALUES (?, 0, -1, ?)",
-            (uid, created or datetime.datetime.now().isoformat(timespec="seconds")),
-        )
+        try:
+            q(
+                "INSERT OR IGNORE INTO users_meta "
+                "(user_id, points, req_quota, created_at, expire_date, max_concurrent, is_vip) "
+                "VALUES (?, 0, -1, ?, ?, ?, ?)",
+                (uid, created or datetime.datetime.now().isoformat(timespec="seconds"),
+                 exp, maxc, vip),
+            )
+        except Exception:
+            # 老库缺列兜底：至少保证个人行存在
+            q(
+                "INSERT OR IGNORE INTO users_meta (user_id, points, req_quota, created_at) "
+                "VALUES (?, 0, -1, ?)",
+                (uid, created or datetime.datetime.now().isoformat(timespec="seconds")),
+            )
     except Exception:
         pass
+
+
+def instance_of(uid, q=None) -> int:
+    """该 Emby 用户 Id 属于哪台实例（1 常规 / 2 追新）；查不到返回 0。"""
+    uid = str(uid or "").strip()
+    if not uid:
+        return 0
+    if q is None:
+        from app.core.database import query_db as q
+    try:
+        row = q(
+            "SELECT primary_id, emby1_id, emby2_id FROM emby_user_links "
+            "WHERE primary_id = ? OR emby1_id = ? OR emby2_id = ? LIMIT 1",
+            (uid, uid, uid), one=True)
+        if row:
+            d = dict(row) if not isinstance(row, dict) else row
+            e1 = str(d.get("emby1_id") or "").strip()
+            e2 = str(d.get("emby2_id") or "").strip()
+            if e1 == uid:
+                return 1
+            if e2 == uid:
+                return 2
+            if e1:
+                return 1
+            if e2:
+                return 2
+    except Exception:
+        pass
+    return 0
+
+
+def backfill_membership(q=None) -> int:
+    """一次性补齐历史追新个人行的到期 / 并发 / VIP。
+
+    上一版分离时追新行只带了积分/额度/茉莉号，到期与权益还挂在常规行；这里把
+    「追新行 expire_date 仍为 NULL（从未单独设过）」的行从常规行复制一份初始值。
+    已经单独设过（含管理员清空成 ''）的行不会被覆盖，可安全重复执行。
+    """
+    if q is None:
+        from app.core.database import query_db as q
+    n = 0
+    try:
+        links = q(
+            "SELECT primary_id, emby1_id, emby2_id FROM emby_user_links "
+            "WHERE emby2_id IS NOT NULL AND emby2_id != ''") or []
+    except Exception:
+        return 0
+    for row in links:
+        try:
+            d = dict(row) if not isinstance(row, dict) else row
+            e1 = str(d.get("emby1_id") or d.get("primary_id") or "").strip()
+            e2 = str(d.get("emby2_id") or "").strip()
+            if not e1 or not e2 or e1 == e2:
+                continue
+            r1 = q("SELECT expire_date, max_concurrent, is_vip FROM users_meta WHERE user_id = ?", (e1,), one=True)
+            if not r1:
+                continue
+            s1 = dict(r1) if not isinstance(r1, dict) else r1
+            if s1.get("expire_date") is None:
+                continue
+            r2 = q("SELECT expire_date FROM users_meta WHERE user_id = ?", (e2,), one=True)
+            if not r2:
+                continue
+            s2 = dict(r2) if not isinstance(r2, dict) else r2
+            if s2.get("expire_date") is not None:
+                continue
+            q(
+                "UPDATE users_meta SET expire_date = ?, max_concurrent = ?, is_vip = ? "
+                "WHERE user_id = ? AND expire_date IS NULL",
+                (s1.get("expire_date"), s1.get("max_concurrent"), int(s1.get("is_vip") or 0), e2),
+            )
+            n += 1
+        except Exception:
+            continue
+    return n
 
 
 def resolve_request(request, user=None, q=None):

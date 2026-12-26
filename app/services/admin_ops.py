@@ -482,6 +482,8 @@ def create_user_both(
 
     expire = (_today() + datetime.timedelta(days=days)).strftime("%Y-%m-%d") if days else None
     _upsert_meta(e1, expire_date=expire, max_concurrent=max_concurrent, is_vip=1 if is_vip else 0)
+    # 两台数据完全分开：追新行也建好并给同样的初始权益
+    _upsert_meta(e2, expire_date=expire, max_concurrent=max_concurrent, is_vip=1 if is_vip else 0)
     for w in (1, 2):
         try:
             list_emby_users(force=True, which=w)
@@ -567,53 +569,85 @@ def reset_password(key: str, new_pw: Optional[str] = None, which=None) -> dict:
     return {"id": user["Id"], "name": user.get("Name"), "password": pw}
 
 
+def _rows_for_account(key: str, which=None) -> list:
+    """定位账号并返回要一起处理的目标实例 [(which, user)]。
+
+    which=None 时包含该用户名在两台 Emby 上的全部账号（通用号两台一起处理，
+    管理端按「账号」操作；数据仍各写各的 users_meta 行）；which 指定时只处理那台。
+    """
+    w, user = _whom(key, which)
+    out = [(w, user)]
+    if which is None:
+        for sw, su in _siblings(user, exclude=w):
+            out.append((sw, su))
+    return out
+
+
+def _ensure_meta_row(user: dict) -> None:
+    """确保该台账号的 users_meta 行存在（缺行时从同账号另一台复制初始权益）。"""
+    try:
+        from app.core import personal as _pm
+        _pm.ensure_row(str((user or {}).get("Id") or ""), canonical=_canon_uid(user or {}), q=query_db)
+    except Exception:
+        pass
+
+
 def renew_user(key: str, days: int, which=None) -> dict:
     if days <= 0:
         raise OpError("续期天数必须大于 0")
-    w, user = _whom(key, which)
-    meta = get_meta(_canon_uid(user))
-
+    targets = _rows_for_account(key, which)
     base = _today()
-    cur = meta.get("expire_date")
-    if cur:
+    primary_exp = None
+    primary_name = (targets[0][1].get("Name") if targets else "") or key
+    for w, user in targets:
+        uid = str(user.get("Id") or "")
+        _ensure_meta_row(user)
+        meta = get_meta(uid)
+        cur = meta.get("expire_date")
+        base_w = base
+        if cur:
+            try:
+                d = datetime.datetime.strptime(str(cur)[:10], "%Y-%m-%d").date()
+                if d > base_w:
+                    base_w = d
+            except ValueError:
+                pass
+        new_expire = (base_w + datetime.timedelta(days=days)).strftime("%Y-%m-%d")
+        _upsert_meta(uid, expire_date=new_expire)
+        if primary_exp is None:
+            primary_exp = new_expire
+        # 该台因到期被停用的一并解停（只解当前台，另一台看它自己的到期状态）
         try:
-            d = datetime.datetime.strptime(str(cur)[:10], "%Y-%m-%d").date()
-            if d > base:
-                base = d
-        except ValueError:
-            pass
-
-    new_expire = (base + datetime.timedelta(days=days)).strftime("%Y-%m-%d")
-    _upsert_meta(_canon_uid(user), expire_date=new_expire)
-
-    # 若之前因到期被禁用，一并解停（通用账号两台都解）
-    for tw, tu in [(w, user)] + (_siblings(user, exclude=w) if which is None else []):
-        try:
-            policy = _pol(tu["Id"], tw)
+            policy = _pol(uid, w)
             if policy.get("IsDisabled"):
                 policy["IsDisabled"] = False
                 policy["LoginAttemptsBeforeLockout"] = -1
-                _spol(tu["Id"], policy, tw)
+                _spol(uid, policy, w)
         except Exception as e:
-            logger.warning(f"[管理] 续期解停失败({_which_label(tw)}): {e}")
-
-    audit("renew", user.get("Name", key), f"+{days} -> {new_expire}")
-    return {"name": user.get("Name"), "expire": new_expire, "days": days}
+            logger.warning(f"[管理] 续期解停失败({_which_label(w)}): {e}")
+    audit("renew", primary_name, f"+{days} -> {primary_exp}")
+    return {"name": primary_name, "expire": primary_exp, "days": days}
 
 
 def set_expire(key: str, date_str: str, which=None) -> dict:
-    w, user = _whom(key, which)
+    targets = _rows_for_account(key, which)
+    primary_name = (targets[0][1].get("Name") if targets else "") or key
     if _norm(date_str) in ("clear", "none", "0", "-"):
-        _upsert_meta(_canon_uid(user), expire_date="")
-        audit("set_expire", user.get("Name", key), "cleared")
-        return {"name": user.get("Name"), "expire": None}
+        for _w, user in targets:
+            _ensure_meta_row(user)
+            _upsert_meta(str(user.get("Id") or ""), expire_date="")
+        audit("set_expire", primary_name, "cleared")
+        return {"name": primary_name, "expire": None}
     try:
         d = datetime.datetime.strptime(date_str, "%Y-%m-%d").date()
     except ValueError:
         raise OpError("日期格式应为 YYYY-MM-DD")
-    _upsert_meta(_canon_uid(user), expire_date=d.strftime("%Y-%m-%d"))
-    audit("set_expire", user.get("Name", key), d.strftime("%Y-%m-%d"))
-    return {"name": user.get("Name"), "expire": d.strftime("%Y-%m-%d")}
+    new_exp = d.strftime("%Y-%m-%d")
+    for _w, user in targets:
+        _ensure_meta_row(user)
+        _upsert_meta(str(user.get("Id") or ""), expire_date=new_exp)
+    audit("set_expire", primary_name, new_exp)
+    return {"name": primary_name, "expire": new_exp}
 
 
 def set_disabled(key: str, disabled: bool, which=None) -> dict:
@@ -707,19 +741,25 @@ def delete_user(key: str, which=None) -> dict:
 
 
 def set_vip(key: str, on: bool, which=None) -> dict:
-    w, user = _whom(key, which)
-    _upsert_meta(_canon_uid(user), is_vip=1 if on else 0)
-    audit("set_vip", user.get("Name", key), str(on))
-    return {"name": user.get("Name"), "vip": bool(on)}
+    targets = _rows_for_account(key, which)
+    primary_name = (targets[0][1].get("Name") if targets else "") or key
+    for _w, user in targets:
+        _ensure_meta_row(user)
+        _upsert_meta(str(user.get("Id") or ""), is_vip=1 if on else 0)
+    audit("set_vip", primary_name, str(on))
+    return {"name": primary_name, "vip": bool(on)}
 
 
 def set_concurrent(key: str, n: int, which=None) -> dict:
     if n < 0:
         raise OpError("并发数不能为负")
-    w, user = _whom(key, which)
-    _upsert_meta(_canon_uid(user), max_concurrent=n)
-    audit("set_concurrent", user.get("Name", key), str(n))
-    return {"name": user.get("Name"), "max_concurrent": n}
+    targets = _rows_for_account(key, which)
+    primary_name = (targets[0][1].get("Name") if targets else "") or key
+    for _w, user in targets:
+        _ensure_meta_row(user)
+        _upsert_meta(str(user.get("Id") or ""), max_concurrent=n)
+    audit("set_concurrent", primary_name, str(n))
+    return {"name": primary_name, "max_concurrent": n}
 
 
 # ==============================================================
@@ -1505,8 +1545,15 @@ def disable_expired(instances=None) -> int:
         if str(r["expire_date"])[:10] >= today:
             continue
         uid = r["user_id"]
+        # 到期日各台各存一份：只停用这条到期记录所属的那台账号，不连坐另一台
+        try:
+            from app.core import personal as _pm
+            _inst = _pm.instance_of(uid, q=query_db)
+        except Exception:
+            _inst = 0
+        row_targets = [(inst, uid)] if _inst in inst else _uid_targets(uid, inst)
         done_any = False
-        for which, target_uid in _uid_targets(uid, inst):
+        for which, target_uid in row_targets:
             try:
                 policy = _pol(target_uid, which)
                 if policy.get("IsDisabled"):

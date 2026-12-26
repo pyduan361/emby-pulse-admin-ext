@@ -502,9 +502,10 @@ def check_auth(request: Request):
         created_at = ""
         points = 0
         req_quota = -1
-        if _canon:
+        # 到期日按当前选中来源那台账号自己的那一份（两台数据完全分开）
+        if user_id:
             try:
-                erow = query_db("SELECT expire_date FROM users_meta WHERE user_id = ?", (_canon,), one=True)
+                erow = query_db("SELECT expire_date FROM users_meta WHERE user_id = ?", (user_id,), one=True)
                 if erow:
                     expire_date = dict(erow).get("expire_date") or "永久有效"
             except Exception:

@@ -142,7 +142,7 @@ def void_cards(codes=None, batch: str = "") -> int:
 
 
 def _canon_of(user_id: str) -> str:
-    """卡密续期 / 到期判断挂面板规范主键（通用号两台共用一份到期日）。"""
+    """把任意一台 Emby 的用户 Id 归一到面板规范主键（兼容旧调用）。"""
     try:
         from app.core import personal as _pm
         return _pm.canonical_of(user_id, q=query_db) or str(user_id or "")
@@ -151,7 +151,8 @@ def _canon_of(user_id: str) -> str:
 
 
 def _expire_of(user_id: str) -> str:
-    row = query_db("SELECT expire_date FROM users_meta WHERE user_id = ?", (_canon_of(user_id),), one=True)
+    """该来源账号自己的到期日（两台数据完全分开，各存一份）。"""
+    row = query_db("SELECT expire_date FROM users_meta WHERE user_id = ?", (user_id,), one=True)
     return (dict(row).get("expire_date") or "") if row else ""
 
 
@@ -193,11 +194,10 @@ def redeem(code: str, user_id: str, user_name: str) -> dict:
     kind = card.get("kind") or "renew"
     days = int(card.get("days") or 0)
     quota = int(card.get("quota") or 0)
-    canon_uid = _canon_of(user_id)
 
-    # 永久账号先拦掉，避免把 2099 越叠越远
+    # 永久账号先拦掉，避免把 2099 越叠越远（按当前来源那台账号自己的到期日判断）
     if kind == "renew":
-        cur_exp = _expire_of(canon_uid)
+        cur_exp = _expire_of(user_id)
         if any(h in str(cur_exp) for h in _PERMANENT_HINTS):
             return {"ok": False, "message": "你的账号是永久有效，不需要续期卡"}
 
@@ -219,7 +219,13 @@ def redeem(code: str, user_id: str, user_name: str) -> dict:
     if kind == "renew":
         from app.services.admin_ops import renew_user
         try:
-            info = renew_user(user_id, days)
+            # 只续当前来源这台账号（user_id 就是该台原始 Id），另一台看它自己的到期日
+            try:
+                from app.core import personal as _pm
+                _w = _pm.instance_of(user_id, q=query_db) or None
+            except Exception:
+                _w = None
+            info = renew_user(user_id, days, which=_w)
             result["expire"] = info.get("expire")
             result["message"] = f"续期成功！账号有效期延长到 {info.get('expire')}"
         except Exception as e:

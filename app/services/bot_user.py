@@ -2300,8 +2300,8 @@ def cmd_me(bot, cid, args, platform="tg"):
     uid = _data_uid(b)
     ew = _bind_which(b)
     euid = _bind_uid(b, ew)
-    exp_str, left, expired = _expire_info(canon)
-    row = _user_row(canon)
+    exp_str, left, expired = _expire_info(uid)
+    row = _user_row(uid)
     points = _points_balance(uid)
     conc = (row["max_concurrent"] if row and "max_concurrent" in row.keys() else None)
     vip = bool(row["is_vip"]) if row and "is_vip" in row.keys() else False
@@ -2364,7 +2364,7 @@ def cmd_quota(bot, cid, args, platform="tg"):
         return
     b = get_binding(cid)
     _enter_src(b)
-    uid = b["user_id"]
+    uid = _data_uid(b)
     euid = _bind_uid(b)
     row = _user_row(uid)
     conc = row["max_concurrent"] if row and "max_concurrent" in row.keys() else None
@@ -3420,12 +3420,12 @@ def _do_buy(bot, cid, item_id, platform="tg"):
 
     # ---------- 1) 续期 ----------
     if typ == "renew":
-        exp, _left, _expired = _expire_info(b["user_id"])
+        exp, _left, _expired = _expire_info(uid)
         if exp in ("未设置", "未设置（长期）") or any(k in str(exp) for k in ("2099", "3000", "永久")):
             return _say(bot, cid, "ℹ️ 你的账号是<b>长期有效</b>，不需要续期，币省着点花。", platform)
         days = int(item.get("val") or 30)
         try:
-            r = admin_ops.renew_user(uname, days)
+            r = admin_ops.renew_user(uid, days, which=_bind_which(b))
         except OpError as e:
             return _say(bot, cid, f"❌ 续期失败：{_e(e)}\n本次未扣币。", platform)
         except Exception as e:
@@ -4632,7 +4632,7 @@ def _panel_text(cid) -> str:
     expired = False
     if bound:
         points = _points_balance(_data_uid(b))
-        _, _, expired = _expire_info(b["user_id"])
+        _, _, expired = _expire_info(_data_uid(b))
 
     if not bound:
         state = "未注册"
@@ -4653,7 +4653,7 @@ def _panel_text(cid) -> str:
     seat_txt = "不限" if (limit_txt == "不限" and _reg_allowed()) else seats
     # 到期时间直接取后台 users_meta.expire_date（与网页个人中心/后台一致），
     # 首页不再显示线路栏。
-    exp_txt = _e(_expire_display(b["user_id"])) if bound else "—"
+    exp_txt = _e(_expire_display(_data_uid(b))) if bound else "—"
     base = (
         f"{greet}\n"
         f"━━━━━━━━━━━━━━\n"
@@ -4891,12 +4891,14 @@ def _create_emby_user(username: str, password: str, days: int, scope: str = "1")
                 d_int = 30
             exp = ((datetime.date.today() + datetime.timedelta(days=d_int)).strftime("%Y-%m-%d")
                    if d_int > 0 else None)
-            query_db(
-                "INSERT INTO users_meta (user_id, expire_date, created_at, risk_level, is_vip) "
-                "VALUES (?, ?, ?, 'safe', 0) "
-                "ON CONFLICT(user_id) DO UPDATE SET expire_date=excluded.expire_date",
-                (primary, exp, _now()),
-            )
+            # 常规 / 追新各存一份到期（两台数据完全分开）
+            for _rid0 in ([x for x in (e1_id, e2_id) if x] or [primary]):
+                query_db(
+                    "INSERT INTO users_meta (user_id, expire_date, created_at, risk_level, is_vip) "
+                    "VALUES (?, ?, ?, 'safe', 0) "
+                    "ON CONFLICT(user_id) DO UPDATE SET expire_date=excluded.expire_date",
+                    (_rid0, exp, _now()),
+                )
             return True, primary
         except Exception as e:
             for w_done, u_done in created:
@@ -5964,7 +5966,7 @@ def _member_panel(cid) -> tuple:
     canon = b["user_id"]
     data_uid = _data_uid(b)
     name = b["username"]
-    exp, left, expired = _expire_info(canon)
+    exp, left, expired = _expire_info(data_uid)
     if exp in ("未设置", "未设置（长期）"):
         exp_line = "长期有效"
     elif expired:
@@ -6518,8 +6520,8 @@ def _admin_user_panel(uid) -> tuple:
     except Exception:
         canon = real_uid
     tok = _auid_enc(w, real_uid)
-    meta = admin_ops.get_meta(canon) or {}
-    exp, left, _expired = _expire_info(canon)
+    meta = admin_ops.get_meta(real_uid) or {}
+    exp, left, _expired = _expire_info(real_uid)
     pts = int(meta.get("points") or 0)
     vip = "✅" if meta.get("is_vip") else "—"
     cap = pol.get("SimultaneousStreamLimit")
@@ -6599,14 +6601,14 @@ def _admin_user_do(bot, cid, platform, op, uid):
     msg = ""
     if op in ("r30", "r90", "r365"):
         days = {"r30": 30, "r90": 90, "r365": 365}[op]
-        r = admin_ops.renew_user(canon, days)
+        r = admin_ops.renew_user(real_uid, days, which=w or 1)
         msg = f"📅 <b>{_e(name)}</b> 续期 <b>{days}</b> 天，到期日 → <b>{_e(str(r.get('expire')))}</b>"
     elif op == "tog":
         cur = bool(((u or {}).get("Policy") or {}).get("IsDisabled"))
         admin_ops.set_disabled(canon, not cur)
         msg = f"{'▶️ 已启用' if cur else '⏸ 已停用'} <b>{_e(name)}</b>"
     elif op == "coin":
-        bal = _add_points(canon, name, 100, "管理员发放")
+        bal = _add_points(real_uid, name, 100, "管理员发放")
         msg = f"🍒 <b>{_e(name)}</b> +100 币，当前余额 <b>{bal}</b>"
     elif op == "kick":
         targets = [(w or 1, real_uid)]
@@ -7570,10 +7572,10 @@ def _flow_renew(bot, cid, platform, text):
     if not b:
         return _say(bot, cid, "🔒 请先绑定账号再续期。", platform, _start_kb(cid))
     _enter_src(b)
-    canon, uname = b["user_id"], b["username"]
+    uname = b["username"]
     uid = _data_uid(b)
 
-    exp, _left, _expired = _expire_info(canon)
+    exp, _left, _expired = _expire_info(uid)
     if exp in ("未设置", "未设置（长期）") or any(k in str(exp) for k in ("2099", "3000", "永久")):
         return _say(bot, cid, "ℹ️ 你的账号是<b>长期有效</b>，不需要续期。", platform, _cancel_kb())
 
@@ -7599,8 +7601,8 @@ def _flow_renew(bot, cid, platform, text):
 
     from app.services import admin_ops
     try:
-        # 续期数据挂在规范主键（通用账号 = 常规 Id）；renew_user 默认跨两台定位并同步解停
-        r = admin_ops.renew_user(uname, days)
+        # 只续当前来源这台账号（两台数据完全分开），解停也只解当前台
+        r = admin_ops.renew_user(uid, days, which=_bind_which(b))
     except Exception as e:
         return _say(bot, cid, f"❌ 续期失败：{_e(e)}\n本次未扣币。", platform, _cancel_kb())
 
@@ -7995,7 +7997,7 @@ def _flow_unban(bot, cid, platform):
     if not b:
         return _say(bot, cid, "🔒 请先绑定账号。", platform, _start_kb(cid))
     _enter_src(b)
-    canon, uname = b["user_id"], b["username"]
+    uname = b["username"]
     uid = _data_uid(b)
     ew = _bind_which(b)
     euid = _bind_uid(b, ew)
@@ -8007,7 +8009,7 @@ def _flow_unban(bot, cid, platform):
         return _say(bot, cid, "❌ 在 Emby 里没找到你的账号，请联系管理员。", platform, _cancel_kb())
     disabled = bool((me.get("Policy") or {}).get("IsDisabled"))
 
-    _, _, expired = _expire_info(canon)
+    _, _, expired = _expire_info(uid)
     if not disabled:
         tip = "你的账号当前<b>状态正常</b>，不需要解封。"
         if expired:
@@ -8030,11 +8032,8 @@ def _flow_unban(bot, cid, platform):
             platform, _cancel_kb(),
         )
     try:
-        # 通用账号两台一起解封；单台账号只解当前那台
-        if _src_of(b) == "both":
-            admin_ops.set_disabled(uname, False)
-        else:
-            admin_ops.set_disabled_by_id(euid, False, which=ew, username=uname)
+        # 只解当前来源那台账号（两台数据完全分开）
+        admin_ops.set_disabled_by_id(euid, False, which=ew, username=uname)
     except Exception as e:
         return _say(bot, cid, f"❌ 解封失败：{_e(e)}\n本次未扣币。", platform, _cancel_kb())
 
@@ -8054,10 +8053,10 @@ def _flow_whitelist(bot, cid, platform):
     if not b:
         return _say(bot, cid, "🔒 请先绑定账号。", platform, _start_kb(cid))
     _enter_src(b)
-    canon, uname = b["user_id"], b["username"]
+    uname = b["username"]
     uid = _data_uid(b)
 
-    exp, _left, _expired = _expire_info(canon)
+    exp, _left, _expired = _expire_info(uid)
     if exp in ("未设置", "未设置（长期）") or "2099" in str(exp):
         return _say(bot, cid, "ℹ️ 你已经是长期账号了，不需要再兑换白名单。", platform, _cancel_kb())
 
@@ -8072,10 +8071,10 @@ def _flow_whitelist(bot, cid, platform):
 
     from app.services import admin_ops
     try:
-        # 到期 / VIP 是面板级权益（挂在规范主键），只写 one 份；停用态每台都恢复
-        admin_ops._upsert_meta(canon, expire_date="2099-12-31", is_vip=1)
-        for _w_t in _bind_whichs(b):
-            admin_ops.set_disabled_by_id(_bind_uid(b, _w_t), False, which=_w_t, username=uname)
+        # 白名单只作用于当前来源那台账号（两台数据完全分开）；停用态也只解当前台
+        admin_ops._upsert_meta(uid, expire_date="2099-12-31", is_vip=1)
+        _w_t = _bind_which(b)
+        admin_ops.set_disabled_by_id(_bind_uid(b, _w_t), False, which=_w_t, username=uname)
         admin_ops.audit("set_expire", uname, "2099-12-31（兑换白名单）", source="bot")
     except Exception as e:
         return _say(bot, cid, f"❌ 兑换失败：{_e(e)}\n本次未扣币。", platform, _cancel_kb())

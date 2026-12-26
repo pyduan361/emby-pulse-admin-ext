@@ -119,6 +119,12 @@ async def lifespan(app: FastAPI):
         _doh.install()
     except Exception as e:
         print(f"[DoH] 解析补丁安装失败: {e}")
+    # 多 Emby 个人数据分离：历史追新行补齐初始到期 / VIP / 并发（幂等）
+    try:
+        from app.core import personal as _pm
+        _pm.backfill_membership()
+    except Exception as e:
+        print(f"[个人数据] 权益回填失败（不影响启动）: {e}")
     bot.start()
     # 🔥 唤醒风控天眼
     start_risk_monitor()
