@@ -1205,7 +1205,8 @@ class LibraryNotifyTimelinessSizeTest(unittest.TestCase):
                     d.running = False
 
         d.notifier = FakeNot()
-        cfgmap = {"library_scan_enable": True, "library_scan_interval": 60,
+        cfgmap = {"library_scan_enable": True, "library_active_scan_enable": True,
+                  "library_scan_interval": 60,
                   "library_probe_interval": 5, "library_probe_debounce": 0}
 
         def fake_cfg(k, default=None):
@@ -1216,6 +1217,22 @@ class LibraryNotifyTimelinessSizeTest(unittest.TestCase):
                 mock.patch.object(BS.time, "sleep", side_effect=lambda s: None):
             d._library_scan_loop()
         self.assertEqual(scanes, [0, 800])
+
+    def test_active_scan_disabled_by_default_webhook_only(self):
+        """默认不主动探测/扫描库：通知只由 Emby Webhook 推送触发。"""
+        BS = self.BS
+        d = BS.SystemDaemon()
+        called = []
+        class FakeNot:
+            def library_probe_sig(self_inner):
+                called.append("probe"); return "sig"
+            def scan_library_new(self_inner, window=0):
+                called.append("scan")
+        d.notifier = FakeNot()
+        d.running = True
+        with mock.patch.object(BS.cfg, "get", side_effect=lambda k, default=None: {"library_scan_enable": True}.get(k, default)):
+            d._library_scan_loop()
+        self.assertEqual(called, [])
 
     # ---------- 文件大小字段：所有通知场景一致 ----------
 
