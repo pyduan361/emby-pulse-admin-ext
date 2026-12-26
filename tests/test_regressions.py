@@ -3977,6 +3977,28 @@ class RegistrationGateTest(unittest.TestCase):
         self.assertIn(self.CLOSED_MSG, txt)
         self.assertIn("邀请码席位", txt)
 
+    def test_bot_panel_shows_backend_expire_not_line(self):
+        """首屏去掉了「线路」栏，改为展示后台 users_meta.expire_date 原值（含时间）。"""
+        from app.services import bot_user as B
+        row = {"points": 8, "expire_date": "2026-12-31 23:59:59"}
+        kB = {"user_id": "u1", "username": "sakura"}
+        with mock.patch.object(B, "get_binding", return_value=kB), \
+                mock.patch.object(B, "_user_row", return_value=row), \
+                mock.patch.object(B, "_expire_info", return_value=("2026-12-31", 5, False)), \
+                mock.patch.object(B, "_sec_get", return_value="123456"), \
+                mock.patch.object(B, "_reg_quota", return_value=("不限", 5)), \
+                mock.patch.object(B, "_timing_left", return_value=0), \
+                mock.patch.object(B, "_reg_allowed", return_value=True):
+            txt = B._panel_text("1587951501")
+        self.assertNotIn("🌐 线路", txt)
+        self.assertNotIn("个人中心可切换", txt)
+        self.assertIn("📅 到期时间 | 2026-12-31 23:59:59", txt)
+        self.assertIn("🍒 茉莉币余额 | <b>8</b>", txt)
+        # 永久/空白与网页个人中心一致显示「永久有效」
+        for exp in ("", None, "2099-12-31", "3000-01-01", "永久"):
+            with mock.patch.object(B, "_user_row", return_value={"expire_date": exp}):
+                self.assertEqual(B._expire_display("u1"), "永久有效")
+
     def test_bot_panel_text_unbound_open_shows_normal_quota(self):
         from app.services import bot_user as B
         with mock.patch.object(B, "get_binding", return_value=None), \

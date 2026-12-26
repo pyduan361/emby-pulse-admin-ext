@@ -943,6 +943,21 @@ def _expire_info(user_id) -> tuple:
         return (str(exp)[:19], None, False)
 
 
+def _expire_display(user_id) -> str:
+    """与个人中心/后台一致的到期时间文案。
+
+    直接展示 users_meta.expire_date 原值（不截断日期后的时间），
+    空白或 2099/3000/永久 与网页个人中心一样显示「永久有效」。
+    """
+    row = _user_row(user_id)
+    raw = ""
+    if row and "expire_date" in row.keys():
+        raw = str(row["expire_date"] or "").strip()
+    if not raw or any(k in raw for k in ("2099", "3000", "永久")):
+        return "永久有效"
+    return raw
+
+
 # ==============================================================
 # 观看统计（读 Emby user_usage_stats 插件；插件不可用时静默降级）
 # ==============================================================
@@ -4601,16 +4616,15 @@ def _panel_text(cid) -> str:
     timing = _timing_left()
     timing_line = f"⏳ 限时注册 | 🟢 剩 {_fmt_left(timing)}\n" if timing else ""
     seat_txt = "不限" if (limit_txt == "不限" and _reg_allowed()) else seats
-    src_line = ""
-    if bound:
-        src_line = (f"🌐 线路 | {SRC_LABEL.get(_bind_which(b), '常规')}"
-                    f"{'（个人中心可切换）' if _src_of(b) == 'both' else ''}\n")
+    # 到期时间直接取后台 users_meta.expire_date（与网页个人中心/后台一致），
+    # 首页不再显示线路栏。
+    exp_txt = _e(_expire_display(b["user_id"])) if bound else "—"
     base = (
         f"{greet}\n"
         f"━━━━━━━━━━━━━━\n"
         f"🆔 用户のID | <code>{_e(str(cid))}</code>\n"
         f"🪪 当前状态 | {state}\n"
-        f"{src_line}"
+        f"📅 到期时间 | {exp_txt}\n"
         f"🍒 茉莉币余额 | <b>{points}</b>"
     )
     # 已经绑定的人不再关心注册名额，那些行只留给未注册的人
