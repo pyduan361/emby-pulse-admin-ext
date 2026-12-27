@@ -14,7 +14,8 @@ import ipaddress
 import socket
 import sqlite3
 import urllib3
-from collections import defaultdict
+from collections import defaultdict, deque
+from concurrent.futures import ThreadPoolExecutor
 from app.core.config import cfg, REPORT_COVER_URL, FALLBACK_IMAGE_URL, FONT_PATH
 from app.core.database import query_db, get_base_filter, add_sys_notification, DB_PATH, DB_WRITE_LOCK
 from app.services.report_service import report_gen, HAS_PIL
@@ -960,6 +961,159 @@ def _ensure_lib_table():
         logger.warning(f"[库扫描] 建表失败: {e}")
 
 
+class _ChatTaskDispatcher:
+    """按会话串行、跨会话并行的 Bot 任务调度器。
+
+    解决的问题：
+    - 旧实现用固定 6 线程池 + 普通 Lock 串行同一会话：6 个慢请求就堵住整只 Bot；
+      而且同一用户连发两条时，任务进池顺序和执行顺序不保证，后一条可能先抢到锁，
+      导致「回复错位 / 待输入状态被上一条覆盖」。
+    - 现在按 chat_id 维护 FIFO 队列，每个会话同一时刻只跑一个任务（消息与按钮共用
+      同一队列，所以「先发文字再点按钮」严格按到达顺序处理）；不同会话完全并行。
+    - 队列内记录等待/执行耗时与积压量，轮询线程按积压水位做背压（暂停拉取新 update，
+      让 Telegram 侧保留未确认更新），从而不丢指令、不无限吃内存。
+    """
+
+    def __init__(self, max_workers: int = 48, name_prefix: str = "bot-msg",
+                 slow_wait: float = 1.0, slow_run: float = 2.0):
+        self._name = name_prefix
+        self._slow_wait = float(slow_wait)
+        self._slow_run = float(slow_run)
+        self._exec = ThreadPoolExecutor(max_workers=max(2, int(max_workers)),
+                                        thread_name_prefix=name_prefix)
+        self._guard = threading.Lock()
+        self._queues = {}      # cid -> deque[(fn, kind, enq_ts, meta)]
+        self._active = set()   # cid 已有一条任务在池里（运行或排队）
+        self._closed = False
+        self._pending = 0
+        self._submitted = 0
+        self._completed = 0
+        self._failed = 0
+        self._max_pending = 0
+        self._wait_sum = 0.0
+        self._wait_max = 0.0
+        self._run_sum = 0.0
+        self._run_max = 0.0
+
+    @property
+    def pending(self) -> int:
+        with self._guard:
+            return self._pending
+
+    def is_busy(self, cid) -> bool:
+        key = str(cid)
+        with self._guard:
+            return key in self._active or bool(self._queues.get(key))
+
+    def snapshot(self) -> dict:
+        with self._guard:
+            return {
+                "pending": self._pending, "max_pending": self._max_pending,
+                "submitted": self._submitted, "completed": self._completed,
+                "failed": self._failed,
+                "wait_avg": (self._wait_sum / self._completed) if self._completed else 0.0,
+                "wait_max": self._wait_max,
+                "run_avg": (self._run_sum / self._completed) if self._completed else 0.0,
+                "run_max": self._run_max,
+                "active_chats": len(self._active),
+            }
+
+    def submit(self, cid, fn, kind: str = "task", meta: dict = None) -> bool:
+        key = str(cid)
+        item = (fn, kind, time.time(), meta or {})
+        with self._guard:
+            if self._closed:
+                return False
+            q = self._queues.get(key)
+            if q is None:
+                q = deque()
+                self._queues[key] = q
+            q.append(item)
+            self._pending += 1
+            self._submitted += 1
+            if self._pending > self._max_pending:
+                self._max_pending = self._pending
+            if key in self._active:
+                return True
+            self._active.add(key)
+            self._schedule_head_locked(key)
+        return True
+
+    def _schedule_head_locked(self, key):
+        q = self._queues.get(key)
+        if not q:
+            self._active.discard(key)
+            self._queues.pop(key, None)
+            return
+        fn, kind, enq_ts, meta = q[0]
+        try:
+            self._exec.submit(self._run, key, fn, kind, enq_ts, meta)
+        except Exception as e:
+            logger.warning(f"[Bot队列] 调度失败 cid={key} kind={kind}: {_safe_err(e)}")
+            q.popleft()
+            self._pending = max(0, self._pending - 1)
+            self._failed += 1
+            self._active.discard(key)
+            if q:
+                self._active.add(key)
+                self._schedule_head_locked(key)
+            else:
+                self._queues.pop(key, None)
+
+    def _run(self, key, fn, kind, enq_ts, meta):
+        t0 = time.time()
+        err = None
+        try:
+            fn()
+        except Exception as e:
+            err = e
+            logger.warning(f"[Bot队列] 任务异常 cid={key} kind={kind}: {_safe_err(e)}")
+        finally:
+            t1 = time.time()
+            wait = max(0.0, t0 - enq_ts)
+            run = max(0.0, t1 - t0)
+            with self._guard:
+                q = self._queues.get(key)
+                if q:
+                    q.popleft()
+                self._pending = max(0, self._pending - 1)
+                self._completed += 1
+                if err is not None:
+                    self._failed += 1
+                self._wait_sum += wait
+                self._run_sum += run
+                if wait > self._wait_max:
+                    self._wait_max = wait
+                if run > self._run_max:
+                    self._run_max = run
+                if q:
+                    self._schedule_head_locked(key)
+                else:
+                    self._queues.pop(key, None)
+                    self._active.discard(key)
+            if wait >= self._slow_wait or run >= self._slow_run:
+                _mtxt = ""
+                try:
+                    _mtxt = str((meta or {}).get("text") or (meta or {}).get("data") or "")[:36]
+                except Exception:
+                    pass
+                logger.info(f"[Bot队列] cid={key} {kind} 等待 {wait:.2f}s 处理 {run:.2f}s {_mtxt!r}")
+
+    def shutdown(self, wait: bool = False):
+        with self._guard:
+            self._closed = True
+            self._queues.clear()
+            self._active.clear()
+            self._pending = 0
+        try:
+            self._exec.shutdown(wait=wait, cancel_futures=True)
+        except Exception:
+            try:
+                self._exec.shutdown(wait=wait)
+            except Exception:
+                pass
+
+
 class NotificationBot:
     def __init__(self):
         self.running = False
@@ -970,11 +1124,11 @@ class NotificationBot:
         self.wecom_token = None
         self.wecom_token_expires = 0
         self.delete_cache = {}
-        self._msg_q = queue.Queue()
-        self._msg_pool = None
-        self._chat_locks = {}
-        self._chat_locks_guard = threading.Lock()
-        self._worker_thread = None
+        # 会话级调度器：同一会话 FIFO 串行（消息与按钮共用一条队），不同会话并行
+        self._dispatcher = None
+        self._backlog_high = 1500
+        self._backlog_warn_at = 0.0
+        self._worker_count = 48
         
         bus.subscribe("notify.library.new_episode", self.on_library_new_episode)
         bus.subscribe("notify.library.new_item", self.on_library_new_item)
@@ -1008,73 +1162,135 @@ class NotificationBot:
         self._set_commands()
         self._set_wecom_menu() 
         if cfg.get("tg_bot_token"):
-            self.poll_thread = threading.Thread(target=self._polling_loop, daemon=True)
-            self.poll_thread.start()
+            # 并发度可配置：默认 48 个交互工作线程，足够覆盖几百用户同时发指令的场景；
+            # 若主机内存紧张可调小，无需改代码。
+            try:
+                _workers = int(cfg.get("bot_worker_threads") or 48)
+            except Exception:
+                _workers = 48
+            _workers = max(4, min(128, _workers))
+            try:
+                _high = int(cfg.get("bot_backlog_high") or 1500)
+            except Exception:
+                _high = 1500
+            self._worker_count = _workers
+            self._backlog_high = max(100, _high)
+            if self._dispatcher is None:
+                self._dispatcher = _ChatTaskDispatcher(
+                    max_workers=_workers, name_prefix="bot-msg",
+                    slow_wait=1.0, slow_run=2.0,
+                )
             # 消息处理从轮询线程拆出来：查库/请求 Emby/发 Telegram 偶发变慢时，
             # 轮询线程仍能持续收 update，不会整只 bot 停顿。
-            from concurrent.futures import ThreadPoolExecutor as _TPE
-            if getattr(self, "_msg_pool", None) is None:
-                self._msg_pool = _TPE(max_workers=6, thread_name_prefix="bot-msg")
-            self._worker_thread = threading.Thread(target=self._message_worker, daemon=True, name="bot-msg-worker")
-            self._worker_thread.start()
+            self.poll_thread = threading.Thread(target=self._polling_loop, daemon=True, name="bot-poll")
+            self.poll_thread.start()
             _t = str(cfg.get("tg_bot_token") or "")
-            logger.info(f"🤖 Notification Bot Started（TG 轮询线程已启动，token 尾号 …{_t[-4:]}）")
+            logger.info(f"🤖 Notification Bot Started（轮询线程已启动，{_workers} 并发工作线程，"
+                        f"背压水位 {self._backlog_high}，token 尾号 …{_t[-4:]}）")
         else:
             logger.warning("⚠️ Notification Bot：未配置 tg_bot_token，TG 轮询线程未启动")
 
-    def _chat_lock(self, cid):
-        """同一会话串行、不同会话并行：慢命令不再堵住所有人。"""
-        key = str(cid)
-        with self._chat_locks_guard:
-            lk = self._chat_locks.get(key)
-            if lk is None:
-                lk = threading.Lock()
-                self._chat_locks[key] = lk
-                if len(self._chat_locks) > 2000:
-                    for k in [k for k, v in list(self._chat_locks.items()) if not v.locked()][:500]:
-                        if k != key:
-                            self._chat_locks.pop(k, None)
-        return lk
+    # ---------- 会话任务投递 ----------
+
+    def _submit_message(self, text, cid, platform="tg", frm=None):
+        """把一条消息投进该用户的会话队列：同会话按到达顺序执行，跨会话并行。"""
+        d = self._dispatcher
+        if d is None:
+            self._process_queued_message(text, cid, platform, frm)
+            return True
+        return d.submit(str(cid), lambda: self._process_queued_message(text, cid, platform, frm),
+                        kind="msg", meta={"text": str(text)[:24]})
+
+    def _submit_callback(self, cq):
+        """把一次按钮回调投进该用户的会话队列（与消息同队，保证点击与输入先后一致）。
+
+        若该用户/系统当前已有积压，先异步应答 callback 防止客户端转圈超时；
+        空闲时由业务层带 toast 文案应答。
+        """
+        cid = str(((cq.get("message") or {}).get("chat") or {}).get("id")
+                  or (cq.get("from") or {}).get("id") or "")
+        if not cid:
+            return False
+        d = self._dispatcher
+        if d is None:
+            try:
+                self._handle_callback(cq)
+            except Exception as e:
+                logger.warning(f"[Bot按钮] 处理异常: {_safe_err(e)}")
+            return True
+        try:
+            if d.is_busy(cid) or d.pending >= 8:
+                cq = dict(cq)
+                cq["_pre_acked"] = True
+                bot_user._answer_cb_query_async(cq.get("id"), "")
+        except Exception:
+            pass
+        return d.submit(str(cid), lambda: self._process_queued_callback(cq),
+                        kind="cb", meta={"data": str(cq.get("data") or "")[:30]})
 
     def _process_queued_message(self, text, cid, platform, frm=None):
         try:
+            bot_user.reset_thread_ctx()
             if frm:
                 bot_user.set_tg_from(frm)
                 # TG 用户名/昵称刷新放到工作线程做，轮询线程只负责收消息
                 bot_user.touch_tg_profile(cid, frm)
         except Exception:
             pass
-        lk = self._chat_lock(cid)
-        with lk:
-            t0 = time.time()
+        t0 = time.time()
+        try:
+            self._handle_message(text, cid, platform)
+        except Exception as e:
+            logger.warning(f"[Bot收信] 处理异常 cid={cid}: {_safe_err(e)}")
             try:
-                self._handle_message(text, cid, platform)
-            except Exception as e:
-                logger.warning(f"[Bot收信] 处理异常 cid={cid}: {_safe_err(e)}")
-                try:
-                    self.send_message(cid, "❌ 处理消息时出错了，请稍后再试或发 /start。", platform=platform)
-                except Exception:
-                    pass
-            dt = time.time() - t0
-            if dt >= 1.5:
-                logger.info(f"[Bot耗时] cid={cid} 处理 {dt:.2f}s text={str(text)[:30]!r}")
-
-    def _message_worker(self):
-        while self.running:
-            try:
-                item = self._msg_q.get(timeout=1)
-            except queue.Empty:
-                continue
+                self.send_message(cid, "❌ 处理消息时出错了，请稍后再试或发 /start。", platform=platform)
             except Exception:
-                continue
-            text, cid, platform = item[0], item[1], item[2]
-            frm = item[3] if len(item) > 3 else None
+                pass
+        finally:
+            # 线程会被下一个用户复用：必须清干净会话级上下文，避免串号
             try:
-                self._msg_pool.submit(self._process_queued_message, text, cid, platform, frm)
+                bot_user.reset_thread_ctx()
             except Exception:
-                self._process_queued_message(text, cid, platform, frm)
+                pass
+        dt = time.time() - t0
+        if dt >= 1.5:
+            logger.info(f"[Bot耗时] cid={cid} 处理 {dt:.2f}s text={str(text)[:30]!r}")
 
-    def stop(self): self.running = False
+    def _process_queued_callback(self, cq):
+        try:
+            bot_user.reset_thread_ctx()
+        except Exception:
+            pass
+        t0 = time.time()
+        try:
+            self._handle_callback(cq)
+        except Exception as e:
+            logger.warning(f"[Bot按钮] 处理异常: {_safe_err(e)}")
+        finally:
+            try:
+                bot_user.reset_thread_ctx()
+            except Exception:
+                pass
+        dt = time.time() - t0
+        if dt >= 2.0:
+            logger.info(f"[Bot耗时] 按钮 {dt:.2f}s data={str(cq.get('data') or '')[:30]!r}")
+
+    def _wait_for_backlog(self):
+        """背压：积压达到水位时暂停拉取新 update（update 留存在 Telegram 侧，不丢）。"""
+        high = int(getattr(self, "_backlog_high", 1500) or 1500)
+        while self.running and self._dispatcher is not None and self._dispatcher.pending >= high:
+            now = time.time()
+            if now - getattr(self, "_backlog_warn_at", 0.0) >= 5.0:
+                self._backlog_warn_at = now
+                logger.warning(f"[Bot背压] 待处理任务 {self._dispatcher.pending} ≥ {high}，"
+                               f"暂停拉取新消息等待消费（快照 {self._dispatcher.snapshot()}）")
+            time.sleep(0.05)
+
+    def stop(self):
+        self.running = False
+        if self._dispatcher is not None:
+            self._dispatcher.shutdown(wait=False)
+            self._dispatcher = None
 
     def on_risk_alert(self, data):
         uid = data.get("user_id", "")
@@ -3135,6 +3351,8 @@ class NotificationBot:
         for attempt in range(3):
             try:
                 _t_send = time.time()
+                # 全局限速：多用户同时回复时按 ~28 条/秒平滑放行，避免撞 Telegram 429 连坐所有人
+                bot_user._tg_rate_acquire()
                 r = requests.post(f"https://api.telegram.org/bot{token}/sendMessage", json=params,
                                   proxies=self._get_proxies(), timeout=(3, 6))
                 _send_dt = time.time() - _t_send
@@ -3153,7 +3371,16 @@ class NotificationBot:
                 return False
             if r.status_code == 200:
                 return True
-            if r.status_code in (429, 500, 502, 503, 504) and attempt < 2:
+            if r.status_code == 429 and attempt < 2:
+                # 按 Telegram 给的 retry_after 等（封顶 2s，避免单个回复长时间占住工作线程）
+                _ra = 0
+                try:
+                    _ra = int((((r.json() or {}).get("parameters") or {}).get("retry_after") or 0))
+                except Exception:
+                    _ra = 0
+                time.sleep(min(max(_ra, 1), 2.0) if _ra else 0.5 * (attempt + 1))
+                continue
+            if r.status_code in (500, 502, 503, 504) and attempt < 2:
                 time.sleep(0.4 * (attempt + 1))
                 continue
             try:
@@ -3176,6 +3403,7 @@ class NotificationBot:
         if not token or not cid:
             return False
         try:
+            bot_user._tg_rate_acquire()
             r = requests.post(
                 f"https://api.telegram.org/bot{token}/sendMessage",
                 json={"chat_id": cid, "text": text, "parse_mode": parse_mode,
@@ -3199,6 +3427,12 @@ class NotificationBot:
         logger.info(f"[Bot轮询] 出网线路={tgnet.current()}")
         backoff = 0
         while self.running:
+            # 背压：队列积压到水位就先不拉新 update，让 Telegram 暂存；
+            # 既不会丢指令，也避免把内存堆爆。
+            try:
+                self._wait_for_backlog()
+            except Exception:
+                pass
             raw_cids = str(cfg.get("tg_chat_id", ""))
             admin_ids = [c.strip() for c in raw_cids.replace('，', ',').split(',') if c.strip()]
             
@@ -3244,12 +3478,16 @@ class NotificationBot:
                             _mt = u["message"].get("text", "")
                             _frm_q = _frm if isinstance(_frm, dict) else {}
                             try:
-                                self._msg_q.put_nowait((_mt, cid, "tg", _frm_q))
-                            except Exception:
+                                self._submit_message(_mt, cid, "tg", _frm_q)
+                            except Exception as _qe:
+                                logger.warning(f"[Bot轮询] 投递消息失败，降级同步处理 cid={cid}: {_safe_err(_qe)}")
                                 self._handle_message(_mt, cid, "tg")
                         elif "callback_query" in u:
                             cq = u["callback_query"]
-                            threading.Thread(target=self._handle_callback, args=(cq,)).start()
+                            try:
+                                self._submit_callback(cq)
+                            except Exception as _qe:
+                                logger.warning(f"[Bot轮询] 投递回调失败: {_safe_err(_qe)}")
                 else:
                     logger.warning(f"[Bot轮询] HTTP {res.status_code} - {str(res.text)[:200]}")
                     time.sleep(5)
@@ -3287,15 +3525,11 @@ class NotificationBot:
         mid = cq["message"]["message_id"]; cq_id = cq["id"]; token = cfg.get("tg_bot_token")
         proxies = self._get_proxies() 
         
-        try:
-            def _ack_cb(_cid=cq_id, _token=token, _proxy=proxies):
-                try:
-                    requests.post(f"https://api.telegram.org/bot{_token}/answerCallbackQuery", json={"callback_query_id": _cid}, proxies=_proxy, timeout=2.5)
-                except Exception:
-                    pass
-            threading.Thread(target=_ack_cb, daemon=True, name="cb-ack").start()
-        except Exception:
-            pass
+        if not cq.get("_pre_acked"):
+            try:
+                bot_user._answer_cb_query_async(cq_id, "", token)
+            except Exception:
+                pass
 
         if data.startswith("risk_ban_"):
             uid = data.replace("risk_ban_", "")

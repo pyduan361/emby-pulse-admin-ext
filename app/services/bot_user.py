@@ -31,6 +31,8 @@ import sqlite3
 import threading
 import time
 import traceback
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 
 import requests
 
@@ -50,6 +52,95 @@ from app.services import request_search
 logger = logging.getLogger("uvicorn")
 
 BIND_TABLE = "tg_bindings"
+
+# ==============================================================
+# 交互层性能基础设施
+#   1) _AUX_POOL：typing / 回调应答这类几十毫秒的小请求统一走固定小线程池，
+#      不再「一次操作起一个线程」，并发上来时不会线程爆炸。
+#   2) _TokenBucket：对发往 Telegram 的消息类接口做全局限速，贴近官方
+#      ~30 条/秒上限，突发时排队而不是撞 429。
+# ==============================================================
+_AUX_POOL = ThreadPoolExecutor(max_workers=16, thread_name_prefix="bot-aux")
+
+
+def _aux_submit(fn) -> bool:
+    try:
+        _AUX_POOL.submit(fn)
+        return True
+    except Exception:
+        return False
+
+
+class _TokenBucket:
+    """令牌桶限速器：burst 内直接放行，超出按 rate/s 平滑等待。"""
+
+    def __init__(self, rate: float = 28.0, burst: float = 36.0):
+        self.rate = max(1.0, float(rate))
+        self.burst = max(1.0, float(burst))
+        self._tokens = self.burst
+        self._ts = time.monotonic()
+        self._lock = threading.Lock()
+
+    def acquire(self, timeout: float = 1.5) -> bool:
+        deadline = time.monotonic() + max(0.0, float(timeout))
+        while True:
+            with self._lock:
+                now = time.monotonic()
+                elapsed = max(0.0, now - self._ts)
+                self._tokens = min(self.burst, self._tokens + elapsed * self.rate)
+                self._ts = now
+                if self._tokens >= 1.0:
+                    self._tokens -= 1.0
+                    return True
+                need = (1.0 - self._tokens) / self.rate
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return False
+            time.sleep(min(need, 0.08, left))
+
+
+_TG_SEND_BUCKET = _TokenBucket(rate=28.0, burst=36.0)
+
+
+def _tg_rate_acquire(timeout: float = 1.5) -> bool:
+    """消息发送/编辑前的全局限速检查；超时放弃等待（宁可快失败也不拖垮线程）。"""
+    try:
+        return _TG_SEND_BUCKET.acquire(timeout=timeout)
+    except Exception:
+        return True
+
+
+class _KeyedLocks:
+    """按业务键分段加锁：不同求片的通知互不阻塞，同一求片同一事件严格串行。"""
+
+    def __init__(self):
+        self._guard = threading.Lock()
+        self._slots = {}
+
+    @contextmanager
+    def hold(self, key):
+        with self._guard:
+            slot = self._slots.get(key)
+            if slot is None:
+                slot = [threading.Lock(), 0]
+                self._slots[key] = slot
+            slot[1] += 1
+            lock = slot[0]
+        lock.acquire()
+        try:
+            yield
+        finally:
+            try:
+                lock.release()
+            except Exception:
+                pass
+            with self._guard:
+                slot[1] -= 1
+                if slot[1] <= 0:
+                    self._slots.pop(key, None)
+
+
+_REQ_EVENT_LOCKS = _KeyedLocks()
 REBIND_TABLE = "rebind_requests"
 
 
@@ -128,27 +219,45 @@ def _tg_profile(from_user=None):
     return (uname or None), (fname or None)
 
 
+_TG_PROFILE_CACHE = {}      # chat_id -> (username, first_name, last_write_ts)
+_TG_PROFILE_CACHE_LOCK = threading.Lock()
+_TG_PROFILE_WRITE_GAP = 30.0   # 同一用户资料未变时，last_seen 最多 30s 写一次
+
+
 def touch_tg_profile(cid, from_user=None) -> None:
-    """用户每次发消息/点按钮都刷新一次：改了 @username 后下一条消息就是新的。"""
+    """用户每次发消息/点按钮都刷新一次：改了 @username 后下一条消息就是新的。
+
+    性能：连发多条指令时不必每条都开连接写库——资料没变时 30s 内只落一次
+    last_seen；资料变化立即落库。写操作走 query_db 的统一写锁，避免和面板/入库抢锁。
+    """
     uname, fname = _tg_profile(from_user)
     if not uname and not fname:
         return
+    key = str(cid)
+    now = time.time()
+    with _TG_PROFILE_CACHE_LOCK:
+        prev = _TG_PROFILE_CACHE.get(key)
+        if prev and prev[0] == uname and prev[1] == fname and now - prev[2] < _TG_PROFILE_WRITE_GAP:
+            return
+        _TG_PROFILE_CACHE[key] = (uname, fname, now)
+        if len(_TG_PROFILE_CACHE) > 5000:
+            cutoff = now - 3600
+            for k in [k for k, v in list(_TG_PROFILE_CACHE.items()) if v[2] < cutoff][:1000]:
+                _TG_PROFILE_CACHE.pop(k, None)
     try:
         ensure_bind_schema()
-        conn = sqlite3.connect(DB_PATH, timeout=15)
-        conn.execute(
-            # tg_username 直接覆盖：from 里没有 username 就是用户取消了 @用户名，
-            # 用 COALESCE 会一直留着旧名字，页面就会显示一个已经不存在的 @。
+        # tg_username 直接覆盖：from 里没有 username 就是用户取消了 @用户名，
+        # 用 COALESCE 会一直留着旧名字，页面就会显示一个已经不存在的 @。
+        _now_s = _now()
+        query_db(
             f"""UPDATE {BIND_TABLE}
                    SET tg_username = ?,
                        tg_first_name = COALESCE(?, tg_first_name),
                        tg_synced_at = ?,
                        last_seen = ?
                  WHERE chat_id = ?""",
-            (uname, fname, _now(), _now(), str(cid)),
+            (uname, fname, _now_s, _now_s, key),
         )
-        conn.commit()
-        conn.close()
     except Exception as e:
         logger.warning(f"[TG资料] 刷新失败 {cid}: {e}")
 
@@ -872,6 +981,26 @@ def _edit_end():
     return ctx
 
 
+def reset_thread_ctx() -> None:
+    """清空当前工作线程上所有「按会话」的上下文。
+
+    工作线程池会跨用户复用线程：任务开始/结束都要清一遍，
+    避免上一个用户的 TG 身份、播放来源（追新/常规）、原地改页状态残留到下一位。
+    """
+    try:
+        _TG_CTX.from_user = {}
+    except Exception:
+        pass
+    try:
+        _EDIT_CTX.ctx = None
+    except Exception:
+        pass
+    try:
+        _SRC_CTX.which = 1
+    except Exception:
+        pass
+
+
 def _edit_active(cid, platform="tg"):
     ctx = getattr(_EDIT_CTX, "ctx", None)
     if not ctx or ctx.get("used"):
@@ -901,9 +1030,13 @@ def _tg_api_post(method, payload, token=None, timeout=(3, 6), retries=2):
     proxy = cfg.get("proxy_url")
     proxies = {"http": proxy, "https": proxy} if proxy else None
     url = f"https://api.telegram.org/bot{token}/{method}"
+    _is_send = method in ("sendMessage", "sendPhoto", "editMessageText",
+                          "editMessageCaption", "editMessageReplyMarkup")
     last_err = None
     for att in range(max(1, int(retries))):
         try:
+            if _is_send:
+                _tg_rate_acquire()
             r = requests.post(url, json=payload, proxies=proxies, timeout=timeout)
             return r, None
         except Exception as e:
@@ -1037,7 +1170,7 @@ def _tg_chat_action(cid, action="typing", token=None):
         except Exception:
             pass
     try:
-        threading.Thread(target=_run, daemon=True, name="tg-action").start()
+        _aux_submit(_run)
     except Exception:
         pass
 
@@ -1070,6 +1203,7 @@ def _say_photo(bot, cid, caption: str, platform="tg", keyboard=None):
                     data = {"chat_id": cid, "caption": caption, "parse_mode": "HTML"}
                     if keyboard:
                         data["reply_markup"] = json.dumps(keyboard, ensure_ascii=False)
+                    _tg_rate_acquire()
                     r = requests.post(
                         f"https://api.telegram.org/bot{token}/sendPhoto",
                         data=data,
@@ -2059,12 +2193,15 @@ def _device_os(device: str, client: str = "") -> str:
 _DEVICES_CACHE = {}
 _DEVICES_TTL = 120.0
 _DEVICES_LOCK = threading.Lock()
+_DEVICES_LOADING = {}   # which -> Event：缓存过期时只允许一个线程回源，其余等它
 
 
 def _emby_devices_items(force: bool = False, which=None) -> list:
-    """Emby /emby/Devices 全量（2193 台，约 3.4s）：TTL 缓存，失败时回旧值。
+    """Emby /emby/Devices 全量（2193 台，约 3.4s）：TTL 缓存 + 失效时单飞回源。
 
     两台 Emby 各存一份缓存（key=来源 1/2），互不覆盖。
+    原先锁外请求会让并发用户同时回源（N 个用户 = N 次 3.4s 上游请求），
+    缓存一过期就整批卡住；现在只放一个线程去取，其余等它写回缓存后直接复用。
     """
     w = _ctx_which() if which is None else (2 if str(which) == "2" else 1)
     now = time.time()
@@ -2073,16 +2210,39 @@ def _emby_devices_items(force: bool = False, which=None) -> list:
         cached = slot.get("items")
         if not force and cached is not None and now - slot.get("at", 0.0) < _DEVICES_TTL:
             return cached
+        ev = _DEVICES_LOADING.get(w)
+        if ev is None:
+            ev = threading.Event()
+            _DEVICES_LOADING[w] = ev
+            owner = True
+        else:
+            owner = False
+    if not owner:
+        try:
+            ev.wait(timeout=16.0)
+        except Exception:
+            pass
+        with _DEVICES_LOCK:
+            slot = _DEVICES_CACHE.get(w) or {}
+            return slot.get("items") or cached or []
     try:
         res = requests.get(f"{_emby_base(w)}/emby/Devices", headers=_emby_headers(w), timeout=15)
         items = (res.json() or {}).get("Items") or []
         if items:
             with _DEVICES_LOCK:
-                _DEVICES_CACHE[w] = {"items": items, "at": now}
+                _DEVICES_CACHE[w] = {"items": items, "at": time.time()}
             return items
+        return cached or []
     except Exception as e:
         logger.warning(f"[用户命令] 设备表获取失败({SRC_LABEL.get(w, w)}): {e}")
-    return cached or []
+        return cached or []
+    finally:
+        with _DEVICES_LOCK:
+            _DEVICES_LOADING.pop(w, None)
+        try:
+            ev.set()
+        except Exception:
+            pass
 
 
 def _devices_from_api(uid, which=None) -> list:
@@ -3555,9 +3715,6 @@ def chat_of_user(uid):
     return None
 
 
-_REQ_NOTIFY_LOCK = threading.RLock()
-
-
 def ensure_request_notify_schema() -> None:
     """求片通知幂等记录与管理员消息索引。"""
     try:
@@ -3734,7 +3891,7 @@ def notify_request_users(tid, season=0, status=0, reason=None, title=None, bot=N
         logger.info(f"[求片通知] tmdb={tid} s={season} 没有关联用户，跳过")
         return result
     send_private = getattr(bot, "send_private", None)
-    with _REQ_NOTIFY_LOCK:
+    with _REQ_EVENT_LOCKS.hold(("status", tid, season, status)):
         for ru in rows:
             uid = str(ru["user_id"] or "").strip()
             if not uid:
@@ -4827,7 +4984,7 @@ def _notify_new_request(tid, season, title, username, kind="movie", year=""):
         f"{tail}"
     )
     result = {"sent": 0, "failed": 0, "skipped": 0}
-    with _REQ_NOTIFY_LOCK:
+    with _REQ_EVENT_LOCKS.hold(("new", int(tid), int(season or 0))):
         for aid in dict.fromkeys(_admin_ids()):
             recipient = str(aid)
             event = "new_request"
@@ -4905,6 +5062,7 @@ def _send_raw(cid, text, keyboard=None):
     if keyboard:
         body["reply_markup"] = keyboard
     try:
+        _tg_rate_acquire()
         response = requests.post(f"https://api.telegram.org/bot{token}/sendMessage", json=body, timeout=10)
         data = response.json() if response.content else {}
         if response.status_code != 200 or not data.get("ok"):
@@ -6903,7 +7061,8 @@ def _handle_rebind_callback(cq, bot) -> bool:
     frm = cq.get("from") or {}
     operator = frm.get("first_name") or frm.get("username") or cid
 
-    _answer_cb_query_async(cq.get("id"))
+    if not cq.get("_pre_acked"):
+        _answer_cb_query_async(cq.get("id"))
 
     if not _is_admin(cid):
         logger.warning(f"[换绑] 非管理员 {cid} 试图审批 #{rid}")
@@ -9996,7 +10155,7 @@ def _answer_cb_query_async(cq_id, text: str = "", token: str = "") -> None:
         except Exception:
             pass
     try:
-        threading.Thread(target=_work, daemon=True, name="cb-ack").start()
+        _aux_submit(_work)
     except Exception:
         pass
 
@@ -10014,7 +10173,8 @@ def handle_callback(cq, bot) -> bool:
             _fj_cid = ""
         if _fj_cid and not _require_join(bot, _fj_cid, "tg"):
             try:
-                _answer_cb_query_async(cq.get("id"), "")
+                if not cq.get("_pre_acked"):
+                    _answer_cb_query_async(cq.get("id"), "")
             except Exception:
                 pass
             return True
@@ -10055,7 +10215,8 @@ def handle_callback(cq, bot) -> bool:
             _toast = "✅ 验证通过" if _j_ok else "还未加入全部频道/群"
         except Exception:
             _toast = ""
-    _answer_cb_query_async(cq.get("id"), _toast)
+    if not cq.get("_pre_acked"):
+        _answer_cb_query_async(cq.get("id"), _toast)
     _tg_chat_action(cid, "typing")
     try:
         _enter_src(cid=cid)

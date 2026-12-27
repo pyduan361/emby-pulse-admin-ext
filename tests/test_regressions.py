@@ -23,6 +23,7 @@ import os
 import re
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -11375,36 +11376,236 @@ class BotLatencyOptimizationTest(unittest.TestCase):
         self.assertEqual(len(cnt), 3, "只做 3 次网络重试，不应因网络错误再退纯文本多打一轮")
         self.assertTrue(all("<b>" in t for t in cnt))
 
-    def test_message_worker_processes_different_chats_concurrently(self):
+    def test_chat_dispatcher_parallel_across_chats_and_fifo_within_chat(self):
+        """不同会话并行（Barrier 验证），同一会话严格按投递顺序执行。"""
         from app.services import bot_service as BS
-        from concurrent.futures import ThreadPoolExecutor as TPE
-        import threading
+        d = BS._ChatTaskDispatcher(max_workers=4, name_prefix="t-disp")
+        try:
+            barrier = threading.Barrier(2, timeout=2.0)
+            errs = []
+            done = threading.Event()
+
+            def work(tag):
+                try:
+                    barrier.wait()
+                except Exception as e:
+                    errs.append(e)
+                if tag == "b":
+                    done.set()
+
+            d.submit("c1", lambda: work("a"), "msg")
+            d.submit("c2", lambda: work("b"), "msg")
+            self.assertTrue(done.wait(3.0), "不同会话的任务应并行执行")
+            self.assertEqual(errs, [])
+
+            order = []
+            gate = threading.Event()
+
+            def make(i, gated=False):
+                def _f():
+                    if gated:
+                        gate.wait(2.0)
+                    order.append(i)
+                return _f
+
+            d.submit("same", make(0, True), "msg")
+            for i in range(1, 15):
+                d.submit("same", make(i), "msg")
+            time.sleep(0.05)
+            self.assertEqual(order, [], "前一条未完成时，同会话后续任务不得抢先执行")
+            gate.set()
+            deadline = time.time() + 3.0
+            while len(order) < 15 and time.time() < deadline:
+                time.sleep(0.01)
+            self.assertEqual(order, list(range(15)), "同一会话必须严格 FIFO")
+            snap = d.snapshot()
+            self.assertEqual(snap["completed"], 17)
+            self.assertEqual(snap["failed"], 0)
+            self.assertEqual(d.pending, 0)
+        finally:
+            try:
+                gate.set()
+            except Exception:
+                pass
+            d.shutdown()
+
+    def test_dispatcher_burst_executes_every_task_exactly_once_in_order(self):
+        """并发突发：40 个用户各连发 10 条，全部执行且每人顺序正确、不丢不重。"""
+        from app.services import bot_service as BS
+        d = BS._ChatTaskDispatcher(max_workers=8, name_prefix="t-burst")
+        lock = threading.Lock()
+        got = []
+
+        def make_rec(c, i):
+            def _f():
+                time.sleep(0.001)
+                with lock:
+                    got.append((c, i))
+            return _f
+
+        try:
+            for c in range(40):
+                for i in range(10):
+                    self.assertTrue(d.submit(f"u{c}", make_rec(c, i), "msg"))
+            deadline = time.time() + 6.0
+            while len(got) < 400 and time.time() < deadline:
+                time.sleep(0.02)
+            self.assertEqual(len(got), 400, "突发任务不能丢失")
+            self.assertEqual(len(set(got)), 400, "同一任务不能重复执行")
+            by_chat = {}
+            for c, i in got:
+                by_chat.setdefault(c, []).append(i)
+            for c in range(40):
+                self.assertEqual(by_chat.get(c), list(range(10)), f"会话 u{c} 顺序错乱")
+            snap = d.snapshot()
+            self.assertEqual(snap["completed"], 400)
+            self.assertEqual(snap["pending"], 0)
+            self.assertGreaterEqual(snap["max_pending"], 200, "应真实产生积压并全部消化")
+        finally:
+            d.shutdown()
+
+    def test_message_and_callback_share_same_chat_queue_order(self):
+        """同一用户先发文字再点按钮，必须严格按到达顺序处理，且回调自动预应答。"""
+        from app.services import bot_service as BS
         b = BS.NotificationBot()
-        b.running = True
-        b._msg_pool = TPE(max_workers=4, thread_name_prefix="bot-msg-test")
+        d = BS._ChatTaskDispatcher(max_workers=2, name_prefix="t-order")
+        b._dispatcher = d
+        order = []
+        gate = threading.Event()
+        got_cq = []
+
+        def fake_msg(text, cid, platform, frm=None):
+            gate.wait(2.0)
+            order.append("msg")
+
+        def fake_cb(cq):
+            got_cq.append(cq)
+            order.append("cb")
+
+        with mock.patch.object(b, "_process_queued_message", side_effect=fake_msg), \
+                mock.patch.object(b, "_handle_callback", side_effect=fake_cb), \
+                mock.patch.object(BS.bot_user, "_answer_cb_query_async") as ack:
+            b._submit_message("hello", "100", "tg", {})
+            time.sleep(0.03)
+            cq = {"id": "cb1", "data": "u_me", "message": {"chat": {"id": 100}, "message_id": 1}}
+            b._submit_callback(cq)
+            # 该会话正忙：回调应立即预应答，避免客户端一直转圈
+            self.assertGreaterEqual(ack.call_count, 1, "会话忙时应先应答 callback")
+            gate.set()
+            deadline = time.time() + 2.0
+            while len(order) < 2 and time.time() < deadline:
+                time.sleep(0.01)
+            self.assertEqual(order, ["msg", "cb"], "消息与按钮回调必须共用同会话 FIFO 顺序")
+            self.assertTrue(got_cq and got_cq[0].get("_pre_acked"), "预应答标记应传给处理函数")
+        try:
+            gate.set()
+            d.shutdown()
+        except Exception:
+            pass
+
+    def test_tg_send_text_honors_429_retry_after(self):
+        from app.services import bot_service as BS
+        b = BS.NotificationBot()
+        sleeps = []
+        calls = []
+        r429 = mock.Mock(status_code=429)
+        r429.json.return_value = {"ok": False, "parameters": {"retry_after": 2}}
+        r200 = mock.Mock(status_code=200)
+
+        def fake_post(*a, **kw):
+            calls.append(1)
+            return r429 if len(calls) == 1 else r200
+
+        with mock.patch.object(BS.requests, "post", side_effect=fake_post), \
+                mock.patch.object(BS.time, "sleep", side_effect=lambda s: sleeps.append(s)), \
+                mock.patch.object(BS.bot_user, "_tg_rate_acquire", return_value=True), \
+                mock.patch.object(BS.cfg, "get", side_effect=lambda k, d=None: {"tg_bot_token": "1:t"}.get(k, d)):
+            self.assertTrue(b._tg_send_text("1", "hi"))
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(sleeps and abs(sleeps[0] - 2.0) < 0.01, f"应遵循 retry_after=2，实际 {sleeps}")
+
+    def test_keyed_locks_different_keys_do_not_block(self):
+        from app.services.bot_user import _KeyedLocks
+        kl = _KeyedLocks()
         barrier = threading.Barrier(2, timeout=2.0)
         errs = []
+
+        def work(key):
+            with kl.hold(key):
+                try:
+                    barrier.wait()
+                except Exception as e:
+                    errs.append(e)
+
+        t1 = threading.Thread(target=work, args=("req-1",), daemon=True)
+        t2 = threading.Thread(target=work, args=("req-2",), daemon=True)
+        t1.start(); t2.start(); t1.join(3); t2.join(3)
+        self.assertEqual(errs, [], "不同求片事件的锁互不阻塞")
+        self.assertEqual(kl._slots, {}, "锁用完后应清理，避免字典无限增长")
+
+    def test_emby_devices_cache_singleflight_on_expiry(self):
+        """设备列表缓存过期时并发请求只回源一次，其余等缓存复用而不是一起打 Emby。"""
+        from app.services import bot_user as B
+        old_cache, old_loading = dict(B._DEVICES_CACHE), dict(B._DEVICES_LOADING)
+        B._DEVICES_CACHE.clear(); B._DEVICES_LOADING.clear()
+        calls = []
+        results = []
+        resp = mock.Mock(status_code=200)
+        resp.json.return_value = {"Items": [{"Id": "d1"}]}
+
+        def slow_get(url, **kw):
+            calls.append(url)
+            time.sleep(0.15)
+            return resp
+
+        threads = []
+        try:
+            with mock.patch.object(B, "_emby_base", return_value="http://emby.test"), \
+                    mock.patch.object(B, "_emby_headers", return_value={}), \
+                    mock.patch.object(B.requests, "get", side_effect=slow_get):
+                for _ in range(6):
+                    t = threading.Thread(target=lambda: results.append(B._emby_devices_items(which=1)), daemon=True)
+                    t.start(); threads.append(t)
+                for t in threads:
+                    t.join(4)
+            self.assertEqual(len(calls), 1, f"6 个并发请求只应回源 1 次，实际 {len(calls)}")
+            self.assertEqual(len(results), 6)
+            self.assertTrue(all(r and r[0].get("Id") == "d1" for r in results))
+        finally:
+            B._DEVICES_CACHE.clear(); B._DEVICES_CACHE.update(old_cache)
+            B._DEVICES_LOADING.clear(); B._DEVICES_LOADING.update(old_loading)
+
+
+    def test_thread_ctx_isolated_when_worker_thread_is_reused(self):
+        """单线程串跑两个用户：前一个用户设置的来源/身份不能残留给下一位。"""
+        from app.services import bot_service as BS
+        from app.services import bot_user as BU
+        b = BS.NotificationBot()
+        d = BS._ChatTaskDispatcher(max_workers=1, name_prefix="t-ctx")
+        b._dispatcher = d
+        seen = []
         done = threading.Event()
 
         def fake_handle(text, cid, platform):
-            try:
-                barrier.wait()
-            except Exception as e:
-                errs.append(e)
-            if text == "b":
+            seen.append((cid, (BU.get_tg_from() or {}).get("username"),
+                         getattr(BU._SRC_CTX, "which", None)))
+            if cid == "u1":
+                BU._SRC_CTX.which = 2
+                BU.set_tg_from({"username": "alice"})
+            else:
                 done.set()
 
-        wk = threading.Thread(target=b._message_worker, daemon=True)
-        with mock.patch.object(b, "_handle_message", side_effect=fake_handle):
-            wk.start()
-            b._msg_q.put(("a", "c1", "tg", {"id": 1}))
-            b._msg_q.put(("b", "c2", "tg", {"id": 2}))
-            self.assertTrue(done.wait(3.0), "两条不同会话的消息应并行处理完成")
-        b.running = False
-        self.assertEqual(errs, [], "串行处理会让 Barrier 超时；两条不同会话必须并行")
-        # 同一会话仍串行：拿到的锁对象一致
-        self.assertIs(b._chat_lock("c9"), b._chat_lock("c9"))
-        self.assertIsNot(b._chat_lock("c9"), b._chat_lock("c10"))
+        try:
+            with mock.patch.object(b, "_handle_message", side_effect=fake_handle), \
+                    mock.patch.object(BU, "touch_tg_profile"):
+                b._submit_message("a", "u1", "tg", {"username": "alice"})
+                b._submit_message("b", "u2", "tg", {"username": "bob"})
+                self.assertTrue(done.wait(3.0))
+            self.assertEqual(seen, [("u1", "alice", 1), ("u2", "bob", 1)],
+                             "复用线程时来源应回到默认 1，TG 身份应为当前发送者")
+        finally:
+            d.shutdown()
+
 
 class BotSlowReplyMitigationTest(unittest.TestCase):
     """Bot 回复慢专项：首条命令不等 Emby、图片面板变小、改页断连重试不空等。"""
