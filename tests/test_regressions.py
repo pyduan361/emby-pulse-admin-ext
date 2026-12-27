@@ -1553,12 +1553,12 @@ class MobileDockVisualTest(unittest.TestCase):
         tpl = self._read(TEMPLATES_DIR, "myfreq.html")
         self.assertIn("fa-solid", tpl)               # 页面底栏确实用图标字体
         self.assertIn("/static/vendor/fa/all.min.css", tpl)
-        self.assertIn("/static/css/mobile-dock.css?v=9", tpl)
+        self.assertIn("/static/css/mobile-dock.css?v=10", tpl)
 
     def test_layout_includes_fontawesome_and_bumped_dock_css(self):
         tpl = self._read(TEMPLATES_DIR, "layout.html")
         self.assertIn("/static/vendor/fa/all.min.css", tpl)
-        self.assertIn("/static/css/mobile-dock.css?v=9", tpl)
+        self.assertIn("/static/css/mobile-dock.css?v=10", tpl)
 
 
 class MyFreqUiApiTest(unittest.TestCase):
@@ -5047,7 +5047,7 @@ class PageDesignConsistencyTest(unittest.TestCase):
             self.assertIn(k, css)
         layout = self._read(TEMPLATES_DIR, "layout.html")
         self.assertIn("/static/css/pulse.css?v=22", layout)
-        self.assertIn("/static/css/mobile-dock.css?v=9", layout)
+        self.assertIn("/static/css/mobile-dock.css?v=10", layout)
 
     def test_site_pages_all_get_common_layout_vars(self):
         # 公告中心 / 卡密 / 茉莉币 / 追剧日历 都要走 get_common_vars，否则 is_admin 丢失只剩会员侧栏
@@ -5284,7 +5284,8 @@ class PageDesignConsistencyTest(unittest.TestCase):
                   "localStorage.setItem('theme', val)"):
             self.assertIn(k, reg)
         layout = self._read(TEMPLATES_DIR, "layout.html")
-        self.assertIn('content="#14663d"', layout)
+        # 夜茉莉纸感主题：浏览器顶栏主题色改为暖纸底
+        self.assertIn('content="#F3EEE2"', layout)
         # Tailwind 已改为构建期预编译：layout 不再加载 Play CDN，改为静态 CSS；主题色定义在配置文件
         self.assertNotIn("tailwind.min.js", layout)
         self.assertIn("/static/css/tailwind.build.css", layout)
@@ -13121,3 +13122,57 @@ class UsersCacheNonBlockTest(unittest.TestCase):
         finally:
             (uc._DATA, uc._TS, uc._ERR, uc._NEXT_TRY, uc._REFRESHING,
              uc._DATA2, uc._TS2, uc._ERR2, uc._NEXT_TRY2, uc._REFRESHING2) = old
+
+
+class JasminePaperThemeTest(unittest.TestCase):
+    """夜茉莉纸感主题层：外壳与移动端底栏按预览落地，旧主题文件保持兼容。"""
+
+    def _read(self, *parts):
+        with open(os.path.join(APP_ROOT, *parts), encoding="utf-8") as f:
+            return f.read()
+
+    def test_theme_layer_loaded_after_tailwind(self):
+        layout = self._read("templates", "layout.html")
+        tw = layout.find("/static/css/tailwind.build.css")
+        jm = layout.find("/static/css/jasmine.css?v=1")
+        self.assertGreater(tw, 0)
+        self.assertGreater(jm, tw, "jasmine.css 必须在 tailwind 之后加载才能覆盖工具类")
+        self.assertIn("--j-paper: #F3EEE2", self._read("static", "css", "jasmine.css"))
+
+    def test_theme_tokens_cards_and_heads(self):
+        css = self._read("static", "css", "jasmine.css")
+        for k in ("--j-ink: #1E241F", "--j-card: #FDFBF4", "--j-amber: #A9824B",
+                  "--j-leaf: #5E7F6C", "--j-bloom-mask", "--j-petal-pattern",
+                  "html.dark", "linear-gradient(135deg, #262F28, #171D19)",
+                  ".p-page-head, .lt-head, .p-head",
+                  "background: transparent !important",
+                  ".p-card, .apple-card, .glass-panel, .p-kpi",
+                  "border-radius: 24px !important",
+                  ".text-brand-500, .text-brand-600",
+                  ".p-hero .p-seg-item.active"):
+            self.assertIn(k, css, k)
+
+    def test_sidebar_brand_uses_jasmine_bloom_mark(self):
+        layout = self._read("templates", "layout.html")
+        self.assertIn('class="p-brand-mark"', layout)
+        self.assertIn('class="p-brand-name">茉莉 Emby<', layout)
+        self.assertIn("JASMINE · v{{ version }}", layout)
+        self.assertIn('rotate(288 12 12)', layout)
+        self.assertIn('#C99C60', layout)
+        self.assertIn('<meta name="theme-color" content="#F3EEE2">', layout)
+
+    def test_mobile_dock_ink_pill_with_gold_icon(self):
+        css = self._read("static", "css", "mobile-dock.css")
+        self.assertIn("--ep-dock-active-bg: linear-gradient(150deg, #293229, #171D19)", css)
+        self.assertIn("--ep-dock-gold: #E9CC96", css)
+        self.assertIn(".ep-dock-item.is-active .ep-dock-icon", css)
+        self.assertIn("border-radius: 19px", css)
+        self.assertIn(".ep-dock-ink", css)
+        self.assertNotIn("translate-x", css)
+        self.assertIn("/static/css/mobile-dock.css?v=10", self._read("templates", "layout.html"))
+        self.assertIn("/static/css/mobile-dock.css?v=10", self._read("templates", "myfreq.html"))
+
+    def test_myfreq_uses_paper_palette(self):
+        tpl = self._read("templates", "myfreq.html")
+        self.assertIn("--bg: #F3EEE2; --card: #FDFBF4; --text: #1E241F", tpl)
+        self.assertIn("--bg: #12150F; --card: #1A1E17; --text: #EDE7D8", tpl)

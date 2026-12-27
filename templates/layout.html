@@ -8,13 +8,13 @@
     <link rel="icon" href="{% if active_page == 'about' %}/static/img/favicon.png{% else %}/static/img/favicon-moli.png?v=4{% endif %}" type="image/png">
     
     <link rel="manifest" href="/manifest.json">
-    <meta name="theme-color" content="#14663d">
+    <meta name="theme-color" content="#F3EEE2">
     <link rel="apple-touch-icon" href="/apple-touch-icon.png">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="{% if active_page == 'about' %}EmbyPulse{% else %}茉莉 Emby{% endif %}">
     <link rel="stylesheet" href="/static/css/pulse.css?v=22">
-    <link rel="stylesheet" href="/static/css/mobile-dock.css?v=9">
+    <link rel="stylesheet" href="/static/css/mobile-dock.css?v=10">
     <link rel="stylesheet" href="/static/vendor/fa/all.min.css">
     <script>
 /* 弹窗按「真实可视视口」定高：手机浏览器地址栏/底部工具栏会让 100vh/100dvh
@@ -276,6 +276,8 @@ window.epCopy = function (text, onOk, onFail) {
     <!-- Tailwind 3.4.16 构建期预编译产物（源：tools/tailwind，替代原 451KB Play CDN 运行时 JIT）。
          仍保持最后加载：与原 CDN 运行时注入到 head 末尾的层叠顺序一致，工具类优先级不变。 -->
     <link rel="stylesheet" href="/static/css/tailwind.build.css?v=1">
+    <!-- 夜茉莉纸感主题层：必须在 tailwind 之后加载，覆盖工具类与旧绿色主题 -->
+    <link rel="stylesheet" href="/static/css/jasmine.css?v=1">
 </head>
 
 {% set _topbar_keep = {'dashboard': 1} %}
@@ -283,12 +285,19 @@ window.epCopy = function (text, onOk, onFail) {
 
     <aside class="p-side hidden md:flex">
         <div class="p-side-brand">
-            <img src="/static/img/logo-moli-sm.gif?v=2" class="w-9 h-9 drop-shadow-sm rounded-full object-cover">
+            <span class="p-brand-mark" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="currentColor" stroke="none" focusable="false">
+                    <path d="M12 10C8.8 9.2 7.8 4.8 10.2 2.4 11.1 1.6 12.9 1.6 13.8 2.4 16.2 4.8 15.2 9.2 12 10Z"/>
+                    <path d="M12 10C8.8 9.2 7.8 4.8 10.2 2.4 11.1 1.6 12.9 1.6 13.8 2.4 16.2 4.8 15.2 9.2 12 10Z" transform="rotate(72 12 12)"/>
+                    <path d="M12 10C8.8 9.2 7.8 4.8 10.2 2.4 11.1 1.6 12.9 1.6 13.8 2.4 16.2 4.8 15.2 9.2 12 10Z" transform="rotate(144 12 12)"/>
+                    <path d="M12 10C8.8 9.2 7.8 4.8 10.2 2.4 11.1 1.6 12.9 1.6 13.8 2.4 16.2 4.8 15.2 9.2 12 10Z" transform="rotate(216 12 12)"/>
+                    <path d="M12 10C8.8 9.2 7.8 4.8 10.2 2.4 11.1 1.6 12.9 1.6 13.8 2.4 16.2 4.8 15.2 9.2 12 10Z" transform="rotate(288 12 12)"/>
+                    <circle cx="12" cy="12" r="1.75" fill="#C99C60"/>
+                </svg>
+            </span>
             <div class="flex flex-col leading-none">
-                <div class="flex items-center">
-                    <span class="font-black text-[18px] tracking-tight text-gray-900 dark:text-white">茉莉 Emby</span>
-                </div>
-                <span class="text-[9px] font-bold text-gray-400 dark:text-gray-500 tracking-[0.18em] mt-1">v{{ version }}</span>
+                <span class="p-brand-name">茉莉 Emby</span>
+                <span class="p-brand-sub">JASMINE · v{{ version }}</span>
             </div>
         </div>
 
