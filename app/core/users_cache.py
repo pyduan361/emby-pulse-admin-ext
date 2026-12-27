@@ -136,8 +136,12 @@ def _kick_refresh2():
     threading.Thread(target=_refresh_worker2, daemon=True, name="users-cache2").start()
 
 
-def get_users2():
-    """返回追新 Emby 的 (users, err)；口径与 get_users 相同（stale-while-revalidate）。"""
+def get_users2(nonblock=False):
+    """返回追新 Emby 的 (users, err)；口径与 get_users 相同（stale-while-revalidate）。
+
+    nonblock=True：绝不同步等上游（缓存没数据/刚失效时立刻返回旧值或 None，
+    刷新交给后台线程）——Bot 命令热路径用这个，避免 Emby 慢时整条命令被拖住。
+    """
     try:
         from app.core.config import cfg
         if not (cfg.get("emby2_host") or "").strip() or not (cfg.get("emby2_api_key") or "").strip():
@@ -156,11 +160,17 @@ def get_users2():
             # 只有 ts == 0 才是 invalidate() 主动失效，必须同步等到新数据。
             _kick_refresh2()
             return data, None
+        if nonblock:
+            _kick_refresh2()
+            return data, None
         _refresh_now2(seen_ts=ts, timeout=8.0, wait_lock=False)
         with _LOCK:
             if _DATA2 is not None:
                 return _DATA2, None
             return None, _ERR2 or "媒体服务器无法连接"
+    if nonblock:
+        _kick_refresh2()
+        return None, _ERR2 or "媒体服务器无法连接"
     _refresh_now2(timeout=10.0)
     with _LOCK:
         if _DATA2 is not None:
@@ -228,8 +238,12 @@ def _kick_refresh():
     threading.Thread(target=_refresh_worker, daemon=True, name="users-cache").start()
 
 
-def get_users():
-    """返回 (users, err)。有旧值时绝不阻塞；完全没数据时才同步拉一次。"""
+def get_users(nonblock=False):
+    """返回 (users, err)。有旧值时绝不阻塞；完全没数据时才同步拉一次。
+
+    nonblock=True：任何情况下都不同步等上游，没有可用缓存就返回 None 并让
+    后台去刷新——供 Bot 命令热路径使用（Emby 慢时不能拖住整条命令）。
+    """
     now = time.time()
     with _LOCK:
         data, ts = _DATA, _TS
@@ -242,12 +256,18 @@ def get_users():
             _kick_refresh()
             return data, None
         # ts == 0：invalidate() 主动失效；后台正在刷新就先返回旧值，不排队等
+        if nonblock:
+            _kick_refresh()
+            return data, None
         _refresh_now(seen_ts=ts, timeout=8.0, wait_lock=False)
         with _LOCK:
             if _DATA is not None:
                 return _DATA, None
             return None, _ERR or "媒体服务器无法连接"
 
+    if nonblock:
+        _kick_refresh()
+        return None, _ERR or "媒体服务器无法连接"
     _refresh_now(timeout=10.0)
     with _LOCK:
         if _DATA is not None:

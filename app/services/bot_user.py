@@ -704,7 +704,11 @@ def _membership_of_name(username):
                 known[2] = True
                 continue
             try:
-                us, err = (_uc.get_users2() if w == 2 else _uc.get_users())
+                # nonblock：get_binding 在每条消息热路径上，Emby 慢/缓存冷时
+                # 绝不能同步等一次 1.7MB 的 /Users 拉取；拿不到名单就维持原状，
+                # 等缓存预热后的下一次再自动补齐来源。
+                us, err = (_uc.get_users2(nonblock=True) if w == 2
+                           else _uc.get_users(nonblock=True))
             except Exception:
                 us, err = None, "err"
             if us is None or err:
@@ -6403,7 +6407,8 @@ def _emby_admin(cid) -> bool:
         if _host0 and _key0:
             try:
                 from app.core import users_cache as _uc
-                _users, _err = (_uc.get_users2() if w == 2 else _uc.get_users())
+                _users, _err = (_uc.get_users2(nonblock=True) if w == 2
+                                else _uc.get_users(nonblock=True))
                 for _u in (_users or []):
                     try:
                         if str(_u.get("Id") or "") == str(uid):

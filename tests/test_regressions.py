@@ -13084,3 +13084,40 @@ class BotNetworkRotateCycleTest(unittest.TestCase):
             self.assertEqual(tgnet._ts, 0.0, "整池轮换一遍仍失败后应重新探活")
         finally:
             tgnet._ips, tgnet._ts, tgnet._rot = old_ips, old_ts, old_rot
+
+
+class UsersCacheNonBlockTest(unittest.TestCase):
+    """Bot 热路径上的 /Users 名单查询不得同步等 Emby（1.7MB，慢时 5~10s）。"""
+
+    def test_nonblock_returns_immediately_when_cache_cold(self):
+        from app.core import users_cache as uc
+        old = (uc._DATA, uc._TS, uc._ERR, uc._NEXT_TRY, uc._REFRESHING)
+        try:
+            uc._DATA, uc._TS, uc._ERR, uc._NEXT_TRY, uc._REFRESHING = None, 0.0, "", 0.0, True
+            with mock.patch.object(uc, "_fetch", side_effect=AssertionError("不应同步拉取上游")):
+                t = time.time()
+                users, _err = uc.get_users(nonblock=True)
+            self.assertIsNone(users)
+            self.assertLess(time.time() - t, 0.5)
+        finally:
+            uc._DATA, uc._TS, uc._ERR, uc._NEXT_TRY, uc._REFRESHING = old
+
+    def test_membership_lookup_does_not_block_on_emby(self):
+        from app.services import bot_user as B
+        from app.core import users_cache as uc
+        old = (uc._DATA, uc._TS, uc._ERR, uc._NEXT_TRY, uc._REFRESHING,
+               uc._DATA2, uc._TS2, uc._ERR2, uc._NEXT_TRY2, uc._REFRESHING2)
+        try:
+            uc._DATA, uc._TS, uc._ERR, uc._NEXT_TRY, uc._REFRESHING = None, 0.0, "", 0.0, True
+            uc._DATA2, uc._TS2, uc._ERR2, uc._NEXT_TRY2, uc._REFRESHING2 = None, 0.0, "", 0.0, True
+            with mock.patch.object(uc, "_fetch", side_effect=AssertionError("不应同步拉取上游")), \
+                    mock.patch.object(uc, "_fetch2", side_effect=AssertionError("不应同步拉取上游")), \
+                    mock.patch.object(B, "_em2_on", return_value=False):
+                t = time.time()
+                ids, known = B._membership_of_name("alice")
+            self.assertLess(time.time() - t, 0.5)
+            self.assertFalse(known.get(1), "拿不到名单应标记为未知，维持原绑定不误改")
+            self.assertEqual(ids, {1: "", 2: ""})
+        finally:
+            (uc._DATA, uc._TS, uc._ERR, uc._NEXT_TRY, uc._REFRESHING,
+             uc._DATA2, uc._TS2, uc._ERR2, uc._NEXT_TRY2, uc._REFRESHING2) = old
