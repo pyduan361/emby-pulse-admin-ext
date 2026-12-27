@@ -11524,6 +11524,13 @@ class BotLatencyOptimizationTest(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertTrue(sleeps and abs(sleeps[0] - 2.0) < 0.01, f"应遵循 retry_after=2，实际 {sleeps}")
 
+    def test_slow_message_log_never_leaks_command_arguments(self):
+        from app.services.bot_service import _log_cmd_hint
+        self.assertEqual(_log_cmd_hint("/bind zbqq165  Zb821105$"), "/bind")
+        self.assertEqual(_log_cmd_hint("  /start"), "/start")
+        self.assertEqual(_log_cmd_hint("求片 权力的游戏 S01"), "")
+        self.assertEqual(_log_cmd_hint(None), "")
+
     def test_keyed_locks_different_keys_do_not_block(self):
         from app.services.bot_user import _KeyedLocks
         kl = _KeyedLocks()

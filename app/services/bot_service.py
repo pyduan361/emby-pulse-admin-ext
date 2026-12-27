@@ -37,6 +37,13 @@ def _safe_err(e):
     return msg[:200]
 
 
+def _log_cmd_hint(text) -> str:
+    """日志里只保留指令名，绝不落参数（/bind 后面是账号密码），普通文本只记长度。"""
+    t = str(text or "")
+    head = t.strip().split(" ", 1)[0] if t.strip() else ""
+    return head[:24] if head.startswith("/") else ""
+
+
 def _strip_tags(s: str) -> str:
     """HTML 发送被拒时的兜底：把标签剥掉，实体还原。"""
     try:
@@ -1254,7 +1261,7 @@ class NotificationBot:
                 pass
         dt = time.time() - t0
         if dt >= 1.5:
-            logger.info(f"[Bot耗时] cid={cid} 处理 {dt:.2f}s text={str(text)[:30]!r}")
+            logger.info(f"[Bot耗时] cid={cid} 处理 {dt:.2f}s cmd={_log_cmd_hint(text)!r} len={len(str(text or ''))}")
 
     def _process_queued_callback(self, cq):
         try:
