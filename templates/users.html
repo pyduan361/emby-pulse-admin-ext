@@ -1770,9 +1770,11 @@ async function openEditUserModal(uid) {
     switchEditTab('basic');
 
     currentApplyTemplate = null;
-    // 保存目标由当前所在标签页决定：通用=两台一起写；常规=只改常规台；追新=只改追新台
-    editCategory = currentCategory;
-    editTargetWhich = editCategory === 'regular' ? 1 : (editCategory === 'fresh' ? 2 : null);
+    // 保存目标不能按当前标签页推断：通用账号会同时出现在「常规」「追新」两页，
+    // 按标签页保存只会写单台、另一台仍是旧值，看起来就像「改完又变回去了」。
+    // 这里先置空，等详情返回后按账号真实 Category 决定（常规=1 / 追新=2 / 通用=两台）。
+    editCategory = null;
+    editTargetWhich = null;
     editBaseState = null;
 
     document.getElementById('edit-userid').value = uid;
@@ -1809,40 +1811,48 @@ async function openEditUserModal(uid) {
     modal.classList.remove('hidden');
     setTimeout(() => { modal.classList.add('flex'); }, 10);
 
-    // 只拉取当前类别对应的一份配置（通用账号取主实例的完整配置 + 两台归属）
+    // 先不带 which 取详情：拿到账号真实 Category 后再决定保存目标与要展示哪一台。
+    // 读取失败时不再跨实例回退拿另一台的配置冒充当前实例（那会把另一台的旧权限
+    // 写到这台、下次打开又变回原样）；直接报错关闭弹窗，避免盲目保存。
     let data = null;
     try {
-        const qs = editTargetWhich === null ? '' : ('?which=' + editTargetWhich);
-        const res = await fetch("/api/manage/user/" + encodeURIComponent(uid) + qs);
+        const res = await fetch("/api/manage/user/" + encodeURIComponent(uid));
         const json = await res.json();
         if (json.status === 'success' && json.data) data = json.data;
     } catch (e) {}
-    if (!data && editTargetWhich !== null) {
+    if (!data) {
+        closeEditUserModal();
+        alert('读取用户配置失败，请稍后重试');
+        return;
+    }
+    const _realCat = data.Category || 'regular';
+    editCategory = _realCat;
+    editTargetWhich = (_realCat === 'regular') ? 1 : ((_realCat === 'fresh') ? 2 : null);
+    // 通用账号要展示主实例（常规）配置；若首取到的不是目标实例，按目标实例再取一次
+    if (editTargetWhich !== null && Number(data.Which || 1) !== editTargetWhich) {
         try {
-            const res = await fetch("/api/manage/user/" + encodeURIComponent(uid));
-            const json = await res.json();
-            if (json.status === 'success' && json.data) data = json.data;
+            const res2 = await fetch("/api/manage/user/" + encodeURIComponent(uid) + "?which=" + editTargetWhich);
+            const json2 = await res2.json();
+            if (json2.status === 'success' && json2.data) data = json2.data;
         } catch (e) {}
     }
-    if (data) {
-        const st = _stateFromDetail(data);
-        editBaseState = _cloneEditState(st);
-        _applyEditFormState(st);
-        document.getElementById('edit-emby-id').textContent = data.EmbyUid || data.Id || uid;
-        document.getElementById('edit-emby-name').textContent = data.Name || user.Name || '—';
-        const pts = data.Points;
-        document.getElementById('edit-points').textContent = String(pts == null ? 0 : pts);
-        if (data.InEmby1 !== undefined || data.Emby1Id !== undefined) {
-            const _in1 = (data.Emby1Id !== undefined) ? !!data.Emby1Id : !!data.InEmby1;
-            const _in2 = (data.Emby2Id !== undefined) ? !!data.Emby2Id : !!data.InEmby2;
-            editOriginIn1 = _in1;
-            editOriginIn2 = _in2;
-            document.getElementById('edit-emby1').checked = _in1;
-            document.getElementById('edit-emby2').checked = _in2;
-        }
-        if (_stEl && data.EmbyStatus) _stEl.textContent = data.EmbyStatus;
-        updateEditScopeUI();
+    const st = _stateFromDetail(data);
+    editBaseState = _cloneEditState(st);
+    _applyEditFormState(st);
+    document.getElementById('edit-emby-id').textContent = data.EmbyUid || data.Id || uid;
+    document.getElementById('edit-emby-name').textContent = data.Name || user.Name || '—';
+    const pts = data.Points;
+    document.getElementById('edit-points').textContent = String(pts == null ? 0 : pts);
+    if (data.InEmby1 !== undefined || data.Emby1Id !== undefined) {
+        const _in1 = (data.Emby1Id !== undefined) ? !!data.Emby1Id : !!data.InEmby1;
+        const _in2 = (data.Emby2Id !== undefined) ? !!data.Emby2Id : !!data.InEmby2;
+        editOriginIn1 = _in1;
+        editOriginIn2 = _in2;
+        document.getElementById('edit-emby1').checked = _in1;
+        document.getElementById('edit-emby2').checked = _in2;
     }
+    if (_stEl && data.EmbyStatus) _stEl.textContent = data.EmbyStatus;
+    updateEditScopeUI();
     populateTemplates('edit-template-select', uid);
 }
 
@@ -1983,29 +1993,48 @@ async function submitEditUser() {
         return isNaN(n) ? -1 : n;
     };
 
-    // 只提交对应用户类别的字段；共享字段仅在被改过时才提交。通用账号 target_which=null 同步两台。
+    // 共享字段与权限字段都只在「相对打开时真的改过」才提交：
+    // 后端在账号锁内读取最新策略、只覆盖提交的字段，避免把弹窗打开后别处改了
+    // （守护线程 / 续期 / 另一管理员）的权限用旧快照覆盖回去。通用账号 target_which=null 写两台。
+    const _numOr = (v, d) => { const n = parseInt(v, 10); return isNaN(n) ? d : n; };
+    const _normTags = v => String(v || '').split(/[,，\s]+/).map(x => x.trim()).filter(Boolean).join(',');
+    const _arrKey = a => JSON.stringify((a || []).map(String).slice().sort());
+    const _mprCur = _numOr(document.getElementById('edit-max-parental-rating').value, -1);
+    const _mprBase = _numOr(base.max_parental_rating, -1);
+    const _streamCur = streamRaw === '' ? null : parseInt(streamRaw, 10);
+    const _mcCur = maxRaw === '' ? null : parseInt(maxRaw, 10);
     const payload = {
         user_id: uid,
         target_which: targetWhich,
-        is_disabled: cur.is_disabled === 'true',
-        enable_all_folders: isEnableAll,
-        enabled_folders: guids,
-        excluded_sub_folders: currentExcludedSubFolders,
-        enable_downloading: document.getElementById('edit-enable-downloading').checked,
-        enable_video_transcoding: document.getElementById('edit-enable-video-transcode').checked,
-        enable_audio_transcoding: document.getElementById('edit-enable-audio-transcode').checked,
-        max_parental_rating: parseInt(document.getElementById('edit-max-parental-rating').value),
-        max_concurrent: maxRaw === '' ? null : parseInt(maxRaw, 10),
-        // req_quota 仅在本次改过时才提交（undefined 会被 JSON.stringify 省略）
-        req_quota: _normQuota(quRaw) !== _normQuota(base.req_quota) ? (quRaw === '' ? -1 : parseInt(quRaw, 10)) : undefined,
         gift_points: giftRaw === '' ? 0 : parseInt(giftRaw, 10),
-        simultaneous_stream_limit: streamRaw === '' ? null : parseInt(streamRaw, 10),
-        blocked_tags: document.getElementById('edit-blocked-tags').value.trim(),
         apply_template_id: currentApplyTemplate ? currentApplyTemplate.id : null,
         copy_library: currentApplyTemplate ? currentApplyTemplate.lib : true,
         copy_policy: currentApplyTemplate ? currentApplyTemplate.pol : true,
         copy_parental: currentApplyTemplate ? currentApplyTemplate.par : true
     };
+    if (String(cur.is_disabled) !== String(base.is_disabled)) payload.is_disabled = (cur.is_disabled === 'true');
+    if (!!cur.enable_all !== !!base.enable_all || _arrKey(cur.libs) !== _arrKey(base.libs)
+            || _arrKey(cur.excluded) !== _arrKey(base.excluded)) {
+        payload.enable_all_folders = isEnableAll;
+        payload.enabled_folders = guids;
+        payload.excluded_sub_folders = currentExcludedSubFolders;
+    }
+    if (_mprCur !== _mprBase) payload.max_parental_rating = _mprCur;
+    if (String(cur.max_concurrent == null ? '' : cur.max_concurrent).trim()
+            !== String(base.max_concurrent == null ? '' : base.max_concurrent).trim()) {
+        payload.max_concurrent = _mcCur;
+    }
+    if (String(_streamCur == null ? '' : _streamCur)
+            !== String(base.stream_limit == null ? '' : base.stream_limit).trim()) {
+        payload.simultaneous_stream_limit = _streamCur;
+    }
+    if (_normTags(document.getElementById('edit-blocked-tags').value) !== _normTags(base.blocked_tags)) {
+        payload.blocked_tags = document.getElementById('edit-blocked-tags').value.trim();
+    }
+    // req_quota 仅在本次改过时才提交（undefined 会被 JSON.stringify 省略）
+    if (_normQuota(quRaw) !== _normQuota(base.req_quota)) {
+        payload.req_quota = (quRaw === '' ? -1 : parseInt(quRaw, 10));
+    }
     if (String(cur.expire_date || '') !== String(base.expire_date || '')) payload.expire_date = cur.expire_date || '';
     if (!!cur.is_vip !== !!base.is_vip) payload.is_vip = !!cur.is_vip;
     if (String(cur.remark || '').trim() !== String(base.remark || '').trim()) payload.remark = String(cur.remark || '').trim();
@@ -2019,7 +2048,10 @@ async function submitEditUser() {
         payload.emby1 = _memPayload.emby1;
         payload.emby2 = _memPayload.emby2;
     }
-    POLICY_TOGGLES.forEach(t => { payload[t[1]] = document.getElementById(t[0]).checked; });
+    POLICY_TOGGLES.forEach(t => {
+        const k = t[1];
+        if (!!cur[k] !== !!base[k]) payload[k] = !!cur[k];
+    });
 
     saveBtn.disabled = true;
     labelSpan.textContent = "保存中...";
@@ -2042,12 +2074,22 @@ async function submitEditUser() {
         });
         const json = await res.json();
         if (json.status === 'success') {
+            const _pf = Array.isArray(json.policy_failed) ? json.policy_failed : [];
             closeEditUserModal();
             loadUsers();
+            // 策略没写进 Emby 必须明确告知，不能静默关窗让管理员以为已生效
+            if (_pf.length) {
+                alert("已保存，但以下 Emby 实例的权限未能写入：\n- " + _pf.join("\n- ")
+                    + "\n\n请稍后重试保存，或检查对应 Emby 是否可达。");
+            } else if (String(json.message || '').indexOf('注意：') >= 0) {
+                alert(json.message);
+            }
         } else {
-            alert("失败: " + json.message);
+            alert("失败: " + (json.message || '未知错误'));
         }
-    } catch (err) {}
+    } catch (err) {
+        alert("网络异常：未能确认是否保存成功，请刷新后核对。");
+    }
     finally {
         saveBtn.disabled = false;
         labelSpan.textContent = "保存配置";

@@ -2499,22 +2499,46 @@ class WeakPwBindingGuardTest(unittest.TestCase):
         from app.services import admin_ops as AO
         policy = {"IsDisabled": False, "EnableMediaPlayback": True, "EnabledDevices": ["d1"]}
         saved = []
-        with mock.patch.object(AO, "_policy", return_value=policy), \
-                mock.patch.object(AO, "_save_policy",
-                                  side_effect=lambda uid, p: saved.append((uid, dict(p))) or True), \
+
+        class _Resp:
+            def __init__(self, data=None):
+                self.status_code = 200
+                self.text = ""
+                self._data = data or {}
+
+            def json(self):
+                return self._data
+
+        class _Api:
+            def get(self, path, **kw):
+                return _Resp({"Policy": dict(policy)})
+
+            def post(self, path, **kw):
+                saved.append((path, dict(kw.get("json") or {})))
+                return _Resp({})
+
+        with mock.patch.object(AO, "_api", side_effect=lambda w=1: _Api()), \
                 mock.patch.object(AO, "kick_user_sessions", return_value=1), \
                 mock.patch.object(AO, "audit"):
             out = AO.disable_weak_password("u1", "alice", "2026-12-20 10:00:00")
         self.assertEqual(out.get("disabled"), True)
-        self.assertEqual(saved[0][0], "u1")
+        self.assertEqual(saved[0][0], "/Users/u1/Policy")
         self.assertTrue(saved[0][1].get("IsDisabled"))
         self.assertTrue(saved[0][1].get("EnableMediaPlayback"))
         self.assertEqual(saved[0][1].get("EnabledDevices"), ["d1"])
 
         saved[:] = []
         adm_pol = {"IsAdministrator": True, "IsDisabled": False}
-        with mock.patch.object(AO, "_policy", return_value=adm_pol), \
-                mock.patch.object(AO, "_save_policy", side_effect=lambda uid, p: saved.append(uid) or True), \
+
+        class _Api2:
+            def get(self, path, **kw):
+                return _Resp({"Policy": dict(adm_pol)})
+
+            def post(self, path, **kw):
+                saved.append((path, dict(kw.get("json") or {})))
+                return _Resp({})
+
+        with mock.patch.object(AO, "_api", side_effect=lambda w=1: _Api2()), \
                 mock.patch.object(AO, "audit"):
             out2 = AO.disable_weak_password("adm", "root", "")
         self.assertEqual(out2.get("disabled"), False)
@@ -6549,8 +6573,11 @@ class MultiEmbyAdminOpsTest(unittest.TestCase):
         self.assertNotIn("setN('chip-n-all', users.length)", users_tpl)
         # TG 绑定列不再重复显示中间那行用户名（与用户信息列重复），只保留 @用户名 + TG ID
         self.assertNotIn("escHtml(u.TgName || '')", users_tpl)
-        # 编辑保存目标由当前标签页决定（通用=两台 / 常规=常规台 / 追新=追新台）
-        self.assertIn("editCategory = currentCategory", users_tpl)
+        # 编辑保存目标按详情返回的真实 Category 决定（通用=两台 / 常规=常规台 / 追新=追新台）；
+        # 不能按当前标签页推断：通用账号两个标签页都会出现，按标签页只写单台会让人误以为权限回滚
+        self.assertIn("const _realCat = data.Category || 'regular'", users_tpl)
+        self.assertIn("editTargetWhich = (_realCat === 'regular') ? 1 : ((_realCat === 'fresh') ? 2 : null);", users_tpl)
+        self.assertNotIn("editTargetWhich = editCategory === 'regular' ? 1", users_tpl)
         # 配置弹窗内不再按常规/追新拆分类型；保存目标由用户类别决定
         for gone in ("edit-source-switch", "switchEditSource", "revertEditSource",
                      "editSrcCache", "保存本台配置"):
@@ -10273,6 +10300,9 @@ class BotDualInstanceTest(unittest.TestCase):
             def __init__(self, w):
                 self.w = w
 
+            def get(self, path, **kw):
+                return Res(self.w)
+
             def post(self, path, **kw):
                 posted.append((self.w, path, kw.get("json")))
                 return Res(self.w)
@@ -12758,3 +12788,203 @@ class UserGateTest(unittest.TestCase):
         meta = dict(query_db("SELECT expire_date, remark FROM users_meta WHERE user_id = ?", ("U9",), one=True))
         self.assertEqual(meta["expire_date"], "2030-01-01")
         self.assertEqual(meta["remark"], "重要备注")
+
+class PolicyWriteSafetyTest(unittest.TestCase):
+    """权限「被改回原样」修复：统一锁内读最新 Policy 再合并回写。
+
+    覆盖：
+    - 只改部分权限时其余字段不被清空/覆盖（含通用账号两台各自保留差异）；
+    - 只改备注等非权限字段时完全不写 Policy；
+    - 写入失败必须回传 policy_failed 并记日志，不能静默当成功；
+    - 多线程并发改同一账号不同字段不丢更新（按账号加锁串行）；
+    - 积分续期解停只改 IsDisabled，保留下载/播放/设备白名单等权限；
+    - 前端只提交真正改动过的权限字段，并对 policy_failed 弹窗提示。
+    """
+    setUp = MultiEmbyMergeTest.setUp
+    tearDown = MultiEmbyMergeTest.tearDown
+    _patch_all = MultiEmbyMergeTest._patch_all
+    _ctx = MultiEmbyMergeTest._ctx
+
+    def _req(self):
+        class Req:
+            session = {"user": {"id": "adm1", "is_admin": True}}
+        return Req()
+
+    def _linked(self, pol1=None, pol2=None):
+        from app.core import emby_multi as em
+        self.emby.add(1, "alice", uid="e1_alice",
+                      policy=pol1 or {"IsDisabled": False, "EnableLiveTvAccess": True,
+                                      "EnableAllDevices": False, "EnabledDevices": ["d1"]})
+        self.emby.add(2, "alice", uid="e2_alice",
+                      policy=pol2 or {"IsDisabled": False, "EnableLiveTvAccess": False,
+                                      "EnableMediaPlayback": True})
+        with self._ctx(), mock.patch.object(em, "query_db", side_effect=self.db.q):
+            em._save_link("alice", emby1_id="e1_alice", emby2_id="e2_alice",
+                          primary_id="e1_alice", q=self.db.q)
+
+    def test_update_merges_into_latest_policy_without_clearing_other_fields(self):
+        from app.routers import users as U
+        self._linked()
+        with self._ctx():
+            out = U.api_manage_user_update(
+                U.UserUpdateModelEx(user_id="e1_alice", is_disabled=True,
+                                    enable_downloading=False), self._req())
+        self.assertEqual(out["status"], "success", out)
+        self.assertEqual(out["policy_failed"], [])
+        p1 = self.emby.users[1]["e1_alice"]["Policy"]
+        p2 = self.emby.users[2]["e2_alice"]["Policy"]
+        for _p in (p1, p2):
+            self.assertTrue(_p.get("IsDisabled"))
+            self.assertFalse(_p.get("EnableContentDownloading"))
+            self.assertFalse(_p.get("EnableSyncTranscoding"))
+        self.assertTrue(p1.get("EnableLiveTvAccess"), "未提交的权限必须保持原值，不能被清空/重置")
+        self.assertFalse(p1.get("EnableAllDevices"))
+        self.assertEqual(p1.get("EnabledDevices"), ["d1"])
+        self.assertFalse(p2.get("EnableLiveTvAccess"), "通用账号两台各自保留自己的差异字段")
+        self.assertTrue(p2.get("EnableMediaPlayback"))
+
+    def test_update_only_remark_does_not_rewrite_policy(self):
+        from app.routers import users as U
+        self._linked()
+        before1 = dict(self.emby.users[1]["e1_alice"]["Policy"])
+        before2 = dict(self.emby.users[2]["e2_alice"]["Policy"])
+        with self._ctx():
+            out = U.api_manage_user_update(
+                U.UserUpdateModelEx(user_id="e1_alice", remark="only-note"), self._req())
+        self.assertEqual(out["status"], "success", out)
+        posted = [str(u) for m, u in self.emby.calls if m == "POST" and str(u).endswith("/Policy")]
+        self.assertEqual(posted, [], "只改备注时不该产生任何 Policy 写入")
+        self.assertEqual(self.emby.users[1]["e1_alice"]["Policy"], before1)
+        self.assertEqual(self.emby.users[2]["e2_alice"]["Policy"], before2)
+
+    def test_update_policy_write_failure_is_reported_and_logged(self):
+        from app.routers import users as U
+        from app.core import emby_multi as em
+        self._linked()
+        orig = em.adapter_of
+
+        class _FailPost:
+            def __init__(self, inner):
+                self._inner = inner
+
+            def get(self, path, **kw):
+                import copy as _copy
+                r = self._inner.get(path, **kw)
+                raw = _copy.deepcopy(r.json())
+
+                class _R:
+                    status_code = getattr(r, "status_code", 200)
+
+                    def json(self):
+                        return _copy.deepcopy(raw)
+                return _R()
+
+            def post(self, path, **kw):
+                if str(path).endswith("/Policy"):
+                    r = mock.Mock(status_code=500)
+                    r.json.return_value = {}
+                    r.text = ""
+                    return r
+                return self._inner.post(path, **kw)
+
+        def _wrap(w):
+            inner = orig(w)
+            return _FailPost(inner) if int(w) == 2 else inner
+
+        with self._ctx(), mock.patch.object(em, "adapter_of", side_effect=_wrap), \
+                mock.patch.object(U, "logger") as lg:
+            out = U.api_manage_user_update(
+                U.UserUpdateModelEx(user_id="e1_alice", enable_downloading=False), self._req())
+        self.assertEqual(out["status"], "success", out)
+        self.assertTrue(out["policy_failed"], "追新写失败必须体现在 policy_failed")
+        self.assertTrue(any("追新" in x and "500" in x for x in out["policy_failed"]), out)
+        self.assertIn("策略未写入", out["message"])
+        self.assertTrue(lg.warning.called, "写策略失败必须记日志，不能静默")
+        self.assertFalse(self.emby.users[1]["e1_alice"]["Policy"].get("EnableContentDownloading"))
+        self.assertTrue(self.emby.users[2]["e2_alice"]["Policy"].get("EnableContentDownloading", True))
+
+    def test_policy_io_serializes_concurrent_patches(self):
+        from app.core import policy_io as PIO
+        from app.core import emby_multi as em
+        store = {"u1": {"EnableMediaPlayback": True, "EnableContentDownloading": True}}
+        guard = threading.Lock()
+
+        def _get(path, **kw):
+            with guard:
+                data = dict(store["u1"])
+            time.sleep(0.05)   # 放大「读-改-写」竞态窗口
+            r = mock.Mock(status_code=200)
+            r.json.return_value = {"Id": "u1", "Policy": data}
+            return r
+
+        def _post(path, **kw):
+            with guard:
+                store["u1"] = dict(kw.get("json") or {})
+            r = mock.Mock(status_code=200)
+            r.json.return_value = {}
+            return r
+
+        fake = mock.Mock()
+        fake.get.side_effect = _get
+        fake.post.side_effect = _post
+        with mock.patch.object(em, "adapter_of", return_value=fake):
+            ts = []
+            for k in ("EnableMediaPlayback", "EnableContentDownloading"):
+                t = threading.Thread(target=lambda _k=k: PIO.set_fields(1, "u1", {_k: False}))
+                t.start()
+                ts.append(t)
+            for t in ts:
+                t.join()
+        self.assertFalse(store["u1"]["EnableMediaPlayback"], "并发改不同字段时后写覆盖了先写")
+        self.assertFalse(store["u1"]["EnableContentDownloading"], "并发改不同字段时后写覆盖了先写")
+
+    def test_points_unban_keeps_full_policy(self):
+        import sqlite3
+        from app.routers import points as P
+        from app.core import emby_multi as em
+        store = {"e1": {"IsDisabled": True, "EnableContentDownloading": False,
+                        "EnableAllDevices": False, "EnabledDevices": ["d1"],
+                        "EnableMediaPlayback": True}}
+        written = []
+
+        class _Resp:
+            status_code = 200
+
+            def __init__(self, data):
+                self._data = data
+
+            def json(self):
+                return self._data
+
+        class _Api:
+            def get(self, path, **kw):
+                uid = path.rsplit("/", 1)[-1]
+                return _Resp({"Id": uid, "Policy": dict(store.get(uid, {}))})
+
+            def post(self, path, **kw):
+                uid = path.split("/")[-2]
+                store[uid] = dict(kw.get("json") or {})
+                written.append((path, dict(kw.get("json") or {})))
+                return _Resp({})
+
+        conn = sqlite3.connect(":memory:")
+        conn.execute("CREATE TABLE emby_user_links (primary_id TEXT, emby1_id TEXT, emby2_id TEXT)")
+        conn.execute("INSERT INTO emby_user_links VALUES ('e1', 'e1', NULL)")
+        with mock.patch.object(em, "adapter_of", return_value=_Api()):
+            P._policy_unban_account(conn.cursor(), "e1")
+        self.assertEqual(len(written), 1)
+        body = written[0][1]
+        self.assertFalse(body.get("IsDisabled"))
+        self.assertFalse(body.get("EnableContentDownloading"), "续期解停不能清空其它权限")
+        self.assertFalse(body.get("EnableAllDevices"))
+        self.assertEqual(body.get("EnabledDevices"), ["d1"])
+        self.assertTrue(body.get("EnableMediaPlayback"))
+
+    def test_frontend_only_submits_changed_policy_fields_and_alerts_failure(self):
+        tpl = open(os.path.join(TEMPLATES_DIR, "users.html"), encoding="utf-8").read()
+        seg = tpl[tpl.index("async function submitEditUser("):]
+        self.assertIn("if (!!cur[k] !== !!base[k]) payload[k] = !!cur[k];", seg)
+        self.assertNotIn("POLICY_TOGGLES.forEach(t => { payload[t[1]] = document.getElementById(t[0]).checked; });", seg)
+        self.assertIn("policy_failed", seg)
+        self.assertIn("未能写入", seg)
+

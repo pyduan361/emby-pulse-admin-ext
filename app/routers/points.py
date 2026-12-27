@@ -5,6 +5,7 @@ import random
 import json
 import os
 import requests
+import logging
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
 from typing import List, Optional
@@ -16,6 +17,7 @@ from app.services.bot_service import bot
 from app.routers.views import get_common_vars
 
 router = APIRouter()
+logger = logging.getLogger("uvicorn")
 APP_VERSION = os.environ.get("APP_VERSION", "1.2.0.Dev")
 
 def ensure_points_schema():
@@ -119,7 +121,13 @@ def _update_shared(c, canon, **fields):
 
 
 def _policy_unban_account(c, canon):
-    """续期/解封类操作：把该账号所在两台 Emby 上因到期被停用的状态一起解除。"""
+    """续期/解封类操作：把该账号所在各台 Emby 上因到期被停用的状态一起解除。
+
+    必须「读最新全量 Policy → 只改 IsDisabled → 整份回写」：Emby 的
+    POST /Users/{id}/Policy 是覆盖式写入，旧实现只 POST {"IsDisabled": False}，
+    会把下载/播放/设备白名单等其余权限全部清空 —— 用户看到的现象就是
+    「管理员刚改完权限，续期后又自动变回去了」。
+    """
     pairs = []
     try:
         r = c.execute("SELECT emby1_id, emby2_id FROM emby_user_links "
@@ -134,18 +142,14 @@ def _policy_unban_account(c, canon):
         pairs = []
     if not pairs:
         pairs = [(1, canon)]
+    from app.core import policy_io as _pio
     for _w, _uid in pairs:
         try:
-            if int(_w) == 2:
-                from app.core import emby_multi as _em
-                _h, _k = _em.raw_host_key(2)
-            else:
-                _h, _k = str(cfg.get('emby_host') or '').rstrip('/'), cfg.get('emby_api_key')
-            if _h and _k:
-                requests.post(f"{_h}/emby/Users/{_uid}/Policy?api_key={_k}",
-                              json={"IsDisabled": False}, timeout=3)
-        except Exception:
-            pass
+            ok, err, _p = _pio.set_disabled(_w, _uid, False, timeout=5)
+            if not ok:
+                logger.warning(f"[续期] 解停失败 which={_w} uid={_uid}: {err}")
+        except Exception as e:
+            logger.warning(f"[续期] 解停异常 which={_w} uid={_uid}: {e}")
 
 class PointConfigModel(BaseModel): configs: dict
 class BatchPointsModel(BaseModel): user_ids: List[str]; amount: int; reason: str

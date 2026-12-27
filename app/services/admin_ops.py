@@ -29,6 +29,7 @@ from app.core.config import cfg, DB_PATH
 from app.core.database import query_db
 from app.core.media_adapter import media_api, media_api2
 from app.core.password_policy import check_password, describe_rules
+from app.core import policy_io as _pio
 
 logger = logging.getLogger("uvicorn")
 
@@ -266,17 +267,34 @@ def get_meta(user_id: str) -> dict:
 
 
 def _policy(user_id: str, which: int = 1) -> dict:
-    res = _api(which).get(f"/Users/{user_id}", timeout=10)
-    if res.status_code != 200:
-        raise OpError(f"读取用户策略失败 (HTTP {res.status_code})")
-    return res.json().get("Policy", {}) or {}
+    p, err = _pio.fetch(which, user_id, timeout=10, api=_api)
+    if p is None:
+        raise OpError(f"读取用户策略失败 ({err})")
+    return p
 
 
 def _save_policy(user_id: str, policy: dict, which: int = 1) -> bool:
-    res = _api(which).post(f"/Users/{user_id}/Policy", json=policy, timeout=10)
-    if res.status_code not in (200, 204):
-        raise OpError(f"写入用户策略失败 (HTTP {res.status_code})")
+    ok, err = _pio.write(which, user_id, policy, timeout=10, api=_api)
+    if not ok:
+        raise OpError(f"写入用户策略失败 ({err})")
     return True
+
+
+def _patch_pol(uid: str, mutate, which: int = 1, timeout: int = 10):
+    """统一的「按账号加锁 → 读最新 Policy → mutate → 整份回写」通道。
+
+    面板、守护线程、机器人、续期等所有改权限的路径都走这里，避免并发
+    「读-改-写」互相覆盖（后写覆盖先写）导致权限被改回旧值。
+    返回 (ok, err, policy)。
+    """
+    return _pio.patch(which, uid, mutate, timeout=timeout, api=_api)
+
+
+def _patched(uid: str, mutate, which: int = 1, timeout: int = 10):
+    ok, err, p = _patch_pol(uid, mutate, which=which, timeout=timeout)
+    if not ok:
+        raise OpError(f"写入用户策略失败 ({err})")
+    return p
 
 
 def _find_admin_user(which: int = 1) -> Optional[dict]:
@@ -682,11 +700,9 @@ def renew_user(key: str, days: int, which=None) -> dict:
         _upsert_meta(uid, expire_date=new_expire)
         # 续期后把因到期被停用的账号解停（目标台；通用号两台一起生效）
         try:
-            policy = _pol(uid, w)
-            if policy.get("IsDisabled"):
-                policy["IsDisabled"] = False
-                policy["LoginAttemptsBeforeLockout"] = -1
-                _spol(uid, policy, w)
+            ok, err, _p = _pio.set_disabled(w, uid, False, timeout=10, api=_api)
+            if not ok:
+                raise OpError(err)
         except Exception as e:
             logger.warning(f"[管理] 续期解停失败({_which_label(w)}): {e}")
     audit("renew", primary_name, f"+{days} -> {new_expire}")
@@ -726,11 +742,9 @@ def set_disabled(key: str, disabled: bool, which=None) -> dict:
     w, user = _whom(key, which)
     targets = [(w, user)] + (_siblings(user, exclude=w) if which is None else [])
     for tw, tu in targets:
-        policy = _pol(tu["Id"], tw)
-        policy["IsDisabled"] = bool(disabled)
-        if not disabled:
-            policy["LoginAttemptsBeforeLockout"] = -1
-        _spol(tu["Id"], policy, tw)
+        ok, err, _p = _pio.set_disabled(tw, tu["Id"], bool(disabled), timeout=10, api=_api)
+        if not ok:
+            raise OpError(f"写入用户策略失败 ({err})")
         if disabled:
             kick_user_sessions(tu["Id"], reason="账号已被管理员停用", which=tw)
 
@@ -741,13 +755,22 @@ def set_disabled(key: str, disabled: bool, which=None) -> dict:
 def set_disabled_by_id(user_id: str, disabled: bool, which: int = 1,
                        username: str = "", reason: str = "") -> bool:
     """按 uid 直接启停（调用方已确认这台上的账号 Id，不再按用户名反查）。"""
-    policy = _pol(user_id, which)
-    if bool(policy.get("IsDisabled")) == bool(disabled):
+    _st = {"changed": False}
+
+    def _m(p):
+        if bool(p.get("IsDisabled")) == bool(disabled):
+            return False
+        p["IsDisabled"] = bool(disabled)
+        if not disabled:
+            p["LoginAttemptsBeforeLockout"] = -1
+        _st["changed"] = True
+        return None
+
+    ok, err, _p = _patch_pol(user_id, _m, which=which)
+    if not ok:
+        raise OpError(f"写入用户策略失败 ({err})")
+    if not _st["changed"]:
         return True
-    policy["IsDisabled"] = bool(disabled)
-    if not disabled:
-        policy["LoginAttemptsBeforeLockout"] = -1
-    _spol(user_id, policy, which)
     if disabled:
         kick_user_sessions(user_id, reason=reason or "账号已被管理员停用", which=which)
     audit("disable" if disabled else "enable", username or user_id,
@@ -771,8 +794,9 @@ def disable_weak_password(user_id: str, username: str = "", dead_at: str = "",
         return {"disabled": False, "skipped": "administrator", "name": username}
     already = bool(policy.get("IsDisabled"))
     if not already:
-        policy["IsDisabled"] = True
-        _spol(user_id, policy, which)
+        ok, err, _p = _pio.set_disabled(which, user_id, True, timeout=10, api=_api)
+        if not ok:
+            raise OpError(f"写入用户策略失败 ({err})")
         kick_user_sessions(user_id, reason="弱密码超过宽限期未修改，自动封禁", which=which)
     audit("auto_disable_weak_pw", username or user_id,
           f"dead={dead_at} already={'1' if already else '0'}", source="daemon")
@@ -1148,41 +1172,41 @@ def apply_device_deny(user_id: str, device_id: str, which: int = 1) -> dict:
     did = str(device_id or "").strip()
     if not did:
         return {"ok": False, "message": "缺少 DeviceId"}
-    api = _api(which)
-    try:
-        r = api.get(f"/Users/{user_id}", timeout=10)
-        if r.status_code != 200:
-            return {"ok": False, "message": f"读取用户策略失败 HTTP {r.status_code}"}
-        policy = r.json().get("Policy", {}) or {}
-    except Exception as e:
-        return {"ok": False, "message": f"读取用户策略失败：{e}"}
-
     denied = _save_banned_device_ids(user_id, banned_device_ids(user_id) + [did])
-    # 已经显式放行过的设备要保住（用户可能在别处 allow_device 过）
-    keep = [str(x) for x in (policy.get("EnabledDevices") or []) if str(x) not in denied]
-    allowed = _deny_allowed_list(user_id, denied, which=which, keep_extra=keep)
-    if not allowed:
-        # 设备表有 60 秒缓存，刚登录的新设备可能还没进去。强制刷新一次再算 ——
-        # 不刷新就跳过，等于「封了没反应」，用户看到的就是「一直不生效」。
-        allowed = _deny_allowed_list(user_id, denied, which=which, keep_extra=keep,
-                                     refresh=True)
-    if not allowed:
-        # 算不出一台可放行的设备 = 一写下去就是「整号禁连」。这跟「封这一台客户端」
-        # 是两件事，不能悄悄干。宁可不做持久封禁（本轮照样被踢，守护线程每 15 秒
-        # 继续踢），也不要把账号连带锁死。
+    holder = {}
+
+    def _m(policy):
+        # 已经显式放行过的设备要保住（用户可能在别处 allow_device 过）
+        keep = [str(x) for x in (policy.get("EnabledDevices") or []) if str(x) not in denied]
+        allowed = _deny_allowed_list(user_id, denied, which=which, keep_extra=keep)
+        if not allowed:
+            # 设备表有 60 秒缓存，刚登录的新设备可能还没进去。强制刷新一次再算 ——
+            # 不刷新就跳过，等于「封了没反应」，用户看到的就是「一直不生效」。
+            allowed = _deny_allowed_list(user_id, denied, which=which, keep_extra=keep,
+                                         refresh=True)
+        if not allowed:
+            # 算不出一台可放行的设备 = 一写下去就是「整号禁连」。这跟「封这一台客户端」
+            # 是两件事，不能悄悄干。宁可不做持久封禁（本轮照样被踢，守护线程每 15 秒
+            # 继续踢），也不要把账号连带锁死。
+            holder["locked_all"] = True
+            return False
+        policy["EnableAllDevices"] = False
+        policy["EnabledDevices"] = allowed
+        holder["allowed"] = allowed
+        return None
+
+    # 统一在账号锁内读取最新策略再合并：避免把并发的其它权限修改（含人工刚保存的）
+    # 用旧策略覆盖回去。
+    ok, err, _p = _pio.patch(which, user_id, _m, timeout=10, api=_api)
+    if holder.get("locked_all"):
         logger.warning(f"[管理] {user_id} 算不出可放行设备，跳过整号锁死式封禁")
         audit("device_deny_skipped", user_id,
               f"device={did} reason=no_allowed_device", source="enforcer")
         return {"ok": False, "message": "该账号没有其它可放行设备，已跳过持久封禁（仅本轮踢出）",
                 "locked_all": True, "denied": banned_device_ids(user_id)}
-    policy["EnableAllDevices"] = False
-    policy["EnabledDevices"] = allowed
-    try:
-        w = api.post(f"/Users/{user_id}/Policy", json=policy, timeout=10)
-        if w.status_code not in (200, 204):
-            return {"ok": False, "message": f"写入设备白名单失败 HTTP {w.status_code}"}
-    except Exception as e:
-        return {"ok": False, "message": f"写入设备白名单失败：{e}"}
+    if not ok:
+        return {"ok": False, "message": f"写入设备白名单失败：{err}"}
+    allowed = holder.get("allowed") or []
     audit("device_deny", user_id,
           f"device={did} allowed={len(allowed)} locked_all={'1' if not allowed else '0'}",
           source="enforcer")
@@ -1199,19 +1223,19 @@ def release_device_deny(user_id: str, device_id: str = "", which: int = 1) -> di
     else:
         denied = []
     _save_banned_device_ids(user_id, denied)
-    api = _api(which)
-    try:
-        r = api.get(f"/Users/{user_id}", timeout=10)
-        policy = r.json().get("Policy", {}) or {} if r.status_code == 200 else {}
+
+    def _m(policy):
         if not denied:
             policy["EnableAllDevices"] = True
             policy["EnabledDevices"] = []
         else:
             policy["EnableAllDevices"] = False
             policy["EnabledDevices"] = _deny_allowed_list(user_id, denied, which=which)
-        api.post(f"/Users/{user_id}/Policy", json=policy, timeout=10)
-    except Exception as e:
-        return {"ok": False, "message": str(e)}
+        return None
+
+    ok, err, _p = _pio.patch(which, user_id, _m, timeout=10, api=_api)
+    if not ok:
+        return {"ok": False, "message": err}
     audit("device_deny_release", user_id, f"device={did or '*'}", source="manual")
     return {"ok": True, "denied": denied}
 
@@ -1319,10 +1343,7 @@ def get_device_state(user_id: str, which: int = 1) -> dict:
 def allow_all_devices(key: str, which=None) -> dict:
     w, user = _whom(key, which)
     for tw, tu in [(w, user)] + (_siblings(user, exclude=w) if which is None else []):
-        policy = _pol(tu["Id"], tw)
-        policy["EnableAllDevices"] = True
-        policy["EnabledDevices"] = []
-        _spol(tu["Id"], policy, tw)
+        _patched(tu["Id"], lambda p: p.update({"EnableAllDevices": True, "EnabledDevices": []}), which=tw)
     audit("allow_all_devices", user.get("Name", key))
     return {"name": user.get("Name")}
 
@@ -1331,10 +1352,7 @@ def lock_all_devices(key: str, which=None) -> dict:
     """开启白名单模式并清空名单：等于「一台都不许连」，用 allowdev 逐个放行。"""
     w, user = _whom(key, which)
     for tw, tu in [(w, user)] + (_siblings(user, exclude=w) if which is None else []):
-        policy = _pol(tu["Id"], tw)
-        policy["EnableAllDevices"] = False
-        policy["EnabledDevices"] = []
-        _spol(tu["Id"], policy, tw)
+        _patched(tu["Id"], lambda p: p.update({"EnableAllDevices": False, "EnabledDevices": []}), which=tw)
         kick_user_sessions(tu["Id"], reason="设备白名单已开启", which=tw)
     audit("lock_all_devices", user.get("Name", key))
     return {"name": user.get("Name")}
@@ -1343,11 +1361,16 @@ def lock_all_devices(key: str, which=None) -> dict:
 def ban_device(key: str, device_id: str, which=None) -> dict:
     """把设备移出白名单并强制开启白名单模式。"""
     w, user = _whom(key, which)
-    policy = _pol(user["Id"], w)
-    enabled = [str(x) for x in (policy.get("EnabledDevices") or []) if str(x) != str(device_id)]
-    policy["EnabledDevices"] = enabled
-    policy["EnableAllDevices"] = False
-    _spol(user["Id"], policy, w)
+    got = {}
+
+    def _m(p):
+        enabled = [str(x) for x in (p.get("EnabledDevices") or []) if str(x) != str(device_id)]
+        p["EnabledDevices"] = enabled
+        p["EnableAllDevices"] = False
+        got["enabled"] = enabled
+
+    _patched(user["Id"], _m, which=w)
+    enabled = got.get("enabled") or []
 
     for s in list_sessions(which=w):
         if s.get("UserId") == user["Id"] and s.get("DeviceId") == device_id:
@@ -1360,13 +1383,18 @@ def ban_device(key: str, device_id: str, which=None) -> dict:
 
 def allow_device(key: str, device_id: str, which=None) -> dict:
     w, user = _whom(key, which)
-    policy = _pol(user["Id"], w)
-    enabled = [str(x) for x in (policy.get("EnabledDevices") or [])]
-    if str(device_id) not in enabled:
-        enabled.append(str(device_id))
-    policy["EnabledDevices"] = enabled
-    policy["EnableAllDevices"] = False
-    _spol(user["Id"], policy, w)
+    got = {}
+
+    def _m(p):
+        enabled = [str(x) for x in (p.get("EnabledDevices") or [])]
+        if str(device_id) not in enabled:
+            enabled.append(str(device_id))
+        p["EnabledDevices"] = enabled
+        p["EnableAllDevices"] = False
+        got["enabled"] = enabled
+
+    _patched(user["Id"], _m, which=w)
+    enabled = got.get("enabled") or []
     audit("allow_device", user.get("Name", key), str(device_id))
     return {"name": user.get("Name"), "allowed": len(enabled)}
 
@@ -1375,9 +1403,7 @@ def set_playback(key: str, allowed: bool, which=None) -> dict:
     """剥夺 / 恢复播放权限。这是 Emby 原生开关，客户端连起播都做不到。"""
     w, user = _whom(key, which)
     for tw, tu in [(w, user)] + (_siblings(user, exclude=w) if which is None else []):
-        policy = _pol(tu["Id"], tw)
-        policy["EnableMediaPlayback"] = bool(allowed)
-        _spol(tu["Id"], policy, tw)
+        _patched(tu["Id"], lambda p: p.update({"EnableMediaPlayback": bool(allowed)}), which=tw)
         if not allowed:
             kick_user_sessions(tu["Id"], reason="播放权限已被关闭", which=tw)
     audit("playback_on" if allowed else "playback_off", user.get("Name", key))
@@ -1679,14 +1705,20 @@ def disable_expired(instances=None) -> int:
         disabled_ids = []
         for which, target_uid in row_targets:
             try:
-                policy = _pol(target_uid, which)
-                if policy.get("IsDisabled"):
-                    done_any = True
-                    disabled_ids.append(target_uid)
-                    continue
-                policy["IsDisabled"] = True
-                _spol(target_uid, policy, which)
-                kick_user_sessions(target_uid, reason="账号到期自动停用", which=which)
+                _st = {"changed": False}
+
+                def _m(p, _st=_st):
+                    if p.get("IsDisabled"):
+                        return False
+                    p["IsDisabled"] = True
+                    _st["changed"] = True
+                    return None
+
+                ok, err, _p = _patch_pol(target_uid, _m, which=which)
+                if not ok:
+                    raise OpError(err)
+                if _st["changed"]:
+                    kick_user_sessions(target_uid, reason="账号到期自动停用", which=which)
                 done_any = True
                 disabled_ids.append(target_uid)
             except Exception as e:

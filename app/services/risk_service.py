@@ -27,24 +27,20 @@ def kick_session(session_id: str, reason: str = "管理员强制中止播放"):
         return False
 
 def ban_user(user_id: str):
-    host = cfg.get("emby_host", "").rstrip('/')
-    api_key = cfg.get("emby_api_key", "")
-    if not host or not api_key: return False
-    
-    policy_url = f"{host}/emby/Users/{user_id}"
+    """风控封禁：锁内读最新全量 Policy、只改 IsDisabled 再整份回写。
+
+    旧实现直接 GET 后整份 POST，与面板/守护线程并发时会互相覆盖；这里统一走
+    policy_io，保证只停用账号、不清空其它权限，也不把别人的并发修改盖回去。
+    """
     try:
-        res = requests.get(policy_url, headers={"X-Emby-Token": api_key}, timeout=5)
-        if res.status_code == 200:
-            user_data = res.json()
-            policy = user_data.get("Policy", {})
-            policy["IsDisabled"] = True
-            
-            update_url = f"{host}/emby/Users/{user_id}/Policy"
-            update_res = requests.post(update_url, headers={"X-Emby-Token": api_key}, json=policy, timeout=5)
-            return update_res.status_code in [200, 204]
+        from app.core import policy_io as _pio
+        ok, err, _p = _pio.set_disabled(1, user_id, True, timeout=5)
+        if not ok:
+            logger.error(f"[风控] 封禁用户失败: {err}")
+        return bool(ok)
     except Exception as e:
         logger.error(f"[风控] 封禁用户失败: {e}")
-    return False
+        return False
 
 def log_risk_action(user_id: str, username: str, action: str, reason: str):
     try:

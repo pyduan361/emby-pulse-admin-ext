@@ -214,16 +214,23 @@ def check_expired_users(force: bool = False):
                     members = [(_inst if _inst in (1, 2) else 1, uid)]
                 for w, mu in members:
                     try:
-                        api = _adapter(w)
-                        u_res = api.get(f"/Users/{mu}", timeout=5)
-                        if u_res.status_code == 200:
-                            user = u_res.json()
-                            policy = user.get('Policy', {})
-                            if not policy.get('IsDisabled', False):
-                                policy['IsDisabled'] = True
-                                api.post(f"/Users/{mu}/Policy", json=policy)
-                    except Exception:
-                        pass
+                        from app.core import policy_io as _pio
+                        _st = {"changed": False}
+
+                        def _m(p, _st=_st):
+                            if p.get('IsDisabled'):
+                                return False
+                            p['IsDisabled'] = True
+                            _st["changed"] = True
+                            return None
+
+                        ok, err, _p = _pio.patch(w, mu, _m, timeout=5)
+                        if ok and _st["changed"]:
+                            logger.warning(f"[到期] 已自动停用到期账号 {uid}（实例{w}）")
+                        elif not ok:
+                            logger.warning(f"[到期] 停用到期账号 {uid}（实例{w}）失败: {err}")
+                    except Exception as e:
+                        logger.warning(f"[到期] 停用到期账号 {uid}（实例{w}）异常: {e}")
     except Exception as e: pass
     finally:
         with _EXPIRED_LOCK:
@@ -562,21 +569,23 @@ def api_policy_drift_fix(request: Request):
             if not e2_id:
                 continue
             try:
-                r = _adapter(2).get(f"/Users/{e2_id}", timeout=8)
-                if r.status_code != 200:
-                    failed.append(rec["name"])
-                    continue
-                p = r.json().get("Policy", {}) or {}
-                p["EnableContentDownloading"] = want
-                # 「禁止下载」要连同步转码一起关，否则 Sync 通道仍可离线保存
-                if not want:
-                    p["EnableSyncTranscoding"] = False
-                w = _adapter(2).post(f"/Users/{e2_id}/Policy", json=p, timeout=8)
-                if w.status_code in (200, 204):
+                from app.core import policy_io as _pio
+
+                def _m(p, _want=want):
+                    p["EnableContentDownloading"] = _want
+                    # 「禁止下载」要连同步转码一起关，否则 Sync 通道仍可离线保存
+                    if not _want:
+                        p["EnableSyncTranscoding"] = False
+                    return None
+
+                ok, err, _p = _pio.patch(2, e2_id, _m, timeout=8)
+                if ok:
                     fixed.append({"name": rec["name"], "downloading": want})
                 else:
+                    logger.warning(f"[策略体检] {rec['name']} 追新写入失败: {err}")
                     failed.append(rec["name"])
-            except Exception:
+            except Exception as e:
+                logger.warning(f"[策略体检] {rec['name']} 追新修正异常: {e}")
                 failed.append(rec["name"])
         invalidate_users()
         msg = f"已修正 {len(fixed)} 个账号"
@@ -1324,19 +1333,33 @@ def _apply_emby_membership(name, want1, want2, password=None, uid_hint=""):
 
 
 
-def _apply_policy_overrides(p, data):
-    """把前端显式修改的权限字段覆盖到策略对象 p 上（原样返回）。"""
-    if data.is_disabled is not None:
+def _apply_policy_overrides(p, data, fields=None):
+    """把前端显式提交的权限字段覆盖到策略对象 p 上（原样返回）。
+
+    fields：请求体里实际出现的字段集合（Pydantic fields_set）。只覆盖「本次真的
+    提交了」的字段，未提交的字段保持 p 中最新的值不动 —— 避免只改备注/到期时把
+    旧权限快照整份写回，或把别的窗口改过的权限覆盖回去。fields=None 保持旧行为。
+    """
+    def _has(name):
+        return fields is None or name in fields
+
+    if _has('is_disabled') and data.is_disabled is not None:
         p['IsDisabled'] = data.is_disabled
         if not data.is_disabled: p['LoginAttemptsBeforeLockout'] = -1
-    if data.enable_all_folders is not None:
+    if _has('enable_all_folders') and data.enable_all_folders is not None:
         p['EnableAllFolders'] = bool(data.enable_all_folders)
         p['EnabledFolders'] = [str(x) for x in data.enabled_folders] if not p['EnableAllFolders'] and data.enabled_folders is not None else []
-    if data.excluded_sub_folders is not None: p['ExcludedSubFolders'] = data.excluded_sub_folders
-    if data.enable_downloading is not None: p['EnableContentDownloading'] = data.enable_downloading; p['EnableSyncTranscoding'] = data.enable_downloading
-    if data.enable_video_transcoding is not None: p['EnableVideoPlaybackTranscoding'] = data.enable_video_transcoding; p['EnablePlaybackRemuxing'] = data.enable_video_transcoding
-    if data.enable_audio_transcoding is not None: p['EnableAudioPlaybackTranscoding'] = data.enable_audio_transcoding
-    if data.max_parental_rating is not None:
+    if _has('excluded_sub_folders') and data.excluded_sub_folders is not None:
+        p['ExcludedSubFolders'] = data.excluded_sub_folders
+    if _has('enable_downloading') and data.enable_downloading is not None:
+        p['EnableContentDownloading'] = data.enable_downloading
+        p['EnableSyncTranscoding'] = data.enable_downloading
+    if _has('enable_video_transcoding') and data.enable_video_transcoding is not None:
+        p['EnableVideoPlaybackTranscoding'] = data.enable_video_transcoding
+        p['EnablePlaybackRemuxing'] = data.enable_video_transcoding
+    if _has('enable_audio_transcoding') and data.enable_audio_transcoding is not None:
+        p['EnableAudioPlaybackTranscoding'] = data.enable_audio_transcoding
+    if _has('max_parental_rating') and data.max_parental_rating is not None:
         if data.max_parental_rating == -1: p.pop('MaxParentalRating', None)
         else: p['MaxParentalRating'] = data.max_parental_rating
 
@@ -1360,13 +1383,15 @@ def _apply_policy_overrides(p, data):
         ('enable_all_devices', 'EnableAllDevices'),
     )
     for _attr, _pkey in _extra:
+        if not _has(_attr):
+            continue
         _val = getattr(data, _attr, None)
         if _val is not None:
             p[_pkey] = bool(_val)
-    if data.simultaneous_stream_limit is not None:
+    if _has('simultaneous_stream_limit') and data.simultaneous_stream_limit is not None:
         _lim = int(data.simultaneous_stream_limit)
         if _lim >= 0: p['SimultaneousStreamLimit'] = _lim
-    if data.blocked_tags is not None:
+    if _has('blocked_tags') and data.blocked_tags is not None:
         p['BlockedTags'] = [x.strip() for x in re.split(r"[,，\s]+", str(data.blocked_tags)) if x.strip()]
     return p
 
@@ -1504,7 +1529,6 @@ def api_manage_user_update(data: UserUpdateModelEx, request: Request):
                 pass
 
         # 取主实例用于获取用户名与模板策略
-        uname = str(data.user_id)
         src_policy = None
         if data.apply_template_id:
             for which, muid in members_sorted:
@@ -1516,29 +1540,49 @@ def api_manage_user_update(data: UserUpdateModelEx, request: Request):
                 except Exception:
                     continue
 
+        # 只有本次真正提交了权限字段（或有模板克隆）才写 Policy：
+        # 只改备注/到期/密码时不再做无意义的读-改-写，减少并发覆盖窗口。
+        _policy_fields = {
+            _k for _k in (
+                'is_disabled', 'enable_all_folders', 'enabled_folders', 'excluded_sub_folders',
+                'enable_downloading', 'enable_video_transcoding', 'enable_audio_transcoding',
+                'max_parental_rating', 'simultaneous_stream_limit', 'blocked_tags',
+                'enable_media_playback', 'enable_playback_remuxing',
+                'enable_subtitle_downloading', 'enable_subtitle_management',
+                'enable_content_deletion', 'enable_media_conversion',
+                'enable_live_tv', 'enable_live_tv_management', 'enable_remote_access',
+                'enable_remote_control_of_other_users', 'enable_shared_device_control',
+                'allow_camera_upload', 'enable_sync_transcoding',
+                'is_hidden', 'is_hidden_remotely', 'enable_all_devices',
+            ) if _k in _fs
+        }
+        if not uname:
+            uname = _fetch_name_for_uid(data.user_id) or str(data.user_id)
+        if data.apply_template_id and src_policy is None:
+            _policy_fail.append("模板策略读取失败")
+            logger.warning(f"[管理] 模板策略读取失败 template={data.apply_template_id}")
         for which, muid in members_sorted:
-            try:
-                p_res = _adapter(which).get(f"/Users/{muid}")
-            except Exception:
-                p_res = None
-            if p_res is None or p_res.status_code != 200:
+            if not muid:
                 continue
-            pj = p_res.json()
-            uname = str(pj.get('Name') or uname)
-            p = pj.get('Policy', {})
-            # 🔥 如果前端执行了“获取预设”，优先使用全量克隆覆盖一次底层属性
-            if src_policy is not None:
-                p = clone_policy(p, src_policy, data.copy_library, data.copy_policy, data.copy_parental)
-            p = _apply_policy_overrides(p, data)
-            # 🔥 修复3: 移除了所有 p.pop() 清理代码，确保已克隆的 BlockedTags 等属性不会被破坏删除！
-            try:
-                w_res = _adapter(which).post(f"/Users/{muid}/Policy", json=p)
-                if w_res.status_code not in (200, 204):
-                    # 原来这里是 except: pass —— 追新写失败时界面照样显示「已禁止下载」，
-                    # 用户以为设好了，实际那台还是能下。必须留痕。
-                    _policy_fail.append(f"{'常规' if which == 1 else '追新'} HTTP {w_res.status_code}")
-            except Exception as e:
-                _policy_fail.append(f"{'常规' if which == 1 else '追新'} {e}")
+            if not _policy_fields and src_policy is None:
+                continue
+            _lbl = '常规' if which == 1 else '追新'
+            # 在账号锁内读取最新 Policy，只把本次提交的字段合并进去再整份回写：
+            # 1) 不会清空未提交的权限；2) 不会把并发路径（守护线程/机器人/续期）
+            # 刚写入的修改覆盖回旧值。
+            from app.core import policy_io as _pio
+
+            def _mut(p, _which=which):
+                # 🔥 如果前端执行了“获取预设”，优先使用全量克隆覆盖一次底层属性
+                if src_policy is not None:
+                    p = clone_policy(p, src_policy, data.copy_library, data.copy_policy, data.copy_parental)
+                return _apply_policy_overrides(p, data, _policy_fields)
+
+            ok_w, err_w, _p_final = _pio.patch(which, muid, _mut, timeout=10)
+            if not ok_w:
+                # 读/写失败必须留痕并回传给前端，绝不能静默当作保存成功。
+                _policy_fail.append(f"{_lbl} {err_w}")
+                logger.warning(f"[管理] 策略写入失败 user={muid} which={which}: {err_w}")
 
         # ===== 保留会员赠送茉莉币（账号共享：canonical 余额 + 同步另一台行） =====
         if data.gift_points:
@@ -1906,18 +1950,22 @@ def _run_batch_sync(data: BatchActionModelLocal, progress=None):
                             em._forget_link(name, query_db)
                     uid_ok = any_ok
                 elif data.action in ["enable", "disable"]:
+                    from app.core import policy_io as _pio
+                    _want_dis = (data.action == "disable")
                     for w, mu in members:
                         try:
-                            p_res = _adapter(w).get(f"/Users/{mu}", timeout=5)
-                            if p_res.status_code == 200:
-                                p = p_res.json().get('Policy', {})
-                                p['IsDisabled'] = (data.action == "disable")
-                                if data.action == "enable": p['LoginAttemptsBeforeLockout'] = -1
-                                pr = _adapter(w).post(f"/Users/{mu}/Policy", json=p)
-                                if pr is None or getattr(pr, "status_code", 200) < 400:
-                                    uid_ok = True
-                        except Exception:
-                            pass
+                            def _m(p, _want=_want_dis):
+                                p['IsDisabled'] = _want
+                                if not _want:
+                                    p['LoginAttemptsBeforeLockout'] = -1
+                                return None
+                            ok_b, err_b, _pb = _pio.patch(w, mu, _m, timeout=8)
+                            if ok_b:
+                                uid_ok = True
+                            else:
+                                logger.warning(f"[批量] 启停策略写入失败 user={mu} which={w}: {err_b}")
+                        except Exception as e:
+                            logger.warning(f"[批量] 启停策略写入异常 user={mu} which={w}: {e}")
                 elif data.action == "renew":
                     # 到期时间账号共享：按 canonical 到期统一延展后同步两台行
                     from app.core import personal as _pm
@@ -2005,23 +2053,22 @@ def _run_batch_sync(data: BatchActionModelLocal, progress=None):
                     uid_ok = True
                 elif data.action == "apply_template":
                     # 多 Emby：模板策略按实例对应（两台都有同名账号则两台同时套用）
+                    from app.core import policy_io as _pio
                     for w, mu in members:
                         try:
-                            p_res = _adapter(w).get(f"/Users/{mu}", timeout=5)
-                        except Exception:
-                            p_res = None
-                        if p_res is None or p_res.status_code != 200:
-                            continue
-                        p = p_res.json().get('Policy', {})
-                        w_src = src_policy_by_which.get(w, src_policy)
-                        # 🔥 核心：执行全量克隆覆盖，不会丢失包括 IsHidden 在内的任何权限！
-                        p = clone_policy(p, w_src, data.copy_library, data.copy_policy, data.copy_parental)
-                        try:
-                            pr = _adapter(w).post(f"/Users/{mu}/Policy", json=p)
-                            if pr is None or getattr(pr, "status_code", 200) < 400:
+                            w_src = src_policy_by_which.get(w, src_policy)
+
+                            def _m(p, _src=w_src):
+                                # 🔥 核心：执行全量克隆覆盖，不会丢失包括 IsHidden 在内的任何权限！
+                                return clone_policy(p, _src, data.copy_library, data.copy_policy, data.copy_parental)
+
+                            ok_t, err_t, _pt = _pio.patch(w, mu, _m, timeout=8)
+                            if ok_t:
                                 uid_ok = True
-                        except Exception:
-                            pass
+                            else:
+                                logger.warning(f"[批量] 套用模板写入失败 user={mu} which={w}: {err_t}")
+                        except Exception as e:
+                            logger.warning(f"[批量] 套用模板写入异常 user={mu} which={w}: {e}")
                     # 其他本地专属属性：VIP 账号共享（两台一致）；并发上限按台独立，
                     # 模板里的并发只写到各台自己的行（分别保存，不互相覆盖）
                     if data.copy_policy:
