@@ -12239,3 +12239,24 @@ class ForceJoinGateTest(unittest.TestCase):
         with self._cfg(enabled=True), mock.patch.object(B, "_is_admin", return_value=False), \
                 mock.patch.object(B, "_fj_check", return_value=(False, [])):
             self.assertTrue(B._require_join(bot, "12345", "wecom"))
+
+    def test_private_channel_link_override_config(self):
+        from app.services import bot_user as B
+        resp = mock.MagicMock()
+        resp.content = b"{}"
+        resp.json.return_value = {"ok": True, "result": {"title": "茉莉众筹频道"}}
+        B._FJ_INFO.clear()
+        B._FJ_RESOLVE.clear()
+
+        def _g(k, default=None):
+            if k == "force_join_links":
+                return {"4264678058": "https://t.me/+invite123"}
+            return default
+
+        with mock.patch.object(B.cfg, "get", side_effect=_g), \
+                mock.patch.object(B, "_tg_api_post", return_value=(resp, None)):
+            info = B._fj_chat_info("4264678058")
+        self.assertEqual(info.get("title"), "茉莉众筹频道")
+        self.assertEqual(info.get("url"), "https://t.me/+invite123")
+        B._FJ_INFO.clear()
+        B._FJ_RESOLVE.clear()

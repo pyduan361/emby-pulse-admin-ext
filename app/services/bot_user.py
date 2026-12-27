@@ -1439,6 +1439,21 @@ def _fj_chat_info(raw: str):
             url = f"https://t.me/{res['username']}"
         elif res.get("invite_link"):
             url = str(res["invite_link"])
+        if not url:
+            # 私有频道/群 getChat 拿不到用户名时，允许配置表里手工指定加入链接
+            try:
+                _links = cfg.get("force_join_links", {}) or {}
+                if isinstance(_links, dict):
+                    url = str(_links.get(raw) or _links.get(str(raw)) or "")
+                elif isinstance(_links, str):
+                    for _part in re.split(r"[,\n;]+", _links):
+                        if ":" in _part:
+                            _k, _v = _part.split(":", 1)
+                            if _k.strip() == raw and _v.strip().startswith("http"):
+                                url = _v.strip()
+                                break
+            except Exception:
+                url = ""
         info = {"title": title, "url": url}
         _FJ_RESOLVE[raw] = t
         break

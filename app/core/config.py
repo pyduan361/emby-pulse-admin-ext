@@ -151,7 +151,10 @@ DEFAULT_CONFIG = {
     "force_join_chats": [
         ["茉莉emby", "4362551388"],
         ["茉莉众筹频道", "4264678058"],
-    ]
+    ],
+    # 私有频道/群没有公开用户名时，可在这里给每个 chat_id 指定加入链接（按钮跳转用）：
+    # {"4264678058": "https://t.me/+xxxx"}；不填则该频道只显示名称、不出按钮
+    "force_join_links": {}
 }
 
 class ConfigManager:
