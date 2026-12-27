@@ -16,7 +16,7 @@ import sqlite3
 import urllib3
 from collections import defaultdict
 from app.core.config import cfg, REPORT_COVER_URL, FALLBACK_IMAGE_URL, FONT_PATH
-from app.core.database import query_db, get_base_filter, add_sys_notification, DB_PATH
+from app.core.database import query_db, get_base_filter, add_sys_notification, DB_PATH, DB_WRITE_LOCK
 from app.services.report_service import report_gen, HAS_PIL
 from app.core.event_bus import bus
 from app.services import bot_admin
@@ -697,17 +697,51 @@ class SystemDaemon:
                 is_tv = any(x.get('Type') in ['Episode', 'Season', 'Series'] for x in group_items)
                 if is_tv:
                     fresh_episodes = self._check_fresh_episodes(group_id, which=w)
-                    if fresh_episodes: self._push_episode_group(group_id, fresh_episodes, which=w)
+                    # 去重：Emby 对同一批入库会连发多条 webhook，每次都会把「最近 120 秒
+                    # 入库」的全量集数查回来。以前不查 library_seen，同一天入库的整季会被
+                    # 一遍遍重推（频道里同一部剧刷几十条），还连带并发写库、Emby 详情超时。
+                    fresh_unseen = [e for e in (fresh_episodes or [])
+                                    if e.get("Id") and not self._seen_in_library(e.get("Id"), w)]
+                    if fresh_unseen:
+                        self._push_episodes_by_season(group_id, fresh_unseen, which=w)
                     else:
                         series_item = next((x for x in group_items if x.get('Type') == 'Series'), None)
-                        if series_item: self._push_single_item(series_item)
+                        if series_item is not None:
+                            if series_item.get("Id") and not self._seen_in_library(series_item.get("Id"), w):
+                                self._push_single_item(series_item)
                         else:
-                            episodes_only = [x for x in group_items if x.get('Type') == 'Episode']
-                            if episodes_only: self._push_episode_group(group_id, episodes_only, which=w)
+                            episodes_only = [x for x in group_items
+                                             if x.get('Type') == 'Episode'
+                                             and x.get("Id") and not self._seen_in_library(x.get("Id"), w)]
+                            if episodes_only:
+                                self._push_episodes_by_season(group_id, episodes_only, which=w)
                 else: self._push_single_item(group_items[0])
                 # 每组推完只需让出一点时间，别让同批后续剧集多等 2 秒
                 time.sleep(0.2)
             except Exception as e: pass
+
+    def _seen_in_library(self, item_id, which=1) -> bool:
+        """这条 item 是否已经记过账（记账方法在 NotificationBot 上）。"""
+        try:
+            n = self.notifier
+            return bool(item_id and n is not None and n._lib_seen(item_id, which=which))
+        except Exception:
+            return False
+
+    def _push_episodes_by_season(self, series_id, episodes, which=1):
+        """按季拆分推送：不同季不混成「S00E00-E99」，每季一条自己的集号范围。"""
+        by_season = defaultdict(list)
+        for e in (episodes or []):
+            if not e or not e.get("Id"):
+                continue
+            by_season[e.get("ParentIndexNumber")].append(e)
+        def _sea_key(x):
+            try:
+                return int(x)
+            except Exception:
+                return -1
+        for sea in sorted(by_season, key=_sea_key):
+            self._push_episode_group(series_id, by_season[sea], which=which)
 
     def _check_fresh_episodes(self, series_id, which=1):
         host, key = _emby_conn(which)
@@ -775,7 +809,16 @@ class SystemDaemon:
             for ep in episodes:
                 if isinstance(ep, dict) and not ep.get("_Which"):
                     ep["_Which"] = 2
-        bus.publish("notify.library.new_episode", { "series_id": series_id, "episodes": episodes, "series_info": series_info, "_Which": int(which or 1) })
+        # 入库链路同步执行：以前 bus.publish 每条通知开一个线程，多部剧同时入库会
+        # 并发抢 Emby 详情/海报 + 并发写 library_seen + 并发传图，正是「海报取不到 /
+        # database is locked / Bot 变慢」的放大器。这里在通知线程内串行推完再记账。
+        payload = {"series_id": series_id, "episodes": episodes,
+                   "series_info": series_info, "_Which": int(which or 1)}
+        try:
+            if self.notifier is not None:
+                self.notifier.on_library_new_episode(payload)
+        except Exception as e:
+            logger.warning(f"[入库通知] 推送异常: {e}")
 
     def _push_single_item(self, item):
         w = _item_which(item)
@@ -798,7 +841,11 @@ class SystemDaemon:
             logger.warning(f"[入库通知] 取单条详情失败 {item.get('Id')}: {type(e).__name__}")
         tmdb_id = item.get("ProviderIds", {}).get("Tmdb")
         if tmdb_id: self._auto_finish_request(tmdb_id)
-        bus.publish("notify.library.new_item", item)
+        try:
+            if self.notifier is not None:
+                self.notifier.on_library_new_item(item)
+        except Exception as e:
+            logger.warning(f"[入库通知] 推送异常 {item.get('Name')}: {e}")
 
     def _scheduler_loop(self):
         while self.running:
@@ -881,30 +928,33 @@ def _ensure_lib_table():
     if _LIB_TABLE_READY:
         return
     try:
-        c = sqlite3.connect(DB_PATH)
-        c.execute(
-            "CREATE TABLE IF NOT EXISTS library_seen ("
-            "item_id TEXT PRIMARY KEY, item_type TEXT, name TEXT, "
-            "date_created TEXT, source TEXT, seen_at DATETIME DEFAULT CURRENT_TIMESTAMP)"
-        )
-        for col, ddl in (
-            ("size", "INTEGER DEFAULT 0"),
-            ("path", "TEXT"),
-            ("series_id", "TEXT"),
-            ("series_name", "TEXT"),
-            ("season", "INTEGER DEFAULT 0"),
-            ("episode", "INTEGER DEFAULT 0"),
-        ):
+        with DB_WRITE_LOCK:
+            c = sqlite3.connect(DB_PATH, timeout=30)
             try:
-                c.execute(f"ALTER TABLE library_seen ADD COLUMN {col} {ddl}")
-            except Exception:
-                pass
-        c.execute(
-            "CREATE TABLE IF NOT EXISTS library_scan_state ("
-            "k TEXT PRIMARY KEY, v TEXT, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP)"
-        )
-        c.commit()
-        c.close()
+                c.execute(
+                    "CREATE TABLE IF NOT EXISTS library_seen ("
+                    "item_id TEXT PRIMARY KEY, item_type TEXT, name TEXT, "
+                    "date_created TEXT, source TEXT, seen_at DATETIME DEFAULT CURRENT_TIMESTAMP)"
+                )
+                for col, ddl in (
+                    ("size", "INTEGER DEFAULT 0"),
+                    ("path", "TEXT"),
+                    ("series_id", "TEXT"),
+                    ("series_name", "TEXT"),
+                    ("season", "INTEGER DEFAULT 0"),
+                    ("episode", "INTEGER DEFAULT 0"),
+                ):
+                    try:
+                        c.execute(f"ALTER TABLE library_seen ADD COLUMN {col} {ddl}")
+                    except Exception:
+                        pass
+                c.execute(
+                    "CREATE TABLE IF NOT EXISTS library_scan_state ("
+                    "k TEXT PRIMARY KEY, v TEXT, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP)"
+                )
+                c.commit()
+            finally:
+                c.close()
         _LIB_TABLE_READY = True
     except Exception as e:
         logger.warning(f"[库扫描] 建表失败: {e}")
@@ -1308,12 +1358,17 @@ class NotificationBot:
         if not cfg.get("enable_library_notify"): return
         w = _item_which(data)
         series_id = data["series_id"]; episodes = data["episodes"]; series_info = data["series_info"]
-        # 按剧集 ID 记账：扫描线程只看 Movie/Series，记了它就不会为同一个剧再推一遍
-        self._lib_mark(series_id, "Series", series_info.get("Name", ""),
-                       series_info.get("DateCreated", ""), "webhook", which=w)
 
         if not episodes:
             return
+        # 去重兜底：同一集只推一次（webhook 重复触发 / 扫描与 webhook 撞车都靠这里拦住）
+        episodes = [ep for ep in episodes
+                    if not (ep.get("Id") and self._lib_seen(ep.get("Id"), which=w))]
+        if not episodes:
+            return
+        # 按剧集 ID 记账：扫描线程只看 Movie/Series，记了它就不会为同一个剧再推一遍
+        self._lib_mark(series_id, "Series", series_info.get("Name", ""),
+                       series_info.get("DateCreated", ""), "webhook", which=w)
         # 文案统一走 _push_library_entry：webhook 和 10 分钟兜底扫描共用一套模板。
         # 以前 webhook 自己拼一段「📺 新入库 剧集…」，扫描拼另一段「🎉 新番收容…」，
         # 同一条入库在频道里会出现两种格式、两个时间点，看着就是「消息不同步」。
@@ -1345,14 +1400,23 @@ class NotificationBot:
 
     def on_library_new_item(self, item):
         if not cfg.get("enable_library_notify"): return
-        # 先记账再发：扫描线程靠这张表判断「这条推过没有」，避免 webhook 与扫描重复推。
-        # 连 size/path 一起记，否则 webhook 先到的那条没有指纹，后续换源检测不到
-        self._lib_book(item, "webhook")
-        # 文案走 _push_library_entry，跟扫描共用一套模板，避免两种样式
+        w = _item_which(item)
+        # 已记过账的同一片源重复 webhook 直接跳过，不再重复推频道
+        if item.get("Id") and self._lib_seen(item.get("Id"), which=w):
+            return
+        # 推成功再记账：推失败不记账，下次真正补推时不会丢
+        pushed = None
         try:
-            self._push_library_entry(item, "new")
+            pushed = self._push_library_entry(item, "new")
         except Exception as e:
             logger.warning(f"[入库通知] webhook 推送失败 {item.get('Name')}: {e}")
+            return
+        try:
+            ok_all = pushed[0] if isinstance(pushed, tuple) else bool(pushed)
+            if ok_all:
+                self._lib_book(item, "webhook", which=w)
+        except Exception as e:
+            logger.warning(f"[入库通知] webhook 记账失败 {item.get('Name')}: {e}")
 
     # ==========================================================
     # 库扫描兜底：不依赖 Emby Webhook，定时比对库里有没有新东西
@@ -1475,24 +1539,27 @@ class NotificationBot:
             ))
         if not rows: return
         try:
-            c = sqlite3.connect(DB_PATH, timeout=30.0)
-            c.executemany(
-                "INSERT INTO library_seen (item_id, item_type, name, date_created, source,"
-                " size, path, series_id, series_name, season, episode)"
-                " VALUES (?,?,?,?,?,?,?,?,?,?,?)"
-                " ON CONFLICT(item_id) DO UPDATE SET"
-                " item_type=excluded.item_type, name=excluded.name,"
-                " date_created=excluded.date_created, source=excluded.source,"
-                " size=COALESCE(excluded.size, library_seen.size),"
-                " path=COALESCE(excluded.path, library_seen.path),"
-                " series_id=COALESCE(excluded.series_id, library_seen.series_id),"
-                " series_name=COALESCE(excluded.series_name, library_seen.series_name),"
-                " season=COALESCE(excluded.season, library_seen.season),"
-                " episode=COALESCE(excluded.episode, library_seen.episode)",
-                rows,
-            )
-            c.commit()
-            c.close()
+            with DB_WRITE_LOCK:
+                c = sqlite3.connect(DB_PATH, timeout=30.0)
+                try:
+                    c.executemany(
+                        "INSERT INTO library_seen (item_id, item_type, name, date_created, source,"
+                        " size, path, series_id, series_name, season, episode)"
+                        " VALUES (?,?,?,?,?,?,?,?,?,?,?)"
+                        " ON CONFLICT(item_id) DO UPDATE SET"
+                        " item_type=excluded.item_type, name=excluded.name,"
+                        " date_created=excluded.date_created, source=excluded.source,"
+                        " size=COALESCE(excluded.size, library_seen.size),"
+                        " path=COALESCE(excluded.path, library_seen.path),"
+                        " series_id=COALESCE(excluded.series_id, library_seen.series_id),"
+                        " series_name=COALESCE(excluded.series_name, library_seen.series_name),"
+                        " season=COALESCE(excluded.season, library_seen.season),"
+                        " episode=COALESCE(excluded.episode, library_seen.episode)",
+                        rows,
+                    )
+                    c.commit()
+                finally:
+                    c.close()
         except Exception as e:
             logger.warning(f"[库扫描] 批量记账失败({len(rows)}条): {e}")
 
@@ -1787,14 +1854,21 @@ class NotificationBot:
         admin_id = get_admin_id(w)
         out = {}
         if host and api_key and admin_id:
-            try:
-                r = requests.get(f"{host}/emby/Users/{admin_id}/Items/{item_id}",
-                                 params={"api_key": api_key},
-                                 proxies=self._get_proxies(), timeout=15)
-                if r.status_code == 200:
-                    out = r.json() or {}
-            except Exception as e:
-                logger.warning(f"[入库通知] 取详情失败 {item_id}: {type(e).__name__}")
+            for _attempt in range(2):
+                try:
+                    r = requests.get(f"{host}/emby/Users/{admin_id}/Items/{item_id}",
+                                     params={"api_key": api_key},
+                                     proxies=self._get_proxies(), timeout=15)
+                    if r.status_code == 200:
+                        out = r.json() or {}
+                        break
+                    if r.status_code not in (429, 500, 502, 503, 504):
+                        break
+                except Exception as e:
+                    if _attempt == 0:
+                        time.sleep(0.4)
+                        continue
+                    logger.warning(f"[入库通知] 取详情失败 {item_id}: {type(e).__name__}")
         # 失败/空结果不缓存：刚入库时 Emby 可能还没把 Size/图片 tag 落库，
         # 缓存空值会让这条在整个扫描周期里一直缺大小、缺封面。
         if out:

@@ -11995,3 +11995,81 @@ class BotInteractionPerfTest(unittest.TestCase):
             self.assertTrue(ev.wait(2), "sendChatAction 应在后台线程发出")
         self.assertIn("/botTOK/sendChatAction", calls[0][0])
         self.assertEqual(calls[0][1]["json"], {"chat_id": "42", "action": "typing"})
+
+
+class LibraryNotifyDedupeTest(unittest.TestCase):
+    """入库通知去重：webhook 重复触发同一批集不应重推；多季按季拆分。"""
+
+    @classmethod
+    def setUpClass(cls):
+        from app.services import bot_service as BS
+        cls.BS = BS
+
+    def test_group_skips_already_seen_eps(self):
+        BS = self.BS
+        d = BS.SystemDaemon()
+        d.notifier = mock.MagicMock()
+        d.notifier._lib_seen.return_value = True
+        fresh = [
+            {"Id": "e1", "Type": "Episode", "SeriesId": "s1", "ParentIndexNumber": 1, "IndexNumber": 1},
+            {"Id": "e2", "Type": "Episode", "SeriesId": "s1", "ParentIndexNumber": 1, "IndexNumber": 2},
+        ]
+        seen = []
+        with mock.patch.object(d, "_check_fresh_episodes", return_value=fresh), \
+                mock.patch.object(d, "_push_episode_group", side_effect=lambda *a, **k: seen.append(a)), \
+                mock.patch.object(BS.time, "sleep", side_effect=lambda s: None):
+            d._process_library_group([{"Id": "e1", "Type": "Episode", "SeriesId": "s1"}])
+        self.assertEqual(seen, [], "已记账的集数被重复 webhook 再触发也不该重推")
+
+    def test_group_filters_seen_and_splits_by_season(self):
+        BS = self.BS
+        d = BS.SystemDaemon()
+        d.notifier = mock.MagicMock()
+        d.notifier._lib_seen.side_effect = lambda iid, which=None: iid == "old"
+        fresh = [
+            {"Id": "e1", "Type": "Episode", "SeriesId": "s1", "ParentIndexNumber": 1, "IndexNumber": 1},
+            {"Id": "e2", "Type": "Episode", "SeriesId": "s1", "ParentIndexNumber": 1, "IndexNumber": 2},
+            {"Id": "e3", "Type": "Episode", "SeriesId": "s1", "ParentIndexNumber": 2, "IndexNumber": 1},
+            {"Id": "old", "Type": "Episode", "SeriesId": "s1", "ParentIndexNumber": 1, "IndexNumber": 3},
+        ]
+        pushed = []
+
+        def fake_push(series_id, eps, which=1):
+            pushed.append((series_id, [e["Id"] for e in eps], which))
+
+        with mock.patch.object(d, "_check_fresh_episodes", return_value=fresh), \
+                mock.patch.object(d, "_push_episode_group", side_effect=fake_push), \
+                mock.patch.object(BS.time, "sleep", side_effect=lambda s: None):
+            d._process_library_group([{"Id": "e1", "Type": "Episode", "SeriesId": "s1"},
+                                      {"Id": "e3", "Type": "Episode", "SeriesId": "s1"}])
+        self.assertEqual(pushed, [("s1", ["e1", "e2"], 1), ("s1", ["e3"], 1)],
+                         "按季拆分、已见条目不再推")
+
+    def test_new_item_skips_seen_and_only_books_after_success(self):
+        BS = self.BS
+        b = BS.NotificationBot()
+        item = {"Id": "m1", "Type": "Movie", "Name": "电影"}
+        with mock.patch.object(BS.cfg, "get", side_effect=lambda k, default=None: True if k == "enable_library_notify" else default), \
+                mock.patch.object(b, "_lib_seen", return_value=True), \
+                mock.patch.object(b, "_push_library_entry") as pe, \
+                mock.patch.object(b, "_lib_book") as bk:
+            b.on_library_new_item(item)
+        pe.assert_not_called()
+        bk.assert_not_called()
+
+        with mock.patch.object(BS.cfg, "get", side_effect=lambda k, default=None: True if k == "enable_library_notify" else default), \
+                mock.patch.object(b, "_lib_seen", return_value=False), \
+                mock.patch.object(BS, "_item_which", return_value=1), \
+                mock.patch.object(b, "_push_library_entry", return_value=(False, 0, ["err"])) as pe, \
+                mock.patch.object(b, "_lib_book") as bk:
+            b.on_library_new_item(item)
+        pe.assert_called_once()
+        bk.assert_not_called()
+
+        with mock.patch.object(BS.cfg, "get", side_effect=lambda k, default=None: True if k == "enable_library_notify" else default), \
+                mock.patch.object(b, "_lib_seen", return_value=False), \
+                mock.patch.object(BS, "_item_which", return_value=1), \
+                mock.patch.object(b, "_push_library_entry", return_value=(True, 1, [])) as pe, \
+                mock.patch.object(b, "_lib_book") as bk:
+            b.on_library_new_item(item)
+        bk.assert_called_once_with(item, "webhook", which=1)

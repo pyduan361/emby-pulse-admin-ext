@@ -1,6 +1,7 @@
 import sqlite3
 import threading
 import os
+import time
 import requests
 import json
 import logging
@@ -10,6 +11,10 @@ from contextlib import contextmanager
 from app.core.config import cfg, DB_PATH
 
 logger = logging.getLogger("uvicorn")
+
+# 进程内 SQLite 写操作串行锁：面板、Bot、入库通知、webhook 线程并发写同一份库时，
+# 全部走这把锁排队，避免各自拿着连接互等 busy_timeout 报 "database is locked"。
+DB_WRITE_LOCK = threading.RLock()
 
 # 当前请求要读哪一台 Emby 的播放统计（1 = 常规，2 = 追新）。
 # 播放数据走 user_usage_stats 插件时，host/token 必须跟着仪表盘的「来源」切换，
@@ -232,7 +237,7 @@ def _tl_conn():
     if conn is None:
         conn = sqlite3.connect(DB_PATH, timeout=30.0)
         try:
-            conn.execute("PRAGMA busy_timeout=15000")
+            conn.execute("PRAGMA busy_timeout=30000")
         except Exception:
             pass
         conn.row_factory = sqlite3.Row
@@ -331,24 +336,38 @@ def query_db(query, args=(), one=False):
         if is_playback_query: print(f"[SQLite 引擎] ❌ 找不到文件: {DB_PATH}")
         return None
         
-    try:
-        # 线程本地连接复用：原来每次查询都 sqlite3.connect + PRAGMA + close，
-        # 本地面板页一轮要跑几十上百次小查询（users_meta、策略、配置），反复开连接白耗时间。
-        conn = _tl_conn()
-        cur = conn.cursor()
-        cur.execute(query, args)
-        if query.strip().upper().startswith("SELECT"):
+    is_write = not query.strip().upper().startswith("SELECT")
+    for _try in range(3):
+        conn = None
+        try:
+            # 线程本地连接复用：原来每次查询都 sqlite3.connect + PRAGMA + close，
+            # 本地面板页一轮要跑几十上百次小查询（users_meta、策略、配置），反复开连接白耗时间。
+            conn = _tl_conn()
+            if is_write:
+                with DB_WRITE_LOCK:
+                    cur = conn.cursor()
+                    cur.execute(query, args)
+                    conn.commit()
+                return True
+            cur = conn.cursor()
+            cur.execute(query, args)
             rv = cur.fetchall()
             return (rv[0] if rv else None) if one else rv
-        else:
-            conn.commit()
-            return True
-    except Exception as e: 
-        # 连接可能已被关闭/失效（例如文件被替换），丢弃后下次重建
-        try: _TLI.conn = None
-        except Exception: pass
-        if is_playback_query: print(f"[SQLite 引擎] 💥 执行失败: {e}")
-        return None
+        except Exception as e:
+            # 失败必须先回滚，否则线程本地连接一直占着写事务锁，别的线程全被拖死
+            try:
+                if conn is not None and conn.in_transaction:
+                    conn.rollback()
+            except Exception:
+                pass
+            if "locked" in str(e).lower() and _try < 2:
+                time.sleep(0.1 * (_try + 1))
+                continue
+            # 连接可能已被关闭/失效（例如文件被替换），丢弃后下次重建
+            try: _TLI.conn = None
+            except Exception: pass
+            if is_playback_query: print(f"[SQLite 引擎] 💥 执行失败: {e}")
+            return None
 
 def get_base_filter(user_id_filter):
     where = "WHERE 1=1"
@@ -372,18 +391,19 @@ def add_sys_notification(notify_type: str, title: str, message: str, action_url:
         # 获取精准的北京时间 (UTC+8)
         now_str = (datetime.datetime.utcnow() + datetime.timedelta(hours=8)).strftime("%Y-%m-%d %H:%M:%S")
         
-        conn = sqlite3.connect(DB_PATH)
+        conn = sqlite3.connect(DB_PATH, timeout=15)
         cur = conn.cursor()
         # 老库可能还没补 user_id 列（本函数可能早于 init_db 执行）
         try: cur.execute("ALTER TABLE sys_notifications ADD COLUMN user_id TEXT DEFAULT ''")
         except Exception: pass
         
         # 显式指定 created_at 为咱们算好的北京时间
-        cur.execute(
-            "INSERT INTO sys_notifications (type, title, message, action_url, created_at, user_id) VALUES (?, ?, ?, ?, ?, ?)",
-            (notify_type, title, message, action_url, now_str, str(user_id or ""))
-        )
-        conn.commit()
+        with DB_WRITE_LOCK:
+            cur.execute(
+                "INSERT INTO sys_notifications (type, title, message, action_url, created_at, user_id) VALUES (?, ?, ?, ?, ?, ?)",
+                (notify_type, title, message, action_url, now_str, str(user_id or ""))
+            )
+            conn.commit()
         conn.close()
     except Exception as e:
         logger.error(f"[系统通知] 写入数据库失败: {e}")
