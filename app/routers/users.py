@@ -705,6 +705,14 @@ def api_manage_users(request: Request):
         meta_rows = query_db("SELECT * FROM users_meta")
         meta_map = {r['user_id']: dict(r) for r in meta_rows} if meta_rows else {}
 
+        # 双门禁状态（成员资格 + 安全码）：给列表页标「暂停 / 正常」，只读不改
+        gate_map = {}
+        try:
+            for r in query_db("SELECT user_id, state, pause_reason, member_state, safecode_set FROM user_gate") or []:
+                gate_map[str(r["user_id"])] = dict(r)
+        except Exception:
+            gate_map = {}
+
         # TG 绑定 / 求片数：列表页要显示，顺手一次查出来
         tg_map = {}
         try:
@@ -750,6 +758,11 @@ def api_manage_users(request: Request):
                     req_count = req_map[key]
                     break
             status_fields = _emby_status_fields(e1_id, e2_id)
+            _gate = {}
+            for _gk in (uid, e1_id, e2_id):
+                if _gk and _gk in gate_map:
+                    _gate = gate_map[_gk]
+                    break
 
             final_list.append({
                 "Id": uid, "Name": rec["name"], "LastLoginDate": u.get('LastLoginDate'),
@@ -780,6 +793,11 @@ def api_manage_users(request: Request):
                 **status_fields,
                 "Emby1Disabled": bool(((e1.get('Policy') or {}).get('IsDisabled', False)) if rec["e1"] is not None else False),
                 "Emby2Disabled": bool(((e2.get('Policy') or {}).get('IsDisabled', False)) if rec["e2"] is not None else False),
+                # ===== 双门禁（成员资格 + 安全码）标记：未通过为「暂停」 =====
+                "GateState": _gate.get("state") or "",
+                "GatePaused": (_gate.get("state") == "paused"),
+                "GateReason": _gate.get("pause_reason") or "",
+                "GateMemberState": _gate.get("member_state") or "",
             })
             # 顺手自愈：创建时间按来源独立，每台用自己 Emby 的真实建号时间校正
             # （历史沿用另一台时间的行会被改正；缺行的其它字段不动）。

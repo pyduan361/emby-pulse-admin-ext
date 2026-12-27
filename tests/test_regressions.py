@@ -12356,6 +12356,13 @@ class ForceJoinGateTest(unittest.TestCase):
 
     CHATS = [["茉莉emby", "4362551388"], ["茉莉众筹频道", "4264678058"]]
 
+    def setUp(self):
+        try:
+            from app.core.database import query_db
+            query_db("DELETE FROM user_gate")
+        except Exception:
+            pass
+
     def _cfg(self, enabled=True):
         from app.services import bot_user as B
         def _g(k, default=None):
@@ -12381,13 +12388,14 @@ class ForceJoinGateTest(unittest.TestCase):
         bot = mock.MagicMock()
         with self._cfg(), \
                 mock.patch.object(B, "_is_admin", return_value=False), \
-                mock.patch.object(B, "_fj_check", return_value=(False, [("茉莉emby", "4362551388")])), \
+                mock.patch.object(B, "_fj_check3", return_value=("not_joined", [("茉莉emby", "4362551388")], "")), \
                 mock.patch.object(B, "_fj_chat_info", return_value={}):
             B._FJ_CACHE.clear()
             self.assertFalse(B._require_join(bot, "12345", "tg"))
             text = bot.send_message.call_args[0][1]
-            self.assertIn("请先加入以下频道", text)
+            self.assertIn("账号已暂停", text)
             self.assertIn("茉莉emby", text)
+            self.assertIn("茉莉众筹频道", text)
             kb = bot.send_message.call_args[1]["reply_markup"]
             flat = [b for row in kb["inline_keyboard"] for b in row]
             self.assertTrue(any(b.get("callback_data") == "u_fj_check" for b in flat))
@@ -12399,7 +12407,7 @@ class ForceJoinGateTest(unittest.TestCase):
         bot = mock.MagicMock()
         with self._cfg(), \
                 mock.patch.object(B, "_is_admin", return_value=False), \
-                mock.patch.object(B, "_fj_check", return_value=(False, [])), \
+                mock.patch.object(B, "_fj_check3", return_value=("not_joined", [], "")), \
                 mock.patch.object(B, "_fj_chat_info", return_value={}), \
                 mock.patch.object(B, "_pending_get", return_value={"action": "ticket"}), \
                 mock.patch.object(B, "_pending_clear") as pc:
@@ -12412,7 +12420,7 @@ class ForceJoinGateTest(unittest.TestCase):
         cq = {"id": "cb1", "data": "u_me", "message": {"chat": {"id": 12345}, "message_id": 9}}
         with self._cfg(), \
                 mock.patch.object(B, "_is_admin", return_value=False), \
-                mock.patch.object(B, "_fj_check", return_value=(False, [])), \
+                mock.patch.object(B, "_fj_check3", return_value=("not_joined", [], "")), \
                 mock.patch.object(B, "_fj_chat_info", return_value={}), \
                 mock.patch.object(B, "_answer_cb_query_async") as ack:
             self.assertTrue(B.handle_callback(cq, bot))
@@ -12420,7 +12428,7 @@ class ForceJoinGateTest(unittest.TestCase):
         cq2 = {"id": "cb2", "data": "u_fj_check", "message": {"chat": {"id": 12345}, "message_id": 9}}
         with self._cfg(), \
                 mock.patch.object(B, "_is_admin", return_value=False), \
-                mock.patch.object(B, "_fj_check", side_effect=[(False, []), (True, [])]), \
+                mock.patch.object(B, "_fj_check3", side_effect=[("not_joined", [], ""), ("joined", [], "")]), \
                 mock.patch.object(B, "_fj_chat_info", return_value={}), \
                 mock.patch.object(B, "cmd_start") as st, \
                 mock.patch.object(B, "_answer_cb_query_async"), \
@@ -12432,7 +12440,7 @@ class ForceJoinGateTest(unittest.TestCase):
         from app.services import bot_user as B
         bot = mock.MagicMock()
         with self._cfg(), mock.patch.object(B, "_is_admin", return_value=False), \
-                mock.patch.object(B, "_fj_check", return_value=(True, [])):
+                mock.patch.object(B, "_fj_check3", return_value=("joined", [], "")):
             self.assertTrue(B._require_join(bot, "12345", "tg"))
             bot.send_message.assert_not_called()
 
@@ -12442,10 +12450,10 @@ class ForceJoinGateTest(unittest.TestCase):
         with self._cfg(enabled=False):
             self.assertTrue(B._require_join(bot, "12345", "tg"))
         with self._cfg(enabled=True), mock.patch.object(B, "_is_admin", return_value=True), \
-                mock.patch.object(B, "_fj_check", return_value=(False, [])):
+                mock.patch.object(B, "_fj_check3", return_value=("not_joined", [], "")):
             self.assertTrue(B._require_join(bot, "12345", "tg"))
         with self._cfg(enabled=True), mock.patch.object(B, "_is_admin", return_value=False), \
-                mock.patch.object(B, "_fj_check", return_value=(False, [])):
+                mock.patch.object(B, "_fj_check3", return_value=("not_joined", [], "")):
             self.assertTrue(B._require_join(bot, "12345", "wecom"))
 
     def test_private_channel_link_override_config(self):
@@ -12468,3 +12476,285 @@ class ForceJoinGateTest(unittest.TestCase):
         self.assertEqual(info.get("url"), "https://t.me/+invite123")
         B._FJ_INFO.clear()
         B._FJ_RESOLVE.clear()
+
+
+class UserGateTest(unittest.TestCase):
+    """双门禁（成员资格 + 未设安全码强制设置）：独立校验 / fail-closed / 幂等 / 自动恢复 / 数据保留。"""
+
+    CHATS = [["茉莉emby", "4362551388"], ["茉莉众筹频道", "4264678058"]]
+    LINKS = {"4362551388": "https://t.me/mlhemby", "4264678058": "https://t.me/mlzcpd"}
+
+    def setUp(self):
+        from app.core.database import query_db
+        from app.services import bot_user as B
+        for sql in ("DELETE FROM user_gate", "DELETE FROM tg_bindings"):
+            try:
+                query_db(sql)
+            except Exception:
+                pass
+        try:
+            B._FJ_CACHE.clear()
+        except Exception:
+            pass
+        self.bot = mock.MagicMock()
+
+    # ---------- 公共桩 ----------
+    def _cfg(self, **over):
+        vals = {"force_join_enable": True, "force_join_chats": self.CHATS,
+                "force_join_links": self.LINKS, "gate_require_safecode": True,
+                "gate_admin_exempt": True, "gate_notice_cooldown": 60,
+                "gate_sweep_interval": 600}
+        vals.update(over)
+
+        def _g(k, d=None):
+            return vals.get(k, d)
+
+        from app.core.config import cfg as CFG
+        return mock.patch.object(CFG, "get", side_effect=_g)
+
+    def _bound(self, uid="U1", uname="alice", cid="1001"):
+        from app.services import bot_user as B
+        return mock.patch.object(
+            B, "get_binding",
+            side_effect=lambda c: {"user_id": uid, "username": uname, "chat_id": str(c)} if str(c) == str(cid) else None)
+
+    def _info(self, raw):
+        return {"title": "茉莉emby" if str(raw) == "4362551388" else "茉莉众筹频道",
+                "url": self.LINKS.get(str(raw), "")}
+
+    def _row(self, uid):
+        from app.services import user_gate as G
+        return G._row(uid) or {}
+
+    # ---------- 1. 未加入：暂停 + 拦截 + 入口展示 ----------
+    def test_not_joined_paused_blocks_and_shows_channels(self):
+        from app.services import bot_user as B
+        with self._cfg(), self._bound(cid="1001"), \
+                mock.patch.object(B, "_is_admin", return_value=False), \
+                mock.patch.object(B, "_fj_check3", return_value=("not_joined", [("茉莉emby", "4362551388"), ("茉莉众筹频道", "4264678058")], "")), \
+                mock.patch.object(B, "_sec_get", return_value={"hash": "x"}), \
+                mock.patch.object(B, "_fj_chat_info", side_effect=self._info):
+            self.assertFalse(B._require_join(self.bot, "1001", "tg"))
+        text = self.bot.send_message.call_args[0][1]
+        self.assertIn("账号已暂停", text)
+        self.assertIn("茉莉emby", text)
+        self.assertIn("茉莉众筹频道", text)
+        kb = self.bot.send_message.call_args[1]["reply_markup"]
+        flat = [b for row in kb["inline_keyboard"] for b in row]
+        self.assertTrue(any(b.get("url") == "https://t.me/mlhemby" for b in flat))
+        self.assertTrue(any(b.get("url") == "https://t.me/mlzcpd" for b in flat))
+        self.assertTrue(any(b.get("callback_data") == "u_fj_check" for b in flat))
+        row = self._row("U1")
+        self.assertEqual(row["state"], "paused")
+        self.assertEqual(row["pause_reason"], "membership")
+        # 未加入但已设安全码 → 仍暂停
+        self.assertEqual(int(row["safecode_set"]), 1)
+
+    def test_not_joined_without_public_link_shows_lookup(self):
+        from app.services import bot_user as B
+        with self._cfg(), self._bound(cid="1001"), \
+                mock.patch.object(B, "_is_admin", return_value=False), \
+                mock.patch.object(B, "_fj_check3", return_value=("not_joined", [("茉莉emby", "4362551388")], "")), \
+                mock.patch.object(B, "_sec_get", return_value={"hash": "x"}), \
+                mock.patch.object(B, "_fj_chat_info", return_value={}):
+            self.assertFalse(B._require_join(self.bot, "1001", "tg"))
+        text = self.bot.send_message.call_args[0][1]
+        self.assertIn("查找方式", text)
+        self.assertIn("4362551388", text)
+
+    # ---------- 2. 已加入但未设安全码：仍拦截并强制引导 ----------
+    def test_joined_without_safecode_blocks_and_guides(self):
+        from app.services import bot_user as B
+        with self._cfg(), self._bound(cid="1001"), \
+                mock.patch.object(B, "_is_admin", return_value=False), \
+                mock.patch.object(B, "_fj_check3", return_value=("joined", [], "")), \
+                mock.patch.object(B, "_sec_get", return_value=None):
+            self.assertFalse(B._require_join(self.bot, "1001", "tg", cmd="latest"))
+        text = self.bot.send_message.call_args[0][1]
+        self.assertIn("尚未设置安全码", text)
+        self.assertIn("/safecode set", text)
+        kb = self.bot.send_message.call_args[1]["reply_markup"]
+        flat = [b for row in kb["inline_keyboard"] for b in row]
+        self.assertTrue(any(b.get("callback_data") == "u_gate_sec" for b in flat))
+        row = self._row("U1")
+        self.assertEqual(row["pause_reason"], "safecode")
+        self.assertEqual(row["state"], "paused")
+
+    def test_joined_with_safecode_passes_silently(self):
+        from app.services import bot_user as B
+        with self._cfg(), self._bound(cid="1001"), \
+                mock.patch.object(B, "_is_admin", return_value=False), \
+                mock.patch.object(B, "_fj_check3", return_value=("joined", [], "")), \
+                mock.patch.object(B, "_sec_get", return_value={"hash": "x"}):
+            self.assertTrue(B._require_join(self.bot, "1001", "tg"))
+            self.bot.send_message.assert_not_called()
+        self.assertEqual(self._row("U1")["state"], "active")
+
+    # ---------- 3. 查询失败：不得误放行 ----------
+    def test_membership_query_failure_blocks_with_retry_hint(self):
+        from app.services import bot_user as B
+        with self._cfg(), self._bound(cid="1001"), \
+                mock.patch.object(B, "_is_admin", return_value=False), \
+                mock.patch.object(B, "_fj_check3", return_value=("unknown", [], "net:Timeout")), \
+                mock.patch.object(B, "_sec_get", return_value={"hash": "x"}), \
+                mock.patch.object(B, "_fj_chat_info", return_value={}):
+            with self.assertLogs("uvicorn", level="WARNING") as cm:
+                self.assertFalse(B._require_join(self.bot, "1001", "tg"))
+        self.assertTrue(any("[门禁]" in m and "查询失败" in m for m in cm.output))
+        text = self.bot.send_message.call_args[0][1]
+        self.assertIn("稍后重试", text)
+        self.assertEqual(self._row("U1")["pause_reason"], "check_failed")
+
+    def test_safecode_query_failure_blocks_with_retry_hint(self):
+        from app.services import bot_user as B
+        with self._cfg(), self._bound(cid="1001"), \
+                mock.patch.object(B, "_is_admin", return_value=False), \
+                mock.patch.object(B, "_fj_check3", return_value=("joined", [], "")), \
+                mock.patch.object(B, "_sec_get", side_effect=RuntimeError("db down")), \
+                mock.patch.object(B, "_fj_chat_info", return_value={}):
+            with self.assertLogs("uvicorn", level="WARNING") as cm:
+                self.assertFalse(B._require_join(self.bot, "1001", "tg"))
+        self.assertTrue(any("安全码状态查询失败" in m for m in cm.output))
+        self.assertIn("稍后重试", self.bot.send_message.call_args[0][1])
+
+    # ---------- 4. 自动恢复 ----------
+    def test_auto_recover_after_joining_and_notifies_once(self):
+        from app.services import bot_user as B
+        seq = [("not_joined", [], ""), ("joined", [], ""), ("joined", [], "")]
+        with self._cfg(), self._bound(cid="1001"), \
+                mock.patch.object(B, "_is_admin", return_value=False), \
+                mock.patch.object(B, "_fj_check3", side_effect=seq), \
+                mock.patch.object(B, "_sec_get", return_value={"hash": "x"}), \
+                mock.patch.object(B, "_fj_chat_info", side_effect=self._info):
+            self.assertFalse(B._require_join(self.bot, "1001", "tg"))
+            self.bot.reset_mock()
+            self.assertTrue(B._require_join(self.bot, "1001", "tg"))
+            msgs = [c[0][1] for c in self.bot.send_message.call_args_list]
+            self.assertEqual(sum("已恢复" in t for t in msgs), 1)
+            self.bot.reset_mock()
+            self.assertTrue(B._require_join(self.bot, "1001", "tg"))
+            self.assertEqual([c for c in self.bot.send_message.call_args_list if "已恢复" in c[0][1]], [])
+        self.assertEqual(self._row("U1")["state"], "active")
+
+    # ---------- 5. 幂等：不重复写状态、不重复发提示 ----------
+    def test_repeat_trigger_is_idempotent(self):
+        from app.services import bot_user as B, user_gate as G
+        with self._cfg(), self._bound(cid="1001"), \
+                mock.patch.object(B, "_is_admin", return_value=False), \
+                mock.patch.object(B, "_fj_check3", return_value=("not_joined", [("茉莉emby", "4362551388")], "")), \
+                mock.patch.object(B, "_sec_get", return_value={"hash": "x"}), \
+                mock.patch.object(B, "_fj_chat_info", side_effect=self._info), \
+                mock.patch.object(G, "_update", wraps=G._update) as spy:
+            self.assertFalse(B._require_join(self.bot, "1001", "tg"))
+            self.assertFalse(B._require_join(self.bot, "1001", "tg"))
+            self.assertFalse(B._require_join(self.bot, "1001", "tg"))
+            # 状态只在第一次变化时写库一次
+            self.assertEqual(spy.call_count, 1)
+            # 同一提示在冷却期内只发一次
+            self.assertEqual(len(self.bot.send_message.call_args_list), 1)
+
+    def test_reason_change_sends_new_prompt(self):
+        from app.services import bot_user as B
+        # 第一次：未加入；第二次：已加入但没设安全码 → 提示换类，应重新发送
+        with self._cfg(), self._bound(cid="1001"), \
+                mock.patch.object(B, "_is_admin", return_value=False), \
+                mock.patch.object(B, "_fj_check3", side_effect=[("not_joined", [], ""), ("joined", [], "")]), \
+                mock.patch.object(B, "_sec_get", return_value=None), \
+                mock.patch.object(B, "_fj_chat_info", side_effect=self._info):
+            self.assertFalse(B._require_join(self.bot, "1001", "tg"))
+            self.assertFalse(B._require_join(self.bot, "1001", "tg"))
+        texts = [c[0][1] for c in self.bot.send_message.call_args_list]
+        self.assertEqual(len(texts), 2)
+        self.assertIn("尚未加入", texts[0])
+        self.assertIn("尚未设置安全码", texts[1])
+
+    # ---------- 6. 暂停期间的白名单 / 管理员 / 平台豁免 ----------
+    def test_bypass_commands_allowed_while_paused(self):
+        from app.services import bot_user as B
+        with self._cfg(), self._bound(cid="1001"), \
+                mock.patch.object(B, "_is_admin", return_value=False), \
+                mock.patch.object(B, "_fj_check3", return_value=("not_joined", [], "")), \
+                mock.patch.object(B, "_sec_get", return_value=None), \
+                mock.patch.object(B, "_fj_chat_info", side_effect=self._info):
+            for c in ("safecode", "bind", "resetpw", "cancel"):
+                self.assertTrue(B._require_join(self.bot, "1001", "tg", cmd=c))
+            self.assertFalse(B._require_join(self.bot, "1001", "tg", cmd="latest"))
+
+    def test_admin_and_disabled_and_non_tg_pass(self):
+        from app.services import bot_user as B
+        with self._cfg(), mock.patch.object(B, "_is_admin", return_value=True), \
+                mock.patch.object(B, "_fj_check3", return_value=("not_joined", [], "")):
+            self.assertTrue(B._require_join(self.bot, "999", "tg"))
+        with self._cfg(force_join_enable=False), mock.patch.object(B, "_is_admin", return_value=False):
+            self.assertTrue(B._require_join(self.bot, "999", "tg"))
+        with self._cfg(), mock.patch.object(B, "_is_admin", return_value=False):
+            self.assertTrue(B._require_join(self.bot, "999", "wecom"))
+
+    # ---------- 7. 恢复失败：保持受限 + 记录日志 + 后续可恢复 ----------
+    def test_recover_write_failure_stays_paused_then_recovers(self):
+        from app.services import bot_user as B, user_gate as G
+        seq = [("not_joined", [], ""), ("joined", [], ""), ("joined", [], "")]
+        with self._cfg(), self._bound(cid="1001"), \
+                mock.patch.object(B, "_is_admin", return_value=False), \
+                mock.patch.object(B, "_fj_check3", side_effect=seq), \
+                mock.patch.object(B, "_sec_get", return_value={"hash": "x"}), \
+                mock.patch.object(B, "_fj_chat_info", side_effect=self._info):
+            self.assertFalse(B._require_join(self.bot, "1001", "tg"))
+            with mock.patch.object(G, "_update", return_value=False), \
+                    self.assertLogs("uvicorn", level="WARNING") as cm:
+                self.assertFalse(B._require_join(self.bot, "1001", "tg"))
+            self.assertTrue(any("维持受限" in m for m in cm.output))
+            self.assertEqual(self._row("U1")["state"], "paused")
+            # 后续重试可恢复
+            self.assertTrue(B._require_join(self.bot, "1001", "tg"))
+            self.assertEqual(self._row("U1")["state"], "active")
+
+    def test_evaluate_exception_fails_closed(self):
+        from app.services import bot_user as B, user_gate as G
+        with self._cfg(), mock.patch.object(B, "_is_admin", return_value=False), \
+                mock.patch.object(G, "evaluate", side_effect=RuntimeError("boom")):
+            with self.assertLogs("uvicorn", level="ERROR"):
+                self.assertFalse(B._require_join(self.bot, "1001", "tg"))
+        self.assertIn("稍后重试", self.bot.send_message.call_args[0][1])
+
+    # ---------- 8. 现有全部用户登记（含未绑定）+ 幂等 ----------
+    def test_backfill_registers_bound_and_unbound_idempotent(self):
+        from app.services import bot_user as B, user_gate as G
+        from app.core import emby_multi as em
+        from app.core.database import query_db
+        em._save_link("alice", emby1_id="E1A", emby2_id="", primary_id="E1A", q=query_db)
+        em._save_link("bob", emby1_id="E1B", emby2_id="", primary_id="E1B", q=query_db)
+        B.ensure_bind_schema()
+        query_db("INSERT OR REPLACE INTO tg_bindings (chat_id, user_id, username, bound_at) VALUES (?,?,?,?)",
+                 ("5001", "E1A", "alice", "2026-01-01"))
+        r1 = G.backfill_all()
+        self.assertGreaterEqual(r1["added"], 2)
+        a, b = self._row("E1A"), self._row("E1B")
+        self.assertEqual(a["chat_id"], "5001")
+        self.assertEqual(a["state"], "paused")
+        self.assertEqual(b["chat_id"] or "", "")
+        self.assertEqual(b["state"], "paused")
+        r2 = G.backfill_all()
+        self.assertEqual(r2["added"], 0)
+
+    # ---------- 9. 后台巡检自动恢复 + 数据保留 ----------
+    def test_sweep_restores_and_keeps_user_data(self):
+        from app.services import bot_user as B, user_gate as G
+        from app.core.database import query_db, init_db
+        init_db()
+        G.ensure_schema()
+        query_db("INSERT OR REPLACE INTO user_gate (user_id, chat_id, state, pause_reason, created_at, updated_at) "
+                 "VALUES (?,?,?,?,?,?)", ("U9", "9001", "paused", "membership", "2026-01-01", "2026-01-01"))
+        query_db("INSERT OR REPLACE INTO users_meta (user_id, expire_date, remark) VALUES (?,?,?)",
+                 ("U9", "2030-01-01", "重要备注"))
+        with self._cfg(), \
+                mock.patch.object(B, "get_binding", side_effect=lambda c: {"user_id": "U9", "username": "u9"} if str(c) == "9001" else None), \
+                mock.patch.object(B, "_fj_check3", return_value=("joined", [], "")), \
+                mock.patch.object(B, "_sec_get", return_value={"hash": "x"}), \
+                mock.patch.object(B, "_fj_chat_info", return_value={}):
+            out = G._sweep_once(self.bot, limit=20)
+        self.assertGreaterEqual(out["recovered"], 1)
+        self.assertEqual(self._row("U9")["state"], "active")
+        meta = dict(query_db("SELECT expire_date, remark FROM users_meta WHERE user_id = ?", ("U9",), one=True))
+        self.assertEqual(meta["expire_date"], "2030-01-01")
+        self.assertEqual(meta["remark"], "重要备注")

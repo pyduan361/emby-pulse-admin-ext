@@ -1423,11 +1423,12 @@ def _require_bind(bot, cid, platform="tg") -> bool:
 # ==============================================================
 # 开启后，未加入全部指定频道/群的 TG 用户不能用 Bot（管理员豁免）。
 # 配置项见 config.py 的 force_join_enable / force_join_chats。
-_FJ_CACHE = {}       # cid -> (ts, joined, missing_tuple)
+_FJ_CACHE = {}       # cid -> (ts, state, missing_tuple, err)；state ∈ joined|not_joined|unknown|na
 _FJ_RESOLVE = {}     # 原始 chat_id -> 解析成功的 chat_id
 _FJ_INFO = {}        # 原始 chat_id -> (ts, {"title","url"})
 _FJ_OK_TTL = 300
 _FJ_NO_TTL = 20
+_FJ_UNKNOWN_TTL = 5
 _FJ_INFO_TTL = 3600
 _FJ_INFO_FAIL_TTL = 600
 _FJ_JOINED_STATUS = {"creator", "administrator", "member"}
@@ -1510,21 +1511,34 @@ def _fj_status(chat_id, uid):
     return False, ""
 
 
-def _fj_check(cid, force=False):
-    """检查用户是否已加入全部频道/群。返回 (joined: bool, missing: [(显示名, 原始id)])。"""
+def _fj_check3(cid, force=False):
+    """检查用户是否已加入全部频道/群，三态返回 (state, missing, error)。
+
+    state ∈ joined | not_joined | unknown | na
+      · joined      已加入全部群/频道
+      · not_joined  至少缺一个（明确查到了 status）
+      · unknown     查询失败（网络/接口异常，或某个群查不通）—— 调用方必须按受限处理，绝不能当已加入
+      · na          未启用强制加群 / 没配置群，成员资格这一项不启用
+    """
     chats = _fj_chat_list()
     if not _fj_enabled() or not chats:
-        return True, []
+        return "na", [], ""
     key = str(cid)
     now = time.time()
     hit = _FJ_CACHE.get(key)
-    if not force and hit and now - hit[0] < (_FJ_OK_TTL if hit[1] else _FJ_NO_TTL):
-        return hit[1], list(hit[2])
+    if not force and hit:
+        state0 = hit[1]
+        ttl = _FJ_OK_TTL if state0 in ("joined", "na") else (
+            _FJ_UNKNOWN_TTL if state0 == "unknown" else _FJ_NO_TTL)
+        if now - hit[0] < ttl:
+            return state0, list(hit[2]), hit[3]
     try:
         uid = int(str(cid))
     except Exception:
         uid = str(cid)
     missing = []
+    had_fail = False
+    fail_err = ""
     for label, raw in chats:
         targets = [_FJ_RESOLVE[raw]] if raw in _FJ_RESOLVE else _fj_candidates(raw)
         joined = None
@@ -1535,17 +1549,33 @@ def _fj_check(cid, force=False):
                 if "chat not found" in low or "peer_id_invalid" in low or "invalid" in low:
                     continue   # 这个候选 id 不对，换下一个
                 logger.warning(f"[强制加群] 查询成员失败 chat={t} uid={uid}: {err}")
-                joined = False
+                had_fail = True
+                fail_err = err or "query_failed"
                 break
             joined = ok
             if raw not in _FJ_RESOLVE:
                 _FJ_RESOLVE[raw] = t
             break
+        if joined is None:
+            if not had_fail:
+                had_fail, fail_err = True, "query_failed"
+            continue
         if joined is not True:
             missing.append((label, raw))
-    ok_all = not missing
-    _FJ_CACHE[key] = (now, ok_all, tuple(missing))
-    return ok_all, missing
+    if missing:
+        state = "not_joined"          # 已明确查到「未加入」，即便另一个群查询失败也已确定受限
+    elif had_fail:
+        state = "unknown"             # 组内某个群查不通，不能当作已加入
+    else:
+        state = "joined"
+    _FJ_CACHE[key] = (now, state, tuple(missing), fail_err)
+    return state, missing, fail_err
+
+
+def _fj_check(cid, force=False):
+    """检查用户是否已加入全部频道/群。返回 (joined: bool, missing: [(显示名, 原始id)])。"""
+    state, missing, _err = _fj_check3(cid, force=force)
+    return (state in ("joined", "na")), list(missing)
 
 
 def _fj_chat_info(raw: str):
@@ -1622,27 +1652,21 @@ def _fj_card(bot, cid, platform="tg", missing=None):
     _say(bot, cid, "\n".join(lines), platform, {"inline_keyboard": rows})
 
 
-def _require_join(bot, cid, platform="tg", force=False) -> bool:
-    """强制加入频道/群校验：通过返回 True；未加入则发引导卡片并返回 False。"""
-    if platform != "tg" or not _fj_enabled():
+def _require_join(bot, cid, platform="tg", force=False, cmd="") -> bool:
+    """统一门禁（成员资格 + 安全码双重校验）：通过返回 True；受限则发对应引导并返回 False。
+
+    实现见 app/services/user_gate.py：成员资格只按指定群/频道成员身份判定，
+    安全码必须已设置；任一项查询失败一律按受限处理（fail-closed）。
+    """
+    if platform != "tg":
         return True
     try:
-        if _is_admin(cid):
-            return True
-    except Exception:
-        pass
-    try:
-        ok, missing = _fj_check(cid, force=force)
+        from app.services import user_gate as _ug
+        return _ug.enforce(bot, cid, platform, force=force, cmd=cmd)
     except Exception as e:
-        logger.warning(f"[强制加群] 校验异常 cid={cid}: {e}")
-        ok, missing = True, []
-    if ok:
-        return True
-    try:
-        _fj_card(bot, cid, platform, missing)
-    except Exception as e:
-        logger.warning(f"[强制加群] 引导卡片发送失败 cid={cid}: {e}")
-    return False
+        # 门禁自身异常也绝不能放行
+        logger.warning(f"[强制加群] 门禁校验异常，按受限处理 cid={cid}: {e}")
+        return False
 
 
 # ==============================================================
@@ -2795,10 +2819,22 @@ def cmd_safecode(bot, cid, args, platform="tg"):
             return _say(bot, cid, "❌ 安全码保存失败，请稍后重试。", platform)
         _sync_note = ("🔁 已同步应用到<b>常规 + 追新</b>两台 Emby，两台安全码保持一致。\n\n"
                       if both else "")
+        # 双门禁：安全码刚设好，立刻复检一次。成员资格已通过 → 自动解除暂停并告知
+        _gate_note = ""
+        try:
+            from app.services import user_gate as _ug
+            _gres = _ug.on_safecode_set(cid)
+            if _gres and _gres.get("state") == "active":
+                _gate_note = "✅ 双门禁已通过（成员资格 + 安全码），现在可以正常使用 Bot 了。\n\n"
+            elif _gres and _gres.get("state") == "paused":
+                _gate_note = ("⚠️ 你还未通过成员资格校验（未加入指定群 / 频道），"
+                              "账号仍为「暂停」，加入后发 /start 即可自动恢复。\n\n")
+        except Exception as _ge:
+            logger.warning(f"[门禁] 设置安全码后复检失败 cid={cid}: {_ge}")
         return _say(
             bot, cid,
             "✅ <b>安全码已设置</b>\n\n"
-            f"{_sync_note}"
+            f"{_gate_note}{_sync_note}"
             "以后忘记密码，不用找管理员，直接发：\n"
             "<code>/resetpw 安全码 新密码</code>\n\n"
             "🔒 安全码已锁定，自己改不了了，请记牢。\n"
@@ -9711,7 +9747,7 @@ PUBLIC_CMDS = set(UNBOUND_ALLOWED_CMDS)
 
 # 未绑定账号在面板按钮里也只允许注册/绑定/返回入口；其它按钮一律拦下
 UNBOUND_ALLOWED_PANEL = {"home", "help", "reg_code", "bind_help", "create", "cancel", "noop", "forgot"}
-UNBOUND_ALLOWED_U_ACTIONS = {"reg_code", "create", "bind_help", "help", "fj_check"}
+UNBOUND_ALLOWED_U_ACTIONS = {"reg_code", "create", "bind_help", "help", "fj_check", "gate_check", "gate_sec"}
 
 
 def handle_command(text: str, cid, platform: str, bot) -> bool:
@@ -9735,8 +9771,9 @@ def handle_command(text: str, cid, platform: str, bot) -> bool:
     if not handler:
         return False
 
-    # 强制加入频道/群：未加入的 TG 用户所有命令都拦下，只回引导卡片
-    if not _require_join(bot, cid, platform):
+    # 双门禁（成员资格 + 安全码）：未通过的命令一律拦下，只回对应引导卡片；
+    # /bind /safecode /resetpw 等满足门禁所需的凭据指令放行
+    if not _require_join(bot, cid, platform, cmd=cmd):
         return True
 
     # 未绑定：除注册/绑定/找回密码/帮助外，所有功能指令都拒绝
@@ -10163,9 +10200,9 @@ def _answer_cb_query_async(cq_id, text: str = "", token: str = "") -> None:
 def handle_callback(cq, bot) -> bool:
     """处理菜单按钮回调。返回 True 表示已消费。"""
     data = (cq.get("data") or "")
-    # 强制加入频道/群：未加入的 TG 用户点任何按钮都先拦下并回引导卡片；
-    # 验证按钮本身放行，否则点「我已加入」也会被拦。
-    if data != "u_fj_check":
+    # 双门禁（成员资格 + 安全码）：受限用户点任何功能按钮都先拦下并回引导卡片；
+    # 引导类按钮本身放行（验证已加入 / 重试验证 / 看安全码怎么设），否则点「我已加入」也会被拦。
+    if data not in ("u_fj_check", "u_gate_check", "u_gate_sec"):
         try:
             _fj_cid = str(((cq.get("message") or {}).get("chat") or {}).get("id")
                           or (cq.get("from") or {}).get("id") or "")
@@ -10263,11 +10300,16 @@ def handle_callback(cq, bot) -> bool:
                 _pending_clear(cid)
                 _require_bind(bot, cid, "tg")
                 return True
-        # 强制加入频道/群：「我已加入，验证」按钮放行，其余会员按钮未加入一律拦下
-        if action == "fj_check":
+        # 双门禁引导按钮：「我已加入，验证」/「重试」/「安全码怎么设」都放行，
+        # 其余按钮受限时一律拦下并回当前的门禁卡片
+        if action in ("fj_check", "gate_check"):
             _pending_clear(cid)
             if _require_join(bot, cid, "tg", force=True):
                 cmd_start(bot, cid, [], "tg")
+            return True
+        if action == "gate_sec":
+            _pending_clear(cid)
+            cmd_safecode(bot, cid, [], "tg")
             return True
         if not _require_join(bot, cid, "tg"):
             return True

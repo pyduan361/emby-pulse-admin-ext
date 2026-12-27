@@ -1191,6 +1191,12 @@ class NotificationBot:
             # 轮询线程仍能持续收 update，不会整只 bot 停顿。
             self.poll_thread = threading.Thread(target=self._polling_loop, daemon=True, name="bot-poll")
             self.poll_thread.start()
+            # 双门禁：建表 + 全量登记现有用户（已绑定与未绑定的都登记）+ 启动后台巡检
+            try:
+                from app.services import user_gate as _ug
+                _ug.on_bot_start(self)
+            except Exception as _e:
+                logger.warning(f"[门禁] 启动初始化失败: {_e}")
             _t = str(cfg.get("tg_bot_token") or "")
             logger.info(f"🤖 Notification Bot Started（轮询线程已启动，{_workers} 并发工作线程，"
                         f"背压水位 {self._backlog_high}，token 尾号 …{_t[-4:]}）")
@@ -3726,13 +3732,18 @@ class NotificationBot:
             head, _, rest = text.partition(" ")
             text = (head.split("@")[0] + (" " + rest if rest else "")).strip()
 
-        # 0) 强制加入频道/群：未加入的 TG 用户任何命令都只回引导卡片
+        # 0) 双门禁（成员资格 + 安全码）：受限的 TG 用户命令一律拦下并回对应引导卡片；
+        #    把命令名传进去，/bind /safecode /resetpw 等「满足门禁所需」的指令仍然放行
         if platform == "tg" and text.startswith("/"):
+            _ok_gate = False
             try:
-                if not bot_user._require_join(self, cid, platform):
-                    return
+                _cmd_head = text[1:].split()[0].split("@")[0].lower() if len(text) > 1 else ""
+                _ok_gate = bool(bot_user._require_join(self, cid, platform, cmd=_cmd_head))
             except Exception as _e:
-                logger.warning(f"[强制加群] 命令入口校验异常 cid={cid}: {_e}")
+                logger.warning(f"[强制加群] 命令入口校验异常，按受限处理 cid={cid}: {_e}")
+                _ok_gate = False
+            if not _ok_gate:
+                return
 
         # 0) 面板「待输入」：用户点了按钮，正等着他回一句话。
         #    必须排在命令分发之前——他回的是纯文本，命令层不认，

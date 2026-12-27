@@ -154,7 +154,19 @@ DEFAULT_CONFIG = {
     ],
     # 私有频道/群没有公开用户名时，可在这里给每个 chat_id 指定加入链接（按钮跳转用）：
     # {"4264678058": "https://t.me/+xxxx"}；不填则该频道只显示名称、不出按钮
-    "force_join_links": {}
+    "force_join_links": {},
+    # ===== 用户双门禁（成员资格 + 安全码）=====
+    # 在 force_join_enable 打开时自动启用；也可用 gate_enable 单独打开（此时若没配群，
+    # 成员资格一项视为不启用，只校验安全码）。
+    "gate_enable": False,
+    # 未设置安全码 → 账号标记「暂停」并强制引导设置（已加入频道也仍受限）
+    "gate_require_safecode": True,
+    # 管理员（tg 白名单 + 绑定账号为 Emby 管理员）豁免门禁
+    "gate_admin_exempt": True,
+    # 后台巡检间隔（秒）：自动复检已绑定账号的成员资格/安全码，发现已加入/已设好即自动恢复
+    "gate_sweep_interval": 600,
+    # 同一条门禁提示的冷却时间（秒）：重复触发/连点/重试时不重复发同一提示
+    "gate_notice_cooldown": 60,
 }
 
 class ConfigManager:
