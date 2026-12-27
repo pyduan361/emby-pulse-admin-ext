@@ -1361,18 +1361,8 @@ class NotificationBot:
 
         if not episodes:
             return
-        # 去重兜底：同一集只推一次（webhook 重复触发 / 扫描与 webhook 撞车都靠这里拦住）
-        episodes = [ep for ep in episodes
-                    if not (ep.get("Id") and self._lib_seen(ep.get("Id"), which=w))]
-        if not episodes:
-            return
-        # 按剧集 ID 记账：扫描线程只看 Movie/Series，记了它就不会为同一个剧再推一遍
-        self._lib_mark(series_id, "Series", series_info.get("Name", ""),
-                       series_info.get("DateCreated", ""), "webhook", which=w)
-        # 文案统一走 _push_library_entry：webhook 和 10 分钟兜底扫描共用一套模板。
-        # 以前 webhook 自己拼一段「📺 新入库 剧集…」，扫描拼另一段「🎉 新番收容…」，
-        # 同一条入库在频道里会出现两种格式、两个时间点，看着就是「消息不同步」。
-        eps = []
+        # 先把字段补齐，后面去重/记账都按同一份结构走
+        eps_all = []
         for ep in episodes:
             e = dict(ep or {})
             if w == 2 and not e.get("_Which"):
@@ -1383,7 +1373,28 @@ class NotificationBot:
                 e["SeriesName"] = series_info.get("Name") or ""
             if not e.get("Type"):
                 e["Type"] = "Episode"
-            eps.append(e)
+            eps_all.append(e)
+        # 去重兜底：同一集只推一次（webhook 重复触发 / 扫描与 webhook 撞车都靠这里拦住）；
+        # 再加一层跨实例去重：两台 Emby 都入库同一集时，只推先到的那一台。
+        eps = [e for e in eps_all
+               if not (e.get("Id") and (self._lib_seen(e.get("Id"), which=w)
+                                        or self._lib_dup_other_server(e, which=w)))]
+        _ok_ids = set(id(x) for x in eps)
+        dups = [e for e in eps_all if id(e) not in _ok_ids and e.get("Id")]
+        if not eps:
+            # 这几集已由另一台 Emby 推过：记到本台账上，避免后续 webhook/扫描反复重查
+            if dups:
+                try:
+                    self._lib_book_many(dups, "dup", which=w)
+                except Exception:
+                    pass
+            return
+        # 按剧集 ID 记账：扫描线程只看 Movie/Series，记了它就不会为同一个剧再推一遍
+        self._lib_mark(series_id, "Series", series_info.get("Name", ""),
+                       series_info.get("DateCreated", ""), "webhook", which=w)
+        # 文案统一走 _push_library_entry：webhook 和 10 分钟兜底扫描共用一套模板。
+        # 以前 webhook 自己拼一段「📺 新入库 剧集…」，扫描拼另一段「🎉 新番收容…」，
+        # 同一条入库在频道里会出现两种格式、两个时间点，看着就是「消息不同步」。
         try:
             pushed = self._push_library_entry(eps[0], "new", group=eps)
         except Exception as e:
@@ -1394,7 +1405,7 @@ class NotificationBot:
         try:
             ok_all = pushed[0] if isinstance(pushed, tuple) else bool(pushed)
             if ok_all:
-                self._lib_book_many(eps, "webhook", which=w)
+                self._lib_book_many(eps + dups, "webhook", which=w)
         except Exception as e:
             logger.warning(f"[入库通知] webhook 记账失败: {e}")
 
@@ -1402,8 +1413,16 @@ class NotificationBot:
         if not cfg.get("enable_library_notify"): return
         w = _item_which(item)
         # 已记过账的同一片源重复 webhook 直接跳过，不再重复推频道
-        if item.get("Id") and self._lib_seen(item.get("Id"), which=w):
-            return
+        if item.get("Id"):
+            if self._lib_seen(item.get("Id"), which=w):
+                return
+            # 两台 Emby 都入库同一部片时只推先到的那一台，另一台记 dup 不再推送
+            if self._lib_dup_other_server(item, which=w):
+                try:
+                    self._lib_book(item, "dup", which=w)
+                except Exception:
+                    pass
+                return
         # 推成功再记账：推失败不记账，下次真正补推时不会丢
         pushed = None
         try:
@@ -1461,6 +1480,42 @@ class NotificationBot:
 
     def _lib_seen(self, item_id, which=None) -> bool:
         return self._lib_row(item_id, which) is not None
+
+    def _lib_dup_other_server(self, it, which=None) -> bool:
+        """跨 Emby 实例的内容级去重。
+
+        library_seen 主键是「实例:item_id」，两台 Emby 各自抓同一部剧时 item id 不同、
+        剧集 id 也不同，只按 item_id 查重会各推一遍，频道里同一集就重复出现。
+        这里按「剧名 + 季 + 集」（电影按片名）在 24 小时窗口内看另一台是否已推过。
+        """
+        w = which if which in (1, 2) else _item_which(it)
+        cur_key = _lib_key(it.get("Id"), w)
+        try:
+            itype = str(it.get("Type") or "")
+            if itype == "Episode":
+                s, e = it.get("ParentIndexNumber"), it.get("IndexNumber")
+                name = str(it.get("SeriesName") or "").strip()
+                if not name or s is None or e is None:
+                    return False
+                row = query_db(
+                    "SELECT item_id FROM library_seen WHERE item_type='Episode'"
+                    " AND TRIM(series_name)=? AND season=? AND episode=? AND item_id<>?"
+                    " AND seen_at >= datetime('now', '-24 hours') LIMIT 1",
+                    (name, int(s), int(e), cur_key), one=True)
+                return bool(row)
+            if itype == "Movie":
+                name = str(it.get("Name") or "").strip()
+                if not name:
+                    return False
+                row = query_db(
+                    "SELECT item_id FROM library_seen WHERE item_type='Movie'"
+                    " AND TRIM(name)=? AND item_id<>?"
+                    " AND seen_at >= datetime('now', '-24 hours') LIMIT 1",
+                    (name, cur_key), one=True)
+                return bool(row)
+        except Exception:
+            return False
+        return False
 
     def _lib_mark(self, item_id, item_type="", name="", date_created="", source="scan",
                   size=None, path=None, series_id=None, series_name=None,
@@ -3429,6 +3484,14 @@ class NotificationBot:
         if text.startswith("/") and "@" in text.split()[0]:
             head, _, rest = text.partition(" ")
             text = (head.split("@")[0] + (" " + rest if rest else "")).strip()
+
+        # 0) 强制加入频道/群：未加入的 TG 用户任何命令都只回引导卡片
+        if platform == "tg" and text.startswith("/"):
+            try:
+                if not bot_user._require_join(self, cid, platform):
+                    return
+            except Exception as _e:
+                logger.warning(f"[强制加群] 命令入口校验异常 cid={cid}: {_e}")
 
         # 0) 面板「待输入」：用户点了按钮，正等着他回一句话。
         #    必须排在命令分发之前——他回的是纯文本，命令层不认，

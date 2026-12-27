@@ -1285,6 +1285,218 @@ def _require_bind(bot, cid, platform="tg") -> bool:
 
 
 # ==============================================================
+# TG 强制加入频道/群验证
+# ==============================================================
+# 开启后，未加入全部指定频道/群的 TG 用户不能用 Bot（管理员豁免）。
+# 配置项见 config.py 的 force_join_enable / force_join_chats。
+_FJ_CACHE = {}       # cid -> (ts, joined, missing_tuple)
+_FJ_RESOLVE = {}     # 原始 chat_id -> 解析成功的 chat_id
+_FJ_INFO = {}        # 原始 chat_id -> (ts, {"title","url"})
+_FJ_OK_TTL = 300
+_FJ_NO_TTL = 20
+_FJ_INFO_TTL = 3600
+_FJ_INFO_FAIL_TTL = 600
+_FJ_JOINED_STATUS = {"creator", "administrator", "member"}
+
+
+def _fj_enabled() -> bool:
+    try:
+        e = cfg.get("force_join_enable", False)
+    except Exception:
+        e = False
+    if isinstance(e, str):
+        e = e.strip().lower() in ("1", "true", "yes", "on")
+    if not e:
+        return False
+    return bool(_fj_chat_list())
+
+
+def _fj_chat_list() -> list:
+    """读取强制加入的频道/群列表，返回 [(显示名, 原始chat_id), ...]。"""
+    try:
+        raw = cfg.get("force_join_chats", None)
+    except Exception:
+        raw = None
+    if raw is None or raw == "":
+        raw = []
+    out = []
+    if isinstance(raw, str):
+        raw = [x for x in re.split(r"[,\n;]+", raw) if str(x).strip()]
+    for it in (raw or []):
+        label, cid_val = "", ""
+        if isinstance(it, (list, tuple)) and len(it) >= 2:
+            label, cid_val = str(it[0]).strip(), str(it[1]).strip()
+        else:
+            s = str(it).strip()
+            if not s:
+                continue
+            cid_val = s
+            for sep in (":", "：", "|", " "):
+                if sep in s:
+                    a, b = s.split(sep, 1)
+                    a, b = a.strip(), b.strip()
+                    if b.lstrip("-").isdigit():
+                        label, cid_val = a, b
+                        break
+        cid_val = str(cid_val).strip()
+        if not cid_val.lstrip("-").isdigit():
+            continue
+        if cid_val in [x[1] for x in out]:
+            continue
+        out.append((label or cid_val, cid_val))
+    return out
+
+
+def _fj_candidates(raw: str) -> list:
+    """频道/群纯数字 id 转 Bot API chat_id 候选（频道/超级群为 -100 前缀）。"""
+    raw = str(raw or "").strip()
+    if raw.startswith("-"):
+        return [raw]
+    return ["-100" + raw, "-" + raw, raw]
+
+
+def _fj_status(chat_id, uid):
+    """查单个频道/群的成员状态。返回 (True/False/None, 错误描述)。"""
+    r, err = _tg_api_post("getChatMember", {"chat_id": chat_id, "user_id": uid},
+                          timeout=(3, 6), retries=1)
+    if err is not None or r is None:
+        return None, f"net:{type(err).__name__ if err is not None else 'no_resp'}"
+    try:
+        j = r.json() if getattr(r, "content", b"") else {}
+    except Exception:
+        j = {}
+    if not j.get("ok"):
+        return None, str(j.get("description") or f"http_{getattr(r, 'status_code', '?')}")
+    res = j.get("result") or {}
+    st = str(res.get("status") or "").lower()
+    if st in _FJ_JOINED_STATUS:
+        return True, ""
+    if st == "restricted":
+        return bool(res.get("is_member")), ""
+    return False, ""
+
+
+def _fj_check(cid, force=False):
+    """检查用户是否已加入全部频道/群。返回 (joined: bool, missing: [(显示名, 原始id)])。"""
+    chats = _fj_chat_list()
+    if not _fj_enabled() or not chats:
+        return True, []
+    key = str(cid)
+    now = time.time()
+    hit = _FJ_CACHE.get(key)
+    if not force and hit and now - hit[0] < (_FJ_OK_TTL if hit[1] else _FJ_NO_TTL):
+        return hit[1], list(hit[2])
+    try:
+        uid = int(str(cid))
+    except Exception:
+        uid = str(cid)
+    missing = []
+    for label, raw in chats:
+        targets = [_FJ_RESOLVE[raw]] if raw in _FJ_RESOLVE else _fj_candidates(raw)
+        joined = None
+        for t in targets:
+            ok, err = _fj_status(t, uid)
+            if ok is None:
+                low = (err or "").lower()
+                if "chat not found" in low or "peer_id_invalid" in low or "invalid" in low:
+                    continue   # 这个候选 id 不对，换下一个
+                logger.warning(f"[强制加群] 查询成员失败 chat={t} uid={uid}: {err}")
+                joined = False
+                break
+            joined = ok
+            if raw not in _FJ_RESOLVE:
+                _FJ_RESOLVE[raw] = t
+            break
+        if joined is not True:
+            missing.append((label, raw))
+    ok_all = not missing
+    _FJ_CACHE[key] = (now, ok_all, tuple(missing))
+    return ok_all, missing
+
+
+def _fj_chat_info(raw: str):
+    """取频道/群标题与加入链接（公开用户名或邀请链接），用于生成跳转按钮。"""
+    now = time.time()
+    hit = _FJ_INFO.get(raw)
+    if hit and now - hit[0] < (hit[2]):
+        return hit[1]
+    info = {}
+    targets = [_FJ_RESOLVE[raw]] if raw in _FJ_RESOLVE else _fj_candidates(raw)
+    for t in targets:
+        r, err = _tg_api_post("getChat", {"chat_id": t}, timeout=(3, 6), retries=1)
+        if err is not None or r is None:
+            continue
+        try:
+            j = r.json() if getattr(r, "content", b"") else {}
+        except Exception:
+            j = {}
+        if not j.get("ok"):
+            continue
+        res = j.get("result") or {}
+        title = str(res.get("title") or "").strip()
+        url = ""
+        if res.get("username"):
+            url = f"https://t.me/{res['username']}"
+        elif res.get("invite_link"):
+            url = str(res["invite_link"])
+        info = {"title": title, "url": url}
+        _FJ_RESOLVE[raw] = t
+        break
+    if info:
+        _FJ_INFO[raw] = (now, info, _FJ_INFO_TTL)
+    else:
+        _FJ_INFO[raw] = (now, {}, _FJ_INFO_FAIL_TTL)
+    return info
+
+
+def _fj_card(bot, cid, platform="tg", missing=None):
+    """未加入时的引导卡片：列出频道/群 + 跳转按钮 + 「我已加入，验证」按钮。"""
+    chats = _fj_chat_list()
+    lines = [
+        "📢 <b>请先加入以下频道 / 群</b>",
+        "",
+        "本 Bot 仅对已加入的用户开放，加入后点下方「✅ 我已加入，验证」即可继续使用。",
+        "",
+    ]
+    rows = []
+    for label, raw in chats:
+        info = _fj_chat_info(raw) or {}
+        title = info.get("title") or label
+        lines.append(f"• {_e(title)}")
+        if info.get("url"):
+            rows.append([_view_btn(f"➡️ 加入 {title}", info["url"])])
+    if missing:
+        names = "、".join(_e(lb) for lb, _ in missing)
+        lines += ["", f"⚠️ 尚未加入：{names}"]
+    lines += ["", "加入后请点下方按钮验证。"]
+    rows.append([_btn("✅ 我已加入，验证", "u_fj_check")])
+    _say(bot, cid, "\n".join(lines), platform, {"inline_keyboard": rows})
+
+
+def _require_join(bot, cid, platform="tg", force=False) -> bool:
+    """强制加入频道/群校验：通过返回 True；未加入则发引导卡片并返回 False。"""
+    if platform != "tg" or not _fj_enabled():
+        return True
+    try:
+        if _is_admin(cid):
+            return True
+    except Exception:
+        pass
+    try:
+        ok, missing = _fj_check(cid, force=force)
+    except Exception as e:
+        logger.warning(f"[强制加群] 校验异常 cid={cid}: {e}")
+        ok, missing = True, []
+    if ok:
+        return True
+    try:
+        _fj_card(bot, cid, platform, missing)
+    except Exception as e:
+        logger.warning(f"[强制加群] 引导卡片发送失败 cid={cid}: {e}")
+    return False
+
+
+# ==============================================================
 # 账号信息
 # ==============================================================
 
@@ -9144,6 +9356,9 @@ def handle_pending(text, cid, platform, bot) -> bool:
     st = _pending_get(cid)
     if not st:
         return False
+    if not _require_join(bot, cid, platform):
+        _pending_clear(cid)
+        return True
     try:
         _enter_src(cid=cid)
     except Exception:
@@ -9322,7 +9537,7 @@ PUBLIC_CMDS = set(UNBOUND_ALLOWED_CMDS)
 
 # 未绑定账号在面板按钮里也只允许注册/绑定/返回入口；其它按钮一律拦下
 UNBOUND_ALLOWED_PANEL = {"home", "help", "reg_code", "bind_help", "create", "cancel", "noop", "forgot"}
-UNBOUND_ALLOWED_U_ACTIONS = {"reg_code", "create", "bind_help", "help"}
+UNBOUND_ALLOWED_U_ACTIONS = {"reg_code", "create", "bind_help", "help", "fj_check"}
 
 
 def handle_command(text: str, cid, platform: str, bot) -> bool:
@@ -9345,6 +9560,10 @@ def handle_command(text: str, cid, platform: str, bot) -> bool:
     handler = _HANDLERS.get(cmd)
     if not handler:
         return False
+
+    # 强制加入频道/群：未加入的 TG 用户所有命令都拦下，只回引导卡片
+    if not _require_join(bot, cid, platform):
+        return True
 
     # 未绑定：除注册/绑定/找回密码/帮助外，所有功能指令都拒绝
     if cmd not in UNBOUND_ALLOWED_CMDS:
@@ -9605,6 +9824,9 @@ def _consume_msg(cid, mid) -> bool:
 
 def _handle_panel_cb(action: str, cid, bot, platform="tg", mid=None):
     """多级面板按钮（p_ 前缀）。"""
+    # 强制加入频道/群：未加入的用户不允许进入任何会员面板（管理回调另走管理员校验）
+    if action != "admin" and not action.startswith("a_") and not _require_join(bot, cid, platform):
+        return
     # 未绑定账号只允许入口类按钮；管理菜单/admin 回调走各自的管理员校验。
     if action not in UNBOUND_ALLOWED_PANEL and action != "admin" and not action.startswith("a_"):
         try:
@@ -9767,6 +9989,20 @@ def _answer_cb_query_async(cq_id, text: str = "", token: str = "") -> None:
 def handle_callback(cq, bot) -> bool:
     """处理菜单按钮回调。返回 True 表示已消费。"""
     data = (cq.get("data") or "")
+    # 强制加入频道/群：未加入的 TG 用户点任何按钮都先拦下并回引导卡片；
+    # 验证按钮本身放行，否则点「我已加入」也会被拦。
+    if data != "u_fj_check":
+        try:
+            _fj_cid = str(((cq.get("message") or {}).get("chat") or {}).get("id")
+                          or (cq.get("from") or {}).get("id") or "")
+        except Exception:
+            _fj_cid = ""
+        if _fj_cid and not _require_join(bot, _fj_cid, "tg"):
+            try:
+                _answer_cb_query_async(cq.get("id"), "")
+            except Exception:
+                pass
+            return True
     if data.startswith("rb_"):
         return _handle_rebind_callback(cq, bot)
     if data.startswith("a_card"):
@@ -9796,6 +10032,12 @@ def handle_callback(cq, bot) -> bool:
             elif _pb:
                 # 单台账号只有自己那台的按钮/刷新，不提示另一台也未开通
                 _toast = ""
+        except Exception:
+            _toast = ""
+    elif data == "u_fj_check":
+        try:
+            _j_ok, _ = _fj_check(cid, force=True)
+            _toast = "✅ 验证通过" if _j_ok else "还未加入全部频道/群"
         except Exception:
             _toast = ""
     _answer_cb_query_async(cq.get("id"), _toast)
@@ -9845,6 +10087,14 @@ def handle_callback(cq, bot) -> bool:
                 _pending_clear(cid)
                 _require_bind(bot, cid, "tg")
                 return True
+        # 强制加入频道/群：「我已加入，验证」按钮放行，其余会员按钮未加入一律拦下
+        if action == "fj_check":
+            _pending_clear(cid)
+            if _require_join(bot, cid, "tg", force=True):
+                cmd_start(bot, cid, [], "tg")
+            return True
+        if not _require_join(bot, cid, "tg"):
+            return True
         if action.startswith("buy:"):
             _do_buy(bot, cid, action.split(":", 1)[1], "tg")
         elif action == "me":

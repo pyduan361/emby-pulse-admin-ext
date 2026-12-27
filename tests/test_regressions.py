@@ -12073,3 +12073,169 @@ class LibraryNotifyDedupeTest(unittest.TestCase):
                 mock.patch.object(b, "_lib_book") as bk:
             b.on_library_new_item(item)
         bk.assert_called_once_with(item, "webhook", which=1)
+
+
+class CrossServerLibraryDedupeTest(unittest.TestCase):
+    """两台 Emby（常规/追新）都入库同一集/同一部片时，只能推一次。"""
+
+    @classmethod
+    def setUpClass(cls):
+        from app.services import bot_service as BS
+        cls.BS = BS
+
+    def test_dup_other_server_queries_by_content_not_item_id(self):
+        BS = self.BS
+        b = BS.NotificationBot()
+        seen = {}
+
+        def fake_q(sql, args=(), one=False):
+            seen["sql"] = sql
+            seen["args"] = args
+            return None
+
+        ep = {"Id": "44294", "Type": "Episode", "SeriesName": "哈利·波特",
+              "ParentIndexNumber": 1, "IndexNumber": 1}
+        with mock.patch.object(BS, "query_db", side_effect=fake_q):
+            self.assertFalse(b._lib_dup_other_server(ep, which=2))
+        self.assertIn("series_name", seen["sql"])
+        self.assertEqual(seen["args"][:3], ("哈利·波特", 1, 1))
+        self.assertEqual(seen["args"][3], "2:44294")
+
+        mv = {"Id": "900", "Type": "Movie", "Name": "测试电影"}
+        with mock.patch.object(BS, "query_db", side_effect=fake_q):
+            self.assertFalse(b._lib_dup_other_server(mv, which=2))
+        self.assertIn("item_type='Movie'", seen["sql"])
+        self.assertEqual(seen["args"][:2], ("测试电影", "2:900"))
+
+        with mock.patch.object(BS, "query_db", return_value={"item_id": "673392"}):
+            self.assertTrue(b._lib_dup_other_server(ep, which=2))
+
+    def test_cross_server_episode_is_not_pushed_twice(self):
+        BS = self.BS
+        b = BS.NotificationBot()
+        ep = {"Id": "44294", "Type": "Episode", "SeriesId": "34473",
+              "SeriesName": "哈利·波特", "ParentIndexNumber": 1, "IndexNumber": 1}
+        with mock.patch.object(BS.cfg, "get", side_effect=lambda k, default=None: True if k == "enable_library_notify" else default), \
+                mock.patch.object(b, "_lib_seen", return_value=False), \
+                mock.patch.object(b, "_lib_dup_other_server", return_value=True), \
+                mock.patch.object(b, "_push_library_entry") as pe, \
+                mock.patch.object(b, "_lib_mark") as lm, \
+                mock.patch.object(b, "_lib_book_many") as bk:
+            b.on_library_new_episode({"series_id": "34473", "episodes": [ep],
+                                      "series_info": {"Name": "哈利·波特"}, "_Which": 2})
+        pe.assert_not_called()
+        lm.assert_not_called()
+        self.assertEqual(bk.call_count, 1)
+        self.assertEqual(bk.call_args[0][1], "dup")
+
+    def test_cross_server_movie_is_not_pushed_twice(self):
+        BS = self.BS
+        b = BS.NotificationBot()
+        item = {"Id": "900", "Type": "Movie", "Name": "测试电影"}
+        with mock.patch.object(BS.cfg, "get", side_effect=lambda k, default=None: True if k == "enable_library_notify" else default), \
+                mock.patch.object(b, "_lib_seen", return_value=False), \
+                mock.patch.object(b, "_lib_dup_other_server", return_value=True), \
+                mock.patch.object(BS, "_item_which", return_value=2), \
+                mock.patch.object(b, "_push_library_entry") as pe, \
+                mock.patch.object(b, "_lib_book") as bk:
+            b.on_library_new_item(item)
+        pe.assert_not_called()
+        bk.assert_called_once_with(item, "dup", which=2)
+
+
+class ForceJoinGateTest(unittest.TestCase):
+    """TG 强制加入频道/群：未加入拦截命令/回话/按钮，加入后放行。"""
+
+    CHATS = [["茉莉emby", "4362551388"], ["茉莉众筹频道", "4264678058"]]
+
+    def _cfg(self, enabled=True):
+        from app.services import bot_user as B
+        def _g(k, default=None):
+            if k == "force_join_enable":
+                return enabled
+            if k == "force_join_chats":
+                return self.CHATS
+            return default
+        return mock.patch.object(B.cfg, "get", side_effect=_g)
+
+    def test_chat_list_parse_and_prefix(self):
+        from app.services import bot_user as B
+        with self._cfg():
+            self.assertEqual([c[1] for c in B._fj_chat_list()], ["4362551388", "4264678058"])
+            self.assertTrue(B._fj_enabled())
+        with mock.patch.object(B.cfg, "get", side_effect=lambda k, d=None: "茉莉emby:4362551388,茉莉众筹频道:4264678058" if k == "force_join_chats" else d):
+            self.assertEqual(B._fj_chat_list()[1], ("茉莉众筹频道", "4264678058"))
+        self.assertEqual(B._fj_candidates("4362551388")[0], "-1004362551388")
+        self.assertEqual(B._fj_candidates("-1004362551388"), ["-1004362551388"])
+
+    def test_not_joined_blocks_command_and_sends_card(self):
+        from app.services import bot_user as B
+        bot = mock.MagicMock()
+        with self._cfg(), \
+                mock.patch.object(B, "_is_admin", return_value=False), \
+                mock.patch.object(B, "_fj_check", return_value=(False, [("茉莉emby", "4362551388")])), \
+                mock.patch.object(B, "_fj_chat_info", return_value={}):
+            B._FJ_CACHE.clear()
+            self.assertFalse(B._require_join(bot, "12345", "tg"))
+            text = bot.send_message.call_args[0][1]
+            self.assertIn("请先加入以下频道", text)
+            self.assertIn("茉莉emby", text)
+            kb = bot.send_message.call_args[1]["reply_markup"]
+            flat = [b for row in kb["inline_keyboard"] for b in row]
+            self.assertTrue(any(b.get("callback_data") == "u_fj_check" for b in flat))
+            with mock.patch.object(B, "_HANDLERS", {"me": mock.MagicMock()}):
+                self.assertTrue(B.handle_command("/me", "12345", "tg", bot))
+
+    def test_not_joined_blocks_pending_reply(self):
+        from app.services import bot_user as B
+        bot = mock.MagicMock()
+        with self._cfg(), \
+                mock.patch.object(B, "_is_admin", return_value=False), \
+                mock.patch.object(B, "_fj_check", return_value=(False, [])), \
+                mock.patch.object(B, "_fj_chat_info", return_value={}), \
+                mock.patch.object(B, "_pending_get", return_value={"action": "ticket"}), \
+                mock.patch.object(B, "_pending_clear") as pc:
+            self.assertTrue(B.handle_pending("hello", "12345", "tg", bot))
+            pc.assert_called_once()
+
+    def test_not_joined_blocks_callbacks_but_allows_verify(self):
+        from app.services import bot_user as B
+        bot = mock.MagicMock()
+        cq = {"id": "cb1", "data": "u_me", "message": {"chat": {"id": 12345}, "message_id": 9}}
+        with self._cfg(), \
+                mock.patch.object(B, "_is_admin", return_value=False), \
+                mock.patch.object(B, "_fj_check", return_value=(False, [])), \
+                mock.patch.object(B, "_fj_chat_info", return_value={}), \
+                mock.patch.object(B, "_answer_cb_query_async") as ack:
+            self.assertTrue(B.handle_callback(cq, bot))
+            ack.assert_called_once()
+        cq2 = {"id": "cb2", "data": "u_fj_check", "message": {"chat": {"id": 12345}, "message_id": 9}}
+        with self._cfg(), \
+                mock.patch.object(B, "_is_admin", return_value=False), \
+                mock.patch.object(B, "_fj_check", side_effect=[(False, []), (True, [])]), \
+                mock.patch.object(B, "_fj_chat_info", return_value={}), \
+                mock.patch.object(B, "cmd_start") as st, \
+                mock.patch.object(B, "_answer_cb_query_async"), \
+                mock.patch.object(B, "_consume_msg"):
+            self.assertTrue(B.handle_callback(cq2, bot))
+            st.assert_called_once()
+
+    def test_joined_user_not_blocked(self):
+        from app.services import bot_user as B
+        bot = mock.MagicMock()
+        with self._cfg(), mock.patch.object(B, "_is_admin", return_value=False), \
+                mock.patch.object(B, "_fj_check", return_value=(True, [])):
+            self.assertTrue(B._require_join(bot, "12345", "tg"))
+            bot.send_message.assert_not_called()
+
+    def test_disabled_admin_and_non_tg_pass(self):
+        from app.services import bot_user as B
+        bot = mock.MagicMock()
+        with self._cfg(enabled=False):
+            self.assertTrue(B._require_join(bot, "12345", "tg"))
+        with self._cfg(enabled=True), mock.patch.object(B, "_is_admin", return_value=True), \
+                mock.patch.object(B, "_fj_check", return_value=(False, [])):
+            self.assertTrue(B._require_join(bot, "12345", "tg"))
+        with self._cfg(enabled=True), mock.patch.object(B, "_is_admin", return_value=False), \
+                mock.patch.object(B, "_fj_check", return_value=(False, [])):
+            self.assertTrue(B._require_join(bot, "12345", "wecom"))

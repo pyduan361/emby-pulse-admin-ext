@@ -142,7 +142,16 @@ DEFAULT_CONFIG = {
     # ===== 钉钉渠道 =====
     "dingtalk_webhook": "",        # https://oapi.dingtalk.com/robot/send?access_token=xxx
     "dingtalk_secret": "",         # 加签密钥（SEC 开头），没开加签就留空
-    "dingtalk_enable": False
+    "dingtalk_enable": False,
+    # ===== TG 强制加频道/群验证 =====
+    # 开启后，未加入以下全部频道/群的 TG 用户不能用 Bot（管理员豁免）。
+    # force_join_chats 支持 [["显示名","chat_id"], ...] 或 "显示名:chat_id,..."，
+    # 频道/超级群可只填纯数字，程序会自动补 -100 前缀。
+    "force_join_enable": False,
+    "force_join_chats": [
+        ["茉莉emby", "4362551388"],
+        ["茉莉众筹频道", "4264678058"],
+    ]
 }
 
 class ConfigManager:
