@@ -345,13 +345,25 @@
 </div>
 
 <div id="edit-user-modal" class="ep-modal-dvh fixed inset-0 z-[100] hidden items-center justify-center h-screen w-screen bg-black/50 backdrop-blur-sm px-4 py-6">
-    <div class="bg-white dark:bg-apple-cardDark rounded-2xl shadow-2xl w-full max-w-md flex flex-col max-h-[90vh] transform transition-all border border-gray-100 dark:border-white/5">
-        <div class="p-6 pb-0 shrink-0 border-b border-gray-100 dark:border-white/5">
-            <h3 class="text-xl font-bold text-gray-900 dark:text-white mb-5 flex items-center gap-2"><i class="fa-solid fa-user-gear text-brand-500"></i> 编辑用户配置<button type="button" onclick="closeEditUserModal()" class="ml-auto -mr-1 -mt-1 p-1.5 rounded-lg text-gray-400 hover:text-red-500 hover:bg-gray-100 dark:hover:bg-white/10 transition" aria-label="关闭弹窗" title="关闭"><i class="fa-solid fa-xmark text-lg"></i></button></h3>
-            <div class="flex gap-6">
-                <button onclick="switchEditTab('basic')" id="tab-btn-basic" class="pb-3 text-[13px] font-bold text-brand-500 border-b-2 border-brand-500 transition-all">基础资料</button>
-                <button onclick="switchEditTab('library')" id="tab-btn-library" class="pb-3 text-[13px] font-medium text-gray-500 border-b-2 border-transparent hover:text-gray-700 dark:text-gray-300 transition-all">库权限</button>
-                <button onclick="switchEditTab('policy')" id="tab-btn-policy" class="pb-3 text-[13px] font-medium text-gray-500 border-b-2 border-transparent hover:text-gray-700 dark:text-gray-300 transition-all">Emby 权限</button>
+    <div class="edit-sheet bg-white dark:bg-apple-cardDark rounded-2xl shadow-2xl w-full max-w-md flex flex-col max-h-[90vh] transform transition-all border border-gray-100 dark:border-white/5">
+        <div class="edit-head shrink-0">
+            <div class="edit-head-id">
+                <span class="edit-head-ava" aria-hidden="true">
+                    <span id="edit-head-ava-fb">?</span>
+                    <img id="edit-head-ava-img" src="" alt="" style="display:none" onerror="this.style.display='none'">
+                </span>
+                <div class="edit-head-txt">
+                    <h3>编辑用户配置</h3>
+                    <div class="edit-head-sub"><span id="edit-head-sub-txt">—</span></div>
+                </div>
+            </div>
+            <button type="button" onclick="closeEditUserModal()" class="ml-auto edit-close" aria-label="关闭弹窗" title="关闭"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+        <div class="edit-tabsbar shrink-0">
+            <div class="edit-tabs" role="tablist">
+                <button type="button" onclick="switchEditTab('basic')" id="tab-btn-basic" class="edit-tab is-on" role="tab">基础资料</button>
+                <button type="button" onclick="switchEditTab('library')" id="tab-btn-library" class="edit-tab" role="tab">库权限</button>
+                <button type="button" onclick="switchEditTab('policy')" id="tab-btn-policy" class="edit-tab" role="tab">Emby 权限</button>
             </div>
         </div>
         <input type="hidden" id="edit-userid">
@@ -485,43 +497,58 @@
             </div>
 
             <div id="edit-tab-policy" class="hidden space-y-4">
-                <p class="text-[11.5px] text-gray-500 dark:text-gray-400" style="line-height:1.6">对标 FlixPilot：下面的 Emby 细项权限写入当前用户所属类别对应的 Emby 策略（通用账号同时写入常规与追新）；只改你动过的字段，未列出的策略保持原样。</p>
-                <div id="edit-policy-toggles" class="space-y-4"></div>
-
-                <div class="p-4 border border-gray-200/80 dark:border-white/10 bg-white dark:bg-apple-cardDark rounded-xl shadow-sm">
-                    <label class="block text-[11px] font-bold text-gray-500 mb-2 uppercase tracking-wider"><i class="fa-solid fa-child-reaching mr-1"></i>家长控制（最高分级）</label>
-                    <select id="edit-max-parental-rating" class="w-full px-4 py-3 rounded-xl border border-gray-200/80 dark:border-white/10 bg-gray-50 dark:bg-black/20 focus:ring-2 focus:ring-brand-500 outline-none cursor-pointer transition-all text-[13px] font-bold text-gray-800 dark:text-gray-100">
-                        <option value="-1">✅ 不限制 (允许观看所有)</option>
-                        <option value="0">0 岁以上 (G - 大众级)</option>
-                        <option value="10">10 岁以上</option>
-                        <option value="13">13 岁以上 (PG-13 / 辅导级)</option>
-                        <option value="14">14 岁以上 (TV-14)</option>
-                        <option value="17">17 岁以上 (R / NC-17 限制级)</option>
-                        <option value="18">18 岁以上 (仅限成人)</option>
-                    </select>
-                    <label class="block text-[11px] font-bold text-gray-500 mb-1.5 mt-3 uppercase tracking-wider"><i class="fa-solid fa-tag mr-1"></i>限制标签（BlockedTags）</label>
-                    <input type="text" id="edit-blocked-tags" class="w-full px-4 py-2.5 rounded-xl border border-gray-200/80 dark:border-white/10 bg-gray-50 dark:bg-black/20 focus:ring-2 focus:ring-brand-500 outline-none transition-all text-[13px] shadow-inner" placeholder="多个标签用逗号分隔，留空 = 不限制">
-                </div>
-
-                <div class="p-4 border border-gray-200/80 dark:border-white/10 bg-white dark:bg-apple-cardDark rounded-xl shadow-sm">
-                    <label class="block text-[11px] font-bold text-gray-500 mb-1.5 uppercase tracking-wider"><i class="fa-solid fa-film mr-1"></i>同时播放流数（SimultaneousStreamLimit） <span id="edit-stream-scope" class="text-[10px] font-medium normal-case text-brand-500">（常规独立）</span></label>
-                    <div class="flex items-center gap-3">
-                        <input type="number" id="edit-stream-limit" min="0" placeholder="留空保持原值；0 = 不限制" class="w-full px-4 py-3 rounded-xl border border-gray-200/80 dark:border-white/10 bg-gray-50 dark:bg-black/20 focus:ring-2 focus:ring-brand-500 outline-none transition-all text-[13px] font-bold text-gray-800 dark:text-gray-100 shadow-inner">
-                        <span class="text-[12px] text-gray-500 font-bold shrink-0">路</span>
-                    </div>
-                    <label class="block text-[11px] font-bold text-gray-500 mb-1.5 mt-3 uppercase tracking-wider"><i class="fa-solid fa-users-viewfinder mr-1"></i>专属并发控制（<span id="edit-concurrent-scope" class="text-brand-500">常规独立</span>，覆盖全局，面板侧）</label>
-                    <div class="flex items-center gap-3">
-                        <input type="number" id="edit-max-concurrent" min="1" placeholder="留空则使用全局限制" class="w-full px-4 py-3 rounded-xl border border-gray-200/80 dark:border-white/10 bg-gray-50 dark:bg-black/20 focus:ring-2 focus:ring-brand-500 outline-none transition-all text-[13px] font-bold text-gray-800 dark:text-gray-100 shadow-inner">
-                        <span class="text-[12px] text-gray-500 font-bold shrink-0">台设备</span>
-                    </div>
-                </div>
-
-                <label class="flex items-center justify-between p-4 border border-brand-200/80 dark:border-brand-500/30 bg-brand-50 dark:bg-brand-900/10 rounded-xl cursor-pointer hover:bg-brand-100 dark:hover:bg-brand-900/20 transition-all shadow-sm">
+                <div id="edit-policy-notice" class="edit-notice hidden" role="alert">
+                    <i class="fa-solid fa-triangle-exclamation"></i>
                     <div>
-                        <div class="text-[13px] font-bold text-brand-700 dark:text-brand-400"><i class="fa-solid fa-crown mr-1"></i>设为 VIP / 白名单账号（永久会员） <span class="text-[10px] font-medium normal-case text-brand-500">（账号通用）</span></div>
-                        <div class="text-[11px] text-brand-500 mt-1">开启后拥有免踢护身符及大盘专属标识</div>
+                        <b id="edit-policy-notice-title"></b>
+                        <p id="edit-policy-notice-detail"></p>
                     </div>
-                    <div class="relative">
+                </div>
+
+                <div class="edit-targets">
+                    <span class="edit-targets-label">写入目标</span>
+                    <span class="edit-targets-chips" id="edit-target-chips"></span>
+                    <p class="edit-targets-hint" id="edit-targets-hint">通用账号同时写入常规与追新，仅更新改动的字段。</p>
+                </div>
+
+                <div id="edit-policy-toggles"></div>
+
+                <div class="pv-group">
+                    <div class="pv-head"><i class="fa-solid fa-child-reaching"></i>分级与限制</div>
+                    <div class="pv-fields">
+                        <div class="pv-field">
+                            <label for="edit-max-parental-rating">家长控制（最高分级）</label>
+                            <select id="edit-max-parental-rating" class="pv-input">
+                                <option value="-1">✅ 不限制 (允许观看所有)</option>
+                                <option value="0">0 岁以上 (G - 大众级)</option>
+                                <option value="10">10 岁以上</option>
+                                <option value="13">13 岁以上 (PG-13 / 辅导级)</option>
+                                <option value="14">14 岁以上 (TV-14)</option>
+                                <option value="17">17 岁以上 (R / NC-17 限制级)</option>
+                                <option value="18">18 岁以上 (仅限成人)</option>
+                            </select>
+                        </div>
+                        <div class="pv-field">
+                            <label for="edit-blocked-tags">限制标签（BlockedTags）</label>
+                            <input type="text" id="edit-blocked-tags" class="pv-input" placeholder="多个标签用逗号分隔，留空 = 不限制">
+                        </div>
+                        <div class="pv-field">
+                            <label for="edit-stream-limit">同时播放流数（SimultaneousStreamLimit） <span id="edit-stream-scope" class="pv-scope">（常规独立）</span></label>
+                            <input type="number" id="edit-stream-limit" min="0" placeholder="留空保持原值；0 = 不限制" class="pv-input">
+                        </div>
+                        <div class="pv-field">
+                            <label for="edit-max-concurrent">专属并发控制（<span id="edit-concurrent-scope" class="pv-scope">常规独立</span>，覆盖全局，面板侧）</label>
+                            <input type="number" id="edit-max-concurrent" min="1" placeholder="留空则使用全局限制" class="pv-input">
+                        </div>
+                    </div>
+                </div>
+
+                <label class="pv-vip">
+                    <div>
+                        <b><i class="fa-solid fa-crown mr-1"></i>设为 VIP / 白名单账号（永久会员） <span class="text-[10px] font-medium normal-case opacity-75">（账号通用）</span></b>
+                        <small>开启后拥有免踢护身符及大盘专属标识</small>
+                    </div>
+                    <div class="relative" style="flex:0 0 auto">
                         <input type="checkbox" id="edit-is-vip" class="sr-only peer">
                         <div class="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-brand-500"></div>
                     </div>
@@ -653,15 +680,15 @@ const POLICY_TOGGLES = [
     ['edit-enable-all-devices', 'enable_all_devices', 'EnableAllDevices', '允许所有设备', '关闭后只允许白名单设备 ID（原白名单保留）'],
 ];
 const POLICY_GROUPS = [
-    ['播放', 'fa-film', ['edit-enable-media-playback', 'edit-enable-video-transcode', 'edit-enable-remux', 'edit-enable-audio-transcode']],
     ['下载与同步', 'fa-file-arrow-down', ['edit-enable-downloading', 'edit-enable-subtitle-downloading', 'edit-enable-sync-transcoding', 'edit-enable-content-deletion']],
+    ['播放', 'fa-film', ['edit-enable-media-playback', 'edit-enable-video-transcode', 'edit-enable-remux', 'edit-enable-audio-transcode']],
     ['功能访问', 'fa-puzzle-piece', ['edit-enable-live-tv', 'edit-enable-live-tv-management', 'edit-enable-subtitle-management', 'edit-enable-media-conversion', 'edit-enable-remote-access', 'edit-enable-remote-control', 'edit-enable-shared-device', 'edit-allow-camera-upload']],
     ['可见性与设备', 'fa-users-viewfinder', ['edit-is-hidden', 'edit-is-hidden-remotely', 'edit-enable-all-devices']],
 ];
 function policyToggleMarkup(t) {
-    return `<label class="flex items-center justify-between p-3.5 border border-gray-200/80 dark:border-white/10 bg-gray-50/60 dark:bg-black/20 rounded-xl cursor-pointer hover:bg-gray-100/70 dark:hover:bg-apple-hoverDark transition-all shadow-sm">
-        <div><div class="text-[12.5px] font-bold text-gray-800 dark:text-gray-100">${t[3]}</div><div class="text-[10.5px] text-gray-500 mt-0.5">${t[4]}</div></div>
-        <div class="relative"><input type="checkbox" id="${t[0]}" class="sr-only peer"><div class="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-brand-500"></div></div>
+    return `<label class="pv-row">
+        <div><b>${t[3]}</b><small>${t[4]}</small></div>
+        <div class="relative" style="flex:0 0 auto"><input type="checkbox" id="${t[0]}" class="sr-only peer"><div class="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-brand-500"></div></div>
     </label>`;
 }
 function renderPolicyTogles() {
@@ -669,9 +696,9 @@ function renderPolicyTogles() {
     if (!box || box.innerHTML) return;
     box.innerHTML = POLICY_GROUPS.map(g => {
         const rows = POLICY_TOGGLES.filter(t => g[2].includes(t[0])).map(policyToggleMarkup).join('');
-        return `<div class="p-4 border border-gray-200/80 dark:border-white/10 bg-white dark:bg-apple-cardDark rounded-xl shadow-sm">
-            <div class="text-[13px] font-bold text-gray-800 dark:text-gray-100 mb-3"><i class="fa-solid ${g[1]} mr-1 text-brand-500"></i>${g[0]}</div>
-            <div class="space-y-2">${rows}</div>
+        return `<div class="pv-group">
+            <div class="pv-head"><i class="fa-solid ${g[1]}"></i>${g[0]}</div>
+            <div class="pv-rows">${rows}</div>
         </div>`;
     }).join('');
 }
@@ -1669,10 +1696,89 @@ function copyToClipboard(text, okMsg) {
 function switchEditTab(tabName) {
     ['basic', 'library', 'policy'].forEach(t => {
         document.getElementById(`edit-tab-${t}`).style.display = (t === tabName) ? 'block' : 'none';
-        document.getElementById(`tab-btn-${t}`).className = (t === tabName)
-            ? "pb-3 text-[13px] font-bold text-brand-500 border-b-2 border-brand-500 transition-all"
-            : "pb-3 text-[13px] font-medium text-gray-500 border-b-2 border-transparent hover:text-gray-700 dark:text-gray-300 transition-all";
+        document.getElementById(`tab-btn-${t}`).className = (t === tabName) ? 'edit-tab is-on' : 'edit-tab';
     });
+}
+
+// V3 弹窗：头部副标题 / 头像镜像 / 写入目标芯片 / 失败提示条
+function _updateEditHead() {
+    const sub = document.getElementById('edit-head-sub-txt');
+    if (!sub) return;
+    const un = document.getElementById('edit-username');
+    const nm = String((un && un.value) || '').trim() || '—';
+    const cat = editCategory || 'regular';
+    const lbl = cat === 'common' ? '通用账号' : ((CATEGORY_LABELS[cat] || '常规') + '账号');
+    sub.textContent = nm + ' · ' + lbl;
+}
+
+function _syncEditHeadAvatar() {
+    const pv = document.getElementById('edit-avatar-preview');
+    const fb = document.getElementById('edit-avatar-fallback');
+    const himg = document.getElementById('edit-head-ava-img');
+    const hfb = document.getElementById('edit-head-ava-fb');
+    if (hfb && fb) {
+        const ch = String(fb.textContent || fb.innerText || '?').trim().slice(0, 1).toUpperCase();
+        hfb.textContent = ch || '?';
+    }
+    if (himg && pv) {
+        const src = pv.getAttribute('src') || '';
+        if (pv.style.display !== 'none' && src) {
+            himg.style.display = '';
+            if (hfb) hfb.style.display = 'none';
+            if (himg.src !== src) himg.src = src;
+        } else {
+            himg.style.display = 'none';
+            himg.removeAttribute('src');
+            if (hfb) hfb.style.display = '';
+        }
+    }
+}
+
+function _hideEditNotice() {
+    const box = document.getElementById('edit-policy-notice');
+    if (box) box.classList.add('hidden');
+}
+
+// 写入目标：通用账号 = 常规 + 追新，常规 / 追新账号单台；failed 命中某台时标红「失败」，saved 后其余标绿「已写入」
+function _renderEditTargets(failed, saved) {
+    const chips = document.getElementById('edit-target-chips');
+    const hint = document.getElementById('edit-targets-hint');
+    if (!chips) return;
+    const cat = editCategory || 'regular';
+    const targets = cat === 'common' ? ['常规', '追新'] : (cat === 'fresh' ? ['追新'] : ['常规']);
+    const fails = (failed || []).map(String);
+    chips.innerHTML = targets.map(lb => {
+        const hit = fails.filter(x => x.indexOf(lb) >= 0)[0];
+        if (hit) {
+            return `<span class="edit-target-pill bad"><i class="fa-solid fa-triangle-exclamation"></i>${lb} · 失败</span>`;
+        }
+        if (saved) {
+            return `<span class="edit-target-pill ok"><i class="fa-solid fa-check"></i>${lb} · 已写入</span>`;
+        }
+        return `<span class="edit-target-pill wait">${lb} · 待写入</span>`;
+    }).join('');
+    if (hint) {
+        hint.textContent = cat === 'common'
+            ? '通用账号同时写入常规与追新，仅更新改动的字段。'
+            : (`${CATEGORY_LABELS[cat] || '常规'}账号仅写入${targets[0]}实例，仅更新改动的字段。`);
+    }
+}
+
+function _showEditPolicyFailure(pf) {
+    const box = document.getElementById('edit-policy-notice');
+    if (!box) return;
+    const title = document.getElementById('edit-policy-notice-title');
+    const detail = document.getElementById('edit-policy-notice-detail');
+    const fails = (pf || []).map(String);
+    const labels = fails.map(x => String(x).split(/\s+/)[0]).filter(Boolean);
+    const uniq = Array.from(new Set(labels));
+    if (title) {
+        title.textContent = (uniq.length ? uniq.join('、') : '部分 Emby') + '已保存，但权限未能写入';
+    }
+    if (detail) {
+        detail.textContent = fails.join('；') + '。请检查对应 Emby 是否可达，稍后重试保存。';
+    }
+    box.classList.remove('hidden');
 }
 
 function _cloneEditState(st) { return JSON.parse(JSON.stringify(st || {})); }
@@ -1762,12 +1868,15 @@ function updateEditScopeUI() {
     if (ss) ss.textContent = isCommon ? '（通用 · 两台同步）' : ('（' + lbl + '独立）');
     const badge = document.getElementById('edit-emby-status-badge');
     if (badge) badge.title = isCommon ? '通用账号：保存同时写入常规与追新' : ('当前类别：' + lbl);
+    _updateEditHead();
+    _renderEditTargets([], false);
 }
 
 async function openEditUserModal(uid) {
     const user = users.find(u => u.Id === uid);
     if (!user) return;
     switchEditTab('basic');
+    _hideEditNotice();
 
     currentApplyTemplate = null;
     // 保存目标不能按当前标签页推断：通用账号会同时出现在「常规」「追新」两页，
@@ -1806,6 +1915,7 @@ async function openEditUserModal(uid) {
         preview.src = '';
         preview.style.display = 'none';
     }
+    _syncEditHeadAvatar();
 
     const modal = document.getElementById('edit-user-modal');
     modal.classList.remove('hidden');
@@ -2075,14 +2185,18 @@ async function submitEditUser() {
         const json = await res.json();
         if (json.status === 'success') {
             const _pf = Array.isArray(json.policy_failed) ? json.policy_failed : [];
-            closeEditUserModal();
             loadUsers();
-            // 策略没写进 Emby 必须明确告知，不能静默关窗让管理员以为已生效
+            // 策略没写进 Emby 必须明确告知，不能静默关窗让管理员以为已生效：
+            // 留在弹窗内切到「Emby 权限」页，用红条写明「未能写入」的实例与原因，写入目标芯片同步标红，方便立即重试。
             if (_pf.length) {
-                alert("已保存，但以下 Emby 实例的权限未能写入：\n- " + _pf.join("\n- ")
-                    + "\n\n请稍后重试保存，或检查对应 Emby 是否可达。");
-            } else if (String(json.message || '').indexOf('注意：') >= 0) {
-                alert(json.message);
+                _renderEditTargets(_pf, true);
+                _showEditPolicyFailure(_pf);
+                switchEditTab('policy');
+            } else {
+                closeEditUserModal();
+                if (String(json.message || '').indexOf('注意：') >= 0) {
+                    alert(json.message);
+                }
             }
         } else {
             alert("失败: " + (json.message || '未知错误'));
@@ -2219,6 +2333,7 @@ function generateRandomAvatar() {
     const _pv = document.getElementById('edit-avatar-preview');
     _pv.style.display = '';
     _pv.src = currentAvatarUrl;
+    _syncEditHeadAvatar();
 }
 
 function setAvatarPreset(style) {
@@ -2228,6 +2343,7 @@ function setAvatarPreset(style) {
     const _pv = document.getElementById('edit-avatar-preview');
     _pv.style.display = '';
     _pv.src = currentAvatarUrl;
+    _syncEditHeadAvatar();
 }
 
 function previewFileAvatar() {
@@ -2236,7 +2352,7 @@ function previewFileAvatar() {
         currentAvatarFile = input.files[0];
         currentAvatarUrl = "";
         const reader = new FileReader();
-        reader.onload = e => { const _pv = document.getElementById('edit-avatar-preview'); _pv.style.display = ''; _pv.src = e.target.result; };
+        reader.onload = e => { const _pv = document.getElementById('edit-avatar-preview'); _pv.style.display = ''; _pv.src = e.target.result; _syncEditHeadAvatar(); };
         reader.readAsDataURL(input.files[0]);
     }
 }

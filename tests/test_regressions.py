@@ -5163,7 +5163,7 @@ class PageDesignConsistencyTest(unittest.TestCase):
                 ("details.html", "md:flex-row items-center md:items-center xl:items-center"),
                 ("clients.html", "flex justify-between items-center px-4 py-2.5 bg-red-50"),
                 ("clients.html", "flex justify-between items-center px-3 py-2 bg-emerald-50/60"),
-                ("tasks.html", "flex justify-between items-center mb-3 relative z-20"),
+                ("tasks.html", "tv3-card-head"),
                 ("users.html", "flex justify-between items-center mb-3")):
             self.assertIn(key, self._read(TEMPLATES_DIR, name), name)
         # 播放报表管理端：时间分段并入左列，右侧工具组对整块页头内容垂直居中
@@ -13176,3 +13176,96 @@ class JasminePaperThemeTest(unittest.TestCase):
         tpl = self._read("templates", "myfreq.html")
         self.assertIn("--bg: #F3EEE2; --card: #FDFBF4; --text: #1E241F", tpl)
         self.assertIn("--bg: #12150F; --card: #1A1E17; --text: #EDE7D8", tpl)
+
+
+class JasmineV3LayoutTest(unittest.TestCase):
+    """夜茉莉 V3 布局层：仪表盘模块重排、任务中心运行状态优先、用户配置弹窗改版。"""
+
+    def _read(self, *parts):
+        with open(os.path.join(APP_ROOT, *parts), encoding="utf-8") as f:
+            return f.read()
+
+    def test_v3_layout_layer_loaded_after_theme(self):
+        layout = self._read("templates", "layout.html")
+        jm = layout.find("/static/css/jasmine.css?v=1")
+        v3 = layout.find("/static/css/layout_v3.css?v=1")
+        self.assertGreater(jm, 0)
+        self.assertGreater(v3, jm, "layout_v3.css 必须在 jasmine.css 之后加载")
+        css = self._read("static", "css", "layout_v3.css")
+        for k in ("--v3-gap", "--v3-card-r",
+                  ".p-lib-strip", ".p-trend-canvas", ".p-heat-cell.is-peak",
+                  "grid-template-columns: repeat(2, minmax(0, 1fr))",
+                  ".tv3-run-card", ".tv3-pill", ".tv3-go", ".tv3-stop", ".tv3-cards",
+                  ".edit-sheet", ".edit-head-ava", ".edit-tabs", ".edit-tab.is-on",
+                  ".edit-notice", ".edit-target-pill.ok", ".edit-target-pill.bad",
+                  ".pv-group", ".pv-rows", ".pv-row", ".pv-fields", ".pv-input", ".pv-vip",
+                  "#edit-user-modal #save-user-btn",
+                  "@media (max-width: 767px)"):
+            self.assertIn(k, css, k)
+
+    def test_dashboard_modules_reordered(self):
+        idx = self._read("templates", "index.html")
+        marks = ["<!-- ============ KPI ============ -->",
+                 "<!-- ============ 趋势 + 正在播放 ============ -->",
+                 "<!-- ============ 24 小时热力 ============ -->",
+                 "<!-- ============ 分布图表组 ============ -->",
+                 "<!-- ============ 热门内容 ============ -->",
+                 "<!-- ============ 媒体库储量",
+                 "<!-- ============ 最近入库 ============ -->"]
+        pos = [idx.find(m) for m in marks]
+        self.assertTrue(all(p > 0 for p in pos), pos)
+        self.assertEqual(pos, sorted(pos), "仪表盘模块顺序应为 KPI → 趋势 → 热力 → 分布 → 热门 → 储量 → 最近入库")
+        # 媒体库储量改为横条卡，趋势画布加统一类，热力峰值柱/手机刻度
+        self.assertIn('class="p-card p-lib-strip mb-4"', idx)
+        self.assertIn("p-trend-canvas", idx)
+        self.assertIn("' is-peak'", idx)
+        self.assertIn("getPropertyValue('--j-leaf')", idx)
+        self.assertIn("const _step = window.innerWidth <= 767 ? 4 : 3;", idx)
+
+    def test_tasks_running_card_first(self):
+        tpl = self._read("templates", "tasks.html")
+        for k in ("tv3-head", "tv3-notify", "tv3-runbtn", "tv3-refresh",
+                  'id="running-now"', "renderRunningNow", "tv3-run-card", "tv3-stop",
+                  "tv3-pill", "tv3-cards", "tv3-card-head", "tv3-go", "_tv3FmtLast",
+                  "_tv3Status", "_tv3Icon", "task-notify-switch",
+                  "running-tasks-panel", "running-tasks-list", "panel-count-badge"):
+            self.assertIn(k, tpl, k)
+        self.assertLess(tpl.index('id="running-now"'), tpl.index('id="task-container"'),
+                        "当前执行中运行卡应位于任务分组之前")
+        self.assertIn("stopTask('${t.Id}')", tpl)
+        self.assertIn("startTask('${t.Id}')", tpl)
+        self.assertNotIn("apple-card", tpl)
+
+    def test_users_edit_modal_v3(self):
+        tpl = self._read("templates", "users.html")
+        for k in ("edit-sheet", "edit-head", "edit-head-id", "edit-head-ava",
+                  "edit-head-ava-fb", "edit-head-ava-img", "edit-head-sub-txt",
+                  "edit-close", "edit-tabsbar", "edit-tabs", "edit-tab is-on",
+                  "edit-policy-notice", "edit-policy-notice-title", "edit-policy-notice-detail",
+                  "edit-targets", "edit-target-chips", "edit-targets-hint",
+                  "_renderEditTargets", "_showEditPolicyFailure", "_syncEditHeadAvatar",
+                  "_hideEditNotice", "_updateEditHead", "CATEGORY_LABELS",
+                  "pv-group", "pv-head", "pv-rows", "pv-row", "pv-fields", "pv-field",
+                  "pv-input", "pv-vip", "edit-tab-policy"):
+            self.assertIn(k, tpl, k)
+        # 页签切换改用 V3 药丸选中态，且保留原隐藏/显示逻辑
+        self.assertIn("? 'edit-tab is-on' : 'edit-tab'", tpl)
+        self.assertIn("document.getElementById(`edit-tab-${t}`).style.display = (t === tabName) ? 'block' : 'none';", tpl)
+        # 策略页签开关分组按 V3 分组卡渲染
+        self.assertIn('return `<div class="pv-group">', tpl)
+        self.assertIn('<div class="pv-rows">${rows}</div>', tpl)
+        # 失败不再静默关窗：保留红条提示与写入目标标红
+        seg = tpl[tpl.index("async function submitEditUser("):]
+        self.assertIn("if (_pf.length) {", seg)
+        self.assertIn("_showEditPolicyFailure(_pf);", seg)
+        self.assertIn("switchEditTab('policy');", seg)
+        self.assertIn("_renderEditTargets(_pf, true);", seg)
+        # 原有硬钩子不丢
+        for k in ('id="edit-user-modal" class="ep-modal-dvh fixed',
+                  'class="p-6 overflow-y-auto mac-scrollbar flex-1',
+                  'id="save-user-btn"',
+                  "shrink-0 bg-white dark:bg-apple-cardDark rounded-b-2xl",
+                  'onclick="closeEditUserModal()" class="ml-auto',
+                  'id="edit-policy-toggles"', 'id="edit-stream-scope"',
+                  'id="edit-concurrent-scope"', 'id="edit-disabled-scope"'):
+            self.assertIn(k, tpl, k)

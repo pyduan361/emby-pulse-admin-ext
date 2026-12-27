@@ -114,15 +114,6 @@
         </div>
     </div>
 
-    <!-- ============ 媒体库储量（跟随顶栏选择的来源，只显示明细） ============ -->
-    <div class="p-kpi mb-4">
-        <div class="p-kpi-label">
-            <i class="fa-solid fa-database"></i> 媒体库储量
-            <span class="p-src-tag" id="lib-source-tag">常规</span>
-        </div>
-        <div class="p-lib-detail" id="lib-detail">电影 — 部 · 剧集 — 部 · 共 — 集</div>
-    </div>
-
     <!-- ============ 趋势 + 正在播放 ============ -->
     <div class="p-grid p-grid-12 mb-4">
         <div class="p-card p-col-8">
@@ -138,7 +129,7 @@
                 </div>
             </div>
             <div class="p-card-body">
-                <div class="relative w-full" style="height: 300px;">
+                <div class="relative w-full p-trend-canvas" style="height: 300px;">
                     <canvas id="trendChart"></canvas>
                 </div>
             </div>
@@ -155,6 +146,20 @@
             <div class="p-card-body flex-1 overflow-y-auto p-scroll-x" style="max-height: 380px;" id="live-list">
                 <div class="p-empty"><i class="fa-solid fa-satellite"></i><span>加载中…</span></div>
             </div>
+        </div>
+    </div>
+
+    <!-- ============ 24 小时热力 ============ -->
+    <div class="p-card mb-4">
+        <div class="p-card-head">
+            <div>
+                <div class="p-card-title"><i class="fa-solid fa-fire"></i> 24 小时活跃分布</div>
+                <div class="p-card-sub">按开始播放次数统计 · 峰值在 <b id="peak-hour" class="text-brand-500">—</b> 点</div>
+            </div>
+        </div>
+        <div class="p-card-body">
+            <div class="p-heat" id="heat-bars"></div>
+            <div class="p-heat-axis" id="heat-axis"></div>
         </div>
     </div>
 
@@ -185,20 +190,6 @@
         </div>
     </div>
 
-    <!-- ============ 24 小时热力 ============ -->
-    <div class="p-card mb-4">
-        <div class="p-card-head">
-            <div>
-                <div class="p-card-title"><i class="fa-solid fa-fire"></i> 24 小时活跃分布</div>
-                <div class="p-card-sub">按开始播放次数统计 · 峰值在 <b id="peak-hour" class="text-brand-500">—</b> 点</div>
-            </div>
-        </div>
-        <div class="p-card-body">
-            <div class="p-heat" id="heat-bars"></div>
-            <div class="p-heat-axis" id="heat-axis"></div>
-        </div>
-    </div>
-
     <!-- ============ 热门内容 ============ -->
     <div class="p-card mb-4">
         <div class="p-card-head">
@@ -215,6 +206,15 @@
         <div class="p-card-body">
             <div class="p-poster-grid" id="top-grid"></div>
         </div>
+    </div>
+
+    <!-- ============ 媒体库储量（跟随顶栏选择的来源，只显示明细） ============ -->
+    <div class="p-card p-lib-strip mb-4">
+        <div class="p-kpi-label">
+            <i class="fa-solid fa-database"></i> 媒体库储量
+            <span class="p-src-tag" id="lib-source-tag">常规</span>
+        </div>
+        <div class="p-lib-detail" id="lib-detail">电影 — 部 · 剧集 — 部 · 共 — 集</div>
     </div>
 
     <!-- ============ 最近入库 ============ -->
@@ -330,8 +330,11 @@ function renderTrend(d) {
         return x.plays;
     });
     const isDark = document.documentElement.classList.contains('dark');
-    const grid = isDark ? 'rgba(255,255,255,.07)' : 'rgba(0,0,0,.06)';
-    const tick = isDark ? '#9ca3af' : '#6b7280';
+    const grid = isDark ? 'rgba(255,255,255,.07)' : 'rgba(120,112,92,.14)';
+    const tick = isDark ? '#A29D8D' : '#69726A';
+    // 线色跟随夜茉莉主题变量（浅色叶青 / 深色浅叶），切主题时重绘
+    const _cs = getComputedStyle(document.documentElement);
+    const line = (_cs.getPropertyValue('--j-leaf') || '').trim() || '#5E7F6C';
 
     if (trendChart) trendChart.destroy();
     trendChart = new Chart(ctx, {
@@ -341,9 +344,11 @@ function renderTrend(d) {
             datasets: [{
                 label: { plays: '播放次数', users: '活跃用户', hours: '观看时长(小时)' }[STATE.metric],
                 data,
-                borderColor: '#14663d',
-                backgroundColor: 'rgba(20,102,61,.12)',
+                borderColor: line,
+                backgroundColor: line + '24',
                 borderWidth: 2,
+                pointBackgroundColor: line,
+                pointBorderColor: line,
                 fill: true,
                 tension: .35,
                 pointRadius: d.series.length > 40 ? 0 : 2.5,
@@ -356,7 +361,7 @@ function renderTrend(d) {
             plugins: {
                 legend: { display: false },
                 tooltip: {
-                    backgroundColor: isDark ? '#1f2937' : '#111827',
+                    backgroundColor: isDark ? '#20251C' : '#1E241F',
                     padding: 10, cornerRadius: 8, displayColors: false,
                 }
             },
@@ -401,10 +406,13 @@ function renderHeat(d) {
     bars.innerHTML = d.hours.map(h => {
         const pct = Math.max(3, Math.round(h.plays / max * 100));
         const op = (0.35 + 0.65 * (h.plays / max)).toFixed(2);
-        return `<div class="p-heat-cell" style="height:${pct}%;opacity:${op}"
+        const peak = h.plays >= max ? ' is-peak' : '';
+        return `<div class="p-heat-cell${peak}" style="height:${pct}%;opacity:${op}"
                      title="${h.hour}:00 — ${fmtInt(h.plays)} 次播放 / ${fmtInt(h.users)} 人"></div>`;
     }).join('');
-    axis.innerHTML = d.hours.map(h => `<span>${h.hour % 3 === 0 ? h.hour : ''}</span>`).join('');
+    // 窄屏刻度每 4 小时一格，宽屏每 3 小时一格，避免手机端数字挤在一起
+    const _step = window.innerWidth <= 767 ? 4 : 3;
+    axis.innerHTML = d.hours.map(h => `<span>${h.hour % _step === 0 ? h.hour : ''}</span>`).join('');
     document.getElementById('peak-hour').textContent = d.peak_hour;
 }
 
