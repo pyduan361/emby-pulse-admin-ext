@@ -13269,3 +13269,31 @@ class JasmineV3LayoutTest(unittest.TestCase):
                   'id="edit-policy-toggles"', 'id="edit-stream-scope"',
                   'id="edit-concurrent-scope"', 'id="edit-disabled-scope"'):
             self.assertIn(k, tpl, k)
+
+    def test_users_edit_modal_drawer_light_paper(self):
+        css = self._read("static", "css", "layout_v3.css")
+        for k in ("width: 486px;", "--j-paper: #F3EEE2;", "justify-content: flex-end !important;",
+                  "border-left: 1px solid var(--j-line) !important;", "@keyframes edSlideIn",
+                  ".edit-target {", ".edit-targets-row", ".edit-notice-retry", ".edit-foot-hint",
+                  ".ed-block", ".ed-input", ".ed-ava-fallback", ".ed-lib-item",
+                  "#edit-user-modal > .edit-sheet::before", "@keyframes edSheetUp",
+                  "#edit-user-modal .peer:checked + div { background-color: #26302a !important; }"):
+            self.assertIn(k, css, k)
+        tpl = self._read("templates", "users.html")
+        a = tpl.index('<div id="edit-user-modal"')
+        b = tpl.index('<div id="invite-modal"')
+        seg = tpl[a:b]
+        # 失败红条移到页签之外（常驻可见）并带重试按钮
+        self.assertLess(seg.index('id="edit-policy-notice"'), seg.index('id="edit-tab-basic"'))
+        self.assertIn('class="edit-notice-retry" onclick="submitEditUser()"', seg)
+        for k in ('id="edit-target-val"', 'id="edit-head-eyebrow"', 'id="edit-foot-hint"',
+                  'id="edit-head-ava-fb"', 'id="edit-head-ava-img"'):
+            self.assertIn(k, seg, k)
+        # 固定浅色纸感：弹窗内表单与库列表去掉暗色变体类，避免暗色主题下字看不清
+        for gone in ("dark:bg-apple-hoverDark", "dark:border-white/10", "dark:text-gray-", "dark:bg-black/20"):
+            self.assertNotIn(gone, seg, gone)
+        # 底部改动摘要与提交口径一致
+        for k in ("function _editChangedCount()", "function _updateEditFoot()",
+                  "em.addEventListener('input', _updateEditFoot)", "保存 ' + n + ' 项改动",
+                  "仅写入这 "):
+            self.assertIn(k, tpl, k)

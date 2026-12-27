@@ -347,6 +347,10 @@
 <div id="edit-user-modal" class="ep-modal-dvh fixed inset-0 z-[100] hidden items-center justify-center h-screen w-screen bg-black/50 backdrop-blur-sm px-4 py-6">
     <div class="edit-sheet bg-white dark:bg-apple-cardDark rounded-2xl shadow-2xl w-full max-w-md flex flex-col max-h-[90vh] transform transition-all border border-gray-100 dark:border-white/5">
         <div class="edit-head shrink-0">
+            <div class="edit-head-top">
+                <div class="edit-eyebrow"><i class="dot"></i><span id="edit-head-eyebrow">EDIT USER · 常规</span></div>
+                <button type="button" onclick="closeEditUserModal()" class="ml-auto edit-close" aria-label="关闭弹窗" title="关闭"><i class="fa-solid fa-xmark"></i></button>
+            </div>
             <div class="edit-head-id">
                 <span class="edit-head-ava" aria-hidden="true">
                     <span id="edit-head-ava-fb">?</span>
@@ -357,7 +361,18 @@
                     <div class="edit-head-sub"><span id="edit-head-sub-txt">—</span></div>
                 </div>
             </div>
-            <button type="button" onclick="closeEditUserModal()" class="ml-auto edit-close" aria-label="关闭弹窗" title="关闭"><i class="fa-solid fa-xmark"></i></button>
+            <div class="edit-target">
+                <span class="edit-target-ic"><i class="fa-solid fa-server"></i></span>
+                <div class="edit-target-main">
+                    <div class="edit-target-k">写入目标</div>
+                    <div class="edit-target-v" id="edit-target-val">常规 Emby</div>
+                </div>
+                <div class="edit-target-r">仅更新改动的字段<br><span>保存时与最新策略合并</span></div>
+                <div class="edit-targets-row">
+                    <span class="edit-targets-chips" id="edit-target-chips"></span>
+                    <p class="edit-targets-hint" id="edit-targets-hint">通用账号同时写入常规与追新，仅更新改动的字段。</p>
+                </div>
+            </div>
         </div>
         <div class="edit-tabsbar shrink-0">
             <div class="edit-tabs" role="tablist">
@@ -366,151 +381,153 @@
                 <button type="button" onclick="switchEditTab('policy')" id="tab-btn-policy" class="edit-tab" role="tab">Emby 权限</button>
             </div>
         </div>
+        <div id="edit-policy-notice" class="edit-notice hidden" role="alert">
+            <i class="fa-solid fa-triangle-exclamation"></i>
+            <div class="edit-notice-txt">
+                <b id="edit-policy-notice-title"></b>
+                <p id="edit-policy-notice-detail"></p>
+            </div>
+            <button type="button" class="edit-notice-retry" onclick="submitEditUser()"><i class="fa-solid fa-rotate-right"></i> 重试</button>
+        </div>
         <input type="hidden" id="edit-userid">
         <div class="p-6 overflow-y-auto mac-scrollbar flex-1 bg-gray-50/30 dark:bg-black/10">
-            <div id="edit-tab-basic" class="block space-y-6">
-                <div class="flex flex-col items-center pb-6 border-b border-gray-100 dark:border-white/5">
-                    <div class="relative group mb-4">
-                        <div id="edit-avatar-fallback" class="w-24 h-24 rounded-full border-4 border-white dark:border-apple-hoverDark shadow-xl bg-brand-500 text-white flex items-center justify-center text-[28px] font-bold uppercase overflow-hidden">?</div>
-                        <img id="edit-avatar-preview" src="" style="display:none" class="absolute inset-0 w-24 h-24 rounded-full border-4 border-white dark:border-apple-hoverDark shadow-xl object-cover bg-gray-100 dark:bg-gray-800" onerror="this.style.display='none'">
-                        <input type="file" id="edit-avatar-file" accept="image/*" class="hidden" onchange="previewFileAvatar()">
-                    </div>
-                    <div class="flex gap-2 mb-4">
-                        <button onclick="generateRandomAvatar()" class="px-3 py-1.5 bg-gray-100 dark:bg-apple-hoverDark text-gray-600 dark:text-gray-300 font-medium text-xs rounded-lg hover:bg-gray-200 dark:hover:bg-apple-activeDark transition shadow-sm"><i class="fa-solid fa-dice mr-1"></i> 随机生成</button>
-                        <button onclick="document.getElementById('edit-avatar-file').click()" class="px-3 py-1.5 bg-gray-100 dark:bg-apple-hoverDark text-gray-600 dark:text-gray-300 font-medium text-xs rounded-lg hover:bg-gray-200 dark:hover:bg-apple-activeDark transition shadow-sm"><i class="fa-solid fa-upload mr-1"></i> 上传图片</button>
-                    </div>
-                    <div class="grid grid-cols-4 gap-4 mt-2">
-                        <img onclick="setAvatarPreset('micah')" src="https://api.dicebear.com/9.x/micah/png?seed=Felix" class="w-10 h-10 rounded-full cursor-pointer hover:scale-110 transition border border-gray-200/50 dark:border-white/10 shadow-sm">
-                        <img onclick="setAvatarPreset('bottts')" src="https://api.dicebear.com/9.x/bottts/png?seed=Zoe" class="w-10 h-10 rounded-full cursor-pointer hover:scale-110 transition border border-gray-200/50 dark:border-white/10 shadow-sm">
-                        <img onclick="setAvatarPreset('avataaars')" src="https://api.dicebear.com/9.x/avataaars/png?seed=Jack" class="w-10 h-10 rounded-full cursor-pointer hover:scale-110 transition border border-gray-200/50 dark:border-white/10 shadow-sm">
-                        <img onclick="setAvatarPreset('notionists')" src="https://api.dicebear.com/9.x/notionists/png?seed=Abby" class="w-10 h-10 rounded-full cursor-pointer hover:scale-110 transition border border-gray-200/50 dark:border-white/10 shadow-sm">
-                        <img onclick="setAvatarPreset('fun-emoji')" src="https://api.dicebear.com/9.x/fun-emoji/png?seed=Leo" class="w-10 h-10 rounded-full cursor-pointer hover:scale-110 transition border border-gray-200/50 dark:border-white/10 shadow-sm">
-                        <img onclick="setAvatarPreset('lorelei')" src="https://api.dicebear.com/9.x/lorelei/png?seed=Sasha" class="w-10 h-10 rounded-full cursor-pointer hover:scale-110 transition border border-gray-200/50 dark:border-white/10 shadow-sm">
-                        <img onclick="setAvatarPreset('open-peeps')" src="https://api.dicebear.com/9.x/open-peeps/png?seed=Sam" class="w-10 h-10 rounded-full cursor-pointer hover:scale-110 transition border border-gray-200/50 dark:border-white/10 shadow-sm">
-                        <img onclick="setAvatarPreset('adventurer')" src="https://api.dicebear.com/9.x/adventurer/png?seed=Max" class="w-10 h-10 rounded-full cursor-pointer hover:scale-110 transition border border-gray-200/50 dark:border-white/10 shadow-sm">
+            <div id="edit-tab-basic" class="block space-y-3">
+                <div class="ed-block">
+                    <div class="ed-sec-title">头像</div>
+                    <div class="ed-ava-row">
+                        <div class="relative" style="flex:0 0 auto">
+                            <div id="edit-avatar-fallback" class="ed-ava-fallback">?</div>
+                            <img id="edit-avatar-preview" src="" style="display:none" class="ed-ava-preview" onerror="this.style.display='none'">
+                            <input type="file" id="edit-avatar-file" accept="image/*" class="hidden" onchange="previewFileAvatar()">
+                        </div>
+                        <div class="ed-ava-side">
+                            <div class="ed-ava-btns">
+                                <button type="button" onclick="generateRandomAvatar()" class="ed-mini-btn"><i class="fa-solid fa-dice"></i> 随机生成</button>
+                                <button type="button" onclick="document.getElementById('edit-avatar-file').click()" class="ed-mini-btn"><i class="fa-solid fa-upload"></i> 上传图片</button>
+                            </div>
+                            <div class="ed-ava-presets">
+                                <img onclick="setAvatarPreset('micah')" src="https://api.dicebear.com/9.x/micah/png?seed=Felix" alt="">
+                                <img onclick="setAvatarPreset('bottts')" src="https://api.dicebear.com/9.x/bottts/png?seed=Zoe" alt="">
+                                <img onclick="setAvatarPreset('avataaars')" src="https://api.dicebear.com/9.x/avataaars/png?seed=Jack" alt="">
+                                <img onclick="setAvatarPreset('notionists')" src="https://api.dicebear.com/9.x/notionists/png?seed=Abby" alt="">
+                                <img onclick="setAvatarPreset('fun-emoji')" src="https://api.dicebear.com/9.x/fun-emoji/png?seed=Leo" alt="">
+                                <img onclick="setAvatarPreset('lorelei')" src="https://api.dicebear.com/9.x/lorelei/png?seed=Sasha" alt="">
+                                <img onclick="setAvatarPreset('open-peeps')" src="https://api.dicebear.com/9.x/open-peeps/png?seed=Sam" alt="">
+                                <img onclick="setAvatarPreset('adventurer')" src="https://api.dicebear.com/9.x/adventurer/png?seed=Max" alt="">
+                            </div>
+                        </div>
                     </div>
                 </div>
-                <div class="space-y-4">
-                    <div>
-                        <label class="block text-[11px] font-bold text-gray-500 mb-1.5 uppercase tracking-wider">当前用户名</label>
-                        <input type="text" id="edit-username" class="w-full px-4 py-2.5 rounded-xl border border-transparent bg-gray-100/50 dark:bg-black/20 text-gray-500 cursor-not-allowed text-[13px]" disabled>
+
+                <div class="ed-block">
+                    <div class="ed-sec-title">账号资料</div>
+                    <div class="ed-field">
+                        <label for="edit-username">当前用户名</label>
+                        <input type="text" id="edit-username" class="ed-input" disabled>
                     </div>
-                    <div>
-                        <label class="block text-[11px] font-bold text-gray-500 mb-1.5 uppercase tracking-wider">用户备注 (选填) <span class="text-[10px] font-medium normal-case text-gray-400">（账号通用）</span></label>
-                        <input type="text" id="edit-remark" class="w-full px-4 py-2.5 rounded-xl border border-gray-200/80 dark:border-white/10 bg-white dark:bg-black/20 focus:ring-2 focus:ring-brand-500 outline-none transition-all text-[13px] shadow-sm" placeholder="添加备注，仅管理员可见...">
+                    <div class="ed-field">
+                        <label for="edit-remark">用户备注（选填） <span class="ed-sub">账号通用</span></label>
+                        <input type="text" id="edit-remark" class="ed-input" placeholder="添加备注，仅管理员可见...">
                     </div>
-                    <div class="grid grid-cols-2 gap-4">
-                        <div>
-                            <label class="block text-[11px] font-bold text-gray-500 mb-1.5 uppercase tracking-wider">每月求片额度 <span class="text-[10px] font-medium normal-case text-gray-400">（账号通用）</span></label>
-                            <input type="number" id="edit-req-quota" class="w-full px-4 py-2.5 rounded-xl border border-gray-200/80 dark:border-white/10 bg-white dark:bg-black/20 focus:ring-2 focus:ring-brand-500 outline-none transition-all text-[13px] shadow-sm" placeholder="留空 = 不限；0 = 禁止求片">
-                            <div class="text-[10px] text-gray-400 mt-1">-1 / 留空 = 不限 · 0 = 不允许求片 · N = 剩余 N 次</div>
+                    <div class="ed-grid2">
+                        <div class="ed-field">
+                            <label for="edit-req-quota">每月求片额度 <span class="ed-sub">账号通用</span></label>
+                            <input type="number" id="edit-req-quota" class="ed-input" placeholder="留空 = 不限；0 = 禁止求片">
+                            <div class="ed-hint">-1 / 留空 = 不限 · 0 = 不允许求片 · N = 剩余 N 次</div>
                         </div>
-                        <div>
-                            <label class="block text-[11px] font-bold text-gray-500 mb-1.5 uppercase tracking-wider">当前余额（茉莉币） <span class="text-[10px] font-medium normal-case text-gray-400">（账号通用）</span></label>
-                            <div class="w-full px-4 py-2.5 rounded-xl border border-gray-200/80 dark:border-white/10 bg-gray-50 dark:bg-black/20 text-[13px] font-bold text-gray-800 dark:text-gray-100 shadow-inner"><span id="edit-points">—</span></div>
+                        <div class="ed-field">
+                            <label>当前余额（茉莉币） <span class="ed-sub">账号通用</span></label>
+                            <div class="ed-static"><span id="edit-points">—</span></div>
                         </div>
                     </div>
-                    <div>
-                        <label class="block text-[11px] font-bold text-gray-500 mb-1.5 uppercase tracking-wider">赠送茉莉币（本次） <span class="text-[10px] font-medium normal-case text-gray-400">（账号通用）</span></label>
-                        <input type="number" id="edit-gift-points" class="w-full px-4 py-2.5 rounded-xl border border-gray-200/80 dark:border-white/10 bg-white dark:bg-black/20 focus:ring-2 focus:ring-brand-500 outline-none transition-all text-[13px] shadow-sm" placeholder="留空或 0 = 本次不赠送；负数可扣减">
-                        <div class="text-[10px] text-gray-400 mt-1">保存时同步记入茉莉币流水并站内通知用户；余额通过本次赠送追加，不直接覆盖上面显示的余额。</div>
+                    <div class="ed-field">
+                        <label for="edit-gift-points">赠送茉莉币（本次） <span class="ed-sub">账号通用</span></label>
+                        <input type="number" id="edit-gift-points" class="ed-input" placeholder="留空或 0 = 本次不赠送；负数可扣减">
+                        <div class="ed-hint">保存时同步记入茉莉币流水并站内通知用户；余额通过本次赠送追加，不直接覆盖上面显示的余额。</div>
                     </div>
-                    <div class="p-4 rounded-xl border border-gray-200/80 dark:border-white/10 bg-gray-50/50 dark:bg-black/20">
-                        <div class="text-[13px] font-bold text-gray-800 dark:text-gray-100"><i class="fa-solid fa-user mr-1 text-brand-500"></i>Emby 账号</div>
-                        <div class="flex flex-wrap items-center gap-x-4 gap-y-1 mt-2 text-[12px] text-gray-500">
-                            <span>Emby 用户名：<b id="edit-emby-name" class="text-gray-800 dark:text-gray-100">—</b></span>
-                            <span>Emby 用户 ID：<code id="edit-emby-id" class="font-mono text-[11px] text-gray-700 dark:text-gray-300">—</code></span>
-                        </div>
-                        <div class="mt-1.5 text-[10.5px] text-gray-400" style="line-height:1.6">播放 / 访问 / 家长控制 / 主屏幕等 Emby 权限在「Emby 权限」页签配置，保存后写入该用户的 Emby 策略。</div>
+                </div>
+
+                <div class="ed-block">
+                    <div class="ed-sec-title">Emby 账号</div>
+                    <div class="ed-kv">
+                        <span>Emby 用户名：<b id="edit-emby-name">—</b></span>
+                        <span>Emby 用户 ID：<code id="edit-emby-id">—</code></span>
                     </div>
-                    <div class="p-4 rounded-xl border border-brand-200/70 dark:border-brand-500/30 bg-brand-50/50 dark:bg-brand-500/5">
-                        <div class="text-[13px] font-bold text-gray-800 dark:text-gray-100 flex items-center justify-between">
-                            <span><i class="fa-solid fa-layer-group mr-1 text-brand-500"></i>所在 Emby</span>
-                            <span id="edit-emby-status-badge" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-brand-100 text-brand-700 dark:bg-brand-500/20 dark:text-brand-300">—</span>
-                        </div>
-                        <div class="mt-2.5 space-y-2" id="edit-emby-members">
-                            <label class="flex items-center justify-between p-2.5 bg-white dark:bg-black/20 rounded-lg border border-gray-100 dark:border-white/10 cursor-pointer">
-                                <span class="text-[12px] font-bold text-gray-700 dark:text-gray-200"><i class="fa-solid fa-server mr-1 text-brand-500"></i>常规 Emby</span>
-                                <input type="checkbox" id="edit-emby1" class="w-4 h-4 rounded text-brand-500 cursor-pointer">
-                            </label>
-                            <label class="flex items-center justify-between p-2.5 bg-white dark:bg-black/20 rounded-lg border border-gray-100 dark:border-white/10 cursor-pointer">
-                                <span class="text-[12px] font-bold text-gray-700 dark:text-gray-200"><i class="fa-solid fa-server mr-1 text-emerald-500"></i>追新 Emby</span>
-                                <input type="checkbox" id="edit-emby2" class="w-4 h-4 rounded text-brand-500 cursor-pointer">
-                            </label>
-                        </div>
-                        <div class="mt-2 text-[10.5px] text-gray-400 leading-relaxed">所在 Emby 属于账号级归属：勾选但不存在会自动用当前用户名在该台 Emby 注册并同步面板权益；已存在则直接关联；取消勾选保存后会删除该台 Emby 中的同名账号。配置按用户所属类别保存：通用账号同时写入两台，常规 / 追新仅写入对应那台。</div>
+                    <div class="ed-hint" style="margin-top:6px">播放 / 访问 / 家长控制 / 主屏幕等 Emby 权限在「Emby 权限」页签配置，保存后写入该用户的 Emby 策略。</div>
+                </div>
+
+                <div class="ed-block">
+                    <div class="ed-sec-title" style="display:flex;align-items:center;gap:8px">所在 Emby<span id="edit-emby-status-badge" class="ed-tag" style="margin-left:auto">—</span></div>
+                    <div class="ed-members" id="edit-emby-members">
+                        <label class="ed-check-row">
+                            <b><i class="fa-solid fa-server" style="color:var(--j-leaf)"></i>常规 Emby</b>
+                            <input type="checkbox" id="edit-emby1" class="ed-cb">
+                        </label>
+                        <label class="ed-check-row">
+                            <b><i class="fa-solid fa-server" style="color:var(--j-amber)"></i>追新 Emby</b>
+                            <input type="checkbox" id="edit-emby2" class="ed-cb">
+                        </label>
                     </div>
-                    <div>
-                        <label class="block text-[11px] font-bold text-gray-500 mb-1.5 uppercase tracking-wider">重置密码 <span class="text-[10px] font-medium normal-case text-gray-400">（常规 / 追新两台同步）</span></label>
-                        <input type="password" id="edit-password" autocomplete="new-password" class="w-full px-4 py-2.5 rounded-xl border border-gray-200/80 dark:border-white/10 bg-white dark:bg-black/20 focus:ring-2 focus:ring-brand-500 outline-none transition-all text-[13px] shadow-sm" placeholder="如需修改请输入新密码，否则留空">
+                    <div class="ed-hint" style="margin-top:8px">所在 Emby 属于账号级归属：勾选但不存在会自动用当前用户名在该台 Emby 注册并同步面板权益；已存在则直接关联；取消勾选保存后会删除该台 Emby 中的同名账号。配置按用户所属类别保存：通用账号同时写入两台，常规 / 追新仅写入对应那台。</div>
+                </div>
+
+                <div class="ed-block">
+                    <div class="ed-sec-title">登录与状态</div>
+                    <div class="ed-field">
+                        <label for="edit-password">重置密码 <span class="ed-sub">常规 / 追新两台同步</span></label>
+                        <input type="password" id="edit-password" autocomplete="new-password" class="ed-input" placeholder="如需修改请输入新密码，否则留空">
                     </div>
-                    <div class="grid grid-cols-2 gap-4">
-                        <div>
-                            <label class="block text-[11px] font-bold text-gray-500 mb-1.5 uppercase tracking-wider">账号状态 <span id="edit-disabled-scope" class="text-[10px] font-medium normal-case text-brand-500">（常规独立）</span></label>
-                            <select id="edit-disabled" class="w-full px-3 py-2.5 rounded-xl border border-gray-200/80 dark:border-white/10 bg-white dark:bg-black/20 focus:ring-2 focus:ring-brand-500 outline-none cursor-pointer transition-all text-[13px] shadow-sm">
+                    <div class="ed-grid2">
+                        <div class="ed-field">
+                            <label for="edit-disabled">账号状态 <span id="edit-disabled-scope" class="ed-sub">（常规独立）</span></label>
+                            <select id="edit-disabled" class="ed-input">
                                 <option value="false">✅ 活跃正常</option>
                                 <option value="true">🚫 禁止访问</option>
                             </select>
                         </div>
-                        <div>
-                            <label class="block text-[11px] font-bold text-gray-500 mb-1.5 uppercase tracking-wider">到期日期 <span class="text-[10px] font-medium normal-case text-gray-400">（账号通用）</span></label>
-                            <input type="date" id="edit-expire" class="w-full px-3 py-2.5 rounded-xl border border-gray-200/80 dark:border-white/10 bg-white dark:bg-black/20 focus:ring-2 focus:ring-brand-500 outline-none transition-all text-[13px] shadow-sm">
+                        <div class="ed-field">
+                            <label for="edit-expire">到期日期 <span class="ed-sub">账号通用</span></label>
+                            <input type="date" id="edit-expire" class="ed-input">
                         </div>
                     </div>
                 </div>
             </div>
 
-            <div id="edit-tab-library" class="hidden space-y-5">
-                <div class="bg-brand-50/50 dark:bg-brand-500/5 p-5 rounded-xl border border-brand-100 dark:border-brand-500/10">
-                    <div class="flex items-center justify-between mb-3">
-                        <label class="block text-[13px] font-bold text-brand-600 dark:text-brand-400">一键镜像全量策略</label>
-                        <i class="fa-solid fa-wand-magic-sparkles text-brand-400"></i>
+            <div id="edit-tab-library" class="hidden space-y-3">
+                <div class="ed-block">
+                    <div class="ed-sec-title">一键镜像全量策略</div>
+                    <div class="ed-tpl-row">
+                        <select id="edit-template-select" class="ed-input"></select>
+                        <button type="button" onclick="applyEditTemplate()" id="apply-template-btn" class="ed-ink-btn">获取预设</button>
                     </div>
-                    <div class="flex gap-2 mb-4">
-                        <select id="edit-template-select" class="flex-1 px-3 py-2 rounded-xl border border-gray-200/80 dark:border-white/10 bg-white dark:bg-apple-hoverDark focus:ring-2 focus:ring-brand-500 outline-none text-[13px] cursor-pointer shadow-sm"></select>
-                        <button onclick="applyEditTemplate()" id="apply-template-btn" class="px-4 py-2 bg-gray-800 dark:bg-gray-200 hover:bg-gray-900 dark:hover:bg-white text-white dark:text-black rounded-xl text-[13px] font-bold transition shadow-md active:scale-95 whitespace-nowrap">获取预设</button>
-                    </div>
-                    <div class="flex flex-wrap gap-x-4 gap-y-2 px-1">
-                        <label class="flex items-center gap-1.5 text-[11px] font-bold text-brand-600 dark:text-brand-400 cursor-pointer"><input type="checkbox" id="apply-opt-lib" checked class="w-4 h-4 rounded text-brand-600 focus:ring-brand-500"> 媒体库</label>
-                        <label class="flex items-center gap-1.5 text-[11px] font-bold text-brand-600 dark:text-brand-400 cursor-pointer"><input type="checkbox" id="apply-opt-pol" checked class="w-4 h-4 rounded text-brand-600 focus:ring-brand-500"> 杂项策略</label>
-                        <label class="flex items-center gap-1.5 text-[11px] font-bold text-brand-600 dark:text-brand-400 cursor-pointer"><input type="checkbox" id="apply-opt-par" checked class="w-4 h-4 rounded text-brand-600 focus:ring-brand-500"> 年龄分级</label>
+                    <div class="ed-opts">
+                        <label><input type="checkbox" id="apply-opt-lib" checked> 媒体库</label>
+                        <label><input type="checkbox" id="apply-opt-pol" checked> 杂项策略</label>
+                        <label><input type="checkbox" id="apply-opt-par" checked> 年龄分级</label>
                     </div>
                 </div>
 
-                <label class="flex items-center justify-between p-4 border border-gray-200/80 dark:border-white/10 bg-white dark:bg-apple-cardDark rounded-xl cursor-pointer hover:bg-gray-50 dark:hover:bg-apple-hoverDark transition-all shadow-sm">
+                <label class="ed-check-row ed-check-card">
                     <div>
-                        <div class="text-[13px] font-bold text-gray-800 dark:text-gray-100">开通所有媒体库访问权</div>
-                        <div class="text-[11px] text-gray-500 mt-1">自动获得全部库权限</div>
+                        <b>开通所有媒体库访问权</b>
+                        <div class="ed-hint">自动获得全部库权限</div>
                     </div>
-                    <div class="relative">
+                    <div class="relative" style="flex:0 0 auto">
                         <input type="checkbox" id="edit-enable-all" class="sr-only peer" onchange="toggleLibraryCheckboxes()">
-                        <div class="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-brand-500"></div>
+                        <div class="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all"></div>
                     </div>
                 </label>
-                <div>
-                    <div class="flex items-center justify-between mb-3">
-                        <label class="text-[11px] font-bold text-gray-500 uppercase tracking-wider">指定访问权限 (白名单)</label>
-                        <button onclick="clearSubFolders()" id="clear-sub-btn" class="text-[10px] text-brand-500 hover:text-brand-600 bg-brand-50 dark:bg-brand-500/10 px-2 py-1 rounded-md transition-all font-bold"><i class="fa-solid fa-broom mr-1"></i>重置子文件夹限制</button>
+
+                <div class="ed-block">
+                    <div class="ed-head-row">
+                        <div class="ed-sec-title" style="margin:0">指定访问权限（白名单）</div>
+                        <button type="button" onclick="clearSubFolders()" id="clear-sub-btn" class="ed-link-btn"><i class="fa-solid fa-broom"></i> 重置子文件夹限制</button>
                     </div>
-                    <div id="edit-library-list" class="grid grid-cols-1 sm:grid-cols-2 gap-2 bg-white dark:bg-apple-cardDark p-3 rounded-xl border border-gray-200/80 dark:border-white/10 shadow-sm max-h-64 overflow-y-auto mac-scrollbar"></div>
+                    <div id="edit-library-list" class="ed-lib-list"></div>
                 </div>
             </div>
 
-            <div id="edit-tab-policy" class="hidden space-y-4">
-                <div id="edit-policy-notice" class="edit-notice hidden" role="alert">
-                    <i class="fa-solid fa-triangle-exclamation"></i>
-                    <div>
-                        <b id="edit-policy-notice-title"></b>
-                        <p id="edit-policy-notice-detail"></p>
-                    </div>
-                </div>
-
-                <div class="edit-targets">
-                    <span class="edit-targets-label">写入目标</span>
-                    <span class="edit-targets-chips" id="edit-target-chips"></span>
-                    <p class="edit-targets-hint" id="edit-targets-hint">通用账号同时写入常规与追新，仅更新改动的字段。</p>
-                </div>
-
+            <div id="edit-tab-policy" class="hidden space-y-3">
                 <div id="edit-policy-toggles"></div>
 
                 <div class="pv-group">
@@ -550,15 +567,16 @@
                     </div>
                     <div class="relative" style="flex:0 0 auto">
                         <input type="checkbox" id="edit-is-vip" class="sr-only peer">
-                        <div class="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-brand-500"></div>
+                        <div class="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all"></div>
                     </div>
                 </label>
             </div>
         </div>
 
-<div class="p-5 border-t border-gray-100 dark:border-white/5 flex flex-wrap justify-end gap-3 shrink-0 bg-white dark:bg-apple-cardDark rounded-b-2xl shadow-[0_-4px_10px_rgba(0,0,0,0.02)]">
-            <button onclick="closeEditUserModal()" class="px-5 py-2.5 bg-gray-100 dark:bg-apple-hoverDark text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-apple-activeDark rounded-xl font-bold text-[13px] transition-colors">取消</button>
-            <button onclick="submitEditUser()" id="save-user-btn" class="px-8 py-2.5 bg-brand-500 hover:bg-brand-600 text-white rounded-xl font-bold text-[13px] shadow-md active:scale-95 transition-all"><span id="save-user-text">保存配置</span></button>
+<div class="edit-foot p-5 border-t border-gray-100 dark:border-white/5 flex flex-wrap justify-end gap-3 shrink-0 bg-white dark:bg-apple-cardDark rounded-b-2xl shadow-[0_-4px_10px_rgba(0,0,0,0.02)]">
+            <div class="edit-foot-hint" id="edit-foot-hint"><i class="dot"></i>未检测到改动 · 保存不会覆盖未修改的字段</div>
+            <button type="button" onclick="closeEditUserModal()" class="edit-btn-ghost px-5 py-2.5 rounded-xl font-bold text-[13px] transition-colors">取消</button>
+            <button type="button" onclick="submitEditUser()" id="save-user-btn" class="px-8 py-2.5 rounded-xl font-bold text-[13px] transition-all"><span id="save-user-text">保存配置</span></button>
         </div>
     </div>
 </div>
@@ -688,7 +706,7 @@ const POLICY_GROUPS = [
 function policyToggleMarkup(t) {
     return `<label class="pv-row">
         <div><b>${t[3]}</b><small>${t[4]}</small></div>
-        <div class="relative" style="flex:0 0 auto"><input type="checkbox" id="${t[0]}" class="sr-only peer"><div class="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-brand-500"></div></div>
+        <div class="relative" style="flex:0 0 auto"><input type="checkbox" id="${t[0]}" class="sr-only peer"><div class="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-brand-500"></div></div>
     </label>`;
 }
 function renderPolicyTogles() {
@@ -731,6 +749,11 @@ document.addEventListener('DOMContentLoaded', function() {
     renderPolicyTogles();
     loadLibraries();
     loadUsers();
+    const em = document.getElementById('edit-user-modal');
+    if (em) {
+        em.addEventListener('input', _updateEditFoot);
+        em.addEventListener('change', _updateEditFoot);
+    }
 });
 
 async function openInviteManageModal() {
@@ -1707,8 +1730,18 @@ function _updateEditHead() {
     const un = document.getElementById('edit-username');
     const nm = String((un && un.value) || '').trim() || '—';
     const cat = editCategory || 'regular';
-    const lbl = cat === 'common' ? '通用账号' : ((CATEGORY_LABELS[cat] || '常规') + '账号');
-    sub.textContent = nm + ' · ' + lbl;
+    const short = CATEGORY_LABELS[cat] || '常规';
+    const lbl = short + '账号';
+    const eidEl = document.getElementById('edit-emby-id');
+    const eid = String((eidEl && eidEl.textContent) || '').trim();
+    sub.textContent = nm + ' · ' + lbl + ((eid && eid !== '—') ? (' · ID ' + eid) : '');
+    const eb = document.getElementById('edit-head-eyebrow');
+    if (eb) eb.textContent = 'EDIT USER · ' + short;
+    const tv = document.getElementById('edit-target-val');
+    if (tv) {
+        tv.textContent = cat === 'common' ? 'Emby1 + Emby2 · 常规 + 追新'
+            : (cat === 'fresh' ? 'Emby2 · 追新' : 'Emby1 · 常规');
+    }
 }
 
 function _syncEditHeadAvatar() {
@@ -1779,6 +1812,59 @@ function _showEditPolicyFailure(pf) {
         detail.textContent = fails.join('；') + '。请检查对应 Emby 是否可达，稍后重试保存。';
     }
     box.classList.remove('hidden');
+}
+
+// 底部改动摘要：与 submitEditUser 的差异提交口径保持一致，仅统计真正会提交的字段
+function _editChangedCount() {
+    const base = editBaseState;
+    if (!base) return 0;
+    let cur;
+    try { cur = _editFormState(); } catch (e) { return 0; }
+    const normQuota = v => {
+        const s0 = String(v == null ? '' : v).trim();
+        if (s0 === '') return -1;
+        const n = parseInt(s0, 10);
+        return isNaN(n) ? -1 : n;
+    };
+    const normTags = v => String(v || '').split(/[,，\s]+/).map(x => x.trim()).filter(Boolean).join(',');
+    const arrKey = a => JSON.stringify((a || []).map(String).slice().sort());
+    const numOr = (v, d) => { const n = parseInt(v, 10); return isNaN(n) ? d : n; };
+    const str = v => String(v == null ? '' : v).trim();
+    let n = 0;
+    if (String(cur.is_disabled) !== String(base.is_disabled)) n++;
+    if (!!cur.enable_all !== !!base.enable_all || arrKey(cur.libs) !== arrKey(base.libs)
+            || arrKey(cur.excluded) !== arrKey(base.excluded)) n++;
+    if (numOr(cur.max_parental_rating, -1) !== numOr(base.max_parental_rating, -1)) n++;
+    if (str(cur.max_concurrent) !== str(base.max_concurrent)) n++;
+    if (str(cur.stream_limit) !== str(base.stream_limit)) n++;
+    if (normTags(cur.blocked_tags) !== normTags(base.blocked_tags)) n++;
+    if (normQuota(cur.req_quota) !== normQuota(base.req_quota)) n++;
+    if (String(cur.expire_date || '') !== String(base.expire_date || '')) n++;
+    if (!!cur.is_vip !== !!base.is_vip) n++;
+    if (String(cur.remark || '').trim() !== String(base.remark || '').trim()) n++;
+    const pwd = document.getElementById('edit-password');
+    if (pwd && String(pwd.value || '').trim()) n++;
+    const gift = document.getElementById('edit-gift-points');
+    if (gift && String(gift.value || '').trim()) n++;
+    const e1 = document.getElementById('edit-emby1');
+    const e2 = document.getElementById('edit-emby2');
+    if ((e1 && !!e1.checked !== !!editOriginIn1) || (e2 && !!e2.checked !== !!editOriginIn2)) n++;
+    POLICY_TOGGLES.forEach(t => { if (!!cur[t[1]] !== !!base[t[1]]) n++; });
+    return n;
+}
+
+function _updateEditFoot() {
+    const n = _editChangedCount();
+    const hint = document.getElementById('edit-foot-hint');
+    if (hint) {
+        hint.innerHTML = n > 0
+            ? '<i class="dot"></i>已修改 <b>' + n + '</b> 项 · 仅写入这 ' + n + ' 项，其余不动'
+            : '<i class="dot"></i>未检测到改动 · 保存不会覆盖未修改的字段';
+    }
+    const label = document.getElementById('save-user-text');
+    if (label && label.textContent !== '保存中...') {
+        label.textContent = n > 0 ? ('保存 ' + n + ' 项改动') : '保存配置';
+    }
 }
 
 function _cloneEditState(st) { return JSON.parse(JSON.stringify(st || {})); }
@@ -1963,6 +2049,7 @@ async function openEditUserModal(uid) {
     }
     if (_stEl && data.EmbyStatus) _stEl.textContent = data.EmbyStatus;
     updateEditScopeUI();
+    _updateEditFoot();
     populateTemplates('edit-template-select', uid);
 }
 
@@ -1972,14 +2059,14 @@ function renderLibraryCheckboxes(user) {
     const enableAll = !!(user && (user.enable_all !== undefined ? user.enable_all : user.EnableAllFolders));
     container.innerHTML = "";
     if (allLibraries.length === 0) {
-        container.innerHTML = '<div class="p-4 text-center text-gray-400 text-xs italic col-span-2">未获取到数据</div>';
+        container.innerHTML = '<div class="ed-lib-empty">未获取到数据</div>';
     } else {
         allLibraries.forEach(lib => {
             const isChecked = enabledFolders.includes(lib.Id) ? 'checked' : '';
             container.innerHTML += `
-                <label class="flex items-center gap-3 p-2.5 bg-gray-50 dark:bg-apple-hoverDark border border-gray-100 dark:border-white/5 rounded-xl cursor-pointer hover:shadow-sm transition-all">
-                    <input type="checkbox" value="${lib.Id}" class="lib-checkbox w-4 h-4 text-brand-500 rounded cursor-pointer" ${isChecked}>
-                    <span class="text-[12px] font-bold text-gray-700 dark:text-gray-300 truncate">${lib.Name}</span>
+                <label class="ed-lib-item">
+                    <input type="checkbox" value="${lib.Id}" class="lib-checkbox" ${isChecked}>
+                    <span>${lib.Name}</span>
                 </label>`;
         });
     }
@@ -2206,7 +2293,8 @@ async function submitEditUser() {
     }
     finally {
         saveBtn.disabled = false;
-        labelSpan.textContent = "保存配置";
+        if (labelSpan) labelSpan.textContent = "保存配置";
+        _updateEditFoot();
     }
 }
 
