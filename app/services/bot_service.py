@@ -266,7 +266,10 @@ class _TgNetwork:
         bad = [ip for ip in uniq if not ok.get(ip)]
         if bad:
             logger.info(f"[Bot网络] 探活淘汰 {len(bad)} 个不可用 IP: {','.join(bad)}")
-        return good + bad
+        # 只要还有可用线路，就把探活失败的 IP 直接移出线路池：留在池子尾部看似
+        # 「兜底」，实际每次新建连接都会按 getaddrinfo 顺序逐个尝试，一个黑洞 IP
+        # 就要白等满 connect timeout（3s），6 个里 4 个不通时单次请求可被拖到 12s+。
+        return good if good else uniq
 
     def refresh(self, force=False):
         now = time.time()
@@ -301,10 +304,16 @@ class _TgNetwork:
 
         不再把 _ts 置 0：之前每次断连都会强制重新走一遍 DoH，线路切换本身
         只要换 IP 顺序即可，保留原线路池有效期能省掉一次 DNS 往返。
+        但整池都轮过一遍仍失败时（全部线路同时不可用），说明池子已过期，
+        置 _ts=0 让下一次连接重新 DoH + 探活，避免在死池上一直打转。
         """
         with self._lock:
             if len(self._ips) > 1:
                 self._ips.append(self._ips.pop(0))
+            self._rot = getattr(self, "_rot", 0) + 1
+            if self._rot >= max(1, len(self._ips)):
+                self._rot = 0
+                self._ts = 0.0
             return self._ips[0] if self._ips else None
 
     def current(self):
@@ -329,12 +338,11 @@ class _TgNetwork:
                 except Exception:
                     ips = []
                 if ips:
-                    out = []
-                    for ip in ips:
-                        out.append((socket.AF_INET, socket.SOCK_STREAM,
-                                    socket.IPPROTO_TCP, "", (ip, port)))
-                    if out:
-                        return out
+                    # 只返回当前主线路这一条：urllib3 会按 getaddrinfo 的返回顺序
+                    # 逐个尝试，把整个线路池都返回出去时，排在后面的坏 IP 每次都要
+                    # 等满 connect timeout；只给一条，失败后由 rotate() 换下一条重试。
+                    return [(socket.AF_INET, socket.SOCK_STREAM,
+                             socket.IPPROTO_TCP, "", (ips[0], port))]
             return orig(host, port, family, type, proto, flags)
 
         socket.getaddrinfo = patched

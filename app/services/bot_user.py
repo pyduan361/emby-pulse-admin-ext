@@ -143,40 +143,67 @@ class _KeyedLocks:
 _REQ_EVENT_LOCKS = _KeyedLocks()
 REBIND_TABLE = "rebind_requests"
 
+# 建表/迁移只做一次（按库路径记）：与 user_gate.ensure_schema / playback_guard
+# 的 _SCHEMA_READY 同一模式；失败不记，下次调用自动重试。
+_BIND_SCHEMA_READY = set()
+_BIND_SCHEMA_LOCK = threading.Lock()
+_REBIND_SCHEMA_READY = set()
+_REBIND_SCHEMA_LOCK = threading.Lock()
+
 
 # ==============================================================
 # 绑定表
 # ==============================================================
 
 def ensure_bind_schema() -> None:
-    """建绑定表。user_id 上加索引，反查用。"""
-    try:
-        conn = sqlite3.connect(DB_PATH, timeout=15)
-        c = conn.cursor()
-        c.execute(
-            f"""CREATE TABLE IF NOT EXISTS {BIND_TABLE} (
-                chat_id   TEXT PRIMARY KEY,
-                user_id   TEXT NOT NULL,
-                username  TEXT,
-                bound_at  TEXT,
-                last_seen TEXT
-            )"""
-        )
-        c.execute(f"CREATE INDEX IF NOT EXISTS idx_bind_uid ON {BIND_TABLE}(user_id)")
-        # Telegram 资料列：username 这一列历史上存的是「Emby 用户名」，不能动它
-        # （8 处代码按它显示/校验）；新增独立列存真实 TG 用户名与昵称。
-        c.execute(f"PRAGMA table_info({BIND_TABLE})")
-        _cols = {r[1] for r in c.fetchall()}
-        for _col, _ddl in (("tg_username", "TEXT"), ("tg_first_name", "TEXT"), ("tg_synced_at", "TEXT"),
-                           # 多 Emby：绑定来源（1=仅常规 / 2=仅追新 / both=两台都有）与当前选中的来源
-                           ("emby_src", "TEXT"), ("active_src", "TEXT"),
-                           ("emby1_id", "TEXT"), ("emby2_id", "TEXT")):
-            if _col not in _cols:
-                c.execute(f"ALTER TABLE {BIND_TABLE} ADD COLUMN {_col} {_ddl}")
-        conn.commit()
-        conn.close()
-    except Exception as e:
-        logger.error(f"[用户命令] 绑定表初始化失败: {e}")
+    """建绑定表。user_id 上加索引，反查用。
+
+    进程内每个库只真正执行一次：原来每次调用都新建 SQLite 连接跑一遍 DDL，
+    而 get_binding() 每条消息要调好几次；宿主机 I/O 抖动时反复开连接/读 schema
+    会明显拖慢消息处理。初始化失败不置 ready，下次调用仍会重试。
+    """
+    key = str(DB_PATH)
+    if key in _BIND_SCHEMA_READY:
+        return
+    with _BIND_SCHEMA_LOCK:
+        if key in _BIND_SCHEMA_READY:
+            return
+        conn = None
+        try:
+            from app.core.database import DB_WRITE_LOCK
+            with DB_WRITE_LOCK:
+                conn = sqlite3.connect(DB_PATH, timeout=15)
+                c = conn.cursor()
+                c.execute(
+                    f"""CREATE TABLE IF NOT EXISTS {BIND_TABLE} (
+                        chat_id   TEXT PRIMARY KEY,
+                        user_id   TEXT NOT NULL,
+                        username  TEXT,
+                        bound_at  TEXT,
+                        last_seen TEXT
+                    )"""
+                )
+                c.execute(f"CREATE INDEX IF NOT EXISTS idx_bind_uid ON {BIND_TABLE}(user_id)")
+                # Telegram 资料列：username 这一列历史上存的是「Emby 用户名」，不能动它
+                # （8 处代码按它显示/校验）；新增独立列存真实 TG 用户名与昵称。
+                c.execute(f"PRAGMA table_info({BIND_TABLE})")
+                _cols = {r[1] for r in c.fetchall()}
+                for _col, _ddl in (("tg_username", "TEXT"), ("tg_first_name", "TEXT"), ("tg_synced_at", "TEXT"),
+                                   # 多 Emby：绑定来源（1=仅常规 / 2=仅追新 / both=两台都有）与当前选中的来源
+                                   ("emby_src", "TEXT"), ("active_src", "TEXT"),
+                                   ("emby1_id", "TEXT"), ("emby2_id", "TEXT")):
+                    if _col not in _cols:
+                        c.execute(f"ALTER TABLE {BIND_TABLE} ADD COLUMN {_col} {_ddl}")
+                conn.commit()
+            _BIND_SCHEMA_READY.add(key)
+        except Exception as e:
+            logger.error(f"[用户命令] 绑定表初始化失败: {e}")
+        finally:
+            try:
+                if conn is not None:
+                    conn.close()
+            except Exception:
+                pass
 
 
 # 进程启动就把 tg_* 三列补上：否则要等到第一条消息进 get_binding 才迁移，
@@ -832,55 +859,72 @@ def ensure_rebind_schema() -> None:
     """换绑审批表。一条申请一行，status: pending / approved / rejected。
 
     记录原绑定与目标新账号；只有管理员审批通过后才把新账号写入 tg_bindings。
+    同样按库路径只初始化一次：函数里的旧申请清理 UPDATE + 唯一索引创建都是写
+    事务，每次调用都跑会在库忙时白等满 busy_timeout，并加剧写锁竞争。
     """
-    try:
-        conn = sqlite3.connect(DB_PATH, timeout=15)
-        conn.execute(
-            f"""CREATE TABLE IF NOT EXISTS {REBIND_TABLE} (
-                id          INTEGER PRIMARY KEY AUTOINCREMENT,
-                chat_id     TEXT NOT NULL,
-                old_user_id TEXT,
-                old_username TEXT,
-                new_user_id TEXT,
-                new_username TEXT,
-                reason      TEXT,
-                status      TEXT DEFAULT 'pending',
-                created_at  TEXT,
-                handled_at  TEXT,
-                handled_by  TEXT
-            )"""
-        )
-        _cols = {r[1] for r in conn.execute(f"PRAGMA table_info({REBIND_TABLE})").fetchall()}
-        for _col, _ddl in (("new_user_id", "TEXT"), ("new_username", "TEXT"),
-                           ("new_weak_pw", "INTEGER DEFAULT 0"),
-                           ("kind", "TEXT DEFAULT 'account'"), ("old_chat_id", "TEXT")):
-            if _col not in _cols:
-                conn.execute(f"ALTER TABLE {REBIND_TABLE} ADD COLUMN {_col} {_ddl}")
-        # 旧版待审申请没有目标新账号，无法直接执行新绑定；升级时统一关闭，避免
-        # 阻塞用户重新提交，也避免管理员误点通过。原绑定保持不变。
-        _legacy_note = "系统升级：旧版换绑申请缺少新账号信息，请重新提交"
-        cur = conn.execute(
-            f"UPDATE {REBIND_TABLE} SET status = 'rejected', handled_at = ?, handled_by = 'system', "
-            f"reason = CASE WHEN COALESCE(reason, '') = '' THEN ? ELSE reason || ' | ' || ? END "
-            f"WHERE status = 'pending' "
-            f"AND (new_user_id IS NULL OR new_user_id = '' OR new_username IS NULL OR new_username = '')",
-            (_now(), _legacy_note, _legacy_note),
-        )
-        if cur.rowcount:
-            logger.warning(f"[换绑] 已关闭 {cur.rowcount} 条旧版待审申请（缺少新账号），用户需重新提交")
-        conn.execute(f"CREATE INDEX IF NOT EXISTS idx_rebind_status ON {REBIND_TABLE}(status)")
+    key = str(DB_PATH)
+    if key in _REBIND_SCHEMA_READY:
+        return
+    with _REBIND_SCHEMA_LOCK:
+        if key in _REBIND_SCHEMA_READY:
+            return
+        conn = None
         try:
-            # 同一 TG 同时只允许一条待审申请，避免重复提交或并发写入多条。
-            conn.execute(
-                f"CREATE UNIQUE INDEX IF NOT EXISTS idx_rebind_one_pending "
-                f"ON {REBIND_TABLE}(chat_id) WHERE status = 'pending'"
-            )
+            from app.core.database import DB_WRITE_LOCK
+            with DB_WRITE_LOCK:
+                conn = sqlite3.connect(DB_PATH, timeout=15)
+                conn.execute(
+                    f"""CREATE TABLE IF NOT EXISTS {REBIND_TABLE} (
+                        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                        chat_id     TEXT NOT NULL,
+                        old_user_id TEXT,
+                        old_username TEXT,
+                        new_user_id TEXT,
+                        new_username TEXT,
+                        reason      TEXT,
+                        status      TEXT DEFAULT 'pending',
+                        created_at  TEXT,
+                        handled_at  TEXT,
+                        handled_by  TEXT
+                    )"""
+                )
+                _cols = {r[1] for r in conn.execute(f"PRAGMA table_info({REBIND_TABLE})").fetchall()}
+                for _col, _ddl in (("new_user_id", "TEXT"), ("new_username", "TEXT"),
+                                   ("new_weak_pw", "INTEGER DEFAULT 0"),
+                                   ("kind", "TEXT DEFAULT 'account'"), ("old_chat_id", "TEXT")):
+                    if _col not in _cols:
+                        conn.execute(f"ALTER TABLE {REBIND_TABLE} ADD COLUMN {_col} {_ddl}")
+                # 旧版待审申请没有目标新账号，无法直接执行新绑定；升级时统一关闭，避免
+                # 阻塞用户重新提交，也避免管理员误点通过。原绑定保持不变。
+                _legacy_note = "系统升级：旧版换绑申请缺少新账号信息，请重新提交"
+                cur = conn.execute(
+                    f"UPDATE {REBIND_TABLE} SET status = 'rejected', handled_at = ?, handled_by = 'system', "
+                    f"reason = CASE WHEN COALESCE(reason, '') = '' THEN ? ELSE reason || ' | ' || ? END "
+                    f"WHERE status = 'pending' "
+                    f"AND (new_user_id IS NULL OR new_user_id = '' OR new_username IS NULL OR new_username = '')",
+                    (_now(), _legacy_note, _legacy_note),
+                )
+                if cur.rowcount:
+                    logger.warning(f"[换绑] 已关闭 {cur.rowcount} 条旧版待审申请（缺少新账号），用户需重新提交")
+                conn.execute(f"CREATE INDEX IF NOT EXISTS idx_rebind_status ON {REBIND_TABLE}(status)")
+                try:
+                    # 同一 TG 同时只允许一条待审申请，避免重复提交或并发写入多条。
+                    conn.execute(
+                        f"CREATE UNIQUE INDEX IF NOT EXISTS idx_rebind_one_pending "
+                        f"ON {REBIND_TABLE}(chat_id) WHERE status = 'pending'"
+                    )
+                except Exception as e:
+                    logger.warning(f"[换绑] 待审唯一索引创建失败（可能已有重复待审）: {e}")
+                conn.commit()
+            _REBIND_SCHEMA_READY.add(key)
         except Exception as e:
-            logger.warning(f"[换绑] 待审唯一索引创建失败（可能已有重复待审）: {e}")
-        conn.commit()
-        conn.close()
-    except Exception as e:
-        logger.error(f"[换绑] 申请表初始化失败: {e}")
+            logger.error(f"[换绑] 申请表初始化失败: {e}")
+        finally:
+            try:
+                if conn is not None:
+                    conn.close()
+            except Exception:
+                pass
 
 
 def _pending_rebind(cid):
@@ -1192,10 +1236,15 @@ def _say_photo(bot, cid, caption: str, platform="tg", keyboard=None):
                     "caption": caption, "parse_mode": "HTML"}
             if keyboard:
                 body["reply_markup"] = keyboard
-            r, err = _tg_api_post("sendPhoto", body, token=token, timeout=(3, 6), retries=1)
+            r, err = _tg_api_post("sendPhoto", body, token=token, timeout=(3, 6), retries=2)
             if err is None and r is not None and getattr(r, "status_code", 0) == 200:
                 return
-            _BANNER_FILE_ID = None  # file_id 失效：重新上传换新的
+            if err is not None:
+                # 网络类失败：上传整张图更慢也更容易再超时，直接退回文本发一次，
+                # 避免「file_id 失败 → 重传整图 → SDK 再传一次 → 文本」串行等 4 轮超时。
+                _say(bot, cid, caption, platform, keyboard)
+                return
+            _BANNER_FILE_ID = None  # file_id 明确失效（业务错误）：重新上传换新的
         path = _banner_path()
         if path:
             try:
@@ -1428,7 +1477,10 @@ _FJ_RESOLVE = {}     # 原始 chat_id -> 解析成功的 chat_id
 _FJ_INFO = {}        # 原始 chat_id -> (ts, {"title","url"})
 _FJ_OK_TTL = 300
 _FJ_NO_TTL = 20
-_FJ_UNKNOWN_TTL = 5
+# 查询失败（unknown）同样按受限处理；缓存 30s 只为避免网络抖动时每条消息都
+# 重新打一次 getChatMember（每次重试可耗 6~12s），手动「我已加入，验证」会
+# 传 force=True 跳过缓存，不影响恢复。
+_FJ_UNKNOWN_TTL = 30
 _FJ_INFO_TTL = 3600
 _FJ_INFO_FAIL_TTL = 600
 _FJ_JOINED_STATUS = {"creator", "administrator", "member"}
@@ -1536,6 +1588,13 @@ def _fj_check3(cid, force=False):
         uid = int(str(cid))
     except Exception:
         uid = str(cid)
+    if not isinstance(uid, int) or uid <= 0:
+        # 群/频道会话的 chat_id 是负数，不是用户 id：拿它当 user_id 去查
+        # getChatMember 必然被 Telegram 拒绝（每次还要白等一轮网络超时）。
+        # 这里直接按 unknown 处理（受限判定与原来一致），不打接口。
+        state, missing, err = "unknown", [], "not_private_chat"
+        _FJ_CACHE[key] = (now, state, tuple(missing), err)
+        return state, missing, err
     missing = []
     had_fail = False
     fail_err = ""

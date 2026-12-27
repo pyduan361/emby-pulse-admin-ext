@@ -12988,3 +12988,99 @@ class PolicyWriteSafetyTest(unittest.TestCase):
         self.assertIn("policy_failed", seg)
         self.assertIn("未能写入", seg)
 
+
+
+class BotResponsivenessBottleneckTest(unittest.TestCase):
+    """Bot 响应慢的几处代码级放大点：线路池、重复建表、群会话成员查询、图片面板回落链。"""
+
+    def test_tgnet_order_drops_dead_ips_when_good_available(self):
+        from app.services.bot_service import tgnet
+        with mock.patch.object(tgnet, "_probe", side_effect=lambda ip: ip == "2.2.2.2"):
+            out = tgnet._order(["1.1.1.1", "2.2.2.2", "3.3.3.3"])
+        self.assertEqual(out, ["2.2.2.2"], "有可用线路时应剔除探活失败的 IP")
+        with mock.patch.object(tgnet, "_probe", return_value=False):
+            out = tgnet._order(["1.1.1.1", "2.2.2.2"])
+        self.assertEqual(out, ["1.1.1.1", "2.2.2.2"], "全部探活失败时保留原池兜底")
+
+    def test_tgnet_getaddrinfo_returns_single_current_ip(self):
+        import socket
+        import requests
+        from app.services.bot_service import tgnet
+        old_ips, old_ts, old_orig = list(tgnet._ips), tgnet._ts, tgnet._orig
+        old_gai, old_post, old_get = socket.getaddrinfo, requests.post, requests.get
+        old_flag = getattr(requests, "_ep_tg_pooled", False)
+        try:
+            tgnet._ips = ["1.1.1.1", "2.2.2.2"]
+            tgnet._ts = time.time() + 99999
+            tgnet._orig = None
+            tgnet.install()
+            out = socket.getaddrinfo("api.telegram.org", 443)
+        finally:
+            socket.getaddrinfo = old_gai
+            requests.post, requests.get = old_post, old_get
+            try:
+                requests._ep_tg_pooled = old_flag
+            except Exception:
+                pass
+            tgnet._ips, tgnet._ts, tgnet._orig = old_ips, old_ts, old_orig
+        self.assertEqual([o[4][0] for o in out], ["1.1.1.1"],
+                         "只应返回当前主线路，避免 urllib3 逐个尝试坏 IP 白等 connect timeout")
+
+    def test_schema_init_runs_once_per_process(self):
+        from app.services import bot_user as B
+        B.ensure_bind_schema()
+        B.ensure_rebind_schema()
+        with mock.patch("app.services.bot_user.sqlite3.connect",
+                        side_effect=AssertionError("建表/迁移不应重复执行")):
+            B.ensure_bind_schema()
+            B.ensure_rebind_schema()
+
+    def test_group_chat_membership_check_skips_telegram_query(self):
+        from app.services import bot_user as B
+        B._FJ_CACHE.clear()
+        try:
+            with mock.patch.object(B, "_fj_enabled", return_value=True), \
+                    mock.patch.object(B, "_fj_chat_list", return_value=[("茉莉群", "4362551388")]), \
+                    mock.patch.object(B, "_fj_status",
+                                      side_effect=AssertionError("群会话 id 不应拿去查 getChatMember")):
+                st, miss, err = B._fj_check3("-1004297836998", force=True)
+        finally:
+            B._FJ_CACHE.clear()
+        self.assertEqual(st, "unknown", "群会话仍按受限处理（fail-closed）")
+        self.assertEqual(err, "not_private_chat")
+        self.assertEqual(miss, [])
+
+    def test_say_photo_network_error_falls_back_to_text_without_reupload(self):
+        from app.services import bot_user as B
+        old_fid = B._BANNER_FILE_ID
+        B._BANNER_FILE_ID = "FID"
+        try:
+            bot = mock.MagicMock()
+            with mock.patch.object(B, "cfg", {"tg_bot_token": "TOK"}), \
+                    mock.patch.object(B, "_edit_active", return_value=None), \
+                    mock.patch.object(B, "_banner_path", return_value=__file__), \
+                    mock.patch.object(B.requests, "post") as rp, \
+                    mock.patch.object(B, "_tg_api_post",
+                                      return_value=(None, ConnectionError("boom"))), \
+                    mock.patch.object(B, "_say") as say:
+                B._say_photo(bot, "42", "hi", "tg", None)
+            rp.assert_not_called()
+            say.assert_called_once()
+        finally:
+            B._BANNER_FILE_ID = old_fid
+
+
+class BotNetworkRotateCycleTest(unittest.TestCase):
+    def test_rotate_resets_pool_ttl_only_after_full_cycle(self):
+        from app.services.bot_service import tgnet
+        old_ips, old_ts, old_rot = list(tgnet._ips), tgnet._ts, getattr(tgnet, "_rot", 0)
+        try:
+            tgnet._ips = ["1.1.1.1", "2.2.2.2"]
+            tgnet._ts = 12345.0
+            tgnet._rot = 0
+            tgnet.rotate()
+            self.assertEqual(tgnet._ts, 12345.0)
+            tgnet.rotate()
+            self.assertEqual(tgnet._ts, 0.0, "整池轮换一遍仍失败后应重新探活")
+        finally:
+            tgnet._ips, tgnet._ts, tgnet._rot = old_ips, old_ts, old_rot
