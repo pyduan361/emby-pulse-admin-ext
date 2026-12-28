@@ -151,7 +151,7 @@
             <i class="fa-solid fa-magnifying-glass"></i>
             <input type="text" id="search-input" name="search_prevent_autofill" autocomplete="off" oninput="scheduleRenderUsers()" placeholder="搜索用户名 / 备注 / TG 名 / TG ID...">
         </label>
-        <select id="sort-select" onchange="renderUsers()" class="pv-select">
+        <select id="sort-select" onchange="usersPage=1;renderUsers()" class="pv-select">
             <option value="default">排序: 智能推荐 (管理员>VIP>备注)</option>
             <option value="name">排序: 按名称 A-Z</option>
             <option value="login">排序: 最近登录时间</option>
@@ -221,6 +221,7 @@
     </div>
     <div class="pv-card pv-mlist pv-m-only" id="user-list-body-mobile">
     </div>
+    <div id="users-pager" class="p-pager pv-users-pager"></div>
 </div>
 
 <div id="invite-manage-modal" class="ep-modal-dvh fixed inset-0 z-[100] hidden items-center justify-center h-screen w-screen bg-black/50 backdrop-blur-sm px-4 py-6">
@@ -728,6 +729,8 @@ let currentExcludedSubFolders = [];
 let selectedUsers = new Set();
 let batchBusy = false;   // 批量请求进行中标记，防止连点重复提交
 let currentFilter = 'all';
+let usersPage = 1;          // 用户列表当前页（分页渲染，几百个账号不再一次全铺开）
+let usersFilteredIds = [];  // 当前筛选后的全部用户 Id（「全选当前列表」跨页生效）
 let currentCategory = 'common';
 let categoryTouched = false;
 const CATEGORY_LABELS = { common: '通用', regular: '常规', fresh: '追新' };
@@ -905,6 +908,7 @@ async function loadUsers() {
         const json = await response.json();
         if (json.status === 'success') {
             users = json.data;
+            usersPage = 1;
             window.EMBY2_ENABLED = !!json.emby2_enabled;
             window.EMBY1_URL = json.emby1_url || '';
             window.EMBY2_URL = json.emby2_url || '';
@@ -980,6 +984,7 @@ function setCategory(cat) {
     if (currentCategory === cat) { syncCategoryTabs(); return; }
     currentCategory = cat;
     selectedUsers.clear();
+    usersPage = 1;
     syncCategoryTabs();
     renderUsers();
     updateStickyBar();
@@ -1020,6 +1025,7 @@ function syncCategoryTabs() {
 }
 
 function scheduleRenderUsers() {
+    usersPage = 1;
     if (scheduleRenderUsers._raf) return;
     scheduleRenderUsers._raf = requestAnimationFrame(() => {
         scheduleRenderUsers._raf = 0;
@@ -1030,6 +1036,7 @@ function scheduleRenderUsers() {
 function setFilter(filter) {
     currentFilter = filter;
     selectedUsers.clear();
+    usersPage = 1;
     renderUsers();
     updateStickyBar();
 }
@@ -1170,10 +1177,19 @@ function renderUsers() {
         return { cls: 'ok', dot: 'ok', txt: '有效' };
     };
 
+    // 分页：移动端每页 20 条、桌面每页 50 条，列表不再一次铺几百行
+    const psize = mobileView ? 20 : 50;
+    const totalPages = Math.max(1, Math.ceil(filtered.length / psize));
+    if (usersPage > totalPages) usersPage = totalPages;
+    if (usersPage < 1) usersPage = 1;
+    const pageStart = (usersPage - 1) * psize;
+    const pageUsers = filtered.slice(pageStart, pageStart + psize);
+    usersFilteredIds = filtered.map(u => u.Id);
+
     let desktopHtml = "";
     let mobileHtml = "";
 
-    filtered.forEach(u => {
+    pageUsers.forEach(u => {
         const st = _statusOf(u);
         const avatarField = String(u.PrimaryImageTag || '');
         const avatarInitial = String(u.Name || '?').slice(0, 1);
@@ -1248,7 +1264,11 @@ function renderUsers() {
     const _atEl = document.getElementById('users-sync-at');
     if (_atEl) _atEl.textContent = USERS_SYNC_AT || '—';
     const _mtEl = document.getElementById('m-users-total');
-    if (_mtEl) _mtEl.textContent = '显示 ' + filtered.length + ' / ' + catUsers.length + ' 人';
+    if (_mtEl) {
+        const _from = filtered.length ? pageStart + 1 : 0;
+        const _to = pageStart + pageUsers.length;
+        _mtEl.textContent = '显示 ' + _from + '-' + _to + ' / ' + filtered.length + ' 人';
+    }
 
     // 只渲染当前视口可见的列表：另一套（桌面表格 / 移动卡片）在隐藏状态下仍会占用大量 DOM 节点，
     // 手机端用户量大时会明显拖慢滚动；跨断点（如旋屏）时由下方 matchMedia 监听重新渲染。
@@ -1277,6 +1297,27 @@ function renderUsers() {
     if(allBoxD) allBoxD.checked = allSelected;
     if(allBoxM) allBoxM.checked = allSelected;
 
+    // 分页条：切页后回到列表顶部，避免停在半空找不到刚才看的位置
+    const pagerEl = document.getElementById('users-pager');
+    if (pagerEl && window.EPager) {
+        if (!filtered.length) {
+            pagerEl.innerHTML = '';
+            pagerEl.style.display = 'none';
+        } else {
+            pagerEl.style.display = '';
+            window.EPager.render(pagerEl, {
+                page: usersPage, size: psize, total: filtered.length,
+                onChange: function (p) {
+                    usersPage = p;
+                    renderUsers();
+                    const topEl = document.getElementById(window.matchMedia('(max-width: 767px)').matches
+                        ? 'user-list-body-mobile' : 'users-list-desktop');
+                    if (topEl && topEl.scrollIntoView) topEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }
+            });
+        }
+    }
+
     updateStickyBar();
 }
 
@@ -1287,11 +1328,12 @@ function toggleSelectUser(uid, isChecked) {
 }
 
 function toggleSelectAll(checkbox) {
-    document.querySelectorAll('.user-checkbox').forEach(b => {
-        b.checked = checkbox.checked;
-        if (checkbox.checked) selectedUsers.add(b.value);
-        else selectedUsers.delete(b.value);
-    });
+    // 分页后 checkbox 只渲染当前页，「全选当前列表」按筛选结果全集生效（与分页前口径一致）
+    const ids = usersFilteredIds.length
+        ? usersFilteredIds
+        : Array.from(document.querySelectorAll('.user-checkbox')).map(b => b.value);
+    ids.forEach(id => { if (checkbox.checked) selectedUsers.add(id); else selectedUsers.delete(id); });
+    document.querySelectorAll('.user-checkbox').forEach(b => { b.checked = checkbox.checked; });
     updateStickyBar();
 }
 
@@ -2581,9 +2623,49 @@ document.addEventListener('keydown', e => {
 // 视口跨断点（如旋屏 / 窗口缩放）时重新渲染对应的列表
 (function () {
     const mq = window.matchMedia('(max-width: 767px)');
-    const onChange = () => { if (typeof renderUsers === 'function') renderUsers(); };
+    const onChange = () => { usersPage = 1; if (typeof renderUsers === 'function') renderUsers(); };
     if (mq.addEventListener) mq.addEventListener('change', onChange);
     else if (mq.addListener) mq.addListener(onChange);
+})();
+
+// ===== 用户列表滚动防误触 =====
+// 手机上滑动长列表时，松手瞬间浏览器仍会合成一次 click，落在整行可点（打开编辑弹层）的
+// 用户行上就会误弹「编辑用户配置」。这里在捕获阶段拦掉滚动/滑动刚结束时的行点击：
+// 触屏滑动位移超过 10px、或页面仍在惯性滚动（220ms 内）时，不打开弹层。
+(function () {
+    if (window.__epUsersTapGuard) return;
+    window.__epUsersTapGuard = true;
+    var sx = 0, sy = 0, moved = false, touchMode = false, lastMoveAt = 0, lastScrollAt = 0;
+    var MOVE_PX = 10, GRACE_MS = 450, SCROLL_MS = 220;
+    document.addEventListener('touchstart', function (e) {
+        touchMode = true;
+        if (!e.touches || !e.touches.length) return;
+        sx = e.touches[0].clientX;
+        sy = e.touches[0].clientY;
+        moved = false;
+    }, { passive: true, capture: true });
+    document.addEventListener('touchmove', function (e) {
+        if (!e.touches || !e.touches.length) return;
+        if (Math.abs(e.touches[0].clientX - sx) > MOVE_PX || Math.abs(e.touches[0].clientY - sy) > MOVE_PX) {
+            moved = true;
+            lastMoveAt = Date.now();
+        }
+    }, { passive: true, capture: true });
+    document.addEventListener('touchend', function () {
+        if (moved) { lastMoveAt = Date.now(); moved = false; }
+    }, { passive: true, capture: true });
+    document.addEventListener('scroll', function () { lastScrollAt = Date.now(); }, { passive: true, capture: true });
+    document.addEventListener('click', function (e) {
+        if (!touchMode) return;
+        var t = e.target;
+        if (!t || !t.closest || !t.closest('.pv-urow, .pv-mrow')) return;
+        if (t.closest('input, button, a, label, select')) return;
+        var now = Date.now();
+        if (now - lastMoveAt < GRACE_MS || now - lastScrollAt < SCROLL_MS) {
+            e.stopPropagation();
+            e.preventDefault();
+        }
+    }, true);
 })();
 </script>
 {% endblock %}

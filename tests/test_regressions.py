@@ -13917,6 +13917,52 @@ class MobileDashboardHeadTest(unittest.TestCase):
         idx = self._read(TEMPLATES_DIR, "index.html")
         self.assertIn("display: flex !important; align-items: stretch; flex-wrap: nowrap;", idx)
 
+
+class UserListPagerTapGuardTest(unittest.TestCase):
+    """用户管理列表：547 个账号一次全铺开，手机翻找不便、滑动松手容易误触打开编辑弹层。
+
+    - 移动端每页 20 条、桌面每页 50 条，走统一 EPager 分页条（切页回列表顶部）；
+    - 切换分类/筛选/搜索/排序/重新加载回第一页；「全选当前列表」跨页按筛选结果全集生效；
+    - 触屏滑动（位移 > 10px）或惯性滚动刚结束时，行的点击在捕获阶段被拦掉，不弹编辑层。
+    """
+
+    def _tpl(self):
+        with open(os.path.join(TEMPLATES_DIR, "users.html"), encoding="utf-8") as f:
+            return f.read()
+
+    def test_list_is_paginated_with_epager(self):
+        tpl = self._tpl()
+        for k in ('id="users-pager"', "let usersPage = 1", "usersFilteredIds",
+                  "const psize = mobileView ? 20 : 50;",
+                  "const pageUsers = filtered.slice(pageStart, pageStart + psize);",
+                  "pageUsers.forEach(u => {",
+                  "window.EPager.render(pagerEl,",
+                  'onchange="usersPage=1;renderUsers()"',
+                  "usersPage = 1;\n    syncCategoryTabs();",
+                  "usersPage = 1;\n    renderUsers();"):
+            self.assertIn(k, tpl, k)
+        # 只渲染当前页的用户，不再把 filtered 全部铺进 DOM
+        self.assertNotIn("filtered.forEach(u => {", tpl)
+        # 空结果时分页条隐藏
+        self.assertIn("pagerEl.style.display = 'none';", tpl)
+
+    def test_select_all_spans_filtered_pages(self):
+        tpl = self._tpl()
+        seg = tpl[tpl.index("function toggleSelectAll("):]
+        seg = seg[:seg.index("function updateStickyBar(")]
+        self.assertIn("usersFilteredIds", seg)
+        self.assertIn("selectedUsers.add(id)", seg)
+
+    def test_scroll_tap_guard_blocks_row_click_after_swipe(self):
+        tpl = self._tpl()
+        self.assertIn("window.__epUsersTapGuard", tpl)
+        seg = tpl[tpl.index("window.__epUsersTapGuard = true;"):]
+        for k in ("touchstart", "touchmove", "touchend", "lastMoveAt", "lastScrollAt",
+                  "MOVE_PX = 10", "GRACE_MS = 450", "SCROLL_MS = 220",
+                  "t.closest('.pv-urow, .pv-mrow')", "e.stopPropagation();",
+                  "{ passive: true, capture: true }"):
+            self.assertIn(k, seg, k)
+
 class HomeSummaryRowTest(unittest.TestCase):
     """仪表盘首屏 /api/stats/home：sqlite 模式查非播放表返回 sqlite3.Row，没有 .get()。
 
