@@ -1308,16 +1308,19 @@ def _ticks_to_sec(t):
 _LIVE_TTL = 5.0
 _LIVE_STALE = 45.0
 _LIVE_KEY = "live:sessions"
+_LIVE_RAW_KEY = "live:raw"
 
 
-def _fetch_live_sessions(which: int = 1):
-    """抓一次上游会话并转成面板结构；上游不可用时返回 None。
+def _live_raw_key(which: int = 1) -> str:
+    return _LIVE_RAW_KEY if int(which or 1) == 1 else "%s:%d" % (_LIVE_RAW_KEY, int(which))
 
-    ``/Sessions`` 会把这台服历史上连过的所有客户端全吐出来（实测 586 条 /
-    470KB / 2.4~3.8s），而面板只用其中正在播放的几条。按活跃时间过滤后
-    同样 4 条、25KB、0.4s；过滤请求失败再退回全量，宁可慢不丢数据。
 
-    which：取哪一台 Emby 的会话（仪表盘按来源切换时要分开取）。
+def _fetch_raw_sessions(which: int = 1):
+    """抓一次上游 /Sessions 原始列表；上游不可用返回 None。
+
+    这台服的 /Sessions 会把历史上连过的客户端全吐出来（实测 586 条 / 470KB /
+    2.4~3.8s），而面板只用其中正在播放的几条。先按活跃时间过滤（同样 4 条 /
+    25KB / 0.4s），过滤请求失败再退回全量，宁可慢不丢数据。
     """
     api = media_api
     try:
@@ -1325,21 +1328,60 @@ def _fetch_live_sessions(which: int = 1):
         api = _em.adapter_of(2) if int(which) == 2 else media_api
     except Exception:
         api = media_api
+    res = None
+    try:
+        res = api.get("/Sessions?ActiveWithinSeconds=3600", timeout=6)
+        if res.status_code != 200:
+            res = None
+    except Exception as e:
+        logger.warning("[报表] 实时会话过滤查询失败，改全量: %s", type(e).__name__)
+        res = None
+    if res is None:
+        try:
+            res = api.get("/Sessions", timeout=6)
+        except Exception as e:
+            logger.warning("[报表] 实时会话全量查询失败: %s", type(e).__name__)
+            return None
+    if res.status_code != 200:
+        return None
+    try:
+        return res.json() or []
+    except Exception:
+        return None
+
+
+def _build_raw_sessions(which: int = 1):
+    raw = _fetch_raw_sessions(which)
+    if raw is not None:
+        _cache_set(_live_raw_key(which), raw)
+    return raw
+
+
+def _raw_sessions(which: int = 1):
+    """共享的原始会话列表：右上热播浮窗 /api/stats/live、首页 live_now、
+    /api/stats/live_sessions 三处读同一份上游抓取缓存（5s TTL / 45s stale）。
+
+    之前浮窗和左卡各自抓各自的、各自过期，一边失败一边成功时同一时刻会出现
+    「右边 3 路、左边 0 路」；共用一份 raw 后数字只可能同时变。
+    """
+    return _swr(_live_raw_key(which), lambda: _build_raw_sessions(which),
+                ttl=_LIVE_TTL, stale=_LIVE_STALE)
+
+
+def _fetch_live_sessions(which: int = 1):
+    """把原始会话列表转成面板结构；上游不可用时返回 None。
+
+    上游抓取走 ``_raw_sessions`` 共享缓存（与右上热播浮窗同一份 raw），
+    避免两套缓存各自过期导致同一时刻两处路数不一致。
+
+    which：取哪一台 Emby 的会话（仪表盘按来源切换时要分开取）。
+    """
     out = []
     try:
-        res = None
-        try:
-            res = api.get("/Sessions?ActiveWithinSeconds=3600", timeout=6)
-            if res.status_code != 200:
-                res = None
-        except Exception as e:
-            logger.warning("[报表] 实时会话过滤查询失败，改全量: %s", type(e).__name__)
-            res = None
-        if res is None:
-            res = api.get("/Sessions", timeout=6)
-        if res.status_code != 200:
+        raw = _raw_sessions(which)
+        if raw is None:
             return None
-        for s in (res.json() or []):
+        for s in raw:
             item = s.get("NowPlayingItem")
             if not item:
                 continue

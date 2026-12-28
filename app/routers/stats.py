@@ -377,22 +377,23 @@ def api_latest_media(limit: int = 10, which: int = 1):
 
 
 def _live_sessions_calc():
-    """拉当前在播会话（优先用 ActiveWithinSeconds 过滤，失败退回全量）。"""
+    """当前在播会话原始列表：与首页 live_now / live_sessions 共用 analytics._raw_sessions。
+
+    以前这里自己直连 /Sessions、自己套一层 5s 缓存，与左卡那份缓存各自过期，
+    一边抓失败一边成功时会出现右上「3 设备在线」、左卡「0 路正在播放」。
+    """
     try:
-        res = media_api.get("/Sessions?ActiveWithinSeconds=3600", timeout=6)
-        if res.status_code != 200:
-            res = media_api.get("/Sessions", timeout=6)
-        if res.status_code == 200:
-            return [s for s in (res.json() or []) if s.get("NowPlayingItem")]
+        from app.routers import analytics as _A
+        raw = _A._raw_sessions(1) or []
+        return [s for s in raw if s.get("NowPlayingItem")]
     except Exception:
-        pass
-    return []
+        return []
 
 
 @router.get("/api/stats/live")
 def api_live_sessions():
-    # 5s TTL + 过期先回旧值后台刷新：顶栏轮询不再每 10s 卡在上游 3~4s
-    return {"status": "success", "data": _stats_cached(("live_raw",), 5, _live_sessions_calc)}
+    # TTL / 过期先回旧值由 analytics._raw_sessions 统一负责（5s / 45s），不再叠第二层缓存
+    return {"status": "success", "data": _live_sessions_calc()}
 
 @router.get("/api/live")
 def api_live_sessions_legacy():

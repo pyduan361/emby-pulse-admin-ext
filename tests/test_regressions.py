@@ -14136,3 +14136,44 @@ class DashboardLiveFirstPaintTest(unittest.TestCase):
         self.assertIn("    loadHome(false);\n    loadLive();", self.idx)
         self.assertIn("setInterval(() => { if (!document.hidden) loadLive(); }, 10000);", self.idx)
         self.assertNotIn("setTimeout(() => { if (!document.hidden) { loadLive(); loadLatest(); } }, 300);", self.idx)
+
+
+class SharedLiveRawCacheTest(unittest.TestCase):
+    """右上热播浮窗与仪表盘左卡：曾经各抓各的 /Sessions、各套一层缓存，一边失败
+    一边成功时同一时刻出现「右边 3 路、左边 0 路」。现在共用 analytics._raw_sessions
+    这一份原始列表缓存（5s TTL / 45s stale），只可能同时变。"""
+
+    def setUp(self):
+        from app.routers import analytics as A
+        self.a = A
+        A._CACHE.clear()
+
+    def tearDown(self):
+        self.a._CACHE.clear()
+
+    @staticmethod
+    def _res(payload):
+        m = mock.Mock(status_code=200)
+        m.json.return_value = payload
+        return m
+
+    def test_topbar_and_panel_share_one_upstream_fetch(self):
+        from app.routers import stats as S
+        payload = [{"Id": "s1", "UserName": "u", "NowPlayingItem": {"Id": "i1", "Name": "ep"},
+                    "PlayState": {}}]
+        with mock.patch.object(self.a.media_api, "get", return_value=self._res(payload)) as g:
+            panel = self.a.api_live_sessions(which=1)
+            topbar = S.api_live_sessions()
+        self.assertEqual(g.call_count, 1)
+        self.assertEqual(panel["count"], 1)
+        self.assertEqual(len(topbar["data"]), 1)
+
+    def test_stats_no_longer_keeps_its_own_cache(self):
+        import inspect
+        from app.routers import stats as S
+        src = inspect.getsource(S)
+        self.assertIn("_A._raw_sessions(1)", src)
+        self.assertNotIn('_stats_cached(("live_raw",)', src)
+        a_src = inspect.getsource(self.a)
+        self.assertIn("def _fetch_raw_sessions(which: int = 1):", a_src)
+        self.assertIn("def _raw_sessions(which: int = 1):", a_src)
