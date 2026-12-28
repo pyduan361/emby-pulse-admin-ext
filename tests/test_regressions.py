@@ -14111,3 +14111,28 @@ class TopContentLimitCacheTest(unittest.TestCase):
             self.assertEqual(a12["data"]["label"], "近 7 天")
         finally:
             A._CACHE.clear()
+
+
+class DashboardLiveFirstPaintTest(unittest.TestCase):
+    """仪表盘桌面副标永远停在「正在加载实时数据…」，左卡路数又跟着整包聚合一起等。
+
+    - 桌面 #hero-status 缺 data-home，renderHome 的 _setText('hero-status') 选不到它；
+    - 左卡路数改由 loadLive() 立即回填（10s 轮询），不再等 /api/stats/home 的片库/用户/动态。
+    """
+
+    def setUp(self):
+        with open(os.path.join(TEMPLATES_DIR, "index.html"), encoding="utf-8") as f:
+            self.idx = f.read()
+
+    def test_desktop_hero_status_is_bound(self):
+        self.assertIn('<span id="hero-status" data-home="hero-status">', self.idx)
+        self.assertNotIn('<span id="hero-status">', self.idx)
+        self.assertIn("_setText('hero-status', status);", self.idx)
+
+    def test_live_count_filled_before_home_aggregate(self):
+        self.assertIn("function _retouchLiveCount(n)", self.idx)
+        self.assertIn("_setText('live-count', fmtInt(n));", self.idx)
+        self.assertIn("_retouchLiveCount(list.length);", self.idx)
+        self.assertIn("    loadHome(false);\n    loadLive();", self.idx)
+        self.assertIn("setInterval(() => { if (!document.hidden) loadLive(); }, 10000);", self.idx)
+        self.assertNotIn("setTimeout(() => { if (!document.hidden) { loadLive(); loadLatest(); } }, 300);", self.idx)

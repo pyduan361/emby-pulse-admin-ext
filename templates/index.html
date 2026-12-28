@@ -26,7 +26,7 @@
             <div class="pv-eyebrow"><span class="pv-dot"></span>DASHBOARD · <span id="today-label">—</span></div>
             <h1 class="pv-title" id="greet-title">你好</h1>
             <div class="pv-sub">
-                <span id="hero-status">正在加载实时数据…</span><span id="source-desc"></span>
+                <span id="hero-status" data-home="hero-status">正在加载实时数据…</span><span id="source-desc"></span>
             </div>
         </div>
         <div class="pv-head-r">
@@ -798,6 +798,20 @@ function renderLatest(items) {
 }
 
 /* ---------- 正在播放 ---------- */
+/* 实时路数先到：/api/stats/home 聚合要等片库/用户/动态，左卡与副标的路数
+   先用 /api/stats/live_sessions 回填，不用跟着聚合接口一起等。 */
+function _retouchLiveCount(n) {
+    _setText('live-count', fmtInt(n));
+    document.querySelectorAll('[data-home="hero-status"]').forEach(el => {
+        const txt = el.textContent || '';
+        if (txt.indexOf('路正在播放') >= 0) {
+            el.textContent = txt.replace(/[\d,]+ 路正在播放/, fmtInt(n) + ' 路正在播放');
+        } else if (txt.indexOf('正在加载实时数据') >= 0) {
+            el.textContent = '实时数据已就绪 · ' + fmtInt(n) + ' 路正在播放';
+        }
+    });
+}
+
 function renderLive(d) {
     const el = document.getElementById('live-list');
     const badge = document.getElementById('live-badge');
@@ -806,6 +820,9 @@ function renderLive(d) {
     if (!el) return;
     const list = (d && d.data) || [];
     if (badge) badge.textContent = list.length ? `${list.length} 路在线` : '空闲';
+    // 左卡路数先用实时会话直接回填：/api/stats/home 聚合要等片库/用户/动态，
+    // 实时数不该跟着一起等；两边读同一份 live:sessions 缓存，数值不会打架。
+    if (d && d.status === 'success' && Array.isArray(d.data)) _retouchLiveCount(list.length);
     if (!list.length) {
         el.innerHTML = '<div class="p-empty"><i class="fa-solid fa-satellite"></i><span>当前无人观看</span></div>';
         return;
@@ -1022,12 +1039,14 @@ document.addEventListener('DOMContentLoaded', () => {
     const ce = document.getElementById('custom-end'); if (ce) ce.value = toLocal(now);
 
     loadHome(false);
+    loadLive();
     loadSources().then(() => {
         loadLibrary();
-        setTimeout(() => { if (!document.hidden) { loadLive(); loadLatest(); } }, 300);
+        setTimeout(() => { if (!document.hidden) loadLatest(); }, 300);
     });
     loadAll(false);
-    setInterval(() => { if (!document.hidden) { loadLive(); loadHome(false); } }, 30000);
+    setInterval(() => { if (!document.hidden) loadLive(); }, 10000);
+    setInterval(() => { if (!document.hidden) loadHome(false); }, 30000);
     setInterval(() => { if (!document.hidden) { loadAll(false); loadLibrary(); } }, 120000);
 
     let rzTimer = null;
