@@ -14338,8 +14338,10 @@ class DarkModeTokensAndMobileChromeTest(unittest.TestCase):
 
     def test_topbar_icons_and_avatar_uniform_in_dark(self):
         css = self._read("static", "css", "jasmine.css")
-        self.assertIn("html.dark .p-icon-btn { background: rgba(255, 255, 255, .07);", css)
-        self.assertIn("html.dark .p-user { background: rgba(255, 255, 255, .07); }", css)
+        self.assertIn("html.dark .p-icon-btn { background: var(--j-ctl-fill);", css)
+        self.assertIn("html.dark .p-user { background: var(--j-ctl-fill); }", css)
+        self.assertNotIn("rgba(255, 255, 255, .07)", css)
+        self.assertNotIn("rgba(255, 255, 255, .08)", css)
         self.assertIn("@media (max-width: 640px) {\n    .p-user { padding: 4px; gap: 0; justify-content: center; }\n}", css)
 
     def test_users_mobile_action_bar_wraps(self):
@@ -14548,3 +14550,109 @@ class UsersListShowsTgIdTest(unittest.TestCase):
         api = self._read("app", "routers", "users.py")
         self.assertIn('"TgChatId": tg.get(\'chat_id\'),', api)
         self.assertIn("SELECT chat_id, user_id, username, bound_at, tg_username, tg_first_name, tg_synced_at FROM tg_bindings", api)
+
+
+class ControlBoxSurfaceUniformTest(unittest.TestCase):
+    """操作控件框（次要按钮 / 筛选胶囊 / 圆形图标钮 / 侧栏控件）统一为同一实色控件面。
+
+    现状问题：同类框各自用不同的半透明白/奶油底（.45/.55/.6 与深色 .05/.07/.08/.09/.12），
+    叠加在底纸或卡片上颜色不同；琥珀语义按钮又整块换成琥珀底，导致同排按钮颜色对不上。
+    统一规则：底色 var(--j-ctl-fill)（浅 #FFFEF9 / 深 #20251C，与输入框同档），
+    描边 --j-line-strong，hover 底色 --j-ctl-fill-hover + 描边 --j-leaf-line，
+    语义强调只改字色/图标色（--j-amber-deep），主操作/选中态保持唯一强调。
+    """
+
+    def _read(self, *parts):
+        with open(os.path.join(APP_ROOT, *parts), encoding="utf-8") as f:
+            return f.read()
+
+    def test_control_tokens_paired_and_alias_glass_chip(self):
+        css = self._read("static", "css", "jasmine.css")
+        light, dark = css.split("html.dark {", 1)
+        for k in ("--j-ctl-fill: #FFFEF9;", "--j-ctl-fill-hover: #F7F2E6;"):
+            self.assertIn(k, light, k)
+        for k in ("--j-ctl-fill: #20251C;", "--j-ctl-fill-hover: #2A2F25;"):
+            self.assertIn(k, dark, k)
+        # 旧 glass/chip 令牌全部指向统一控件面，不再各自半透明
+        for token in ("--j-glass-fill", "--j-glass-fill-strong", "--j-chip-fill"):
+            self.assertEqual(light.count(token + ": var(--j-ctl-fill);"), 1, token)
+            self.assertEqual(dark.count(token + ": var(--j-ctl-fill);"), 1, token)
+        self.assertNotIn("rgba(255, 255, 255, .55)", self._strip_row_hover(light))
+        self.assertNotIn("rgba(255, 255, 255, .6)", self._strip_row_hover(light))
+        self.assertNotIn("rgba(255, 255, 255, .07)", self._strip_row_hover(dark))
+        self.assertNotIn("rgba(255, 255, 255, .08)", self._strip_row_hover(dark))
+
+    @staticmethod
+    def _strip_row_hover(css):
+        # --j-hover-fill 仅保留给 .pv-urow:hover（列表行 hover，不是操作控件框），
+        # 其余出现半透明白底的地方都算控件面未统一
+        return "\n".join(ln for ln in css.splitlines() if "--j-hover-fill:" not in ln)
+
+    def test_amber_button_keeps_neutral_box(self):
+        pv = self._read("static", "css", "jasmine_preview.css")
+        self.assertIn(
+            ".pv-btn.amber { background: var(--j-ctl-fill); border: 1px solid var(--j-line-strong); color: var(--j-amber-deep); }",
+            pv)
+        self.assertNotIn(".pv-btn.amber { background: var(--j-amber-soft);", pv)
+        # 同一排按钮 hover 统一：底升一档 + 描边转叶青
+        self.assertIn(
+            ".pv-btn.line:hover, .pv-btn.amber:hover, .pv-round-btn:hover { background: var(--j-ctl-fill-hover); border-color: var(--j-leaf-line); }",
+            pv)
+
+    def test_topbar_sidebar_and_legacy_header_controls_use_ctl_fill(self):
+        css = self._read("static", "css", "jasmine.css")
+        for k in (
+            ".p-icon-btn:hover { background: var(--j-ctl-fill-hover); border-color: var(--j-leaf-line); color: var(--j-ink); }",
+            "html.dark .p-icon-btn { background: var(--j-ctl-fill); color: var(--j-ink-2); }",
+            "html.dark .p-icon-btn:hover { background: var(--j-ctl-fill-hover); border-color: var(--j-leaf-line); color: var(--j-ink); }",
+            ".p-user:hover { background: var(--j-ctl-fill-hover); border-color: var(--j-leaf-line); }",
+            "html.dark .p-user { background: var(--j-ctl-fill); }",
+            "html.dark .p-user:hover { background: var(--j-ctl-fill-hover); }",
+            ".p-side-foot .p-btn-ghost {\n    background: var(--j-ctl-fill);\n    border: 1px solid var(--j-line-strong);",
+            ".p-side-theme {\n    background: var(--j-ctl-fill);\n    border: 1px solid var(--j-line-strong);",
+            "html.dark .p-btn-ghost { background: var(--j-ctl-fill);",
+            "html.dark .p-btn-ghost:hover:not(:disabled) { background: var(--j-ctl-fill-hover);",
+            ".p-hero .p-btn-ghost {\n    background: var(--j-ctl-fill) !important;",
+        ):
+            self.assertIn(k, css, k)
+        # 页头旧按钮不再用三套不同的奶油透明底
+        self.assertNotIn("rgba(253, 251, 244, .78)", css)
+        self.assertNotIn("rgba(253, 251, 244, .82)", css)
+        self.assertNotIn("rgba(255, 255, 255, .45)", css)
+        self.assertNotIn("rgba(255, 255, 255, .62)", css)
+
+    def test_layout_v3_notify_and_uniform_state_rules(self):
+        v3 = self._read("static", "css", "layout_v3.css")
+        self.assertIn(".tv3-notify {\n    display: inline-flex;", v3)
+        i = v3.index(".tv3-notify {")
+        blk = v3[i:i + 420]
+        self.assertIn("background: var(--j-ctl-fill);", blk)
+        self.assertIn("html.dark .tv3-notify { background: var(--j-ctl-fill); }", v3)
+        un = self._read("static", "css", "uniform.css")
+        self.assertIn("/* ---------- 5. 操作控件框：次要按钮 / 胶囊 / 圆形图标钮 / 中性标签 ---------- */", un)
+        self.assertIn("html body .pv-chip:not(.on):not(#__uniform__):hover,", un)
+        self.assertIn("html body #filter-chips .filter-chip:not(.is-active):not(#__uniform__):hover {", un)
+        self.assertIn('html body .p-head :is(button, a)[class*="bg-white"]:not(.cat-btn):not(.sort-btn):not(#__uniform__),', un)
+        self.assertIn("background: var(--j-ctl-fill) !important;", un)
+        self.assertIn("background: var(--j-ctl-fill-hover) !important;", un)
+
+    def test_semantic_and_primary_header_buttons_share_family_rules(self):
+        # 页头危险按钮（红色软底）也按「中性控件面 + 语义字色」，与 .pv-btn.amber 同一套规则
+        un = self._read("static", "css", "uniform.css")
+        self.assertIn('html body .p-head :is(button, a)[class*="bg-red-50"]:not(#__uniform__),', un)
+        self.assertIn('html body .p-head :is(button, a)[class*="bg-red-500/10"]:not(#__uniform__) {', un)
+        i = un.index('[class*="bg-red-500/10"]:not(#__uniform__) {')
+        blk = un[i:i + 240]
+        self.assertIn("background: var(--j-ctl-fill) !important;", blk)
+        self.assertIn("border-color: var(--j-line-strong) !important;", blk)
+        self.assertIn("color: var(--j-danger) !important;", blk)
+        # 页头主按钮的冷灰底（bg-slate-600）收回全站墨渐变 + 统一米白字
+        self.assertIn('html body .p-head :is(button, a)[class*="bg-slate-600"]:not(#__uniform__),', un)
+        j = un.index('[class*="bg-slate-600"]:not(#__uniform__),')
+        pblk = un[j:j + 320]
+        self.assertIn("background: var(--j-ink-grad) !important;", pblk)
+        self.assertIn("color: var(--j-ink-fg) !important;", pblk)
+        css = self._read("static", "css", "jasmine.css")
+        light, dark = css.split("html.dark {", 1)
+        self.assertIn("--j-ink-fg: #FBF7EE;", light)
+        self.assertIn("--j-ink-fg: #FBF7EE;", dark)

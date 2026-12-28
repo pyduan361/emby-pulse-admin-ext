@@ -66,6 +66,8 @@
     --j-shadow-pop: 0 24px 60px -24px rgba(30, 42, 32, .45), 0 8px 20px -12px rgba(30, 42, 32, .24);
     --j-shadow-ink: 0 10px 22px -12px rgba(22, 32, 25, .78);
     --j-ink-grad: linear-gradient(150deg, #293229, #171D19);
+    /* 墨渐变主按钮上的字色：--j-ink-grad 深浅两套都保持深墨底（深色下不翻转），字色恒定米白 */
+    --j-ink-fg: #FBF7EE;
 
     /* ---- 强调胶囊 / 玻璃底（浅底 = 墨色渐变 + 纸白字；深色下反转成暖纸渐变 + 墨字） ----
        预览层里大量 .pv-* 选中态、主按钮、墨色标签都用 var(--j-ink) 或写死的墨色渐变，
@@ -75,9 +77,15 @@
     --j-on-fg: #FAF6EC;
     --j-on-dot: #E9CC96;
     --j-on-shadow: 0 10px 22px -12px rgba(22, 32, 25, .78);
-    --j-glass-fill: rgba(255, 255, 255, .55);
-    --j-glass-fill-strong: rgba(255, 255, 255, .6);
-    --j-chip-fill: rgba(253, 251, 244, .55);
+    /* ---- 控件面统一令牌（次要按钮 / 胶囊 / 圆形图标钮 / 中性标签 / 侧栏控件）----
+       以前这里有两三套半透明白底 + 一套奶油底（.45 / .55 / .6 / 奶油 .55），叠在页面底纸
+       或卡片上会混出不同深浅，同类框在不同页面、不同容器里颜色对不上；
+       统一收成一个实色控件面（与输入框同档 = --j-card-2），旧 glass/chip 令牌全部指向它。 */
+    --j-ctl-fill: #FFFEF9;
+    --j-ctl-fill-hover: #F7F2E6;
+    --j-glass-fill: var(--j-ctl-fill);
+    --j-glass-fill-strong: var(--j-ctl-fill);
+    --j-chip-fill: var(--j-ctl-fill);
     --j-hover-fill: rgba(255, 255, 255, .55);
     --j-fcard-amber-bg: linear-gradient(180deg, #FDF9F0, #FCFAF4);
     --j-bar-dim: linear-gradient(180deg, #E7D9BD, #D9C6A2);
@@ -236,9 +244,12 @@ html.dark {
     --j-on-fg: #1B211B;
     --j-on-dot: #8A6A33;
     --j-on-shadow: 0 8px 18px -12px rgba(0, 0, 0, .85);
-    --j-glass-fill: rgba(255, 255, 255, .07);
-    --j-glass-fill-strong: rgba(255, 255, 255, .08);
-    --j-chip-fill: rgba(255, 255, 255, .05);
+    --j-ink-fg: #FBF7EE;
+    --j-ctl-fill: #20251C;
+    --j-ctl-fill-hover: #2A2F25;
+    --j-glass-fill: var(--j-ctl-fill);
+    --j-glass-fill-strong: var(--j-ctl-fill);
+    --j-chip-fill: var(--j-ctl-fill);
     --j-hover-fill: rgba(255, 255, 255, .06);
     --j-fcard-amber-bg: linear-gradient(180deg, rgba(201, 163, 106, .16), rgba(26, 30, 23, .94));
     --j-bar-dim: linear-gradient(180deg, #4C4534, #363125);
@@ -436,28 +447,28 @@ html.dark .p-side::before { opacity: .22; }
     gap: 6px;
 }
 .p-side-theme {
-    background: rgba(255, 255, 255, .45);
-    border: 1px solid rgba(78, 96, 80, .14);
+    background: var(--j-ctl-fill);
+    border: 1px solid var(--j-line-strong);
     border-radius: 11px;
     color: var(--j-ink-2);
     padding: 8px 10px;
     margin-bottom: 2px;
 }
-.p-side-theme:hover { background: var(--j-card); color: var(--j-ink); }
+.p-side-theme:hover { background: var(--j-ctl-fill-hover); border-color: var(--j-leaf-line); color: var(--j-ink); }
 .p-side-theme-sw { background: var(--j-paper-deeper); }
 .p-side-theme-knob { background: #FFFDF8; }
-html.dark .p-side-theme { background: rgba(255, 255, 255, .05); border-color: rgba(255, 255, 255, .08); color: var(--j-ink-2); }
-html.dark .p-side-theme:hover { background: rgba(255, 255, 255, .09); }
+html.dark .p-side-theme { background: var(--j-ctl-fill); border-color: var(--j-line-strong); color: var(--j-ink-2); }
+html.dark .p-side-theme:hover { background: var(--j-ctl-fill-hover); border-color: var(--j-leaf-line); }
 .p-side-foot .p-btn-ghost {
-    background: rgba(255, 255, 255, .45);
-    border: 1px solid rgba(78, 96, 80, .14);
+    background: var(--j-ctl-fill);
+    border: 1px solid var(--j-line-strong);
     color: var(--j-ink-2);
     border-radius: 11px;
     padding: 8px 10px;
     font-weight: 500;
     font-size: 13.5px;
 }
-.p-side-foot .p-btn-ghost:hover { background: var(--j-card); color: var(--j-ink); }
+.p-side-foot .p-btn-ghost:hover { background: var(--j-ctl-fill-hover); border-color: var(--j-leaf-line); color: var(--j-ink); }
 
 /* ==========================================================================
    顶栏：纸面半透 + 暖色描边
@@ -481,17 +492,17 @@ html.dark .p-topbar { background: rgba(18, 21, 15, .82) !important; }
     border: 1px solid var(--j-line-strong);
     color: var(--j-ink-2);
 }
-.p-icon-btn:hover { background: var(--j-card); color: var(--j-ink); }
-html.dark .p-icon-btn { background: rgba(255, 255, 255, .07); color: var(--j-ink-2); }
-html.dark .p-icon-btn:hover { background: rgba(255, 255, 255, .12); color: var(--j-ink); }
+.p-icon-btn:hover { background: var(--j-ctl-fill-hover); border-color: var(--j-leaf-line); color: var(--j-ink); }
+html.dark .p-icon-btn { background: var(--j-ctl-fill); color: var(--j-ink-2); }
+html.dark .p-icon-btn:hover { background: var(--j-ctl-fill-hover); border-color: var(--j-leaf-line); color: var(--j-ink); }
 .p-user {
     background: var(--j-glass-fill);
     border: 1px solid var(--j-line-strong);
     padding: 4px 11px 4px 4px;
 }
-.p-user:hover { background: var(--j-card); border-color: var(--j-leaf-line); }
-html.dark .p-user { background: rgba(255, 255, 255, .07); }
-html.dark .p-user:hover { background: rgba(255, 255, 255, .12); }
+.p-user:hover { background: var(--j-ctl-fill-hover); border-color: var(--j-leaf-line); }
+html.dark .p-user { background: var(--j-ctl-fill); }
+html.dark .p-user:hover { background: var(--j-ctl-fill-hover); }
 .p-avatar {
     background: linear-gradient(140deg, #CDA873, #92703F);
     border: 2px solid var(--j-card);
@@ -559,7 +570,8 @@ html.dark .p-page-head, html.dark .lt-head, html.dark .p-head {
 .p-head [class*="text-gray-700"], .p-head [class*="text-gray-600"] { color: var(--j-ink-2) !important; }
 .p-head button[class*="text-gray-500"] { color: var(--j-ink-2) !important; }
 .p-head button[class*="hover:bg-white"]:hover, .p-head button[class*="hover:bg-gray-100"]:hover {
-    background: rgba(255, 255, 255, .55) !important;
+    background: var(--j-ctl-fill-hover) !important;
+    border-color: var(--j-leaf-line) !important;
 }
 .p-head select, .p-head input {
     background: var(--j-card-2) !important;
@@ -598,7 +610,7 @@ html.dark .p-page-head, html.dark .lt-head, html.dark .p-head {
 .p-page-head .p-btn-ghost, .lt-head .p-btn-ghost, .p-head .p-btn-ghost,
 .p-head button[class*="bg-white"], .p-head button[class*="bg-gray-100"],
 .p-head a[class*="bg-white"], .p-head a[class*="bg-gray-100"] {
-    background: rgba(253, 251, 244, .78) !important;
+    background: var(--j-ctl-fill) !important;
     border: 1px solid var(--j-line-strong) !important;
     color: var(--j-ink) !important;
     box-shadow: none !important;
@@ -640,12 +652,12 @@ html.dark .p-hero {
     box-shadow: var(--j-shadow-ink) !important;
 }
 .p-hero .p-btn-ghost {
-    background: rgba(255, 255, 255, .62) !important;
+    background: var(--j-ctl-fill) !important;
     border-color: var(--j-line-strong) !important;
     color: var(--j-ink) !important;
 }
 .p-hero .p-btn-ghost:hover:not(:disabled) {
-    background: var(--j-card) !important;
+    background: var(--j-ctl-fill-hover) !important;
     border-color: var(--j-leaf-line) !important;
     color: var(--j-ink) !important;
 }
@@ -728,19 +740,19 @@ html.dark .p-table tbody tr:hover td { background: rgba(237, 231, 216, .04); }
 }
 .p-btn-primary:hover:not(:disabled) { filter: brightness(1.1); background: var(--j-ink-grad) !important; }
 .p-btn-ghost {
-    background: rgba(255, 255, 255, .55);
+    background: var(--j-ctl-fill);
     border: 1px solid var(--j-line-strong);
     color: var(--j-ink-2);
 }
 .p-btn-ghost:hover:not(:disabled) {
-    background: var(--j-card);
+    background: var(--j-ctl-fill-hover);
     border-color: var(--j-leaf-line);
     color: var(--j-ink);
 }
 .p-btn-soft { background: var(--j-leaf-soft); color: var(--j-leaf-deep); }
 .p-btn-danger { background: var(--j-danger-soft); color: var(--j-danger); }
-html.dark .p-btn-ghost { background: rgba(255, 255, 255, .05); border-color: var(--j-line-strong); color: var(--j-ink-2); }
-html.dark .p-btn-ghost:hover:not(:disabled) { background: rgba(255, 255, 255, .09); color: var(--j-ink); }
+html.dark .p-btn-ghost { background: var(--j-ctl-fill); border-color: var(--j-line-strong); color: var(--j-ink-2); }
+html.dark .p-btn-ghost:hover:not(:disabled) { background: var(--j-ctl-fill-hover); border-color: var(--j-leaf-line); color: var(--j-ink); }
 
 .p-seg {
     background: var(--j-paper-deep);
@@ -872,7 +884,7 @@ html .p-page-head .p-seg-item.active, html .lt-head .p-seg-item.active, html .p-
 html .p-page-head .p-btn-ghost, html .lt-head .p-btn-ghost, html .p-head .p-btn-ghost,
 html .p-head button[class*="bg-white"], html .p-head button[class*="bg-gray-100"],
 html .p-head a[class*="bg-white"], html .p-head a[class*="bg-gray-100"] {
-    background: rgba(253, 251, 244, .82) !important;
+    background: var(--j-ctl-fill) !important;
     border-color: var(--j-line-strong) !important;
     color: var(--j-ink) !important;
 }
@@ -952,7 +964,7 @@ body .pr-hero .pr-chip.active {
     border-color: transparent !important;
 }
 body .pr-hero-btn {
-    background: rgba(253, 251, 244, .82) !important;
+    background: var(--j-ctl-fill) !important;
     border-color: var(--j-line-strong) !important;
     color: var(--j-ink) !important;
 }

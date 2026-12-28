@@ -378,3 +378,52 @@ html.dark [class~="dark:text-orange-400"],
 html.dark [class~="dark:text-yellow-400"] {
     color: var(--j-warn) !important;
 }
+
+/* ---------- 5. 操作控件框：次要按钮 / 胶囊 / 圆形图标钮 / 中性标签 ---------- */
+/* 统一规则（与输入框同档的实色「控件面」，不再用半透明白叠背景）：
+     · 底色 var(--j-ctl-fill)（浅 #FFFEF9 / 深 #20251C），描边 1px var(--j-line-strong)
+     · 字色 var(--j-ink)；语义强调（.pv-btn.amber 等）只把图标/文字换成 --j-amber-deep，不换底
+     · hover：底色 var(--j-ctl-fill-hover)（浅 #F7F2E6 / 深 #2A2F25）+ 描边 var(--j-leaf-line)
+     · 主操作 / 选中态（.pv-btn.ink、.on、.is-active、.is-on）保持唯一强调：--j-on-bg + --j-on-fg
+   涉及：.pv-btn.line / .pv-btn.amber / .p-icon-btn / .p-user / .pv-round-btn / .pv-chip /
+        #filter-chips .filter-chip / .pv-tag（中性）/ .pv-u-pill / .p-btn-ghost / .p-side-theme /
+        .p-side-foot .p-btn-ghost / #edit-user-modal .edit-btn-ghost / .tv3-notify /
+        .p-head 的 bg-white / bg-gray-100 页头按钮 */
+html body .pv-chip:not(.on):not(#__uniform__):hover,
+html body #filter-chips .filter-chip:not(.is-active):not(#__uniform__):hover {
+    background-color: var(--j-ctl-fill-hover) !important;
+    border-color: var(--j-leaf-line) !important;
+}
+/* 旧版页头按钮（Tailwind bg-white / bg-gray-100）：底色与 .pv-btn.line 同规格；排除选中态开关类按钮 */
+html body .p-head :is(button, a)[class*="bg-white"]:not(.cat-btn):not(.sort-btn):not(#__uniform__),
+html body .p-head :is(button, a)[class*="bg-gray-100"]:not(.cat-btn):not(.sort-btn):not(#__uniform__) {
+    background: var(--j-ctl-fill) !important;
+    border-color: var(--j-line-strong) !important;
+    color: var(--j-ink) !important;
+}
+html body .p-head :is(button, a)[class*="bg-white"]:not(.cat-btn):not(.sort-btn):not(#__uniform__):hover,
+html body .p-head :is(button, a)[class*="bg-gray-100"]:not(.cat-btn):not(.sort-btn):not(#__uniform__):hover {
+    background: var(--j-ctl-fill-hover) !important;
+    border-color: var(--j-leaf-line) !important;
+}
+/* 页头「危险动作」按钮（如 clients 的软件黑名单配置）：与中性按钮同一块控件面，
+   危险语义只落在文字/图标（--j-danger），不再整块换成红底 —— 与 .pv-btn.amber 同一套规则 */
+html body .p-head :is(button, a)[class*="bg-red-50"]:not(#__uniform__),
+html body .p-head :is(button, a)[class*="bg-red-500/10"]:not(#__uniform__) {
+    background: var(--j-ctl-fill) !important;
+    border-color: var(--j-line-strong) !important;
+    color: var(--j-danger) !important;
+}
+html body .p-head :is(button, a)[class*="bg-red-50"]:not(#__uniform__):hover,
+html body .p-head :is(button, a)[class*="bg-red-500/10"]:not(#__uniform__):hover {
+    background: var(--j-ctl-fill-hover) !important;
+    border-color: var(--j-leaf-line) !important;
+}
+/* 页头「主操作」按钮的冷灰底（如 history 立即查询 bg-slate-600）：统一成全站主按钮的墨绿渐变 + 米白字 */
+html body .p-head :is(button, a)[class*="bg-slate-600"]:not(#__uniform__),
+html body .p-head :is(button, a)[class*="bg-slate-700"]:not(#__uniform__) {
+    background: var(--j-ink-grad) !important;
+    border-color: transparent !important;
+    color: var(--j-ink-fg) !important;
+    box-shadow: var(--j-on-shadow) !important;
+}
