@@ -544,11 +544,16 @@
    ========================================================================== */
 @media (max-width: 767px) {
     .pv { padding: 6px 16px 128px; }
-    .pv-head { align-items: flex-start; flex-direction: column; gap: 10px; }
+    /* 手机端页头只保留操作条（来源切换 / 导出 / 刷新）：问候与状态由下方
+       .pv-m-greet 承担，标题块再显示一遍会出现同屏两个「下午好」 */
+    .pv-head { align-items: stretch; flex-direction: column; gap: 10px; }
+    .pv-head-t { display: none; }
+    .pv-head-r { width: 100%; justify-content: flex-start; flex-wrap: nowrap; gap: 8px; }
+    .pv-head-r .pv-seg { flex: 1 1 auto; min-width: 0; }
+    .pv-head-r .pv-seg-item { flex: 1 1 0; justify-content: center; padding: 0 8px; gap: 5px; }
+    .pv-head-r .pv-btn { height: 34px; padding: 0 12px; font-size: 12px; gap: 5px; flex-shrink: 0; }
     .pv-title { font-size: 26px; margin-top: 5px; }
     .pv-sub { font-size: 11.5px; margin-top: 5px; }
-    .pv-head-r { width: 100%; justify-content: flex-start; }
-    .pv-head-r .pv-btn { height: 34px; padding: 0 14px; font-size: 12px; }
 
     /* 任务中心 */
     .pv-run-card { grid-template-columns: 1fr; }

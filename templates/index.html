@@ -7,7 +7,9 @@
     .pv .p-page-head.p-head-index { padding: 0 !important; margin: 0 !important; align-items: flex-end; flex-wrap: nowrap; }
     .pv .p-head-index .p-head-refresh { position: static; }
     @media (max-width: 767px) {
-        .pv .p-page-head.p-head-index { align-items: flex-start; flex-wrap: wrap; }
+        /* 覆盖 layout_v3 给旧 .p-head-index 的网格布局，手机端走 pv-head 竖排操作条 */
+        .pv .p-page-head.p-head-index { display: flex !important; align-items: stretch; flex-wrap: nowrap; }
+        .pv .p-head-index .p-head-refresh { width: auto; height: 34px; }
     }
     .pv-detail { margin-top: 8px; }
     .pv-detail-sec { margin-top: 22px; }

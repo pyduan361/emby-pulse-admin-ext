@@ -19,7 +19,7 @@
 
 /* 移动端页头：标题 + 来源切换 + 刷新 一行；说明与时间范围各占一行 */
 @media (max-width: 640px) {
-    .p-head-index {
+    .p-head-index:not(.pv-head) {
         display: grid !important;
         grid-template-columns: minmax(0, 1fr) auto auto;
         grid-template-areas: "title src rfr" "desc desc desc" "range range range";
@@ -28,19 +28,19 @@
         padding: 10px 2px 8px !important;
         margin-bottom: 10px !important;
     }
-    .p-head-index .p-head-main { display: contents; }
-    .p-head-index .p-page-title { grid-area: title; margin: 0 !important; font-size: 26px !important; white-space: nowrap; gap: 0; }
-    .p-head-index .p-page-desc { grid-area: desc; margin: 0 !important; font-size: 12.5px; line-height: 1.5; }
-    .p-head-index #source-seg { grid-area: src; margin: 0 !important; align-self: center; }
-    .p-head-index .p-head-refresh { grid-area: rfr; position: static !important; width: 38px; height: 38px; }
-    .p-head-index #range-seg {
+    .p-head-index:not(.pv-head) .p-head-main { display: contents; }
+    .p-head-index:not(.pv-head) .p-page-title { grid-area: title; margin: 0 !important; font-size: 26px !important; white-space: nowrap; gap: 0; }
+    .p-head-index:not(.pv-head) .p-page-desc { grid-area: desc; margin: 0 !important; font-size: 12.5px; line-height: 1.5; }
+    .p-head-index:not(.pv-head) #source-seg { grid-area: src; margin: 0 !important; align-self: center; }
+    .p-head-index:not(.pv-head) .p-head-refresh { grid-area: rfr; position: static !important; width: 38px; height: 38px; }
+    .p-head-index:not(.pv-head) #range-seg {
         grid-area: range;
         width: 100%;
         margin-top: 0 !important;
         justify-content: space-between;
         gap: 2px;
     }
-    .p-head-index #range-seg .p-seg-item {
+    .p-head-index:not(.pv-head) #range-seg .p-seg-item {
         flex: 1 1 auto;
         padding: 7px 4px;
         font-size: 12px;

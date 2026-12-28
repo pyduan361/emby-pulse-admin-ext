@@ -13891,6 +13891,32 @@ class MemberPanelLayoutTest(unittest.TestCase):
         self.assertIn("html body .req-hero > .pv-eyebrow", css)
 
 
+
+class MobileDashboardHeadTest(unittest.TestCase):
+    """仪表盘手机端页头：旧 layout_v3 的 .p-head-index 手机网格仍会命中 pv-head。
+
+    手机截图里「下午好，sakura」被挤成一列竖排（几乎一字一行）、按钮行横向挤出屏外，
+    同屏还出现两个问候（桌面页头 + .pv-m-greet 各一份）。
+    """
+
+    def _read(self, *parts):
+        with open(os.path.join(*parts), encoding="utf-8") as f:
+            return f.read()
+
+    def test_legacy_grid_no_longer_matches_pv_head(self):
+        css = self._read(APP_ROOT, "static", "css", "layout_v3.css")
+        self.assertIn('.p-head-index:not(.pv-head) {', css)
+        self.assertNotIn("    .p-head-index {\n        display: grid !important;", css)
+        self.assertIn('grid-template-areas: "title src rfr"', css)
+
+    def test_mobile_head_is_single_action_bar(self):
+        css = self._read(APP_ROOT, "static", "css", "jasmine_preview.css")
+        self.assertIn(".pv-head-t { display: none; }", css)
+        self.assertIn(".pv-head-r .pv-seg { flex: 1 1 auto; min-width: 0; }", css)
+        self.assertIn(".pv-head-r .pv-seg-item { flex: 1 1 0; justify-content: center;", css)
+        idx = self._read(TEMPLATES_DIR, "index.html")
+        self.assertIn("display: flex !important; align-items: stretch; flex-wrap: nowrap;", idx)
+
 class HomeSummaryRowTest(unittest.TestCase):
     """仪表盘首屏 /api/stats/home：sqlite 模式查非播放表返回 sqlite3.Row，没有 .get()。
 
