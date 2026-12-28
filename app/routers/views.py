@@ -262,7 +262,9 @@ from fastapi.responses import PlainTextResponse
 
 @router.get("/sw.js")
 async def get_service_worker():
-    sw_content = "const CACHE_NAME='pulse-user-v1'; self.addEventListener('install', (e)=>{self.skipWaiting();}); self.addEventListener('activate', (e)=>{e.waitUntil(clients.claim());}); self.addEventListener('fetch', (e)=>{e.respondWith(fetch(e.request));});"
+    # 不再挂 fetch 透传：之前每条请求都要绕一层 Service Worker，弱网/冷启动时
+    # 每次切页都多等一截；现在只保留注册与激活（PWA 壳能力），网络请求直连服务器。
+    sw_content = "const CACHE_NAME='pulse-user-v1'; self.addEventListener('install', (e)=>{self.skipWaiting();}); self.addEventListener('activate', (e)=>{e.waitUntil(clients.claim());});"
     return PlainTextResponse(content=sw_content, media_type="application/javascript")
 
 @router.get("/", response_class=HTMLResponse)

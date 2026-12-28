@@ -1,15 +1,9 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" style="background-color:#F3EEE2">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="color-scheme" content="only light">
-<title>请求频率 - 茉莉 Emby</title>
-<link rel="stylesheet" href="/static/css/mobile-dock.css?v={{ asset_v('css/mobile-dock.css') }}">
-<link rel="stylesheet" href="/static/vendor/fa/all.min.css">
-<meta name="theme-color" content="#F3EEE2">
-<link rel="icon" href="/static/img/favicon-moli.png?v=4" type="image/png">
-<script src="/static/vendor/chart.umd.min.js"></script>
 <script>
 // 跟随用户中心一样的主题规则，避免从深色页跳过来突然一片白
 (function () {
@@ -21,13 +15,19 @@
     }
     function applyThemeNow() {
         var t = storedTheme();
-        if (t === 'dark' || (!t && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+        var isDark = t === 'dark' || (!t && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        if (isDark) {
             document.documentElement.classList.add('dark');
         } else {
             document.documentElement.classList.remove('dark');
         }
+        // 外链 CSS 还没下载完就先把页面底色刷上，切页不闪白
+        document.documentElement.style.backgroundColor = isDark ? '#12150F' : '#F3EEE2';
+        var mc = document.querySelector('meta[name="theme-color"]');
+        if (mc) mc.setAttribute('content', isDark ? '#12150F' : '#F3EEE2');
     }
     applyThemeNow();
+    document.addEventListener('DOMContentLoaded', applyThemeNow);
     window.addEventListener('pageshow', applyThemeNow);
     document.addEventListener('pageshow', applyThemeNow);
     document.addEventListener('visibilitychange', function () { if (!document.hidden) applyThemeNow(); });
@@ -42,6 +42,12 @@
     };
 })();
 </script>
+<title>请求频率 - 茉莉 Emby</title>
+<link rel="stylesheet" href="/static/css/mobile-dock.css?v={{ asset_v('css/mobile-dock.css') }}">
+<link rel="stylesheet" href="/static/vendor/fa/all.min.css">
+<meta name="theme-color" content="#F3EEE2">
+<link rel="icon" href="/static/img/favicon-moli.png?v=4" type="image/png">
+<script src="/static/vendor/chart.umd.min.js" defer></script>
 <style>
 :root {
     --bg: #F3EEE2; --card: #FDFBF4; --text: #1E241F; --text-2: #363E37; --text-3: #69726A;
@@ -357,10 +363,27 @@ th.num { text-align: center; white-space: normal; }
     </div>
 </div>
 
+{% set _dock_items = [
+    {'key': 'me',     'url': '/me',     'icon': 'fa-house-user',   'text': '我的'},
+    {'key': 'reqs',   'url': '/reqs',   'icon': 'fa-clapperboard', 'text': '求片'},
+    {'key': 'myfreq', 'url': '/myfreq', 'icon': 'fa-wave-square',  'text': '频率'},
+    {'key': 'menu',   'url': '/menu',   'icon': 'fa-bars',         'text': '菜单'}
+] %}
 <div id="ep-mobile-dock">
     <div class="ep-dock-inner">
+        {% if is_admin %}
         <div id="mobile-dynamic-nav-container" class="ep-dock-items"></div>
-        <button type="button" id="ep-dock-menu-btn" class="ep-dock-item ep-dock-menu" aria-label="菜单">
+        {% else %}
+        {# 会员底栏固定四项，服务端直接渲染，首帧就有底栏，不再等脚本注入 #}
+        <div id="mobile-dynamic-nav-container" class="ep-dock-items" data-ep-dock-ssr="member">
+            <span class="ep-dock-ink" id="ep-dock-ink"></span>
+            {% for it in _dock_items %}
+            {% set _act = (it.key == 'myfreq') %}
+            <a class="ep-dock-item{% if _act %} is-active{% endif %}" href="{{ it.url }}" data-dock-key="{{ it.key }}" aria-current="{% if _act %}page{% else %}false{% endif %}"><span class="ep-dock-icon"><i class="fa-solid {{ it.icon }}"></i></span><span class="ep-dock-text">{{ it.text }}</span></a>
+            {% endfor %}
+        </div>
+        {% endif %}
+        <button type="button" id="ep-dock-menu-btn" class="ep-dock-item ep-dock-menu" aria-label="菜单"{% if not is_admin %} style="display:none"{% endif %}>
             <span class="ep-dock-icon"><i class="fa-solid fa-bars"></i></span>
             <span class="ep-dock-text">菜单</span>
         </button>
@@ -665,7 +688,10 @@ const EP_IS_ADMEN = {% if is_admin %}true{% else %}false{% endif %};
         load();
     });
 
-    load();
+    // chart.umd.min.js 改成 defer 后要在 DOMContentLoaded 再首屏取数，
+    // 否则脚本先跑时 window.Chart 还没就绪，图表会一直空着。
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', load);
+    else load();
     // 一分钟刷新一次：频率这种东西看的就是「现在有多密」，
     // 但没有必要秒级轮询，反而会给面板自己加负载。
     ST.timer = setInterval(function () {

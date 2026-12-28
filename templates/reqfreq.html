@@ -121,13 +121,13 @@
         <div class="p-card">
             <div class="p-card-head">
                 <div class="p-card-title"><i class="fa-solid fa-ranking-star"></i> 峰值 TOP 10</div>
-                <div class="p-card-sub">按分钟统计 · 这一分钟是谁、什么播放器</div>
+                <div class="p-card-sub" id="pm-sub">按分钟统计 · 这一分钟是谁、什么播放器</div>
             </div>
             <div class="p-card-body" style="padding:0">
                 <table class="p-table rf-pm">
                     <thead><tr>
                         <th class="rf-rank">排名</th><th class="rf-left">时间</th>
-                        <th class="rf-num">次/分</th><th class="rf-left">谁 · 什么播放器</th>
+                        <th class="rf-num">次/分</th><th class="rf-left" id="pm-who-th">谁 · 什么播放器</th>
                     </tr></thead>
                     <tbody id="pm-body">
                         <tr><td colspan="4" class="rf-empty">加载中…</td></tr>
@@ -208,13 +208,13 @@
         <div class="p-card">
             <div class="p-card-head">
                 <div class="p-card-title"><i class="fa-solid fa-triangle-exclamation"></i> 最近异常请求</div>
-                <div class="p-card-sub">5xx 与 &gt;3s · 什么时候 / 谁 / 什么播放器</div>
+                <div class="p-card-sub" id="evt-sub">5xx 与 &gt;3s · 什么时候 / 谁 / 什么播放器</div>
             </div>
             <div class="p-card-body" style="padding:0">
                 <div class="p-table-wrap" style="max-height:420px;overflow:auto">
                     <table class="p-table rf-evt">
                         <thead><tr>
-                            <th class="rf-left">时间</th><th class="rf-left">谁</th>
+                            <th class="rf-left">时间</th><th class="rf-left" id="evt-who-th">谁</th>
                             <th class="rf-left">播放器 · 版本</th>
                             <th class="rf-num">耗时</th>
                             <th class="rf-num">状态</th>
@@ -271,6 +271,15 @@
         $('lbl-cls').textContent = all ? '请求类型分布' : '我的请求类型';
         const accLbl = $('lbl-acc');
         if (accLbl) accLbl.textContent = all ? '账号请求排行' : '我的请求来源';
+        // 个人频率页里所有请求都是本人发出的：表头不再写「谁」，只保留播放器信息
+        const pmTh = $('pm-who-th');
+        if (pmTh) pmTh.textContent = all ? '谁 · 什么播放器' : '播放器';
+        const pmSub = $('pm-sub');
+        if (pmSub) pmSub.textContent = all ? '按分钟统计 · 这一分钟是谁、什么播放器' : '按分钟统计 · 这一分钟用了什么播放器';
+        const evtSub = $('evt-sub');
+        if (evtSub) evtSub.textContent = all ? '5xx 与 >3s · 什么时候 / 谁 / 什么播放器' : '5xx 与 >3s · 什么时候 / 什么播放器';
+        const evtTh = $('evt-who-th');
+        if (evtTh) evtTh.style.display = all ? '' : 'none';
         const note = $('rf-note-text');
         if (note) {
             note.innerHTML = all
@@ -303,12 +312,14 @@
             $('pm-body').innerHTML = '<tr><td colspan="4" class="rf-empty">区间内没有请求</td></tr>';
             return;
         }
+        const mine = ST.scope === 'mine';
         $('pm-body').innerHTML = rows.map((x, i) => {
-            // 峰值时刻的「谁 · 什么播放器」：没有这一列，看榜单只知道几点高，
-            // 不知道是谁、用什么播放器打上去的。
+            // 峰值时刻的「谁 · 什么播放器」：全站视图靠它知道是谁、用什么播放器打上去的；
+            // 个人视图所有请求都是自己发的，不再重复写「谁」，播放器后面的次数也由「次/分」列给出。
             const pl = (x.players || []).slice(0, 3).map(p =>
-                esc(p.ua) + (p.ver ? ' ' + esc(p.ver) : '') + ' ×' + fmtInt(p.cnt)).join(' · ');
-            const ac = (x.accounts || []).slice(0, 2).map(a =>
+                esc(p.ua) + (p.ver ? ' ' + esc(p.ver) : '') +
+                (mine ? '' : ' ×' + fmtInt(p.cnt))).join(' · ');
+            const ac = mine ? '' : (x.accounts || []).slice(0, 2).map(a =>
                 esc(a.name) + ' ×' + fmtInt(a.cnt)).join(' · ');
             const cs = (x.classes || []).slice(0, 3).map(c =>
                 esc(c.name) + ' ' + fmtInt(c.cnt)).join(' · ');
@@ -355,17 +366,20 @@
     // 逐条异常：时间 / 谁 / 什么播放器 / 多久 / 什么状态
     function renderEvts(list) {
         const rows = list || [];
+        const mine = ST.scope === 'mine';
         if (!rows.length) {
-            $('evt-body').innerHTML = '<tr><td colspan="5" class="rf-empty">区间内没有异常请求</td></tr>';
+            $('evt-body').innerHTML = '<tr><td colspan="' + (mine ? 4 : 5) + '" class="rf-empty">区间内没有异常请求</td></tr>';
             return;
         }
         $('evt-body').innerHTML = rows.map(e => {
             const msC = e.ms >= 10000 ? '#dc2626' : (e.ms >= 3000 ? '#d97706' : 'inherit');
             const stC = e.code >= 500 ? '#dc2626' : (e.code >= 400 ? '#d97706' : 'var(--p-text-3)');
+            const whoTd = mine ? '' :
+                '<td class="rf-who" title="' + esc(e.note || '') + '">' + esc(e.name || e.actor || '—') +
+                    (e.cls ? '<div class="rf-sub">' + esc(e.cls) + '</div>' : '') + '</td>';
             return '<tr' + (e.noise ? ' style="opacity:.82"' : '') + '>' +
                 '<td class="rf-time">' + esc((e.ts || '').slice(5, 16)) + '</td>' +
-                '<td class="rf-who" title="' + esc(e.note || '') + '">' + esc(e.name || e.actor || '—') +
-                    (e.cls ? '<div class="rf-sub">' + esc(e.cls) + '</div>' : '') + '</td>' +
+                whoTd +
                 '<td class="rf-ua-cell rf-left">' + esc(e.ua || '—') +
                     (e.ver ? '<span class="rf-sub-inline">' + esc(e.ver) + '</span>' : '') + '</td>' +
                 '<td class="rf-num" style="color:' + msC + '">' + fmtInt(e.ms) + ' ms</td>' +
@@ -505,7 +519,7 @@
             $('ua-body').innerHTML = '<tr><td colspan="4" class="rf-empty">加载失败：' + esc(e.message) + '</td></tr>';
             $('cls-list').innerHTML = '<div class="rf-empty">加载失败</div>';
             $('acc-body').innerHTML = '<tr><td colspan="4" class="rf-empty">加载失败：' + esc(e.message) + '</td></tr>';
-            $('evt-body').innerHTML = '<tr><td colspan="5" class="rf-empty">加载失败</td></tr>';
+            $('evt-body').innerHTML = '<tr><td colspan="' + (ST.scope === 'mine' ? 4 : 5) + '" class="rf-empty">加载失败</td></tr>';
         } finally {
             btn.disabled = false;
         }

@@ -125,6 +125,15 @@ html.dark .ep-dock-inner::before {
     will-change: transform, width;
     transition: transform .32s cubic-bezier(.4, 0, .2, 1), width .32s cubic-bezier(.4, 0, .2, 1), opacity .2s ease;
 }
+/* 底栏刚由服务端渲染、脚本还没把墨滴定位好时：选中项先用同色药丸顶替、墨滴隐藏，
+   避免出现「白字压在浅色玻璃上」的瞬间闪烁；脚本定位完成后给容器加 .is-ready 切回墨滴。 */
+.ep-dock-items:not(.is-ready) .ep-dock-ink { display: none; }
+.ep-dock-items:not(.is-ready) .ep-dock-item.is-active {
+    background: var(--ep-dock-active-bg);
+    border-radius: 19px;
+    box-shadow: var(--ep-dock-shadow);
+}
+
 .ep-dock-ink.is-hide { opacity: 0; }
 .ep-dock-ink.is-stretch {
     box-shadow: 0 8px 18px -8px rgba(22, 32, 25, .55), 0 0 0 1px rgba(233, 204, 150, .22);

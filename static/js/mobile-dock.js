@@ -88,6 +88,12 @@
     function render() {
         const container = document.getElementById('mobile-dynamic-nav-container');
         if (!container) return;
+        // 会员端四项导航由模板服务端渲染好（data-ep-dock-ssr="member"）：
+        // 首帧底栏已在屏幕上，这里不再重写 innerHTML，避免切页时底栏闪一下/晚出现。
+        if (!isAdmin() && container.dataset.epDockSsr === 'member' &&
+            container.querySelector('.ep-dock-item')) {
+            return;
+        }
         const saved = readNav();
         const cur = currentPath();
         let html = '';
@@ -163,12 +169,23 @@
                 Math.abs(prev.left - target.left) > 1;
             if (!canStretch) {
                 ink.classList.remove('is-stretch');
-                ink.style.transition = '';
+                // 页面刚加载第一次定位时不能走 CSS 的 .32s 缓动，否则墨滴会从最左边滑到当前项，
+                // 每次切页都像底栏在抖一下；先关过渡，落位后再恢复供后续切换使用。
+                const firstPlace = !prev;
+                ink.style.transition = firstPlace ? 'none' : '';
                 ink.style.width = target.width + 'px';
                 ink.style.transform = 'translateX(' + target.left + 'px)';
+                // 墨滴已就位：撤掉首帧兜底药丸，交给墨滴显示选中态
+                try { items.classList.add('is-ready'); } catch (e) {}
+                if (firstPlace) {
+                    requestAnimationFrame(function () {
+                        try { ink.style.transition = ''; } catch (e) {}
+                    });
+                }
                 return;
             }
 
+            try { items.classList.add('is-ready'); } catch (e) {}
             // 第一段：从旧落点拉长，覆盖新旧两个落点之间的整段（墨滴被横向拉开）
             const spanLeft = Math.min(prev.left, target.left);
             const spanRight = Math.max(prev.left + prev.width, target.left + target.width);

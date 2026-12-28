@@ -14775,7 +14775,9 @@ class ListPagerPerfTest(unittest.TestCase):
     def test_blacklist_wording_reports_observed_spellings(self):
         tpl = self._read("templates", "clients.html")
         self.assertNotIn("全平台 ${vs.length + 1} 写法", tpl)
-        self.assertIn("已收录 ${vs.length + 1} 种写法", tpl)
+        # 展示全部写法：主名称 + 所有已收录写法都列出来，徽标数量按合并去重后的总数算
+        self.assertIn("已收录 ${all.length} 种写法", tpl)
+        self.assertIn("[item.app_name, ...(item.variants || [])]", tpl)
         self.assertIn("按软件名拦截（不限平台）", tpl)
 
     def test_grouped_apps_display_prefers_base_variant(self):
@@ -14812,3 +14814,99 @@ class ListPagerPerfTest(unittest.TestCase):
         self.assertTrue(key_hit(canon_app("Infuse-Direct"), {"infusedirect"}, mode="contains"))
         self.assertFalse(key_hit(canon_app("Infuse-Library"), {"infusedirect"}, mode="contains"))
         self.assertFalse(key_hit(canon_app("Infuse"), {"infusedirect"}, mode="contains"))
+
+
+class MobileSwitchPerfFixTest(unittest.TestCase):
+    """会员端切页卡顿/爆闪/底栏消失：首帧底栏、主题前置、去过渡、SW 透传关闭。"""
+
+    def _read(self, rel):
+        return open(os.path.join(APP_ROOT, rel), encoding="utf-8").read()
+
+    def test_layout_theme_runs_before_stylesheets_and_no_bg_transition(self):
+        html = self._read("templates/layout.html")
+        self.assertLess(html.index("function applyThemeNow()"),
+                        html.index("/static/css/pulse.css"))
+        self.assertNotIn("transition-colors duration-300", html)
+        self.assertIn('style="background-color:#F3EEE2"', html)
+        self.assertIn("document.documentElement.style.backgroundColor", html)
+
+    def test_member_dock_is_server_rendered(self):
+        html = self._read("templates/layout.html")
+        self.assertIn('data-ep-dock-ssr="member"', html)
+        self.assertIn('data-dock-key="{{ it.key }}"', html)
+        for k in ("'key': 'me'", "'key': 'reqs'", "'key': 'myfreq'", "'key': 'menu'"):
+            self.assertIn(k, html)
+        js = self._read("static/js/mobile-dock.js")
+        self.assertIn("container.dataset.epDockSsr === 'member'", js)
+        # 首次定位墨滴不走过渡，避免每次切页墨滴从最左滑到当前项
+        self.assertIn("const firstPlace = !prev;", js)
+        self.assertIn("ink.style.transition = firstPlace ? 'none' : '';", js)
+
+    def test_member_layout_skips_chart_script(self):
+        html = self._read("templates/layout.html")
+        self.assertIn("{% if is_admin %}<script src=\"/static/vendor/chart.umd.min.js\" defer></script>{% endif %}", html)
+
+    def test_myfreq_chart_is_deferred_and_dock_server_rendered(self):
+        html = self._read("templates/myfreq.html")
+        self.assertIn('/static/vendor/chart.umd.min.js" defer', html)
+        self.assertIn('data-ep-dock-ssr="member"', html)
+        self.assertIn("document.addEventListener('DOMContentLoaded', load)", html)
+        self.assertLess(html.index("function applyThemeNow()"),
+                        html.index("/static/css/mobile-dock.css"))
+
+    def test_service_worker_no_longer_proxies_every_request(self):
+        src = self._read("app/routers/views.py")
+        i = src.index("async def get_service_worker")
+        seg = src[i:i + 900]
+        self.assertNotIn("addEventListener('fetch'", seg)
+        self.assertIn("clients.claim()", seg)
+
+
+class BlacklistDeleteUxTest(unittest.TestCase):
+    """黑名单删除即时反馈 + 展示全部写法。"""
+
+    def _read(self, rel):
+        return open(os.path.join(APP_ROOT, rel), encoding="utf-8").read()
+
+    def test_delete_endpoint_reports_result_and_busts_cache(self):
+        src = self._read("app/routers/clients.py")
+        i = src.index("async def delete_blacklist")
+        seg = src[i:i + 1500]
+        self.assertIn("removed = 0", seg)
+        self.assertIn("CR._bust()", seg)
+        self.assertIn('"status": "error"', seg)
+        self.assertIn('"missing": True', seg)
+
+    def test_delete_button_gives_immediate_feedback(self):
+        html = self._read("templates/clients.html")
+        self.assertIn("removeBlacklist('${encodeURIComponent(item.app_name)}', this)", html)
+        self.assertIn("if (btn && btn.disabled) return;", html)
+        self.assertIn("new AbortController()", html)
+        self.assertIn("li.parentNode.removeChild(li)", html)
+        self.assertIn("cache: 'no-store'", html)
+
+    def test_blacklist_shows_all_variants_including_primary_name(self):
+        html = self._read("templates/clients.html")
+        self.assertIn("[item.app_name, ...(item.variants || [])]", html)
+        self.assertNotIn("仅此一种写法", html)
+
+
+class PersonalFreqTableCleanupTest(unittest.TestCase):
+    """个人范围请求频率：不重复写「谁」，播放器后不再带 ×次数，表头同步改。"""
+
+    def _read(self, rel):
+        return open(os.path.join(APP_ROOT, rel), encoding="utf-8").read()
+
+    def test_peak_table_hides_account_and_redundant_count_in_mine_scope(self):
+        tpl = self._read("templates/reqfreq.html")
+        self.assertIn('id="pm-who-th"', tpl)
+        self.assertIn("const mine = ST.scope === 'mine';", tpl)
+        self.assertIn("(mine ? '' : ' ×' + fmtInt(p.cnt))", tpl)
+        self.assertIn("const ac = mine ? '' :", tpl)
+        self.assertIn("pmTh.textContent = all ? '谁 · 什么播放器' : '播放器';", tpl)
+
+    def test_events_table_drops_owner_column_in_mine_scope(self):
+        tpl = self._read("templates/reqfreq.html")
+        self.assertIn('id="evt-who-th"', tpl)
+        self.assertIn("const whoTd = mine ? '' :", tpl)
+        self.assertIn("'<tr><td colspan=\"' + (mine ? 4 : 5)", tpl)

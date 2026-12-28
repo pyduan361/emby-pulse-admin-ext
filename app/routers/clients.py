@@ -268,13 +268,27 @@ async def add_blacklist(data: BlacklistModel):
 
 @router.delete("/api/clients/blacklist/{app_name}")
 async def delete_blacklist(app_name: str):
+    """解除黑名单。
+
+    删除走同步写库，且必须明确把成功/失败/「已不存在」告诉前端：
+    之前无条件返回 success，前端又没看返回值，点删除时一旦失败（库忙/条目已没）
+    页面既没反馈也不刷新，只能等整页自动刷新后才看到删掉。
+    """
     name = urllib.parse.unquote(app_name).strip()
     key = canon_app(name)
-    for r in _kv_rows("SELECT app_name, app_key FROM client_blacklist"):
-        if r.get("app_name") == name or (r.get("app_key") or canon_app(r.get("app_name"))) == key:
-            query_db("DELETE FROM client_blacklist WHERE app_name = ?", (r.get("app_name"),))
+    removed = 0
+    try:
+        for r in _kv_rows("SELECT app_name, app_key FROM client_blacklist"):
+            if r.get("app_name") == name or (r.get("app_key") or canon_app(r.get("app_name"))) == key:
+                query_db("DELETE FROM client_blacklist WHERE app_name = ?", (r.get("app_name"),))
+                removed += 1
+        if removed:
             CR._bust()  # 解封也要立即生效，否则解除后最长 5s 仍被误拦
-    return {"status": "success"}
+    except Exception as e:
+        return {"status": "error", "message": f"删除失败：{e}"}
+    if not removed:
+        return {"status": "error", "message": "该条目已不存在（可能已被删除），已刷新列表", "missing": True}
+    return {"status": "success", "removed": removed, "message": f"已解除拦截 {name}"}
 
 # ---------------------------------------------------------------------------
 # 管控模式 / 白名单 / 待确认队列 / 共享号检测

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN" class="antialiased">
+<html lang="zh-CN" class="antialiased" style="background-color:#F3EEE2">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
@@ -9,6 +9,35 @@
     
     <link rel="manifest" href="/manifest.json">
     <meta name="theme-color" content="#F3EEE2">
+    <!-- 主题判定必须排在所有外链样式之前：放到 <link rel=stylesheet> 之后会被样式表
+         阻塞执行，深色模式下每一页切过来都会先闪一下亮色底（用户反馈的「偶发爆闪」）。
+         这里同步跑完后再加一条首屏底色，保证首帧就是纸底色 / 夜墨底色。 -->
+    <script>
+        (function () {
+            function storedTheme() {
+                var t = '';
+                try { t = localStorage.getItem('theme') || localStorage.theme || ''; } catch (e) { t = ''; }
+                if (!t) { try { t = localStorage.getItem('ml_dark') === '1' ? 'dark' : ''; } catch (e) {} }
+                return t;
+            }
+            function applyThemeNow() {
+                var t = storedTheme();
+                var isDark = t === 'dark' || (!t && window.matchMedia('(prefers-color-scheme: dark)').matches);
+                if (isDark) { document.documentElement.classList.add('dark'); }
+                else { document.documentElement.classList.remove('dark'); }
+                // 外链 CSS 还没下载完就先把页面底色刷上，切页不闪白
+                document.documentElement.style.backgroundColor = isDark ? '#12150F' : '#F3EEE2';
+                var mc = document.querySelector('meta[name="theme-color"]');
+                if (mc) mc.setAttribute('content', isDark ? '#12150F' : '#F3EEE2');
+            }
+            applyThemeNow();
+            // 浏览器回退/前进复用页面缓存时不会重跑 <head> 脚本，
+            // 每次页面重新显示都按存储的主题重刷一次，避免深色模式「回退即丢失」
+            window.addEventListener('pageshow', applyThemeNow);
+            document.addEventListener('pageshow', applyThemeNow);
+            document.addEventListener('visibilitychange', function () { if (!document.hidden) applyThemeNow(); });
+        })();
+    </script>
     <link rel="apple-touch-icon" href="/apple-touch-icon.png">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -55,7 +84,7 @@ function _epHtmlEsc(v) {
     }[c]));
 }
 </script>
-    <script src="/static/vendor/chart.umd.min.js" defer></script>
+    {% if is_admin %}<script src="/static/vendor/chart.umd.min.js" defer></script>{% endif %}
     <script>
 /* URLSearchParams —— 轻量查询串小工具
  *
@@ -198,28 +227,6 @@ window.epCopy = function (text, onOk, onFail) {
 
     </script>
     
-    <script>
-        (function () {
-            function storedTheme() {
-                var t = '';
-                try { t = localStorage.getItem('theme') || localStorage.theme || ''; } catch (e) { t = ''; }
-                if (!t) { try { t = localStorage.getItem('ml_dark') === '1' ? 'dark' : ''; } catch (e) {} }
-                return t;
-            }
-            function applyThemeNow() {
-                var t = storedTheme();
-                var isDark = t === 'dark' || (!t && window.matchMedia('(prefers-color-scheme: dark)').matches);
-                if (isDark) { document.documentElement.classList.add('dark'); }
-                else { document.documentElement.classList.remove('dark'); }
-            }
-            applyThemeNow();
-            // 浏览器回退/前进复用页面缓存时不会重跑 <head> 脚本，
-            // 每次页面重新显示都按存储的主题重刷一次，避免深色模式「回退即丢失」
-            window.addEventListener('pageshow', applyThemeNow);
-            document.addEventListener('pageshow', applyThemeNow);
-            document.addEventListener('visibilitychange', function () { if (!document.hidden) applyThemeNow(); });
-        })();
-    </script>
     <style>
         /* 字体走系统栈：原来这里 @import 谷歌字体，是渲染阻塞的境外请求，
            在网络受限时会让每一页都白屏几秒。中文字体用系统自带的更好看也更快。 */
@@ -312,7 +319,7 @@ window.epCopy = function (text, onOk, onFail) {
         {'url': '/about',   'label': '关于与支持', 'icon': 'fa-circle-info'}
     ]}
 ] %}
-<body class="has-mobile-dock{% if not is_admin %} is-member{% endif %}{% if is_admin and not _topbar_keep.get(active_page) %} no-topbar{% endif %} text-gray-900 dark:text-gray-100 min-h-screen flex overflow-hidden transition-colors duration-300">
+<body class="has-mobile-dock{% if not is_admin %} is-member{% endif %}{% if is_admin and not _topbar_keep.get(active_page) %} no-topbar{% endif %} text-gray-900 dark:text-gray-100 min-h-screen flex overflow-hidden">
 
     <aside class="p-side hidden md:flex">
         <div class="p-side-brand">
@@ -564,10 +571,27 @@ window.epCopy = function (text, onOk, onFail) {
         </main>
     </div>
 
+    {% set _dock_items = [
+        {'key': 'me',     'url': '/me',     'icon': 'fa-house-user',   'text': '我的'},
+        {'key': 'reqs',   'url': '/reqs',   'icon': 'fa-clapperboard', 'text': '求片'},
+        {'key': 'myfreq', 'url': '/myfreq', 'icon': 'fa-wave-square',  'text': '频率'},
+        {'key': 'menu',   'url': '/menu',   'icon': 'fa-bars',         'text': '菜单'}
+    ] %}
     <div id="ep-mobile-dock">
         <div class="ep-dock-inner">
+            {% if is_admin %}
             <div id="mobile-dynamic-nav-container" class="ep-dock-items"></div>
-            <button type="button" id="ep-dock-menu-btn" class="ep-dock-item ep-dock-menu" aria-label="菜单">
+            {% else %}
+            {# 会员底栏固定四项，直接服务端渲染：首帧就有底栏和选中态，不再等脚本注入而短暂消失 #}
+            <div id="mobile-dynamic-nav-container" class="ep-dock-items" data-ep-dock-ssr="member">
+                <span class="ep-dock-ink" id="ep-dock-ink"></span>
+                {% for it in _dock_items %}
+                {% set _act = (_cur_path == it.url) or (_cur_path.startswith(it.url + '/')) %}
+                <a class="ep-dock-item{% if _act %} is-active{% endif %}" href="{{ it.url }}" data-dock-key="{{ it.key }}" aria-current="{% if _act %}page{% else %}false{% endif %}"><span class="ep-dock-icon"><i class="fa-solid {{ it.icon }}"></i></span><span class="ep-dock-text">{{ it.text }}</span></a>
+                {% endfor %}
+            </div>
+            {% endif %}
+            <button type="button" id="ep-dock-menu-btn" class="ep-dock-item ep-dock-menu" aria-label="菜单"{% if not is_admin %} style="display:none"{% endif %}>
                 <span class="ep-dock-icon"><i class="fa-solid fa-bars"></i></span>
                 <span class="ep-dock-text">菜单</span>
             </button>
