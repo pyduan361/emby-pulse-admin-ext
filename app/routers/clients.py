@@ -411,7 +411,7 @@ async def set_auto_emby(data: AutoEmbyModel):
 
 
 @router.post("/api/clients/auto-emby/scan")
-async def scan_auto_emby():
+def scan_auto_emby():
     """手动扫一遍当前设备表，把带 emby 的播放器补进黑名单并立即踢掉。"""
     names = []
     try:
@@ -783,7 +783,7 @@ def _load_dist():
 
 
 @router.get("/api/clients/data")
-async def get_clients_data(request: Request):
+def get_clients_data(request: Request):
     if not request.session.get("user"):
         return {"status": "error", "message": "鉴权失败"}
 
@@ -876,7 +876,7 @@ async def get_clients_data(request: Request):
 
 
 @router.get("/api/clients/device_deny")
-async def list_device_deny():
+def list_device_deny():
     """列出设备级拒绝名单（持久拦截的落地形式）。
 
     Emby 的「删除设备」只删记录，客户端会立刻重连 —— 真正拦住的是把它写进
@@ -936,7 +936,7 @@ async def release_device_deny(payload: dict):
 
 
 @router.post("/api/clients/execute_block")
-async def execute_block():
+def execute_block():
     """按「软件」扫荡：同一 App 各平台写法一起注销。
 
     原来 /Devices 用 timeout=5（甚至 2），而该接口 617KB 实测 3.3~4.1s，

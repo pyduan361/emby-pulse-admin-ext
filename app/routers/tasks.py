@@ -346,7 +346,7 @@ def _fmt_rel_time(s):
 
 
 @router.get("/api/tasks")
-async def get_tasks(request: Request):
+def get_tasks(request: Request):
     if not request.session.get("user"): return {"status": "error"}
     try:
         res = media_api.get("/ScheduledTasks", timeout=5)
@@ -359,7 +359,7 @@ async def get_tasks(request: Request):
 
 
 @router.get("/api/tasks/overview")
-async def tasks_overview(request: Request):
+def tasks_overview(request: Request):
     """任务中心首屏：计划任务分组 + 运行中（Emby 任务 / 批量任务）+ 失败明细 + 最近任务。"""
     if not request.session.get("user"):
         return {"status": "error"}
@@ -470,7 +470,7 @@ async def tasks_overview(request: Request):
 
 
 @router.post("/api/tasks/{task_id}/start")
-async def start_task(task_id: str, request: Request):
+def start_task(task_id: str, request: Request):
     if not request.session.get("user"): return {"status": "error"}
     try:
         media_api.post(f"/ScheduledTasks/Running/{task_id}", timeout=5)
@@ -479,7 +479,7 @@ async def start_task(task_id: str, request: Request):
         return {"status": "error", "message": str(e)}
 
 @router.post("/api/tasks/{task_id}/stop")
-async def stop_task(task_id: str, request: Request):
+def stop_task(task_id: str, request: Request):
     if not request.session.get("user"): return {"status": "error"}
     try:
         media_api.delete(f"/ScheduledTasks/Running/{task_id}", timeout=5)

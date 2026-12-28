@@ -1139,7 +1139,6 @@ class ClientRulesTest(unittest.TestCase):
     # --- 扫荡接口按白名单判定 ---
     def test_execute_block_refuses_empty_whitelist(self):
         """白名单为空时扫荡必须拒绝执行，否则会把全服设备一起注销。"""
-        import asyncio
         from app.routers import clients as C
         CR = self.CR
         backup = CR._rows("SELECT app_name, app_key, variants, created_at FROM client_whitelist")
@@ -1147,7 +1146,7 @@ class ClientRulesTest(unittest.TestCase):
             CR.set_mode(CR.MODE_WHITELIST)
             CR._exec("DELETE FROM client_whitelist")
             CR._bust()
-            r = asyncio.run(C.execute_block())
+            r = C.execute_block()   # 同步路由（线程池执行），不再包 asyncio.run
             self.assertEqual(r["status"], "error")
             self.assertIn("白名单为空", r["message"])
         finally:
@@ -13890,3 +13889,112 @@ class MemberPanelLayoutTest(unittest.TestCase):
         self.assertIn("req-empty-ic", reqs)
         css = self._read(APP_ROOT, "static", "css", "jasmine.css")
         self.assertIn("html body .req-hero > .pv-eyebrow", css)
+
+
+class HomeSummaryRowTest(unittest.TestCase):
+    """仪表盘首屏 /api/stats/home：sqlite 模式查非播放表返回 sqlite3.Row，没有 .get()。
+
+    d6d24f8 引入 home_summary 时，_link_map() 直接 r.get("primary_id") 抛
+    AttributeError → 整个接口只回 {"status":"error"}，首屏所有卡片永远停在
+    「正在加载实时数据… / —」。
+    """
+
+    def setUp(self):
+        from app.services import home_summary as H
+
+        self.h = H
+        self.h._CACHE.clear()
+        self.h._REFRESHING.clear()
+
+    def tearDown(self):
+        self.h._CACHE.clear()
+        self.h._REFRESHING.clear()
+
+    def test_rows_are_dicts_even_from_sqlite_row(self):
+        import sqlite3
+
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        conn.execute("CREATE TABLE emby_user_links (primary_id TEXT, emby1_id TEXT, emby2_id TEXT)")
+        conn.execute("INSERT INTO emby_user_links VALUES ('p1','a1','b1')")
+        rows = conn.execute("SELECT * FROM emby_user_links").fetchall()
+        self.assertIsInstance(rows[0], sqlite3.Row)
+        with mock.patch.object(self.h, "query_db", return_value=rows):
+            out = self.h._rows("SELECT 1")
+            self.assertEqual(out[0].get("primary_id"), "p1")
+            self.assertEqual(self.h._link_map(), {"p1": "p1", "a1": "p1", "b1": "p1"})
+
+    def test_build_expired_cache_returns_old_and_refreshes_in_background(self):
+        key = (1, 7)
+        self.h._CACHE[key] = (time.time() - 600, {"stale": True})
+        done = threading.Event()
+        calls = []
+
+        def fake_build(w, d):
+            calls.append((w, d))
+            done.set()
+            return {"stale": False}
+
+        with mock.patch.object(self.h, "_build", side_effect=fake_build):
+            t0 = time.time()
+            out = self.h.build(1, 7)
+            self.assertEqual(out, {"stale": True})
+            self.assertLess(time.time() - t0, 0.3)
+            self.assertTrue(done.wait(2))
+        for _ in range(40):
+            if self.h._CACHE[key][1] == {"stale": False}:
+                break
+            time.sleep(0.05)
+        self.assertEqual(self.h._CACHE[key][1], {"stale": False})
+        self.assertEqual(calls, [(1, 7)])
+
+    def test_build_single_flight_while_refreshing(self):
+        key = (1, 7)
+        self.h._CACHE[key] = (time.time() - 600, {"stale": True})
+        self.h._REFRESHING.add(key)
+        with mock.patch.object(self.h, "_build") as b:
+            out = self.h.build(1, 7)
+        self.assertEqual(out, {"stale": True})
+        b.assert_not_called()
+
+    def test_source_users_never_blocks_request_path(self):
+        from app.core import users_cache as uc
+
+        with mock.patch.object(uc, "get_users", return_value=(None, "冷缓存")) as g:
+            self.assertEqual(self.h._source_users(1), [])
+        self.assertEqual(g.call_count, 1)
+        self.assertTrue(g.call_args[1].get("nonblock"), "首屏只许读缓存，不得同步等上游 /Users")
+
+    def test_live_now_reuses_live_sessions_cache(self):
+        from app.routers import analytics as A
+
+        A._CACHE.clear()
+        try:
+            with mock.patch.object(A, "_fetch_live_sessions", return_value=[]) as f:
+                self.assertEqual(self.h._live_now(1), 0)
+                self.assertEqual(self.h._live_now(1), 0)
+            self.assertEqual(f.call_count, 1)
+        finally:
+            A._CACHE.clear()
+
+
+class BlockingRouteTest(unittest.TestCase):
+    """重 IO 路由不能是 async def：同步 requests/DB 跑在事件循环里会把整站请求卡住。"""
+
+    def test_heavy_routes_run_in_threadpool(self):
+        import inspect
+
+        from app.routers import clients, tasks
+
+        for fn in (clients.get_clients_data, clients.list_device_deny,
+                   clients.scan_auto_emby, clients.execute_block,
+                   tasks.get_tasks, tasks.tasks_overview,
+                   tasks.start_task, tasks.stop_task):
+            self.assertFalse(inspect.iscoroutinefunction(fn),
+                             "%s 不应是 async def（会阻塞事件循环）" % fn.__name__)
+
+    def test_media_adapter_does_not_retry_read_timeout(self):
+        from app.core.media_adapter import media_api
+
+        retries = media_api.session.get_adapter("http://x").max_retries
+        self.assertEqual(retries.read, 0)

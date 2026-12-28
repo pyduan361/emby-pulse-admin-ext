@@ -10,7 +10,11 @@ class MediaServerAdapter:
     def __init__(self, host_getter=None, key_getter=None):
         # 🔥 工业级抗压处理：使用全局 Session 复用连接，并设置指数退避重试
         self.session = requests.Session()
-        retries = Retry(total=3, backoff_factor=0.3, status_forcelist=[500, 502, 503, 504])
+        # 连接错误 / 5xx 各重试 1 次即可：urllib3 默认连读超时也会重试 3 次，
+        # 上游一拥堵（常规台 /Users 40~60s、/Sessions 10s）就把一次 6s 超时放大成
+        # 4×6=24s，整站页面跟着一起卡。这里显式关掉读超时重试（read=0）。
+        retries = Retry(total=2, connect=1, read=0, backoff_factor=0.3,
+                        status_forcelist=[500, 502, 503, 504])
         self.session.mount('http://', HTTPAdapter(max_retries=retries, pool_connections=100, pool_maxsize=100))
         self.session.mount('https://', HTTPAdapter(max_retries=retries, pool_connections=100, pool_maxsize=100))
         # 多 Emby 支持：可传入动态读取 host/key 的 getter（不传则读默认常规配置）

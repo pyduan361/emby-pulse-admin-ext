@@ -24,9 +24,10 @@ TTL = 90.0
 # 旧值最长可用 1 小时：常规台 /Users 偶尔要 20~100s 才回（弱机+带宽抖动），
 # 若超时后同步重拉会把 bot 命令拖到 6s 超时；宁可先用旧值、后台慢慢刷新。
 STALE_MAX = 3600.0
-MIN_RETRY = 8.0
-# 后台拉取超时放宽：常规台 1.7MB 实测 3~7s，6s 必然频繁失败
-FETCH_TIMEOUT = 25.0
+MIN_RETRY = 15.0
+# 后台拉取超时放宽：常规台 1.7MB 平时 2~7s，但拥堵时实测 40~60s；
+# 25s 太短会让后台刷新次次失败、缓存永远停在旧值甚至一直是空的（首访卡 10s）。
+FETCH_TIMEOUT = 75.0
 
 _LOCK = threading.Lock()
 _REFRESH_LOCK = threading.Lock()

@@ -27,10 +27,26 @@ _TICKET_STATUS = {0: "待处理", 1: "处理中", 2: "已解决", 3: "已忽略"
 
 
 def _rows(sql, args=()):
+    """统一返回 dict 行。
+
+    query_db 在 API 模式（播放统计）返回 APIRow，但在 SQLite 模式（emby_user_links /
+    tg_bindings / users_meta 等非播放表）返回的是 sqlite3.Row —— 没有 .get()。
+    下面各分项都按 dict 取值，这里必须先归一化，否则整块首屏直接 500。
+    """
     try:
-        return query_db(sql, args) or []
+        rows = query_db(sql, args) or []
     except Exception:
         return []
+    out = []
+    for r in rows:
+        if isinstance(r, dict):
+            out.append(r)
+        else:
+            try:
+                out.append(dict(r))
+            except Exception:
+                continue
+    return out
 
 
 def _scalar(sql, args=()):
@@ -131,9 +147,12 @@ def get_live_peak(which):
 def _live_now(which):
     try:
         from app.routers import analytics as A
-        lst = A._fetch_live_sessions(which)
-        if lst is None:
-            return None
+        w = 2 if int(which or 1) == 2 else 1
+        key = A._LIVE_KEY if w == 1 else "%s:%d" % (A._LIVE_KEY, w)
+        # 复用实时会话的 5s 缓存（过期先给旧值后台刷新）：首屏和 /api/stats/live_sessions
+        # 是同一个 30s 轮询周期里发的，原来各打一次上游 /Sessions，Emby 慢时白等两遍。
+        lst = A._swr(key, lambda: A._build_live_sessions(w),
+                     ttl=A._LIVE_TTL, stale=A._LIVE_STALE)
         note_live_peak(which, len(lst))
         return len(lst)
     except Exception:
@@ -233,17 +252,18 @@ def _library(which):
 
 
 def _source_users(which):
-    """当前台的 Emby 用户列表（优先缓存，非阻塞；冷缓存才同步拉一次）。"""
+    """当前台的 Emby 用户列表（只读缓存，绝不在首屏请求里同步等上游 /Users）。
+
+    常规台 /Users 1.7MB，平时 2s，拥堵时实测 40~60s。这里是首屏聚合的必经
+    路径，一旦同步等一次就会把整块仪表盘拖成「加载中」；缓存由预热线程与
+    users_cache 的后台刷新负责填充，退化为空列表也比卡住请求好。
+    """
     try:
         from app.core import users_cache as uc
         if int(which) == 2:
             data, _err = uc.get_users2(nonblock=True)
-            if data is None:
-                data, _err = uc.get_users2()
         else:
             data, _err = uc.get_users(nonblock=True)
-            if data is None:
-                data, _err = uc.get_users()
         return list(data or [])
     except Exception:
         return []
@@ -587,19 +607,52 @@ def _build(which, days):
     }
 
 
+_REFRESHING = set()
+
+
+def _store(key, val):
+    with _LOCK:
+        if len(_CACHE) > 16:
+            _CACHE.clear()
+        _CACHE[key] = (time.time(), val)
+
+
+def _refresh_bg(key):
+    """后台单飞重建：同一 (which, days) 同时只跑一份，别被多个轮询打爆。"""
+    try:
+        val = _build(key[0], key[1])
+        _store(key, val)
+    except Exception:
+        pass
+    finally:
+        with _LOCK:
+            _REFRESHING.discard(key)
+
+
 def build(which=1, days=7):
+    """首屏聚合：20s 内直接命中；过期先回旧值、后台重建（stale-while-revalidate）。
+
+    一次完整聚合要串着等上游（实时会话 / 片库 / 用户 / 播放次数），Emby 一慢
+    就是 5~10s；仪表盘每 30s 轮询一次恰好每次都踩在冷缓存上。这里改成过期先
+    返回那次的结果，重建丢给后台线程，请求线程不再为上游抖动买单。
+    """
     key = (2 if int(which or 1) == 2 else 1, 7 if int(days or 7) < 7 else min(30, int(days)))
     now = time.time()
     with _LOCK:
         hit = _CACHE.get(key)
         if hit and now - hit[0] <= _TTL:
             return hit[1]
+    if hit:
+        with _LOCK:
+            if key in _REFRESHING:
+                return hit[1]
+            _REFRESHING.add(key)
+        threading.Thread(target=_refresh_bg, args=(key,), daemon=True,
+                         name="home-refresh").start()
+        return hit[1]
     try:
         val = _build(key[0], key[1])
-        with _LOCK:
-            if len(_CACHE) > 16:
-                _CACHE.clear()
-            _CACHE[key] = (now, val)
+        _store(key, val)
         return val
     except Exception:
         with _LOCK:
