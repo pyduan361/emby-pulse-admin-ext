@@ -731,6 +731,8 @@
             .brand-mark { margin-bottom: 28px; }
         }
     </style>
+    <!-- 首屏海报墙内联数据（服务端进程缓存，0 次额外请求即可铺墙；无数据时走 /api/login/posters 回退） -->
+    <script>window.__EP_WALL__ = {{ wall_payload | default('{"version": "", "items": []}') | safe }};</script>
 </head>
 <body>
 
@@ -883,6 +885,17 @@
         document.addEventListener('visibilitychange', function () { if (!document.hidden) syncThemeFromStorage(); });
 
         const wState = { sig: '', timer: 0, busy: false, fails: 0, mode: '', hasData: false, ttl: 90, wrap: null };
+        const wBoot = window.__EP_WALL__ || {};
+        function wBootItems() {
+            const arr = Array.isArray(wBoot.items) ? wBoot.items : [];
+            const out = [];
+            for (let i = 0; i < arr.length; i++) {
+                const r = arr[i];
+                if (Array.isArray(r) && r[0]) out.push({ poster: r[0], title: r[1] || '' });
+                else if (r && r.poster) out.push({ poster: r.poster, title: r.title || '' });
+            }
+            return out;
+        }
 
         function wStatus(msg) {
             const box = document.getElementById('bg-status');
@@ -969,8 +982,13 @@
                         card.className = 'poster-card';
                         const img = document.createElement('img');
                         img.src = it.poster;
-                        img.loading = 'lazy';
+                        /* 前两行立刻加载并提高优先级（首屏可见区），其余懒加载；
+                           图片已走同源代理，命中磁盘缓存后几乎瞬时返回。 */
+                        img.loading = (r < 2) ? 'eager' : 'lazy';
+                        if (r < 2) img.fetchPriority = 'high';
+                        img.decoding = 'async';
                         img.alt = it.title || '';
+                        img.onerror = function () { this.style.opacity = '0'; };
                         card.appendChild(img);
                         row.appendChild(card);
                     }
@@ -1121,7 +1139,17 @@
                 wSwapWrap(stage, wrap);
             }, 250);
         });
-        wSyncWall();
+        (function () {
+            /* 优先用内联海报铺墙（不等 /api/login/posters 的 JSON 往返）；
+               内联为空时 wSyncWall 会先摆骨架再拉接口，行为与之前一致。 */
+            const boot = wBootItems();
+            if (boot.length) {
+                wBuild(boot);
+                wState.sig = wBoot.version || '';
+                wState.ttl = 90;
+            }
+            wSyncWall();
+        })();
 
         /* ================= 表单交互 ================= */
         const DOM = {

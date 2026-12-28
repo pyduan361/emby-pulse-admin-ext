@@ -14177,3 +14177,102 @@ class SharedLiveRawCacheTest(unittest.TestCase):
         a_src = inspect.getsource(self.a)
         self.assertIn("def _fetch_raw_sessions(which: int = 1):", a_src)
         self.assertIn("def _raw_sessions(which: int = 1):", a_src)
+
+
+class LoginWallSpeedTest(unittest.TestCase):
+    """登录页海报墙：浏览器直连 image.tmdb.org 实测 1.2~1.4s/张，216 张要等几十秒。
+
+    优化后：海报 URL 改走同源 /api/proxy/tmdb_image（服务端回源 + 磁盘缓存 +
+    一年强缓存），登录页把海报池内联进 HTML 立即铺墙，启动/刷新后后台预热落盘。
+    """
+
+    def _read(self, *parts):
+        with open(os.path.join(*parts), encoding="utf-8") as f:
+            return f.read()
+
+    def test_posters_rewritten_to_local_proxy(self):
+        from app.routers import views as V
+        self.assertEqual(V._login_poster_url("https://image.tmdb.org/t/p/w342/abc.jpg"),
+                         "/api/proxy/tmdb_image?u=%2Ft%2Fp%2Fw342%2Fabc.jpg")
+        self.assertEqual(V._login_poster_url("/t/p/w342/xyz.jpg"),
+                         "/api/proxy/tmdb_image?u=%2Ft%2Fp%2Fw342%2Fxyz.jpg")
+        self.assertEqual(V._login_poster_url("https://example.com/a.jpg"), "https://example.com/a.jpg")
+        self.assertEqual(V._login_poster_url(""), "")
+        src = self._read("app", "routers", "views.py")
+        self.assertIn("https://image.tmdb.org/t/p/w342", src)
+        self.assertIn('_login_poster_url(pp if pp.startswith("http")', src)
+
+    def test_login_page_inlines_wall_snapshot(self):
+        import asyncio
+        import json
+        from starlette.requests import Request
+        from app.routers import views as V
+        old = dict(V._LOGIN_POSTERS)
+        old_data = V._LOGIN_POSTERS.get("data")
+        V._LOGIN_POSTERS.update({
+            "data": [{"id": 1, "title": "T", "poster": "/api/proxy/tmdb_image?u=%2Ft%2Fp%2Fw342%2Fa.jpg"}],
+            "version": "v9", "at": time.time(), "try_at": time.time(), "err": "",
+        })
+        captured = {}
+
+        def fake_tpl(name, ctx=None, **kw):
+            captured["ctx"] = ctx or {}
+            return "OK"
+
+        try:
+            with mock.patch.object(V.templates, "TemplateResponse", side_effect=fake_tpl), \
+                    mock.patch.object(V, "check_login", return_value=False), \
+                    mock.patch.object(V, "registration_open", return_value=False):
+                req = Request({"type": "http", "method": "GET", "path": "/login",
+                               "headers": [], "query_string": b"", "session": {}})
+                asyncio.run(V.login_page(req))
+        finally:
+            V._LOGIN_POSTERS.update(old)
+            V._LOGIN_POSTERS["data"] = old_data
+        payload = json.loads(captured["ctx"]["wall_payload"])
+        self.assertEqual(payload["version"], "v9")
+        self.assertEqual(payload["items"][0][0], "/api/proxy/tmdb_image?u=%2Ft%2Fp%2Fw342%2Fa.jpg")
+        self.assertEqual(payload["items"][0][1], "T")
+
+    def test_login_html_uses_inline_boot_and_priority(self):
+        login = self._read(TEMPLATES_DIR, "login.html")
+        self.assertIn("window.__EP_WALL__ = {{ wall_payload | default(", login)
+        self.assertIn("function wBootItems()", login)
+        self.assertIn("const boot = wBootItems();", login)
+        self.assertIn("img.loading = (r < 2) ? 'eager' : 'lazy';", login)
+        self.assertIn("img.fetchPriority = 'high';", login)
+        self.assertIn("wBuild(boot);", login)
+        self.assertIn("/api/login/posters?limit=240", login)
+        main = self._read("app", "main.py")
+        self.assertIn("_views._prewarm_login_wall", main)
+        views = self._read("app", "routers", "views.py")
+        self.assertIn("def _prewarm_login_wall():", views)
+        self.assertIn("def _prefetch_login_wall_async(force: bool = False):", views)
+        self.assertIn("_prefetch_login_wall_async()", views)
+
+    def test_tmdb_proxy_disk_cache_and_immutable_header(self):
+        import shutil
+        from app.routers import proxy as P
+        old_dn = P._dn
+        tmp = tempfile.mkdtemp(prefix="ep_tmdb_")
+        P._dn = tmp
+        try:
+            resp = mock.Mock(status_code=200, content=b"\xff\xd8\xff\xe0" + b"0" * 64)
+            with mock.patch.object(P.ext_session, "get", return_value=resp) as g:
+                r1 = P.proxy_tmdb_image(u="/t/p/w342/test-a.jpg")
+                r2 = P.proxy_tmdb_image(u="/t/p/w342/test-a.jpg")
+            self.assertEqual(g.call_count, 1)
+            self.assertEqual(r1.status_code, 200)
+            self.assertIn("immutable", r1.headers.get("cache-control", ""))
+            self.assertEqual(r2.body, r1.body)
+            # 预热：已落盘的跳过，不重复回源
+            with mock.patch.object(P.ext_session, "get", return_value=resp) as g2:
+                n = P.prefetch_tmdb_posters(["/api/proxy/tmdb_image?u=%2Ft%2Fp%2Fw342%2Ftest-a.jpg"])
+            self.assertEqual(n, 0)
+            self.assertEqual(g2.call_count, 0)
+        finally:
+            P._dn = old_dn
+            try:
+                shutil.rmtree(tmp)
+            except Exception:
+                pass

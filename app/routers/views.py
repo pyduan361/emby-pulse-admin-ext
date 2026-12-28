@@ -19,6 +19,7 @@ from app.core.register_policy import (
 import logging
 import random
 import hashlib
+from urllib.parse import quote as _urlquote
 
 logger = logging.getLogger("uvicorn")
 templates = Jinja2Templates(directory="templates")
@@ -273,6 +274,27 @@ async def index(request: Request):
         return RedirectResponse("/me")
     return RedirectResponse("/login")
 
+def _login_wall_snapshot():
+    """登录页首屏海报墙内联数据：直接读进程缓存（纯内存，无 IO），缓存空/过期
+    则后台线程刷新、绝不阻塞登录页；前端拿到 HTML 即可铺墙，省掉首次 JSON 往返。"""
+    payload = '{"version": "", "items": []}'
+    try:
+        now = time.time()
+        data = _LOGIN_POSTERS.get("data") or []
+        compact = [[it.get("poster") or "", it.get("title") or ""] for it in data[:240] if it.get("poster")]
+        ver = (_LOGIN_POSTERS.get("version") or "") if compact else ""
+        payload = json.dumps({"version": ver, "items": compact},
+                             ensure_ascii=False).replace("<", "\\u003c")
+        fresh = bool(data) and (now - float(_LOGIN_POSTERS.get("at") or 0) < _LOGIN_POSTERS_TTL)
+        if not fresh:
+            wate = _LOGIN_POSTERS_RETRY if data else _LOGIN_POSTERS_EMPTY_RETRY
+            if now - float(_LOGIN_POSTERS.get("try_at") or 0) >= wate:
+                threading.Thread(target=_refresh_login_posters, daemon=True, name="login-wall-refresh").start()
+    except Exception:
+        pass
+    return payload
+
+
 @router.get("/login", response_class=HTMLResponse)
 async def login_page(request: Request):
     if check_login(request): return RedirectResponse("/")
@@ -281,6 +303,7 @@ async def login_page(request: Request):
     return templates.TemplateResponse("login.html", {
         "request": request, "version": APP_VERSION,
         "open_reg": registration_open(),
+        "wall_payload": _login_wall_snapshot(),
     })
 
 
@@ -680,6 +703,30 @@ def _fetch_login_poster_page(path, tmdb_key, proxies):
         return None, "影片数据源响应解析失败"
 
 
+def _login_poster_url(raw):
+    """TMDB 海报地址 → 同源代理地址 /api/proxy/tmdb_image（服务端回源 + 磁盘缓存）。
+
+    浏览器直连 image.tmdb.org 国内实测 1.2~1.4s/张，一屏 200+ 张要等几十秒；
+    走服务器代理后命中磁盘缓存只要 ~1ms，且浏览器侧可长缓存一年。
+    """
+    s = str(raw or "").strip()
+    if not s:
+        return ""
+    if s.startswith("http"):
+        try:
+            from urllib.parse import urlsplit
+            sp = urlsplit(s)
+            if "image.tmdb.org" in sp.netloc or "themoviedb.org" in sp.netloc:
+                s = sp.path + (("?" + sp.query) if sp.query else "")
+            else:
+                return s
+        except Exception:
+            return s
+    if s.startswith("/t/") or s.startswith("/p/"):
+        return "/api/proxy/tmdb_image?u=" + _urlquote(s, safe="")
+    return s
+
+
 def _fetch_login_posters():
     """返回 (out, err)。out 为 None 表示本次取数失败（err 为原因）。"""
     # 兜底：即使未走 lifespan，也保证 TMDB 走 DoH 解析
@@ -720,7 +767,7 @@ def _fetch_login_posters():
                 "title": it.get("title") or it.get("name") or "",
                 # 背景墙卡片只显示到 ~157px 高（2x 屏也只需 ~314px），w342 足够，
                 # 每张体积约为 w500 的一半，一屏 40~70 张合计省下数 MB。
-                "poster": pp if pp.startswith("http") else "https://image.tmdb.org/t/p/w342" + pp,
+                "poster": _login_poster_url(pp if pp.startswith("http") else "https://image.tmdb.org/t/p/w342" + pp),
             })
     if not out:
         return None, last_err or "影片数据源暂无可用海报"
@@ -728,6 +775,39 @@ def _fetch_login_posters():
 
 
 _LOGIN_POSTERS_LOCK = threading.Lock()
+_LOGIN_WALL_PREFETCH_LOCK = threading.Lock()
+_LOGIN_WALL_PREFETCH_AT = [0.0]
+
+
+def _prefetch_login_wall():
+    """把当前海报池中尚未落盘的图批量预热进磁盘缓存（磁盘已存在的直接跳过）。"""
+    try:
+        data = list(_LOGIN_POSTERS.get("data") or [])
+        if not data:
+            return
+        from app.routers import proxy as _px
+        _px.prefetch_tmdb_posters([it.get("poster") for it in data[:240]])
+    except Exception as e:
+        logger.warning("[登录海报] 预热失败: %s", type(e).__name__)
+
+
+def _prefetch_login_wall_async(force: bool = False):
+    """后台起线程预热海报图（5 分钟节流，避免每次刷新都重扫）。"""
+    now = time.time()
+    with _LOGIN_WALL_PREFETCH_LOCK:
+        if not force and now - _LOGIN_WALL_PREFETCH_AT[0] < 300:
+            return
+        _LOGIN_WALL_PREFETCH_AT[0] = now
+    threading.Thread(target=_prefetch_login_wall, daemon=True, name="login-wall-warm").start()
+
+
+def _prewarm_login_wall():
+    """启动预热：先把海报池刷出来（1~2s），再把图片批量落盘，首访登录页不必等跨境回源。"""
+    try:
+        _refresh_login_posters()
+    except Exception:
+        pass
+    _prefetch_login_wall_async(force=True)
 
 
 def _refresh_login_posters():
@@ -747,6 +827,7 @@ def _refresh_login_posters():
             cache["version"] = _posters_sig(out)
             cache["at"] = now
             cache["err"] = ""
+            _prefetch_login_wall_async()
         else:
             cache["err"] = err or "影片数据源暂时不可用"
 

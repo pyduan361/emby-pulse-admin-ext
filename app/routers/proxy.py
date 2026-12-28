@@ -1,8 +1,10 @@
 from fastapi import APIRouter, Response
 from app.core.config import cfg, DB_PATH
 import os
+from concurrent.futures import ThreadPoolExecutor
 from app.core.media_adapter import media_api  # 🔥 引入核心适配器
 import requests
+import threading
 import time
 import urllib.parse
 import logging
@@ -51,14 +53,21 @@ def _poster_cache_get(key: str):
 def _poster_cache_put(key: str, data: bytes):
     if not data:
         return
+    tmp = None
     try:
         fp = _poster_cache_path(key)
         os.makedirs(os.path.dirname(fp), exist_ok=True)
-        f = open(fp, "wb")
-        f.write(data)
-        f.close()
+        # 临时文件 + 原子替换：并发/中断时不会留下半张图让后续请求一直读到坏字节
+        tmp = fp + "." + str(threading.get_ident()) + ".tmp"
+        with open(tmp, "wb") as f:
+            f.write(data)
+        os.replace(tmp, fp)
     except Exception:
-        pass
+        try:
+            if tmp and os.path.exists(tmp):
+                os.remove(tmp)
+        except Exception:
+            pass
 
 
 def extract_season_number(name: str):
@@ -174,9 +183,85 @@ def proxy_smart_image(item_id: str, name: str = "", year: str = "", type: str = 
     return resp
 
 
+_tmdb_inflight = {}
+_tmdb_inflight_lock = threading.Lock()
+
+
+def _tmdb_cache_key(url: str) -> str:
+    return "tm_" + url
+
+
+def _fetch_tmdb_image(url: str, timeout: int = 8):
+    """下载一张 TMDB 图并落盘；同 URL 并发只回源一次。成功返回 bytes，否则 None。"""
+    key = _tmdb_cache_key(url)
+    hit = _poster_cache_get(key)
+    if hit:
+        return hit
+    with _tmdb_inflight_lock:
+        ev = _tmdb_inflight.get(key)
+        leader = ev is None
+        if leader:
+            ev = threading.Event()
+            _tmdb_inflight[key] = ev
+    if not leader:
+        ev.wait(timeout + 2)
+        return _poster_cache_get(key)
+    try:
+        r = ext_session.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=timeout)
+        if r.status_code == 200 and r.content:
+            _poster_cache_put(key, r.content)
+            return r.content
+    except Exception as e:
+        logger.warning(f"[海报代理] {type(e).__name__}: {e}")
+    finally:
+        with _tmdb_inflight_lock:
+            _tmdb_inflight.pop(key, None)
+        ev.set()
+    return None
+
+
+def prefetch_tmdb_posters(urls, workers: int = 16):
+    """把一批海报预热进磁盘缓存（启动/首次访问时后台跑）；返回本次需要回源的张数。
+
+    urls 支持三种形态：完整 https://image.tmdb.org/...、/t/p/w342/xxx.jpg、
+    以及登录墙下发的 /api/proxy/tmdb_image?u=... 代理链接。
+    """
+    todo, seen = [], set()
+    for raw in urls or []:
+        s = str(raw or "").strip()
+        if not s:
+            continue
+        if s.startswith("/api/proxy/tmdb_image"):
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(s).query)
+            s = (q.get("u") or [""])[0]
+            if s and not s.startswith("http"):
+                s = "https://image.tmdb.org" + s
+        elif s.startswith("/t/") or s.startswith("/p/"):
+            s = "https://image.tmdb.org" + s
+        if not ("image.tmdb.org" in s or "themoviedb.org" in s):
+            continue
+        if s in seen:
+            continue
+        seen.add(s)
+        if _poster_cache_get(_tmdb_cache_key(s)):
+            continue
+        todo.append(s)
+    if not todo:
+        return 0
+    n = 0
+    with ThreadPoolExecutor(max_workers=max(1, min(int(workers or 16), 16))) as ex:
+        for _ in ex.map(_fetch_tmdb_image, todo):
+            n += 1
+    return n
+
+
 @router.get("/api/proxy/tmdb_image")
 def proxy_tmdb_image(u: str = "", w: int = 200):
-    """TMDB 海报代理：磁盘缓存 + 长缓存头，替代浏览器直连 image.tmdb.org。"""
+    """TMDB 海报代理：磁盘缓存 + 并发去重 + 长缓存头，替代浏览器直连 image.tmdb.org。
+
+    国内浏览器直连 image.tmdb.org 实测 1.2~1.4s/张，海报墙一屏 200+ 张要等几十秒；
+    服务器回源一次落盘后本地磁盘直出（~1ms），浏览器端再缓存一年。
+    """
     try:
         raw = str(u or "").strip()
         if not raw:
@@ -189,16 +274,12 @@ def proxy_tmdb_image(u: str = "", w: int = 200):
             url = "https://image.tmdb.org" + raw
         else:
             url = "https://image.tmdb.org/t/p/w" + str(int(w or 200)) + raw
-        key = "tm_" + url
-        hit = _poster_cache_get(key)
+        hit = _poster_cache_get(_tmdb_cache_key(url))
+        if not hit:
+            hit = _fetch_tmdb_image(url)
         if hit:
             return Response(content=hit, media_type=_img_media_type(hit),
-                            headers={"Cache-Control": "public, max-age=604800"})
-        r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=12)
-        if r.status_code == 200 and r.content:
-            _poster_cache_put(key, r.content)
-            return Response(content=r.content, media_type=r.headers.get("Content-Type", _img_media_type(r.content)),
-                            headers={"Cache-Control": "public, max-age=604800"})
+                            headers={"Cache-Control": "public, max-age=31536000, immutable"})
     except Exception as e:
         logger.warning(f"[海报代理] {type(e).__name__}: {e}")
     return Response(status_code=404)

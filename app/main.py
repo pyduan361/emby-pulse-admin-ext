@@ -158,6 +158,13 @@ async def lifespan(app: FastAPI):
     # 🔥 预热 /Users（1.7MB / 约 1.9s）：用户页和报表都靠它，
     # 放在启动后台跑，重启后的第一个请求就不用为这 2 秒买单。
     threading.Thread(target=_prewarm_users, daemon=True, name="users-warm").start()
+    # 🎬 登录页海报墙预热：先把海报池刷出来、再把图片批量落盘到本地
+    # poster_cache，首访登录页不用等国内直连 image.tmdb.org（1.2~1.4s/张）。
+    try:
+        from app.routers import views as _views
+        threading.Thread(target=_views._prewarm_login_wall, daemon=True, name="login-wall-warm").start()
+    except Exception as _e:
+        print(f"[登录海报] 预热线程启动失败（不影响启动）: {_e}")
     
     # 🔥 拿掉 sleep，把面板一口气打印完，绝对整齐！
     print("\n" + "="*55)
