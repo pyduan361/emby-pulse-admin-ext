@@ -362,18 +362,17 @@
                     <div class="edit-target-k">写入目标</div>
                     <div class="edit-target-v" id="edit-target-val">常规 Emby</div>
                 </div>
-                <div class="edit-target-r">仅更新改动的字段<br><span>保存时与最新策略合并</span></div>
                 <div class="edit-targets-row">
                     <span class="edit-targets-chips" id="edit-target-chips"></span>
-                    <p class="edit-targets-hint" id="edit-targets-hint">通用账号同时写入常规与追新，仅更新改动的字段。</p>
+                    <p class="edit-targets-hint" id="edit-targets-hint">点「保存配置」后写入以上实例，仅提交改动的字段。</p>
                 </div>
             </div>
         </div>
         <div class="edit-tabsbar shrink-0">
             <div class="edit-tabs" role="tablist">
-                <button type="button" onclick="switchEditTab('basic')" id="tab-btn-basic" class="edit-tab is-on" role="tab">基础资料</button>
-                <button type="button" onclick="switchEditTab('library')" id="tab-btn-library" class="edit-tab" role="tab">库权限</button>
-                <button type="button" onclick="switchEditTab('policy')" id="tab-btn-policy" class="edit-tab" role="tab">Emby 权限</button>
+                <button type="button" onclick="switchEditTab('basic')" id="tab-btn-basic" class="edit-tab is-on" role="tab" aria-selected="true"><i class="fa-solid fa-id-badge"></i>基础资料</button>
+                <button type="button" onclick="switchEditTab('library')" id="tab-btn-library" class="edit-tab" role="tab" aria-selected="false"><i class="fa-solid fa-folder-open"></i>库权限</button>
+                <button type="button" onclick="switchEditTab('policy')" id="tab-btn-policy" class="edit-tab" role="tab" aria-selected="false"><i class="fa-solid fa-sliders"></i>Emby 权限</button>
             </div>
         </div>
         <div id="edit-policy-notice" class="edit-notice hidden" role="alert">
@@ -1749,9 +1748,15 @@ function copyToClipboard(text, okMsg) {
 
 function switchEditTab(tabName) {
     ['basic', 'library', 'policy'].forEach(t => {
-        document.getElementById(`edit-tab-${t}`).style.display = (t === tabName) ? 'block' : 'none';
-        document.getElementById(`tab-btn-${t}`).className = (t === tabName) ? 'edit-tab is-on' : 'edit-tab';
+        const on = (t === tabName);
+        document.getElementById(`edit-tab-${t}`).style.display = on ? 'block' : 'none';
+        const btn = document.getElementById(`tab-btn-${t}`);
+        btn.className = on ? 'edit-tab is-on' : 'edit-tab';
+        btn.setAttribute('aria-selected', on ? 'true' : 'false');
     });
+    // 切换页签回到内容顶部，避免上一页滚到一半的位置带过来
+    const sc = document.querySelector('#edit-user-modal .overflow-y-auto');
+    if (sc) sc.scrollTop = 0;
 }
 
 // V3 弹窗：头部副标题 / 头像镜像 / 写入目标芯片 / 失败提示条
@@ -1803,7 +1808,8 @@ function _hideEditNotice() {
     if (box) box.classList.add('hidden');
 }
 
-// 写入目标：通用账号 = 常规 + 追新，常规 / 追新账号单台；failed 命中某台时标红「失败」，saved 后其余标绿「已写入」
+// 写入目标：通用账号 = 常规 + 追新，常规 / 追新账号单台。
+// 药丸只表达「这次保存的状态」：待保存（还没点保存）/ 已保存 / 写入失败，不再用难懂的「待写入」。
 function _renderEditTargets(failed, saved) {
     const chips = document.getElementById('edit-target-chips');
     const hint = document.getElementById('edit-targets-hint');
@@ -1814,17 +1820,17 @@ function _renderEditTargets(failed, saved) {
     chips.innerHTML = targets.map(lb => {
         const hit = fails.filter(x => x.indexOf(lb) >= 0)[0];
         if (hit) {
-            return `<span class="edit-target-pill bad"><i class="fa-solid fa-triangle-exclamation"></i>${lb} · 失败</span>`;
+            return `<span class="edit-target-pill bad"><i class="fa-solid fa-triangle-exclamation"></i>${lb} · 写入失败</span>`;
         }
         if (saved) {
-            return `<span class="edit-target-pill ok"><i class="fa-solid fa-check"></i>${lb} · 已写入</span>`;
+            return `<span class="edit-target-pill ok"><i class="fa-solid fa-check"></i>${lb} · 已保存</span>`;
         }
-        return `<span class="edit-target-pill wait">${lb} · 待写入</span>`;
+        return `<span class="edit-target-pill wait"><i class="fa-regular fa-circle-dot"></i>${lb} · 待保存</span>`;
     }).join('');
     if (hint) {
         hint.textContent = cat === 'common'
-            ? '通用账号同时写入常规与追新，仅更新改动的字段。'
-            : (`${CATEGORY_LABELS[cat] || '常规'}账号仅写入${targets[0]}实例，仅更新改动的字段。`);
+            ? '点「保存配置」后同时写入常规与追新，仅提交改动的字段。'
+            : `点「保存配置」后写入${targets[0]}，仅提交改动的字段。`;
     }
 }
 

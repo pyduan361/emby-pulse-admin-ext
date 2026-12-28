@@ -13449,7 +13449,7 @@ class JasmineV3LayoutTest(unittest.TestCase):
             self.assertIn(k, tpl, k)
         # 页签切换改用 V3 药丸选中态，且保留原隐藏/显示逻辑
         self.assertIn("? 'edit-tab is-on' : 'edit-tab'", tpl)
-        self.assertIn("document.getElementById(`edit-tab-${t}`).style.display = (t === tabName) ? 'block' : 'none';", tpl)
+        self.assertIn("document.getElementById(`edit-tab-${t}`).style.display = on ? 'block' : 'none';", tpl)
         # 策略页签开关分组按 V3 分组卡渲染
         self.assertIn('return `<div class="pv-group">', tpl)
         self.assertIn('<div class="pv-rows">${rows}</div>', tpl)
@@ -14355,3 +14355,61 @@ class DarkModeTokensAndMobileChromeTest(unittest.TestCase):
             tpl)
         pv = self._read("static", "css", "jasmine_preview.css")
         self.assertIn(".pv-mrow .u-mobile-meta { column-gap: 10px; row-gap: 4px; }", pv)
+
+
+class EditUserSheetTabsAndDarkTest(unittest.TestCase):
+    """用户配置弹层三件事：
+
+    - 预览层曾把页签条隐藏、三页签内容同屏堆叠，改一次配置要一直往下滑；
+      现在恢复「基础资料 / 库权限 / Emby 权限」三个切换按钮，单屏只看一类；
+    - 弹层在 layout_v3.css 里重声明了浅色令牌，深色模式下整张弹窗仍是浅纸面，
+      手机浏览器强制暗化后写入目标卡发闷、药丸发灰；现在补 html.dark 令牌覆盖，
+      药丸/开关/保存按钮全部走成对令牌；
+    - 「常规 · 待写入 / 追新 · 待写入」看不懂：改为「待保存 / 已保存 / 写入失败」，
+      并在提示里写清「点保存配置后写入」。
+    """
+
+    def _read(self, *parts):
+        with open(os.path.join(APP_ROOT, *parts), encoding="utf-8") as f:
+            return f.read()
+
+    def test_tabs_visible_and_switching_restores_three_sections(self):
+        pv = self._read("static", "css", "jasmine_preview.css")
+        self.assertNotIn("#edit-user-modal .edit-tabsbar { display: none !important; }", pv)
+        self.assertNotIn("#edit-user-modal #edit-tab-basic,\n#edit-user-modal #edit-tab-library,\n#edit-user-modal #edit-tab-policy { display: block !important; }", pv)
+        self.assertIn("#edit-user-modal .edit-tabsbar { display: block; }", pv)
+        tpl = self._read("templates", "users.html")
+        for k in ('id="tab-btn-basic"', 'id="tab-btn-library"', 'id="tab-btn-policy"',
+                  'aria-selected="true"', "fa-id-badge", "fa-folder-open", "fa-sliders"):
+            self.assertIn(k, tpl, k)
+        self.assertIn("btn.setAttribute('aria-selected', on ? 'true' : 'false');", tpl)
+        self.assertIn("const sc = document.querySelector('#edit-user-modal .overflow-y-auto');", tpl)
+        self.assertIn("if (sc) sc.scrollTop = 0;", tpl)
+
+    def test_dark_modal_tokens_follow_theme(self):
+        css = self._read("static", "css", "layout_v3.css")
+        i = css.index("html.dark #edit-user-modal {")
+        block = css[i:i + 2400]
+        for k in ("--j-paper: #12150F;", "--j-card: #1A1E17;", "--j-ink: #EDE7D8;",
+                  "--j-amber-soft: rgba(201, 163, 106, .16);", "--j-ink-grad: linear-gradient(150deg, #F3EAD6, #DDCFB2);",
+                  "color-scheme: dark;"):
+            self.assertIn(k, block, k)
+        # 深色下写入目标卡改为中性深面，不再是一整块琥珀底
+        self.assertIn("html.dark #edit-user-modal .edit-target {\n    background: var(--j-card-2);", css)
+        # 药丸与开关不再写死浅色
+        self.assertNotIn(".edit-target-pill.ok { color: var(--j-ok); background: #FFFDF8;", css)
+        self.assertIn(".edit-target-pill.ok { color: var(--j-ok); background: var(--j-ok-soft); border-color: var(--j-ok-line); }", css)
+        self.assertIn("html.dark #edit-user-modal .peer:checked + div { background-color: #8FAE99 !important; }", css)
+        self.assertNotIn("html.dark #edit-user-modal .peer + div::after", css)
+        # 页签激活态走成对令牌（浅色墨底纸字 / 深色暖纸墨字）
+        self.assertIn(".edit-tab.is-on {\n    background: var(--j-on-bg);\n    color: var(--j-on-fg) !important;", css)
+
+    def test_target_pills_say_pending_save_not_write(self):
+        tpl = self._read("templates", "users.html")
+        self.assertIn("${lb} · 待保存", tpl)
+        self.assertIn("${lb} · 已保存", tpl)
+        self.assertIn("${lb} · 写入失败", tpl)
+        self.assertNotIn("${lb} · 待写入", tpl)
+        self.assertIn("点「保存配置」后同时写入常规与追新，仅提交改动的字段。", tpl)
+        # 原来卡片右侧和提示重复讲两遍「仅更新改动的字段」，现在只留一句
+        self.assertNotIn('class="edit-target-r"', tpl)

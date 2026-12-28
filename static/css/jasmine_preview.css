@@ -497,13 +497,8 @@
 #filter-chips .filter-chip.is-active b { opacity: .6; }
 .users-tools .pv-search i { font-size: 12px; color: var(--j-ink-4); }
 
-/* 编辑抽屉：预览版全量分区（隐藏旧页签条，三页签内容同屏顺序展示） */
-#edit-user-modal .edit-tabsbar { display: none !important; }
-#edit-user-modal #edit-tab-basic,
-#edit-user-modal #edit-tab-library,
-#edit-user-modal #edit-tab-policy { display: block !important; }
-#edit-user-modal #edit-tab-library,
-#edit-user-modal #edit-tab-policy { margin-top: 14px; }
+/* 编辑抽屉：保留三页签切换（基础资料 / 库权限 / Emby 权限），单屏只看一类配置，不用一路下滑 */
+#edit-user-modal .edit-tabsbar { display: block; }
 #edit-user-modal .pv-group { background: transparent; border: 0; padding: 0; margin: 0 0 12px; }
 #edit-user-modal .pv-group > .pv-head {
     font-size: 11px; font-weight: 700; letter-spacing: .12em; color: var(--j-ink-4);

@@ -485,6 +485,65 @@ html.dark .tv3-notify { background: rgba(255, 255, 255, .05); }
     backdrop-filter: blur(3px);
 }
 
+/* 深色主题：弹窗内改按整站深色令牌渲染。
+   原来这里固定浅色纸面，手机深色模式下整张弹窗被迫由浏览器强制暗化，
+   结果写入目标卡变成脏橄榄色、「待写入」药丸发灰、保存按钮颜色发闷。
+   令牌与 jasmine.css 的 html.dark 保持一致，深色下不再出现「浅底 + 被强行压暗」。 */
+html.dark #edit-user-modal {
+    --j-paper: #12150F;
+    --j-paper-2: #151912;
+    --j-paper-deep: #1D2219;
+    --j-paper-deeper: #252B20;
+    --j-card: #1A1E17;
+    --j-card-2: #20251C;
+    --j-card-3: #22271E;
+    --j-ink: #EDE7D8;
+    --j-ink-2: #D6D0C0;
+    --j-ink-3: #A29D8D;
+    --j-ink-4: #7E8072;
+    --j-ink-5: #5C6154;
+    --j-line: #2E362B;
+    --j-line-soft: #262E23;
+    --j-line-strong: #3D4638;
+    --j-amber: #C9A36A;
+    --j-amber-deep: #DFBE8E;
+    --j-amber-soft: rgba(201, 163, 106, .16);
+    --j-amber-line: rgba(201, 163, 106, .34);
+    --j-leaf: #8FAE99;
+    --j-leaf-deep: #A9C2AC;
+    --j-leaf-soft: rgba(94, 127, 108, .22);
+    --j-leaf-line: rgba(94, 127, 108, .4);
+    --j-ok: #7FB397;
+    --j-ok-soft: rgba(74, 122, 98, .2);
+    --j-ok-line: rgba(74, 122, 98, .4);
+    --j-warn: #D9B06C;
+    --j-warn-soft: rgba(169, 118, 45, .2);
+    --j-warn-line: rgba(169, 118, 45, .4);
+    --j-danger: #E08A76;
+    --j-danger-soft: rgba(173, 74, 53, .22);
+    --j-danger-line: rgba(173, 74, 53, .42);
+    --j-info: #9BB2C4;
+    --j-info-soft: rgba(86, 110, 128, .22);
+    --j-info-line: rgba(86, 110, 128, .4);
+    --j-shadow-card: 0 1px 0 rgba(255, 255, 255, .04) inset, 0 14px 34px -22px rgba(0, 0, 0, .7);
+    --j-shadow-pop: 0 24px 60px -24px rgba(0, 0, 0, .7), 0 8px 20px -12px rgba(0, 0, 0, .5);
+    --j-shadow-ink: 0 8px 18px -12px rgba(0, 0, 0, .85);
+    --j-ink-grad: linear-gradient(150deg, #F3EAD6, #DDCFB2);
+    color-scheme: dark;
+    color: var(--j-ink);
+    background-color: rgba(4, 6, 3, .66) !important;
+}
+
+/* 写入目标卡：深色下用中性深面 + 金色描边，不再是一整块发闷的琥珀底 */
+html.dark #edit-user-modal .edit-target {
+    background: var(--j-card-2);
+    border-color: var(--j-line-strong);
+}
+html.dark #edit-user-modal .edit-targets-row { border-top-color: var(--j-line); }
+html.dark #edit-user-modal .pv-vip {
+    background: linear-gradient(180deg, rgba(201, 163, 106, .18), rgba(201, 163, 106, .07));
+}
+
 #edit-user-modal > .edit-sheet {
     display: flex;
     flex-direction: column;
@@ -573,7 +632,7 @@ html.dark .tv3-notify { background: rgba(255, 255, 255, .05); }
     width: 34px;
     height: 34px;
     border-radius: 11px;
-    background: rgba(255, 253, 246, .78);
+    background: var(--j-glass-fill-strong);
     border: 1px solid var(--j-amber-line);
     display: inline-flex;
     align-items: center;
@@ -609,12 +668,12 @@ html.dark .tv3-notify { background: rgba(255, 255, 255, .05); }
     font-weight: 700;
     border: 1px solid transparent;
     white-space: nowrap;
-    background: rgba(255, 253, 246, .85);
+    background: var(--j-card-2);
 }
 .edit-target-pill i { font-size: 9px; }
-.edit-target-pill.ok { color: var(--j-ok); background: #FFFDF8; border-color: var(--j-ok-line); }
-.edit-target-pill.bad { color: var(--j-danger); background: #FFFDF8; border-color: var(--j-danger-line); }
-.edit-target-pill.wait { color: var(--j-ink-3); background: #FFFDF8; border-color: var(--j-amber-line); }
+.edit-target-pill.ok { color: var(--j-ok); background: var(--j-ok-soft); border-color: var(--j-ok-line); }
+.edit-target-pill.bad { color: var(--j-danger); background: var(--j-danger-soft); border-color: var(--j-danger-line); }
+.edit-target-pill.wait { color: var(--j-ink-2); background: var(--j-card-2); border-color: var(--j-line-strong); }
 
 /* ---- 药丸页签 ---- */
 .edit-tabsbar { flex-shrink: 0; padding: 12px 28px; }
@@ -624,27 +683,36 @@ html.dark .tv3-notify { background: rgba(255, 255, 255, .05); }
     padding: 4px;
     border-radius: 999px;
     background: var(--j-paper-deep);
-    border: 1px solid rgba(78, 96, 80, .12);
+    border: 1px solid var(--j-line-soft);
 }
 .edit-tab {
     flex: 1 1 0;
-    min-height: 34px;
+    min-width: 0;
+    min-height: 36px;
     border: 0;
     border-radius: 999px;
     background: transparent;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    padding: 0 6px;
     font-size: 12.5px;
     font-weight: 600;
     color: var(--j-ink-3);
     cursor: pointer;
+    white-space: nowrap;
     transition: color .15s ease, background .15s ease;
 }
+.edit-tab i { font-size: 11px; opacity: .72; }
 .edit-tab:hover { color: var(--j-ink); }
 .edit-tab.is-on {
-    background: var(--j-ink-grad);
-    color: #FBF7EE !important;
+    background: var(--j-on-bg);
+    color: var(--j-on-fg) !important;
     font-weight: 700;
-    box-shadow: var(--j-shadow-ink);
+    box-shadow: var(--j-on-shadow);
 }
+.edit-tab.is-on i { opacity: 1; }
 
 /* ---- 失败提示条（常驻头部下方，不随页签隐藏） ---- */
 .edit-notice {
@@ -673,13 +741,13 @@ html.dark .tv3-notify { background: rgba(255, 255, 255, .05); }
     padding: 0 12px;
     border-radius: 999px;
     border: 1px solid var(--j-danger-line);
-    background: #FFFDF8;
+    background: var(--j-card);
     color: var(--j-danger);
     font-size: 12px;
     font-weight: 700;
     cursor: pointer;
 }
-.edit-notice-retry:hover { background: #FBEFEA; }
+.edit-notice-retry:hover { background: var(--j-danger-soft); }
 
 /* ---- 滚动区 ---- */
 #edit-user-modal .overflow-y-auto {
@@ -778,7 +846,7 @@ textarea.ed-input { resize: vertical; }
     width: 74px;
     height: 74px;
     border-radius: 50%;
-    border: 3px solid #FFFDF8;
+    border: 3px solid var(--j-card);
     box-shadow: 0 6px 16px -8px rgba(40, 56, 42, .5);
     background: linear-gradient(140deg, #B4884D, #7C5A2C);
     color: #FBF3E2;
@@ -797,7 +865,7 @@ textarea.ed-input { resize: vertical; }
     width: 74px;
     height: 74px;
     border-radius: 50%;
-    border: 3px solid #FFFDF8;
+    border: 3px solid var(--j-card);
     box-shadow: 0 6px 16px -8px rgba(40, 56, 42, .5);
     object-fit: cover;
     background: var(--j-paper-2);
@@ -945,6 +1013,7 @@ textarea.ed-input { resize: vertical; }
 #edit-user-modal .peer:not(:checked) + div { background-color: var(--j-paper-deeper) !important; }
 #edit-user-modal .peer:checked + div { background-color: #26302a !important; }
 #edit-user-modal .peer + div::after { background-color: #FFFDF8 !important; border-color: transparent !important; }
+html.dark #edit-user-modal .peer:checked + div { background-color: #8FAE99 !important; }
 
 /* ---- 底部：改动摘要 + 取消 + 墨色药丸保存 ---- */
 .edit-foot {
