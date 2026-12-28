@@ -14481,3 +14481,45 @@ class UniformBoxStyleTest(unittest.TestCase):
         self.assertNotIn('[class~="dark:active:', css)
         self.assertIn("html.dark .dark\\:hover\\:bg-apple-hoverDark:hover,", css)
         self.assertIn("html.dark .dark\\:hover\\:bg-apple-activeDark:hover,", css)
+
+
+class MemberSidebarNavTest(unittest.TestCase):
+    """会员端桌面侧栏不再只有「个人中心」一项：分组列出会员可用页面，且全部落在会员白名单内。"""
+
+    MEMBER_URLS = (
+        "/me", "/me/reqs", "/me/favs", "/me/coins", "/me/lines", "/me/pwd",
+        "/reqs", "/rank", "/playreport", "/calendar", "/tickets", "/menu", "/about",
+    )
+
+    def _read(self, *parts):
+        with open(os.path.join(APP_ROOT, *parts), encoding="utf-8") as f:
+            return f.read()
+
+    def test_member_nav_defined_once_and_rendered_in_sidebar_and_sheet(self):
+        layout = self._read("templates", "layout.html")
+        self.assertIn("{% set _member_nav = [", layout)
+        # 桌面侧栏与手机底部抽屉共用同一份会员导航
+        self.assertEqual(layout.count("{% for g in _member_nav %}"), 2)
+        # 旧的一栏写法已移除
+        self.assertNotIn('<div class="p-side-group" data-group="member">', layout)
+        self.assertNotIn(">个人中心</span></a>", layout.split("{% set _member_nav")[0][-400:])
+
+    def test_member_nav_items_are_all_member_permitted_pages(self):
+        layout = self._read("templates", "layout.html")
+        block = layout[layout.index("{% set _member_nav = ["):layout.index("] %}", layout.index("{% set _member_nav = ["))]
+        found = re.findall(r"'url':\s*'([^']+)'", block)
+        self.assertEqual(sorted(found), sorted(self.MEMBER_URLS))
+        import app.main as M
+        for url in found:
+            self.assertTrue(M._path_in(url, M._MEMBER_PATHS), url)
+        # 会员侧栏不放管理端页面
+        for admin_url in ("/settings", "/users_manage", "/requests_admin", "/risk", "/bot"):
+            self.assertNotIn(admin_url, found)
+
+    def test_member_sidebar_active_state_uses_exact_current_path(self):
+        layout = self._read("templates", "layout.html")
+        self.assertIn("{% set _cur_path = (request.url.path.rstrip('/') or '/')", layout)
+        # /me 下各二级页（/me/lines 等）必须高亮自己，不能全亮「概览」
+        self.assertIn('class="p-side-link{% if _cur_path == it.url %} active{% endif %}"', layout)
+        self.assertIn("toggleSideGroup('{{ g.key }}')", layout)
+        self.assertIn("data-group=\"{{ g.key }}\"", layout)

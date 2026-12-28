@@ -288,6 +288,30 @@ window.epCopy = function (text, onOk, onFail) {
 </head>
 
 {% set _topbar_keep = {'dashboard': 1, 'users': 1, 'tasks': 1} %}
+
+{% set _cur_path = (request.url.path.rstrip('/') or '/') if request is defined and request.url is defined else '' %}
+{# 会员端导航：侧栏（桌面）与底部抽屉（手机）共用一份，避免两端口径不一致 #}
+{% set _member_nav = [
+    {'key': 'm-profile', 'title': '个人中心', 'items': [
+        {'url': '/me',       'label': '概览',      'icon': 'fa-house-user'},
+        {'url': '/me/reqs',  'label': '我的求片',  'icon': 'fa-clapperboard'},
+        {'url': '/me/favs',  'label': '我的收藏',  'icon': 'fa-heart'},
+        {'url': '/me/coins', 'label': '茉莉币',    'icon': 'fa-wallet'},
+        {'url': '/me/lines', 'label': 'Emby 线路', 'icon': 'fa-server'},
+        {'url': '/me/pwd',   'label': '修改密码',  'icon': 'fa-key'}
+    ]},
+    {'key': 'm-discover', 'title': '发现', 'items': [
+        {'url': '/reqs',       'label': '求片',     'icon': 'fa-film'},
+        {'url': '/rank',       'label': '频率排行', 'icon': 'fa-chart-line'},
+        {'url': '/playreport', 'label': '播放报表', 'icon': 'fa-chart-column'},
+        {'url': '/calendar',   'label': '追剧排期', 'icon': 'fa-calendar-days'}
+    ]},
+    {'key': 'm-service', 'title': '服务与设置', 'items': [
+        {'url': '/tickets', 'label': '工单反馈',   'icon': 'fa-headset'},
+        {'url': '/menu',    'label': '账号设置',   'icon': 'fa-sliders'},
+        {'url': '/about',   'label': '关于与支持', 'icon': 'fa-circle-info'}
+    ]}
+] %}
 <body class="has-mobile-dock{% if not is_admin %} is-member{% endif %}{% if is_admin and not _topbar_keep.get(active_page) %} no-topbar{% endif %} text-gray-900 dark:text-gray-100 min-h-screen flex overflow-hidden transition-colors duration-300">
 
     <aside class="p-side hidden md:flex">
@@ -382,11 +406,18 @@ window.epCopy = function (text, onOk, onFail) {
                     </div>
                 </div>
                 {% else %}
-                <div class="p-side-group" data-group="member">
+                {% for g in _member_nav %}
+                <div class="p-side-group" data-group="{{ g.key }}">
+                    <button type="button" class="p-side-group-btn" onclick="toggleSideGroup('{{ g.key }}')">
+                        <span>{{ g.title }}</span><i class="fa-solid fa-chevron-down chev"></i>
+                    </button>
                     <div class="p-side-items">
-                    <a href="/me" class="p-side-link{% if active_page == 'me' %} active{% endif %}"><i class="fa-solid fa-house-user"></i><span>个人中心</span></a>
+                    {% for it in g['items'] %}
+                    <a href="{{ it.url }}" class="p-side-link{% if _cur_path == it.url %} active{% endif %}"><i class="fa-solid {{ it.icon }}"></i><span>{{ it.label }}</span></a>
+                    {% endfor %}
                     </div>
                 </div>
+                {% endfor %}
                 {% endif %}
         </nav>
 
@@ -584,9 +615,13 @@ window.epCopy = function (text, onOk, onFail) {
             </div>
             
             {% else %}
+            {% for g in _member_nav %}
             <div class="bg-white/60 dark:bg-apple-cardDark/60 backdrop-blur-md rounded-2xl overflow-hidden shadow-sm border border-white/50 dark:border-white/5">
-                <a href="/me" class="flex items-center justify-between p-3.5 active:bg-gray-50/50 dark:active:bg-apple-hoverDark/50"><div class="flex items-center gap-3"><div class="w-7 h-7 rounded-[8px] bg-brand-500 text-white flex justify-center items-center"><i class="fa-solid fa-house-user"></i></div><span class="text-[15px] font-medium">个人中心</span></div><i class="fa-solid fa-chevron-right text-[12px] text-gray-400 dark:text-gray-500"></i></a>
+                {% for it in g['items'] %}
+                <a href="{{ it.url }}" class="flex items-center justify-between p-3.5 active:bg-gray-50/50 dark:active:bg-apple-hoverDark/50{% if not loop.last %} border-b border-gray-200/50 dark:border-white/5{% endif %}"><div class="flex items-center gap-3"><div class="w-7 h-7 rounded-[8px] bg-brand-500 text-white flex justify-center items-center"><i class="fa-solid {{ it.icon }}"></i></div><span class="text-[15px] font-medium">{{ it.label }}</span></div><i class="fa-solid fa-chevron-right text-[12px] text-gray-400 dark:text-gray-500"></i></a>
+                {% endfor %}
             </div>
+            {% endfor %}
 
             {% endif %}
             <label class="flex items-center justify-between p-3.5 bg-white/60 dark:bg-apple-cardDark/60 backdrop-blur-md rounded-2xl overflow-hidden shadow-sm border border-white/50 dark:border-white/5 cursor-pointer">
