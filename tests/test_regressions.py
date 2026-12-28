@@ -14014,3 +14014,28 @@ class TaskGroupsBuildTest(unittest.TestCase):
         self.assertEqual(len(groups), 1)
         self.assertEqual(groups[0]["title"], "媒体库扫描")
         self.assertEqual(len(flat), 1)
+
+
+class TopContentLimitCacheTest(unittest.TestCase):
+    """热门内容榜：limit 不进缓存键，前 50 条一份缓存，各页面按自己条数切片。"""
+
+    def test_different_limits_share_one_build(self):
+        from app.routers import analytics as A
+
+        A._CACHE.clear()
+        payload = {"label": "近 7 天", "items": [{"name": "n%d" % i, "plays": i} for i in range(50)]}
+
+        def fake_build(ck, *args, **kwargs):
+            A._cache_set(ck, payload)
+            return payload
+
+        try:
+            with mock.patch.object(A, "_build_top_content", side_effect=fake_build) as b:
+                a4 = A.api_top_content(range="7d", limit=4)
+                a12 = A.api_top_content(range="7d", limit=12)
+            self.assertEqual(b.call_count, 1)
+            self.assertEqual(len(a4["data"]["items"]), 4)
+            self.assertEqual(len(a12["data"]["items"]), 12)
+            self.assertEqual(a12["data"]["label"], "近 7 天")
+        finally:
+            A._CACHE.clear()

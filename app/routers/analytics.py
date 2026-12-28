@@ -811,10 +811,14 @@ def api_top_content(range: str = "7d",
                     which: int = 1):
     """热门内容榜：按剧名聚合（电影/剧集分开），带海报与平均时长。"""
     w_src = 2 if int(which or 1) == 2 else 1
-    ck = "top:%s:%s:%s:%s:%s:%s:%d" % (range, start, end, user_id, limit, category, w_src)
+    lim = max(1, min(int(limit or 10), 50))
+    # 前 50 条一次算好缓存（启动预热固定 limit=50），页面按窗口宽度要不同条数
+    # 都命中同一份 —— 原来 limit 进缓存键，预热 10 条、仪表盘要 16 条就冷启动。
+    ck = "top:%s:%s:%s:%s:%s:%d" % (range, start, end, user_id, category, w_src)
     with playback_source(w_src):
-        data = _swr(ck, lambda: _build_top_content(ck, range, start, end, user_id, limit, category, w_src))
-    return {"status": "success", "data": data}
+        data = _swr(ck, lambda: _build_top_content(ck, range, start, end, user_id, 50, category, w_src))
+    items = ((data or {}).get("items") or [])[:lim]
+    return {"status": "success", "data": {"label": (data or {}).get("label", ""), "items": items}}
 
 
 def _build_top_content(ck, range, start, end, user_id, limit, category, w_src=1):

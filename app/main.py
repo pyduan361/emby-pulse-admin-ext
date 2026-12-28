@@ -56,6 +56,19 @@ def _prewarm_users():
     except Exception:
         pass
     try:
+        # 仪表盘首屏聚合（/api/stats/home）：排在最前面先算一遍进缓存，
+        # 后面那串预热（海报/报表/设备）慢的时候也不会把首屏拖成冷启动
+        from app.services import home_summary as _hs
+        _hs.build(1, 7)
+        try:
+            from app.core import emby_multi as _em2
+            if _em2.emby2_configured():
+                _hs.build(2, 7)
+        except Exception:
+            pass
+    except Exception:
+        pass
+    try:
         from app.routers import analytics as _an
         class _WarmReq:
             pass
@@ -89,18 +102,6 @@ def _prewarm_users():
     try:
         from app.routers import history as _hist
         _hist.api_get_history(page=1, limit=20, user_id="", keyword="")
-    except Exception:
-        pass
-    try:
-        # 仪表盘首屏聚合（/api/stats/home）：启动后后台先算一遍进缓存，首访直接命中
-        from app.services import home_summary as _hs
-        _hs.build(1, 7)
-        try:
-            from app.core import emby_multi as _em2
-            if _em2.emby2_configured():
-                _hs.build(2, 7)
-        except Exception:
-            pass
     except Exception:
         pass
     try:
