@@ -3494,9 +3494,14 @@ class NotificationBot:
                                 _frm = u["message"].get("from") or {}
                             except Exception:
                                 _frm = {}
+                            _mt = u["message"].get("text", "")
+                            # 群里开着隐私模式关闭时每条闲聊/表情都会推过来；纯文本既不是命令、
+                            # 也没有待输入流程在等它，交给业务层也是无声结束。
+                            # 这里直接跳过：不让闲聊占住该会话的串行队列，也避免后面误触发「正在输入」。
+                            if not self._message_actionable(cid, _mt):
+                                continue
                             # 入队给独立工作线程处理：即使查库/请求 Emby 偶发慢，
                             # 轮询线程也不会被卡住，后续消息与按钮还能继续收。
-                            _mt = u["message"].get("text", "")
                             _frm_q = _frm if isinstance(_frm, dict) else {}
                             try:
                                 self._submit_message(_mt, cid, "tg", _frm_q)
@@ -3725,20 +3730,67 @@ class NotificationBot:
             f"管理员 {len(cmds)} 条，成功 {ok_n}/{len(ids)} 人"
         )
 
+    def _message_actionable(self, cid, text) -> bool:
+        """这条消息是否可能触发处理：只有 / 命令，或当前会话正在等用户输入。"""
+        raw = str(text or "").strip()
+        if not raw:
+            return False
+        if raw.startswith("/"):
+            return True
+        try:
+            return bool(bot_user._pending_get(cid))
+        except Exception:
+            return False
+
+    def _needs_typing(self, cid, text) -> bool:
+        """只有真正会被处理的消息才发 sendChatAction。
+
+        群聊每条闲聊都发一次 typing，群头就会一直挂着「正在输入…」；
+        而且 sendChatAction 和按钮回执共用辅助线程池，刷屏会把回执也拖慢。
+        """
+        raw = str(text or "").strip()
+        if not raw:
+            return False
+        try:
+            if bot_user._pending_get(cid):
+                return True
+        except Exception:
+            pass
+        if not raw.startswith("/"):
+            return False
+        try:
+            cmd = raw.split()[0][1:].split("@")[0].lower()
+        except Exception:
+            return False
+        if not cmd:
+            return False
+        if cmd in getattr(bot_user, "_GONE_CMDS", ()):
+            return False
+        if cmd in getattr(bot_user, "_HANDLERS", {}):
+            return True
+        try:
+            if cmd in getattr(bot_admin, "_HANDLERS", {}):
+                return True
+        except Exception:
+            pass
+        return cmd in ("stats", "weekly", "monthly", "yearly", "now", "recent", "check")
+
     def _handle_message(self, text, cid, platform="tg"):
         text = (text or "").strip()
         logger.info(f"[Bot收信] cid={cid} text={text[:60]!r}")
-        if platform == "tg":
-            try:
-                bot_user._tg_chat_action(cid, "typing")
-            except Exception:
-                pass
 
         # 先归一化 /stats@MyBot 这类带机器人名的下发形式。
         # 原实现把这一步放在管理命令之后，导致 /new@MyBot 之类根本匹配不到。
         if text.startswith("/") and "@" in text.split()[0]:
             head, _, rest = text.partition(" ")
             text = (head.split("@")[0] + (" " + rest if rest else "")).strip()
+
+        # 收到会处理的消息才提示「正在输入」；括号里刚才的闲聊不会再触发。
+        if platform == "tg" and self._needs_typing(cid, text):
+            try:
+                bot_user._tg_chat_action(cid, "typing")
+            except Exception:
+                pass
 
         # 0) 双门禁（成员资格 + 安全码）：受限的 TG 用户命令一律拦下并回对应引导卡片；
         #    把命令名传进去，/bind /safecode /resetpw 等「满足门禁所需」的指令仍然放行

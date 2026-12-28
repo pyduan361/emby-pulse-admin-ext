@@ -12255,6 +12255,109 @@ class BotInteractionPerfTest(unittest.TestCase):
         self.assertEqual(calls[0][1]["json"], {"chat_id": "42", "action": "typing"})
 
 
+class BotTypingNoiseAndGateRefreshTest(unittest.TestCase):
+    """群闲聊不再常驻「正在输入」；门禁缓存过期先放行再后台刷新，避免指令卡一下。"""
+
+    def test_group_chatter_is_not_dispatched(self):
+        from app.services import bot_service as BS
+        b = BS.NotificationBot()
+        with mock.patch.object(BS.bot_user, "_pending_get", return_value=None):
+            self.assertFalse(b._message_actionable("-100123", "好的谢谢"))
+            self.assertFalse(b._message_actionable("-100123", ""))
+            self.assertFalse(b._message_actionable("-100123", "   "))
+            self.assertTrue(b._message_actionable("-100123", "/start"))
+        with mock.patch.object(BS.bot_user, "_pending_get", return_value={"action": "ticket"}):
+            self.assertTrue(b._message_actionable("-100123", "我要提交一个问题"))
+
+    def test_typing_only_for_actionable_messages(self):
+        from app.services import bot_service as BS
+        b = BS.NotificationBot()
+        with mock.patch.object(BS.bot_user, "_pending_get", return_value=None):
+            self.assertFalse(b._needs_typing("-100123", "随便聊聊"))
+            self.assertTrue(b._needs_typing("-100123", "/start"))
+            self.assertTrue(b._needs_typing("-100123", "/start@moli_pulse_bot"))
+            self.assertFalse(b._needs_typing("-100123", "/me@moli_pulse_bot"))
+        with mock.patch.object(BS.bot_user, "_pending_get", return_value={"action": "renew"}):
+            self.assertTrue(b._needs_typing("-100123", "月"))
+
+    def test_handle_message_no_typing_for_plain_group_chatter(self):
+        from app.services import bot_service as BS
+        b = BS.NotificationBot()
+        with mock.patch.object(BS.bot_user, "_pending_get", return_value=None), \
+                mock.patch.object(BS.bot_user, "_tg_chat_action") as ta, \
+                mock.patch.object(BS.bot_user, "handle_pending", return_value=False), \
+                mock.patch.object(BS.bot_admin, "handle_command", return_value=False), \
+                mock.patch.object(BS.bot_user, "handle_command", return_value=False):
+            b._handle_message("好的谢谢", "-100123", "tg")
+        ta.assert_not_called()
+
+    def test_handle_message_sends_typing_for_real_command(self):
+        from app.services import bot_service as BS
+        b = BS.NotificationBot()
+        with mock.patch.object(BS.bot_user, "_pending_get", return_value=None), \
+                mock.patch.object(BS.bot_user, "_tg_chat_action") as ta, \
+                mock.patch.object(BS.bot_user, "_require_join", return_value=True), \
+                mock.patch.object(BS.bot_user, "handle_pending", return_value=False), \
+                mock.patch.object(BS.bot_admin, "handle_command", return_value=False), \
+                mock.patch.object(BS.bot_user, "handle_command", return_value=True):
+            b._handle_message("/start", "831", "tg")
+        ta.assert_called_once_with("831", "typing")
+
+    def test_panel_callback_does_not_fire_typing(self):
+        import inspect
+        from app.services import bot_user as BU
+        src = inspect.getsource(BU.handle_callback)
+        self.assertNotIn("_tg_chat_action", src,
+                         "面板按钮是原地改消息，typing 不会被清掉，不能在这里发")
+
+    def test_gate_cache_expired_returns_stale_and_refreshes_in_background(self):
+        import time as _t
+        import threading as _th
+        from app.services import bot_user as BU
+        old_cache = dict(BU._FJ_CACHE)
+        old_refreshing = set(BU._FJ_REFRESHING)
+        started = []
+        real_thread = _th.Thread
+
+        class FakeThread:
+            def __init__(self, target=None, daemon=None, name=None, **kw):
+                self.target = target
+                self.daemon = daemon
+                self.name = name
+                self.started = False
+
+            def start(self):
+                self.started = True
+                started.append(self)
+
+        try:
+            BU._FJ_CACHE.clear()
+            BU._FJ_REFRESHING.clear()
+            BU._FJ_CACHE["123"] = (_t.time() - 9999, "joined", (), "")
+            BU._FJ_RESOLVE["-1001"] = "-1001"
+            BU.threading.Thread = FakeThread
+            with mock.patch.object(BU, "_fj_enabled", return_value=True), \
+                    mock.patch.object(BU, "_fj_chat_list", return_value=[("群", "-1001")]), \
+                    mock.patch.object(BU, "_fj_status", side_effect=AssertionError("不应同步查询")):
+                state, missing, err = BU._fj_check3("123")
+            self.assertEqual(state, "joined")
+            self.assertTrue(started and started[0].started, "应启动后台刷新线程")
+            self.assertIn("123", BU._FJ_REFRESHING)
+            # 手动执行后台线程目标：查一次并刷新缓存、清理单飞标记
+            calls = []
+            with mock.patch.object(BU, "_fj_enabled", return_value=True), \
+                    mock.patch.object(BU, "_fj_chat_list", return_value=[("群", "-1001")]), \
+                    mock.patch.object(BU, "_fj_status", side_effect=lambda t, u: (calls.append((t, u)) or (True, ""))):
+                started[0].target()
+            self.assertEqual(calls, [("-1001", 123)])
+            self.assertGreater(BU._FJ_CACHE["123"][0], _t.time() - 5, "缓存时间应被刷新")
+            self.assertNotIn("123", BU._FJ_REFRESHING)
+        finally:
+            BU.threading.Thread = real_thread
+            BU._FJ_CACHE.clear(); BU._FJ_CACHE.update(old_cache)
+            BU._FJ_REFRESHING.clear(); BU._FJ_REFRESHING.update(old_refreshing)
+
+
 class LibraryNotifyDedupeTest(unittest.TestCase):
     """入库通知去重：webhook 重复触发同一批集不应重推；多季按季拆分。"""
 

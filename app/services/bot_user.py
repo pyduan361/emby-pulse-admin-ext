@@ -1203,8 +1203,27 @@ def _banner_path():
 _BANNER_FILE_ID = None
 
 
+_TYPING_LAST: dict = {}
+_TYPING_LOCK = threading.Lock()
+_TYPING_COALESCE = 1.0
+
+
 def _tg_chat_action(cid, action="typing", token=None):
-    """异步发一次 sendChatAction：用户发完/点完立刻看到「正在输入…」，不用等面板生成。"""
+    """异步发一次 sendChatAction：用户发完/点完立刻看到「正在输入…」，不用等面板生成。
+
+    同一会话 1 秒内重复调用合并为一次，避免连发指令时刷屏式打 Telegram。
+    """
+    key = (str(cid), str(action))
+    now = time.time()
+    with _TYPING_LOCK:
+        if now - _TYPING_LAST.get(key, 0.0) < _TYPING_COALESCE:
+            return
+        _TYPING_LAST[key] = now
+        if len(_TYPING_LAST) > 4000:
+            cutoff = now - 30
+            for k in [k for k, v in list(_TYPING_LAST.items()) if v < cutoff][:1000]:
+                _TYPING_LAST.pop(k, None)
+
     def _run():
         tok = token or str(cfg.get("tg_bot_token") or "").strip()
         if not tok:
@@ -1478,6 +1497,8 @@ def _require_bind(bot, cid, platform="tg") -> bool:
 # 配置项见 config.py 的 force_join_enable / force_join_chats。
 _FJ_CACHE = {}       # cid -> (ts, state, missing_tuple, err)；state ∈ joined|not_joined|unknown|na
 _FJ_RESOLVE = {}     # 原始 chat_id -> 解析成功的 chat_id
+_FJ_REFRESHING = set()  # 正在后台刷新成员资格的 cid（单飞，避免并发重复打 Telegram）
+_FJ_REFRESH_LOCK = threading.Lock()
 _FJ_INFO = {}        # 原始 chat_id -> (ts, {"title","url"})
 _FJ_OK_TTL = 300
 _FJ_NO_TTL = 20
@@ -1587,6 +1608,26 @@ def _fj_check3(cid, force=False):
         ttl = _FJ_OK_TTL if state0 in ("joined", "na") else (
             _FJ_UNKNOWN_TTL if state0 == "unknown" else _FJ_NO_TTL)
         if now - hit[0] < ttl:
+            return state0, list(hit[2]), hit[3]
+        if state0 in ("joined", "na"):
+            # stale-while-revalidate：已通过的缓存过期后先按旧结果放行，
+            # 后台单飞重查成员身份。否则每 5 分钟过期后的第一条指令都要
+            # 干等一轮 getChatMember（实测 ~0.8s），用户体感就是「隔一会儿卡一下」。
+            with _FJ_REFRESH_LOCK:
+                spawn = key not in _FJ_REFRESHING
+                if spawn:
+                    _FJ_REFRESHING.add(key)
+            if spawn:
+                def _bg_refresh(_cid=cid, _key=key):
+                    try:
+                        _fj_check3(_cid, force=True)
+                    except Exception as _e:
+                        logger.warning(f"[强制加群] 后台刷新成员失败 cid={_cid}: {_e}")
+                    finally:
+                        with _FJ_REFRESH_LOCK:
+                            _FJ_REFRESHING.discard(_key)
+                threading.Thread(target=_bg_refresh, daemon=True,
+                                 name="fj-refresh").start()
             return state0, list(hit[2]), hit[3]
     try:
         uid = int(str(cid))
@@ -10318,7 +10359,8 @@ def handle_callback(cq, bot) -> bool:
             _toast = ""
     if not cq.get("_pre_acked"):
         _answer_cb_query_async(cq.get("id"), _toast)
-    _tg_chat_action(cid, "typing")
+    # 面板按钮基本都是「原地编辑消息」，这里不发 typing：
+    # 编辑消息不会清掉「正在输入」状态，反而会让会话顶部挂着提示到超时。
     try:
         _enter_src(cid=cid)
     except Exception:
