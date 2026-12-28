@@ -70,6 +70,11 @@ class LayoutAvatarTest(unittest.TestCase):
     def setUpClass(cls):
         from jinja2 import Environment, FileSystemLoader
         cls.env = Environment(loader=FileSystemLoader(TEMPLATES_DIR), autoescape=True)
+        try:
+            from app.core.assets import asset_v
+            cls.env.globals["asset_v"] = asset_v
+        except Exception:
+            cls.env.globals["asset_v"] = lambda rel: "1"
 
     def _render(self, user):
         tpl = self.env.get_template("layout.html")
@@ -1553,12 +1558,12 @@ class MobileDockVisualTest(unittest.TestCase):
         tpl = self._read(TEMPLATES_DIR, "myfreq.html")
         self.assertIn("fa-solid", tpl)               # 页面底栏确实用图标字体
         self.assertIn("/static/vendor/fa/all.min.css", tpl)
-        self.assertIn("/static/css/mobile-dock.css?v=11", tpl)
+        self.assertIn("/static/css/mobile-dock.css?v=", tpl)
 
     def test_layout_includes_fontawesome_and_bumped_dock_css(self):
         tpl = self._read(TEMPLATES_DIR, "layout.html")
         self.assertIn("/static/vendor/fa/all.min.css", tpl)
-        self.assertIn("/static/css/mobile-dock.css?v=11", tpl)
+        self.assertIn("/static/css/mobile-dock.css?v=", tpl)
 
 
 class MyFreqUiApiTest(unittest.TestCase):
@@ -1603,13 +1608,13 @@ class MyFreqUiApiTest(unittest.TestCase):
         users = self._read(TEMPLATES_DIR, "users.html")
         self.assertNotIn(">额度不限<", users)
         self.assertIn("fa-infinity", users)
-        self.assertIn("#d99a16", users)
+        self.assertIn("var(--j-amber)", users)
         self.assertGreater(tpl.count("me-tile-btn"), 3)
         # 求片额度不限的 ∞ 提示随「我的求片」列表迁到独立页面
         page = self._read(TEMPLATES_DIR, "me_reqs.html")
         self.assertIn("myReqQuota", page)
         self.assertIn("fa-infinity", page)
-        self.assertIn("#d99a16", page)
+        self.assertIn("var(--j-amber)", page)
         self.assertIn("function playBloom(", tpl)
         self.assertIn("function renderMedals(", tpl)
         self.assertIn("function onCheckinTap(", tpl)
@@ -1994,20 +1999,30 @@ class MeMotionReqsApiTest(unittest.TestCase):
             self.assertIn(k, tpl)
         self.assertNotIn("setTimout", tpl)
 
-    def test_new_pages_have_dark_mode_rules(self):
+    def test_new_pages_follow_paper_theme_tokens(self):
+        # 会员页统一走夜茉莉变量：浅/暗色由 jasmine.css 的 html.dark 变量接管，
+        # 页面内不再保留写死的绿色旧配色与独立的深色硬编码。
         for name in ("me.html", "reqs.html", "rank.html", "menu.html"):
             tpl = self._read(TEMPLATES_DIR, name)
-            self.assertIn("html.dark", tpl)
-            self.assertIn("html.dark body { background: #0f1512; }", tpl)
+            self.assertNotIn("#f4f7f4", tpl, name)
+            self.assertNotIn("#0e4d2e", tpl, name)
+            self.assertNotIn("#1a7a4a", tpl, name)
+            self.assertNotIn("html.dark", tpl, name)
+            self.assertIn("var(--j-", tpl, name)
         me = self._read(TEMPLATES_DIR, "me.html")
-        self.assertIn("html.dark .me-page", me)
-        self.assertIn("--card: #161f1a", me)
+        self.assertIn("--bg: transparent; --card: var(--j-card);", me)
+        self.assertIn("--shadow: var(--j-shadow-card);", me)
+        self.assertIn("var(--j-ink-grad)", me)
         reqs = self._read(TEMPLATES_DIR, "reqs.html")
-        self.assertIn("html.dark .req-card", reqs)
-        self.assertIn("html.dark .req-inp", reqs)
+        self.assertIn(".req-card { margin-top: 12px; padding: 16px; background: var(--j-card);", reqs)
         menu = self._read(TEMPLATES_DIR, "menu.html")
-        self.assertIn("html.dark .menu-card", menu)
-        self.assertIn("html.dark .sheet-card", menu)
+        self.assertIn(".menu-card { padding: 2px 16px; background: var(--j-card);", menu)
+        css = self._read(APP_ROOT, "static", "css", "jasmine.css")
+        self.assertIn("html.dark {", css)
+        self.assertIn("--j-card: #1A1E17", css)
+        # 会员端旧 hero 统一回收为纸感标题区
+        for sel in ("html body .m-hero", "html body .req-hero", "html body .menu-hero", "html body .tk-hero"):
+            self.assertIn(sel, css)
 
     def test_menu_dark_toggle_uses_shared_theme_key(self):
         menu = self._read(TEMPLATES_DIR, "menu.html")
@@ -3192,7 +3207,7 @@ class MeCoinLogsPageTest(unittest.TestCase):
         page = self._tpl("me_coins.html")
         for k in ("id=\"coinLogsList\"", "id=\"coinLogsBal\"", "茉莉币",
                   "function loadCoinLogs(", "/api/user/points/logs",
-                  "coin-log-row", "coin-log-amt", "html.dark", "/api/user/points/identity"):
+                  "coin-log-row", "coin-log-amt", "var(--j-card)", "/api/user/points/identity"):
             self.assertIn(k, page)
         self.assertNotIn("setTimout", page)
 
@@ -3239,11 +3254,11 @@ class SecondLevelSettingsMenusTest(unittest.TestCase):
             self.assertNotIn(k, me)
         lines = self._tpl("me_lines.html")
         for k in ("id=\"linesList\"", "function loadLines(", "function testLine(",
-                  "/api/user/lines", "/api/user/lines/test", "测速", "html.dark"):
+                  "/api/user/lines", "/api/user/lines/test", "测速", "var(--j-card)"):
             self.assertIn(k, lines)
         pwd = self._tpl("me_pwd.html")
         for k in ("id=\"pwOld\"", "id=\"pwNew\"", "id=\"pwNew2\"",
-                  "function savePassword(", "/api/user/password", "html.dark"):
+                  "function savePassword(", "/api/user/password", "var(--j-card)"):
             self.assertIn(k, pwd)
         self.assertNotIn("setTimout", lines)
         self.assertNotIn("setTimout", pwd)
@@ -3851,7 +3866,7 @@ class MemberFavoritesTest(unittest.TestCase):
                   "grid-template-columns: repeat(2", "function loadFavorites(",
                   "function addFavorite(", "function removeFavorite(",
                   "/api/user/favorites", "/api/user/favorites/search",
-                  "'DELETE'", "取消收藏", "已收藏", "html.dark", "surfaceHtml"):
+                  "'DELETE'", "取消收藏", "已收藏", "var(--j-card)", "surfaceHtml"):
             self.assertIn(k, page)
         self.assertNotIn("setTimout", page)
         # 左上角不再保留「个人中心」返回按钮
@@ -4556,7 +4571,7 @@ class MyReqIntegratedModuleTest(unittest.TestCase):
         page = self._read("templates", "me_reqs.html")
         for k in ('id="myReqList"', 'id="myReqCount"', "function loadMyReqs(",
                   "/api/requests/app_my", "function reqTap(", "已入库", "处理中",
-                  "去求片", "/reqs", "html.dark", "function esc(", "function mrPoster("):
+                  "去求片", "/reqs", "var(--j-card)", "function esc(", "function mrPoster("):
             self.assertIn(k, page)
         self.assertNotIn("setTimout", page)
         # 独立页面展示完整记录，不再截断 6 条
@@ -4862,8 +4877,8 @@ class MemberPagesDesignAlignmentTest(unittest.TestCase):
     def test_playreport_member_green_design_and_admin_untouched(self):
         tpl = self._read(TEMPLATES_DIR, "playreport.html")
         for k in ("pr-member", "pr-hero", "我的播放记录", "pr-kpis", "pr-kpi",
-                  "我的播放画像", "pr-card", "linear-gradient(135deg, #0e4d2e 0%, #1a7a4a 100%)",
-                  "0 6px 24px rgba(14, 77, 46, .07)", "border-radius: 20px",
+                  "我的播放画像", "pr-card", "linear-gradient(135deg, var(--j-ink) 0%, var(--j-leaf-deep) 100%)",
+                  "var(--j-shadow-card)", "border-radius: 20px",
                   "{% if not is_admin %} pr-member{% endif %}"):
             self.assertIn(k, tpl)
         # 会员视图没有排行表/矩阵节点时脚本不报错；管理员分支仍保留全站/我的切换与表格
@@ -4883,8 +4898,8 @@ class MemberPagesDesignAlignmentTest(unittest.TestCase):
         tpl = self._read(TEMPLATES_DIR, "calendar.html")
         for k in ("cal-member", "cal-hero", "追剧排期", "cal-tools", "cal-card",
                   "cal-status st-${item.status}", "cal-empty", "cal-mmodal",
-                  "linear-gradient(135deg, #0e4d2e 0%, #1a7a4a 100%)",
-                  "0 6px 24px rgba(14, 77, 46, .07)", "{% else %}cal-member{% endif %}"):
+                  "linear-gradient(135deg, var(--j-ink) 0%, var(--j-leaf-deep) 100%)",
+                  "var(--j-shadow-card)", "{% else %}cal-member{% endif %}"):
             self.assertIn(k, tpl)
         # 会员页没有缓存时长选择，脚本取值需要容错；管理员分支继续保留该控件
         self.assertIn("const ttlSel = document.getElementById('ttl-select');", tpl)
@@ -4903,13 +4918,15 @@ class MemberPagesDesignAlignmentTest(unittest.TestCase):
         self.assertIn("w-full max-w-7xl", tpl)
         self.assertIn("{% if is_admin %}", tpl)
 
-    def test_myfreq_aligned_to_design_tokens(self):
+    def test_myfreq_aligned_to_paper_theme_tokens(self):
         tpl = self._read(TEMPLATES_DIR, "myfreq.html")
-        for k in ("2026-12-20 对齐《个人中心改版 — 设计说明》",
-                  "linear-gradient(135deg, #0e4d2e 0%, #1a7a4a 100%)",
-                  "--brand: #1a7a4a", "--shadow: 0 6px 24px rgba(14, 77, 46, .07)",
-                  "border-radius: 20px", "border: none"):
+        for k in ("夜茉莉纸感统一", "--bg: #F3EEE2", "--card: #FDFBF4",
+                  "--brand: #46624F", "--shadow: 0 1px 0 rgba(255,255,255,.8) inset",
+                  "border-radius: 20px", "border: 1px solid var(--border)",
+                  "linear-gradient(150deg, #293229, #171D19)"):
             self.assertIn(k, tpl)
+        for gone in ("#0e4d2e", "#1a7a4a", "#f4f7f4", "2026-12-20 对齐"):
+            self.assertNotIn(gone, tpl, gone)
 
 
 class AdminRequestPageDesignTest(unittest.TestCase):
@@ -4925,8 +4942,8 @@ class AdminRequestPageDesignTest(unittest.TestCase):
                   "rq-pill", "rq-prog", "待审核", "已入库", "已拒绝",
                   "同意", "完成上片并标记已入库", "拒绝", "删除",
                   "ep_done", "ep_total", "base_title", "reqCounts", "reqPct",
-                  "linear-gradient(135deg, #0e4d2e 0%, #1a7a4a 100%)",
-                  "0 6px 24px rgba(14, 77, 46, .07)", "border-radius: 20px"):
+                  "linear-gradient(135deg, var(--j-ink) 0%, var(--j-leaf-deep) 100%)",
+                  "var(--j-shadow-card)", "border-radius: 20px"):
             self.assertIn(k, tpl)
         # 管理端报错工单视图保留
         self.assertIn("viewMode === 'feedback'", tpl)
@@ -5048,8 +5065,8 @@ class PageDesignConsistencyTest(unittest.TestCase):
                   "border-radius: 20px", "border: none", "border-radius: 999px"):
             self.assertIn(k, css)
         layout = self._read(TEMPLATES_DIR, "layout.html")
-        self.assertIn("/static/css/pulse.css?v=22", layout)
-        self.assertIn("/static/css/mobile-dock.css?v=11", layout)
+        self.assertIn("/static/css/pulse.css?v=", layout)
+        self.assertIn("/static/css/mobile-dock.css?v=", layout)
 
     def test_site_pages_all_get_common_layout_vars(self):
         # 公告中心 / 卡密 / 茉莉币 / 追剧日历 都要走 get_common_vars，否则 is_admin 丢失只剩会员侧栏
@@ -5114,7 +5131,7 @@ class PageDesignConsistencyTest(unittest.TestCase):
         self.assertIn('<header class="p-head flex flex-col md:flex-row', cal)
         self.assertIn("cal-hero", cal)
         self.assertIn("cal-member", cal)
-        self.assertIn(".cal-card { background: #fff !important;", cal)
+        self.assertIn(".cal-card { background: var(--j-card) !important;", cal)
         self.assertIn("{% if is_admin %}", cal)
         # 求片管理：删除冗余说明文案 / 范围提示 / 重复统计条
         rq = self._read(TEMPLATES_DIR, "requests_admin.html")
@@ -5198,7 +5215,7 @@ class PageDesignConsistencyTest(unittest.TestCase):
         # 已拦截设备卡片可点击：只筛出 is_blocked 的设备（表格已展示用户与 AppName）
         self.assertIn('id="stat-card-blocked" onclick="toggleBlockedFilter()"', tpl)
         self.assertIn('已拦截设备 <span class="text-red-500 stat-hint">· 点击查看</span>', tpl)
-        self.assertIn('#stat-card-blocked.is-active{border-color:#c0392b;', tpl)
+        self.assertIn('#stat-card-blocked.is-active{border-color:var(--j-danger);', tpl)
         self.assertIn("let devView = { page: 1, user: '', app: '', appQ: '', blocked: false, device: '' };", tpl)
         self.assertIn("if (devView.blocked && !d.is_blocked) return false;", tpl)
         self.assertIn("if (devView.blocked) out.push(chip('状态', '已拦截', 'clearBlockedFilter()'));", tpl)
@@ -5230,8 +5247,8 @@ class PageDesignConsistencyTest(unittest.TestCase):
         for k in ("max-width: 1080px", "padding: 18px 24px 44px",
                   "repeat(auto-fill, minmax(168px, 1fr))",
                   ".fav-item", ".fav-pill", ".fav-remove", ".fav-meta",
-                  "border-radius: 24px", "linear-gradient(135deg, #0e4d2e 0%, #1a7a4a 100%)",
-                  "0 6px 24px rgba(14, 77, 46, .07)", "html.dark"):
+                  "border-radius: 24px", "linear-gradient(135deg, var(--j-ink) 0%, var(--j-leaf-deep) 100%)",
+                  "var(--j-shadow-card)", "var(--j-card)"):
             self.assertIn(k, page)
         for gone in ("fav-back", "setTimout", "/web/index.html", "item?id="):
             self.assertNotIn(gone, page)
@@ -13136,10 +13153,24 @@ class JasminePaperThemeTest(unittest.TestCase):
     def test_theme_layer_loaded_after_tailwind(self):
         layout = self._read("templates", "layout.html")
         tw = layout.find("/static/css/tailwind.build.css")
-        jm = layout.find("/static/css/jasmine.css?v=1")
+        jm = layout.find("/static/css/jasmine.css?v=")
         self.assertGreater(tw, 0)
         self.assertGreater(jm, tw, "jasmine.css 必须在 tailwind 之后加载才能覆盖工具类")
         self.assertIn("--j-paper: #F3EEE2", self._read("static", "css", "jasmine.css"))
+
+    def test_static_css_js_versioned_by_content_hash(self):
+        # 静态资源带 24 小时强缓存：版本串必须随文件内容哈希自动变化，
+        # 否则改完 CSS 后（如 layout_v3.css 弹窗改版）用户会新 HTML 配旧样式。
+        layout = self._read("templates", "layout.html")
+        for name in ("pulse.css", "mobile-dock.css", "tailwind.build.css",
+                     "jasmine.css", "layout_v3.css", "pager.css"):
+            self.assertIn("/static/css/%s?v={{ asset_v('css/%s') }}" % (name, name), layout)
+        for name in ("mobile-dock.js", "pager.js"):
+            self.assertIn("/static/js/%s?v={{ asset_v('js/%s') }}" % (name, name), layout)
+        self.assertIn("asset_v('css/mobile-dock.css')", self._read("templates", "myfreq.html"))
+        from app.core.assets import asset_v
+        self.assertRegex(asset_v("css/layout_v3.css"), r"^[0-9a-f]{8}$")
+        self.assertEqual(asset_v("css/__not_exists__.css"), "1")
 
     def test_theme_tokens_cards_and_heads(self):
         css = self._read("static", "css", "jasmine.css")
@@ -13171,8 +13202,8 @@ class JasminePaperThemeTest(unittest.TestCase):
         self.assertIn("border-radius: 19px", css)
         self.assertIn(".ep-dock-ink", css)
         self.assertNotIn("translate-x", css)
-        self.assertIn("/static/css/mobile-dock.css?v=11", self._read("templates", "layout.html"))
-        self.assertIn("/static/css/mobile-dock.css?v=11", self._read("templates", "myfreq.html"))
+        self.assertIn("/static/css/mobile-dock.css?v=", self._read("templates", "layout.html"))
+        self.assertIn("/static/css/mobile-dock.css?v=", self._read("templates", "myfreq.html"))
 
     def test_myfreq_uses_paper_palette(self):
         tpl = self._read("templates", "myfreq.html")
@@ -13189,8 +13220,8 @@ class JasmineV3LayoutTest(unittest.TestCase):
 
     def test_v3_layout_layer_loaded_after_theme(self):
         layout = self._read("templates", "layout.html")
-        jm = layout.find("/static/css/jasmine.css?v=1")
-        v3 = layout.find("/static/css/layout_v3.css?v=1")
+        jm = layout.find("/static/css/jasmine.css?v=")
+        v3 = layout.find("/static/css/layout_v3.css?v=")
         self.assertGreater(jm, 0)
         self.assertGreater(v3, jm, "layout_v3.css 必须在 jasmine.css 之后加载")
         css = self._read("static", "css", "layout_v3.css")

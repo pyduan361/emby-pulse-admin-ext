@@ -37,7 +37,7 @@
     .p-src-tag {
         display: inline-flex; align-items: center; gap: 4px; margin-left: 6px;
         padding: 1px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 800;
-        background: var(--p-brand-soft, rgba(20,102,61,.1)); color: #14663d;
+        background: var(--p-brand-soft, rgba(20,102,61,.1)); color: var(--j-ink);
         vertical-align: middle;
     }
 </style>
@@ -244,7 +244,7 @@
           最近入库都按所选来源取数；播放统计来自播放记录库，不受此切换影响。
    ============================================================ */
 const STATE = { range: '7d', start: '', end: '', metric: 'plays', cat: 'all', which: 1 };
-const COLORS = ['#14663d','#3aa76c','#b97a1a','#2563a8','#8fbf6f','#c0392b','#f59e0b','#55625a'];
+const COLORS = ['#46624F','#5E7F6C','#b97a1a','#2563a8','#8fbf6f','#c0392b','#f59e0b','#55625a'];
 let trendChart = null;
 let SOURCES = [{ which: 1, name: '常规' }];
 

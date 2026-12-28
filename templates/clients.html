@@ -36,16 +36,16 @@
     .mode-switch .mode-opt{position:relative;z-index:1;display:flex;align-items:center;justify-content:center;gap:6px;padding:9px 16px;border-radius:11px;font-size:13px;font-weight:800;line-height:1;color:#6b7280;background:transparent;border:0;transition:color .2s;white-space:nowrap;cursor:pointer;}
     html.dark .mode-switch .mode-opt{color:#9ca3af;}
     .mode-switch[data-mode="blacklist"] .mode-opt[data-mode="blacklist"],
-    .mode-switch[data-mode="whitelist"] .mode-opt[data-mode="whitelist"]{color:#fff;}
+    .mode-switch[data-mode="whitelist"] .mode-opt[data-mode="whitelist"]{color:#FBF7EE;}
     .mode-switch .mode-opt:active{transform:scale(.97);}
     .mode-switch .mode-opt i{font-size:11px;opacity:.95;}
 
     /* 模式切换轻提示 */
-    #switch-toast{position:fixed;left:50%;top:20px;transform:translate(-50%,-14px);opacity:0;z-index:200;padding:10px 18px;border-radius:14px;background:rgba(17,24,39,.94);color:#fff;font-size:13px;font-weight:700;box-shadow:0 12px 28px -10px rgba(0,0,0,.5);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);transition:opacity .25s cubic-bezier(.4,0,.2,1),transform .25s cubic-bezier(.4,0,.2,1);pointer-events:none;max-width:88vw;text-align:center;}
+    #switch-toast{position:fixed;left:50%;top:20px;transform:translate(-50%,-14px);opacity:0;z-index:200;padding:10px 18px;border-radius:14px;background:rgba(17,24,39,.94);color:#FBF7EE;font-size:13px;font-weight:700;box-shadow:0 12px 28px -10px rgba(0,0,0,.5);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);transition:opacity .25s cubic-bezier(.4,0,.2,1),transform .25s cubic-bezier(.4,0,.2,1);pointer-events:none;max-width:88vw;text-align:center;}
     #switch-toast.show{opacity:1;transform:translate(-50%,0);}
 
     /* 已拦截设备卡：可点筛选，选中时红描边 */
-    #stat-card-blocked.is-active{border-color:#c0392b;box-shadow:0 0 0 2px rgba(192,57,43,.22),0 8px 20px -8px rgba(192,57,43,.25);}
+    #stat-card-blocked.is-active{border-color:var(--j-danger);box-shadow:0 0 0 2px rgba(192,57,43,.22),0 8px 20px -8px rgba(192,57,43,.25);}
     #stat-card-blocked .stat-hint{opacity:.75;}
 
 </style>
@@ -484,7 +484,7 @@ function renderCharts(charts) {
             labels: charts.pie.labels,
             datasets: [{
                 data: charts.pie.data,
-                backgroundColor: ['#14663d', '#3aa76c', '#b97a1a', '#2563a8', '#c0392b', '#8fbf6f', '#1a7a4a', '#55625a', '#5f6b63'],
+                backgroundColor: ['#46624F', '#5E7F6C', '#b97a1a', '#2563a8', '#c0392b', '#8fbf6f', '#46624F', '#55625a', '#5f6b63'],
                 borderWidth: isDark ? 2 : 3,
                 borderColor: isDark ? '#1C1C1E' : '#ffffff',
                 hoverOffset: 6

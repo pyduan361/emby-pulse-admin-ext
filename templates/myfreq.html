@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="color-scheme" content="only light">
 <title>请求频率 - 茉莉 Emby</title>
-<link rel="stylesheet" href="/static/css/mobile-dock.css?v=11">
+<link rel="stylesheet" href="/static/css/mobile-dock.css?v={{ asset_v('css/mobile-dock.css') }}">
 <link rel="stylesheet" href="/static/vendor/fa/all.min.css">
 <meta name="theme-color" content="#F3EEE2">
 <link rel="icon" href="/static/img/favicon-moli.png?v=4" type="image/png">
@@ -166,7 +166,7 @@ th.num { text-align: center; white-space: normal; }
          overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bar-t { flex: 1 1 auto; min-width: 0; height: 6px; border-radius: 999px;
          background: var(--soft); overflow: hidden; }
-.bar-f { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #14663d, #3aa76c); }
+.bar-f { height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--brand), #8AA37B); }
 /* 右侧：请求数在上、占比在下，两行右对齐，不再挤成一行、也不超出卡片 */
 .bar-v { flex: 0 0 auto; min-width: 56px; display: flex; flex-direction: column;
          align-items: flex-end; gap: 1px; text-align: right; white-space: nowrap;
@@ -213,48 +213,34 @@ th.num { text-align: center; white-space: normal; }
 .sheet-link .chev { flex: 0 0 auto; color: var(--text-3); font-size: 11px; }
 .sheet-caption { margin: 12px 4px 6px; font-size: 11.5px; color: var(--text-3); }
 
-/* ===== 2026-12-20 对齐《个人中心改版 — 设计说明》配色 / 圆角 / 阴影 ===== */
-:root {
-    --bg: #f4f7f4; --card: #ffffff; --text: #1c2b21; --text-2: #4c6a58; --text-3: #55625a;
-    --border: #e7ede8; --soft: #eef6f0; --brand: #1a7a4a; --brand-soft: #eef6f0;
-    --shadow: 0 6px 24px rgba(14, 77, 46, .07);
-}
-html.dark {
-    --bg: #0f1512; --card: #161f1a; --text: #e6efe9; --text-2: #a8b8ad; --text-3: #98a89d;
-    --border: #26332b; --soft: #1c2e23; --brand: #5ec48f; --brand-soft: rgba(46, 160, 104, .12);
-    --shadow: 0 6px 24px rgba(0, 0, 0, .35);
-}
-.top { background: linear-gradient(135deg, #0e4d2e 0%, #1a7a4a 100%); border-bottom: none;
-       border-bottom-left-radius: 24px; border-bottom-right-radius: 24px; color: #fff; }
-.top-in { padding: 18px 16px 20px; }
-.back { color: rgba(255, 255, 255, .9); padding: 5px 10px 5px 6px; }
-.back:hover { background: rgba(255, 255, 255, .14); color: #fff; }
-.hd h1 { font-size: 30px; font-weight: 700; line-height: 1.1; color: #fff; }
-.hd p { margin-top: 6px; font-size: 12.5px; color: rgba(255, 255, 255, .8); }
-.seg { background: rgba(255, 255, 255, .14); border: none; border-radius: 999px; padding: 3px; }
-.seg button { color: rgba(255, 255, 255, .85); border-radius: 999px; font-weight: 600; }
-.seg button.on { background: #fff; color: #0e4d2e; font-weight: 800; box-shadow: 0 2px 8px rgba(0, 0, 0, .12); }
-.wrap { padding-bottom: calc(116px + env(safe-area-inset-bottom, 0px)); }
-.card { border: none; border-radius: 20px; box-shadow: var(--shadow); }
+/* ===== 夜茉莉纸感统一（2026-12-28）：页头 / 卡片 / 分段 / 进度条全部走主题变量 ===== */
+.hd h1 { font-family: "Noto Serif SC", "Source Han Serif SC", "Songti SC", STSong, "SimSun", Georgia, serif;
+         font-weight: 900; color: var(--text); }
+.hd p { margin-top: 2px; color: var(--text-3); }
+.seg { border-radius: 999px; padding: 3px; }
+.seg button { border-radius: 999px; }
+.seg button.on { background: linear-gradient(150deg, #293229, #171D19); color: #FBF7EE; font-weight: 700;
+                 box-shadow: 0 3px 10px rgba(22, 32, 25, .22); }
+.back { border-radius: 999px; }
+.wrap { padding-bottom: calc(112px + env(safe-area-inset-bottom, 0px)); }
+.card { border: 1px solid var(--border); border-radius: 20px; box-shadow: var(--shadow); }
 .kpis { margin-top: 14px; gap: 12px; }
 .kpi { padding: 14px 15px 13px; border-radius: 20px; }
 .kpi-l { color: var(--text-3); }
-.kpi-n { font-weight: 800; color: #0e4d2e; }
-html.dark .kpi-n { color: #8fe0b3; }
+.kpi-n { font-weight: 800; color: var(--text); }
 .sec { margin-top: 14px; }
 .sec-hd { padding: 14px 16px 4px; }
-.sec-t { font-size: 15px; font-weight: 700; color: #1c2b21; }
-html.dark .sec-t { color: #e6efe9; }
+.sec-t { font-size: 15px; font-weight: 700; color: var(--text); }
 .grid2 { gap: 14px; }
 .bars { padding: 6px 16px 14px; }
-.bar-t { background: #e6efe8; }
-html.dark .bar-t { background: #26332b; }
-.bar-f { background: linear-gradient(90deg, #14663d, #3aa76c); }
-.note { color: #5f6b63; }
+.bar-t { background: var(--border); }
+.bar-f { background: linear-gradient(90deg, var(--brand), #8AA37B); }
+.note { color: var(--text-3); }
+@media (min-width: 561px) {
+    .hd h1 { font-size: 24px; line-height: 1.15; }
+}
 @media (max-width: 560px) {
-    .top-in { padding: 14px 14px 18px; gap: 8px; }
-    .hd h1 { font-size: 26px; }
-    .hd p { font-size: 11.5px; }
+    .hd h1 { line-height: 1.15; }
 }
 </style>
 </head>
@@ -436,7 +422,7 @@ function toggleBottomSheet() {
 }
 const EP_IS_ADMEN = {% if is_admin %}true{% else %}false{% endif %};
 </script>
-<script src="/static/js/mobile-dock.js?v=4" charset="utf-8"></script>
+<script src="/static/js/mobile-dock.js?v={{ asset_v('js/mobile-dock.js') }}" charset="utf-8"></script>
 
 <script>
 (function () {
@@ -605,7 +591,7 @@ const EP_IS_ADMEN = {% if is_admin %}true{% else %}false{% endif %};
             data: {
                 labels: se.labels || [],
                 datasets: [{
-                    label: '我的请求', data: se.me || [], borderColor: '#14663d',
+                    label: '我的请求', data: se.me || [], borderColor: '#5E7F6C',
                     backgroundColor: 'rgba(20,102,61,.12)', borderWidth: 2, fill: true,
                     tension: .3, pointRadius: 0, pointHoverRadius: 4
                 }, {

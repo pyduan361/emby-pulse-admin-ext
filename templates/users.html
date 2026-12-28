@@ -28,9 +28,9 @@
     @media (min-width: 768px) {
         #batch-action-bar { position: fixed; top: auto; bottom: 22px; left: var(--p-side-w, 248px); right: 0; z-index: 40;
             width: max-content; max-width: calc(100vw - var(--p-side-w, 248px) - 40px); margin: 0 auto; padding: 8px 16px; gap: 12px;
-            border-radius: 999px; border: 1px solid rgba(20, 102, 61, .16);
+            border-radius: 999px; border: 1px solid rgba(30, 36, 31, .16);
             background: rgba(255, 255, 255, .95);
-            box-shadow: 0 12px 34px rgba(14, 77, 46, .18), 0 2px 8px rgba(0, 0, 0, .06);
+            box-shadow: 0 12px 34px rgba(40, 56, 42, .18), 0 2px 8px rgba(0, 0, 0, .06);
             -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
             transform: none; display: none; }
         html.dark #batch-action-bar { border-color: rgba(255, 255, 255, .12); background: rgba(30, 38, 33, .94); }
@@ -1016,8 +1016,8 @@ function setFilter(filter) {
 function syncChips() {
     document.querySelectorAll('#filter-chips .filter-chip').forEach(b => {
         const on = b.dataset.chip === currentFilter;
-        b.style.borderColor = on ? '#1a7a4a' : '';
-        b.style.color = on ? '#14663d' : '';
+        b.style.borderColor = on ? '#46624F' : '';
+        b.style.color = on ? '#46624F' : '';
         b.style.background = on ? 'rgba(20,102,61,0.10)' : '';
         b.style.fontWeight = on ? '800' : '';
     });
@@ -1158,7 +1158,7 @@ function renderUsers() {
         // 求片额度：-1 不限
         const reqQuota = (u.ReqQuota === undefined || u.ReqQuota === null) ? -1 : Number(u.ReqQuota);
         const quotaHtml = reqQuota < 0
-            ? '<span class="inline-flex items-center" title="求片额度不限" aria-label="求片额度不限"><i class="fa-solid fa-infinity text-[12px]" style="color:#d99a16"></i></span>'
+            ? '<span class="inline-flex items-center" title="求片额度不限" aria-label="求片额度不限"><i class="fa-solid fa-infinity text-[12px]" style="color:var(--j-amber)"></i></span>'
             : (reqQuota === 0
                 ? '<span class="text-[10px] text-rose-500 font-bold">额度 0 · 已用完</span>'
                 : `<span class="text-[10px] text-gray-400">额度剩 <b class="text-gray-600 dark:text-gray-300">${reqQuota}</b> 次</span>`);
@@ -1249,7 +1249,7 @@ function renderUsers() {
                                 <div class="u-mobile-meta text-[10px] text-gray-500 dark:text-gray-400 font-mono mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
                                     <span class="whitespace-nowrap">到期: ${u.ExpireDate||'永久'}</span>
                                     <span class="whitespace-nowrap">并发: ${concurrentTextMob}</span>
-                                    <span class="whitespace-nowrap inline-flex items-center gap-1">求片额度: ${reqQuota < 0 ? '<i class="fa-solid fa-infinity text-[11px]" style="color:#d99a16" title="求片额度不限" aria-label="求片额度不限"></i>' : reqQuota + ' 次'}</span>
+                                    <span class="whitespace-nowrap inline-flex items-center gap-1">求片额度: ${reqQuota < 0 ? '<i class="fa-solid fa-infinity text-[11px]" style="color:var(--j-amber)" title="求片额度不限" aria-label="求片额度不限"></i>' : reqQuota + ' 次'}</span>
                                 </div>
                             </div>
                         </div>
@@ -1352,7 +1352,7 @@ function showUsersToast(msg, ok = true) {
     }
     box.style.top = window.matchMedia('(max-width: 767px)').matches ? '72px' : '24px';
     box.style.bottom = 'auto';
-    box.style.background = ok ? '#14663d' : '#dc2626';
+    box.style.background = ok ? '#46624F' : '#dc2626';
     box.textContent = msg;
     box.style.opacity = '0';
     requestAnimationFrame(() => { box.style.opacity = '1'; });

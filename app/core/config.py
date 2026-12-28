@@ -244,6 +244,11 @@ class ConfigManager:
 
 cfg = ConfigManager()
 templates = Jinja2Templates(directory="templates")
+try:
+    from app.core.assets import asset_v as _asset_v
+    templates.env.globals["asset_v"] = _asset_v
+except Exception:
+    pass
 def _load_secret_key() -> str:
     """会话签名密钥。
 

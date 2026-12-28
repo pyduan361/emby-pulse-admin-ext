@@ -915,3 +915,125 @@ body .pr-hero-btn {
     color: var(--j-ink) !important;
 }
 body .rq-tab em, body .rq-scope-btn em { font-size: 11.5px !important; opacity: .85; }
+
+/* ==========================================================================
+   会员端页面统一层（2026-12-28）
+   个人中心 / 茉莉币 / 收藏 / 线路 / 改密 / 我的求片 / 菜单 / 排行 / 求片 / 工单 /
+   关于 / 追剧会员版：把旧绿色渐变头图回收成纸感标题区，与 .p-page-head 共用
+   同一套视觉语言（墨色宋体标题 + 花蕊金尾花 + 竹青说明），并与变量联动暗色
+   ========================================================================== */
+html body .m-hero,
+html body .req-hero,
+html body .rank-hero,
+html body .menu-hero,
+html body .ab-hero,
+html body .cal-hero,
+html body .tk-hero {
+    background: transparent !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    margin: 0 0 10px !important;
+    padding: 18px 2px 4px !important;
+    color: var(--j-ink) !important;
+    overflow: visible !important;
+    position: relative;
+}
+html body .m-hero h1,
+html body .req-hero h1,
+html body .rank-hero h1,
+html body .menu-hero h1,
+html body .ab-hero h1,
+html body .cal-hero h1,
+html body .tk-hero h1 {
+    margin: 0 !important;
+    color: var(--j-ink) !important;
+    font-family: var(--j-serif) !important;
+    font-weight: 900 !important;
+    font-size: 30px !important;
+    line-height: 1.15 !important;
+    letter-spacing: .01em;
+    display: inline-flex !important;
+    align-items: center;
+    gap: 8px;
+}
+/* 标题尾花：与 .p-page-title 一致的五瓣茉莉 */
+html body .m-hero h1::after,
+html body .req-hero h1::after,
+html body .rank-hero h1::after,
+html body .menu-hero h1::after,
+html body .ab-hero h1::after,
+html body .cal-hero h1::after,
+html body .tk-hero h1::after {
+    content: "";
+    width: 18px;
+    height: 18px;
+    margin-left: 2px;
+    display: inline-block;
+    flex-shrink: 0;
+    background: var(--j-amber);
+    -webkit-mask: var(--j-bloom-mask) center / contain no-repeat;
+    mask: var(--j-bloom-mask) center / contain no-repeat;
+    opacity: .62;
+    vertical-align: 5px;
+}
+html body .m-hero p,
+html body .m-hero .m-hero-sub,
+html body .req-hero p,
+html body .rank-hero p,
+html body .menu-hero p,
+html body .ab-hero p,
+html body .cal-hero p,
+html body .tk-hero p {
+    color: var(--j-ink-3) !important;
+    font-size: 13px !important;
+    line-height: 1.55 !important;
+    margin: 6px 0 0 !important;
+}
+/* 菜单页返回键：绿底白箭头 → 纸面圆钮 */
+html body .menu-hero { padding-left: 48px !important; }
+html body .menu-back {
+    left: 0 !important;
+    top: 20px !important;
+    width: 34px !important;
+    height: 34px !important;
+    background: var(--j-card) !important;
+    border: 1px solid var(--j-line-strong) !important;
+    color: var(--j-ink) !important;
+    box-shadow: none !important;
+}
+/* 我的求片：管理员范围切换从「半透明白胶囊」统一为纸感分段 */
+html body .mr-scope {
+    background: var(--j-paper-deep) !important;
+    border: 1px solid rgba(78, 96, 80, .14) !important;
+    padding: 3px !important;
+}
+html body .mr-scope-btn { color: var(--j-ink-3) !important; }
+html body .mr-scope-btn.on {
+    background: var(--j-ink-grad) !important;
+    color: #FBF7EE !important;
+    box-shadow: var(--j-shadow-ink) !important;
+}
+html body .mr-scope-btn em { font-size: 11.5px !important; opacity: .85; }
+/* 追剧排期会员版：工具条不再上叠头图，选中日期改墨色药丸 */
+html body .cal-tools { margin-top: 4px !important; }
+html body .cal-member #mobile-day-nav .nav-btn-item.bg-brand-500 {
+    background: var(--j-ink-grad) !important;
+    color: #FBF7EE !important;
+    box-shadow: var(--j-shadow-ink) !important;
+}
+/* 会员端二级页面：底部留白跟随悬浮玻璃底栏 + 安全区 */
+@media (max-width: 767px) {
+    html body.has-mobile-dock .p-page.me-page,
+    html body.has-mobile-dock .m-page,
+    html body.has-mobile-dock .fav-page,
+    html body.has-mobile-dock .mr-page,
+    html body.has-mobile-dock .req-page,
+    html body.has-mobile-dock .rank-page,
+    html body.has-mobile-dock .menu-page,
+    html body.has-mobile-dock .ab-page {
+        padding-bottom: calc(112px + env(safe-area-inset-bottom, 0px)) !important;
+    }
+    html body.has-mobile-dock .cal-member {
+        padding-bottom: calc(112px + env(safe-area-inset-bottom, 0px)) !important;
+    }
+}

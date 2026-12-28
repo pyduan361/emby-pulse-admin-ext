@@ -5,9 +5,9 @@
 {% block head %}
 <style>
     .strategy-card { border-color: var(--p-border); background: var(--p-surface); }
-    .strategy-card.active { border-color: #14663d; background: #eef6f0; }
-    html.dark .strategy-card { background: #161f1a; border-color: #26332b; }
-    html.dark .strategy-card.active { background: #1c2e23; border-color: #3aa76c; }
+    .strategy-card.active { border-color: var(--j-ink); background: var(--j-card-3); }
+    html.dark .strategy-card { background: var(--j-card); border-color: var(--j-line); }
+    html.dark .strategy-card.active { background: var(--j-card-3); border-color: var(--j-leaf); }
     #config-modal > div, #whitelist-modal > div, #auth-modal > div { border: none !important; }
 </style>
 {% endblock %}
@@ -217,11 +217,11 @@
         box-shadow: inset 1em 1em white; transform-origin: center; clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0%, 43% 62%);
     }
     .ep-checkbox:checked { background-color: #EF4444; border-color: #EF4444; }
-    .ep-checkbox.brand-cb:checked { background-color: #14663d; border-color: #14663d; }
+    .ep-checkbox.brand-cb:checked { background-color: var(--p-side-active-bg); border-color: var(--j-ink); }
     .ep-checkbox:checked::before { transform: scale(1); }
     .ep-checkbox:disabled { opacity: 0.5; cursor: not-allowed; }
     
-    .strategy-card.active { border-color: #14663d; background-color: rgba(20,102,61,0.06); }
+    .strategy-card.active { border-color: var(--j-ink); background-color: rgba(20,102,61,0.06); }
     .strategy-card { border-color: transparent; }
 </style>
 

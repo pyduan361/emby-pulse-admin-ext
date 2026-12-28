@@ -13,8 +13,8 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="{% if active_page == 'about' %}EmbyPulse{% else %}茉莉 Emby{% endif %}">
-    <link rel="stylesheet" href="/static/css/pulse.css?v=22">
-    <link rel="stylesheet" href="/static/css/mobile-dock.css?v=11">
+    <link rel="stylesheet" href="/static/css/pulse.css?v={{ asset_v('css/pulse.css') }}">
+    <link rel="stylesheet" href="/static/css/mobile-dock.css?v={{ asset_v('css/mobile-dock.css') }}">
     <link rel="stylesheet" href="/static/vendor/fa/all.min.css">
     <script>
 /* 弹窗按「真实可视视口」定高：手机浏览器地址栏/底部工具栏会让 100vh/100dvh
@@ -259,11 +259,11 @@ window.epCopy = function (text, onOk, onFail) {
             content: ""; width: 0.65em; height: 0.65em; transform: scale(0); transition: 120ms transform ease-in-out;
             box-shadow: inset 1em 1em white; transform-origin: center; clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0%, 43% 62%);
         }
-        .ep-checkbox:checked { background-color: #14663d; border-color: #14663d; }
+        .ep-checkbox:checked { background-color: var(--j-leaf-deep, #46624F); border-color: var(--j-leaf-deep, #46624F); }
         .ep-checkbox:checked::before { transform: scale(1); }
         .ep-checkbox:disabled { opacity: 0.5; cursor: not-allowed; }
         button, a, input, select, textarea { -webkit-tap-highlight-color: transparent; }
-        button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--p-brand, #14663d); outline-offset: 2px; }
+        button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--p-brand, #46624F); outline-offset: 2px; }
         @media (prefers-reduced-motion: reduce) {
             *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
         }
@@ -275,12 +275,12 @@ window.epCopy = function (text, onOk, onFail) {
     {% block head %}{% endblock %}
     <!-- Tailwind 3.4.16 构建期预编译产物（源：tools/tailwind，替代原 451KB Play CDN 运行时 JIT）。
          仍保持最后加载：与原 CDN 运行时注入到 head 末尾的层叠顺序一致，工具类优先级不变。 -->
-    <link rel="stylesheet" href="/static/css/tailwind.build.css?v=1">
+    <link rel="stylesheet" href="/static/css/tailwind.build.css?v={{ asset_v('css/tailwind.build.css') }}">
     <!-- 夜茉莉纸感主题层：必须在 tailwind 之后加载，覆盖工具类与旧绿色主题 -->
-    <link rel="stylesheet" href="/static/css/jasmine.css?v=1">
+    <link rel="stylesheet" href="/static/css/jasmine.css?v={{ asset_v('css/jasmine.css') }}">
     <!-- 夜茉莉 V3 布局层：分区顺序 / 层级 / 对齐与留白（在主题层之后覆盖） -->
-    <link rel="stylesheet" href="/static/css/layout_v3.css?v=1">
-    <link rel="stylesheet" href="/static/css/pager.css?v=1">
+    <link rel="stylesheet" href="/static/css/layout_v3.css?v={{ asset_v('css/layout_v3.css') }}">
+    <link rel="stylesheet" href="/static/css/pager.css?v={{ asset_v('css/pager.css') }}">
 </head>
 
 {% set _topbar_keep = {'dashboard': 1} %}
@@ -1199,7 +1199,7 @@ window.epCopy = function (text, onOk, onFail) {
             }
         }, true); // 设置为 true 表示在捕获阶段最高优先级拦截
     </script>
-<script src="/static/js/mobile-dock.js?v=4" charset="utf-8"></script>
-<script src="/static/js/pager.js?v=1" charset="utf-8"></script>
+<script src="/static/js/mobile-dock.js?v={{ asset_v('js/mobile-dock.js') }}" charset="utf-8"></script>
+<script src="/static/js/pager.js?v={{ asset_v('js/pager.js') }}" charset="utf-8"></script>
 </body>
 </html>

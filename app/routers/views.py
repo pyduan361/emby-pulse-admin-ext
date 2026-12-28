@@ -22,6 +22,8 @@ import hashlib
 
 logger = logging.getLogger("uvicorn")
 templates = Jinja2Templates(directory="templates")
+from app.core.assets import asset_v as _asset_v
+templates.env.globals["asset_v"] = _asset_v
 router = APIRouter()
 
 APP_VERSION = os.environ.get("APP_VERSION", "1.2.0.Dev")

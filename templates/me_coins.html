@@ -5,44 +5,29 @@
 
 {% block head %}
 <style>
-    body { background: #f4f7f4; }
-    .m-page { max-width: 412px; margin: 0 auto; padding: 0 16px 116px; color: #1c2b21; }
-    .m-hero { position: relative; overflow: hidden; margin: 0 -16px; padding: 22px 18px 24px; background: linear-gradient(135deg, #0e4d2e 0%, #1a7a4a 100%); color: #fff; border-bottom-left-radius: 24px; border-bottom-right-radius: 24px; }
+    .m-page { max-width: 412px; margin: 0 auto; padding: 0 16px 116px; color: var(--j-ink); }
+    .m-hero { position: relative; overflow: hidden; margin: 0 -16px; padding: 22px 18px 24px; background: linear-gradient(135deg, var(--j-ink) 0%, var(--j-leaf-deep) 100%); color: #FBF7EE; border-bottom-left-radius: 24px; border-bottom-right-radius: 24px; }
     .m-hero h1 { margin: 0; font-size: 30px; font-weight: 700; line-height: 1.1; }
     .m-hero p { margin: 8px 0 0; font-size: 13px; color: rgba(255, 255, 255, .8); }
-    .m-card { margin-top: 12px; padding: 14px 16px; background: #fff; border-radius: 20px; box-shadow: 0 6px 24px rgba(14, 77, 46, .07); }
-    .m-card-t { font-size: 13px; font-weight: 700; color: #55625a; margin-bottom: 10px; }
-    .coin-sum { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; border-radius: 14px; background: #eef6f0; margin-bottom: 10px; }
-    .coin-sum span { font-size: 12.5px; color: #4c6a58; }
-    .coin-sum b { font-size: 24px; font-weight: 800; color: #0e4d2e; font-variant-numeric: tabular-nums; }
+    .m-card { margin-top: 12px; padding: 14px 16px; background: var(--j-card); border-radius: 20px; box-shadow: var(--j-shadow-card); }
+    .m-card-t { font-size: 13px; font-weight: 700; color: var(--j-ink-3); margin-bottom: 10px; }
+    .coin-sum { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; border-radius: 14px; background: var(--j-card-3); margin-bottom: 10px; }
+    .coin-sum span { font-size: 12.5px; color: var(--j-ink-3); }
+    .coin-sum b { font-size: 24px; font-weight: 800; color: var(--j-ink); font-variant-numeric: tabular-nums; }
     .coin-logs { display: flex; flex-direction: column; }
-    .coin-log-row { display: flex; align-items: center; gap: 10px; padding: 10px 2px; border-top: 1px solid #e7ede8; }
+    .coin-log-row { display: flex; align-items: center; gap: 10px; padding: 10px 2px; border-top: 1px solid var(--j-line); }
     .coin-log-row:first-child { border-top: none; }
-    .coin-log-ic { width: 30px; height: 30px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 11px; flex: 0 0 auto; background: #e3f0e6; color: #14663d; }
-    .coin-log-ic.out { background: #fdf0dc; color: #b97a1a; }
+    .coin-log-ic { width: 30px; height: 30px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 11px; flex: 0 0 auto; background: var(--j-leaf-soft); color: var(--j-ink); }
+    .coin-log-ic.out { background: var(--j-warn-soft); color: var(--j-warn); }
     .coin-log-main { flex: 1 1 auto; min-width: 0; }
-    .coin-log-t { font-size: 13.5px; font-weight: 600; color: #1c2b21; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .coin-log-time { margin-top: 2px; font-size: 11px; color: #55625a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .coin-log-amt { flex: 0 0 auto; font-size: 15px; font-weight: 800; font-variant-numeric: tabular-nums; color: #14663d; }
-    .coin-log-amt.minus { color: #b97a1a; }
-    .coin-empty { padding: 22px 0; text-align: center; font-size: 12.5px; color: #55625a; }
-    .m-note { margin: 10px 0 0; text-align: center; font-size: 11.5px; color: #5f6b63; line-height: 1.6; }
+    .coin-log-t { font-size: 13.5px; font-weight: 600; color: var(--j-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .coin-log-time { margin-top: 2px; font-size: 11px; color: var(--j-ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .coin-log-amt { flex: 0 0 auto; font-size: 15px; font-weight: 800; font-variant-numeric: tabular-nums; color: var(--j-ink); }
+    .coin-log-amt.minus { color: var(--j-warn); }
+    .coin-empty { padding: 22px 0; text-align: center; font-size: 12.5px; color: var(--j-ink-3); }
+    .m-note { margin: 10px 0 0; text-align: center; font-size: 11.5px; color: var(--j-ink-3); line-height: 1.6; }
     @media (min-width: 768px) { .m-page { max-width: 1080px; padding: 18px 24px 44px; } .m-hero { margin: 0; padding: 22px 24px 24px; border-radius: 24px; } .m-hero h1 { font-size: 26px; } }
 
-    /* ===== 深色模式 ===== */
-    html.dark body { background: #0f1512; }
-    html.dark .m-page { color: #e6efe9; }
-    html.dark .m-card { background: #161f1a; box-shadow: 0 6px 24px rgba(0, 0, 0, .35); }
-    html.dark .coin-sum { background: #1b2a21; }
-    html.dark .coin-sum span { color: #98a89d; }
-    html.dark .coin-sum b { color: #e3f3ea; }
-    html.dark .coin-log-row { border-color: #26332b; }
-    html.dark .coin-log-ic { background: #1c2e23; color: #7fd3a3; }
-    html.dark .coin-log-ic.out { background: #2c2416; color: #e7c26a; }
-    html.dark .coin-log-t { color: #e6efe9; }
-    html.dark .coin-log-time, html.dark .coin-empty, html.dark .m-note { color: #98a89d; }
-    html.dark .coin-log-amt { color: #8fe0b3; }
-    html.dark .coin-log-amt.minus { color: #e7c26a; }
 </style>
 {% endblock %}
 

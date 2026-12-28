@@ -298,7 +298,7 @@
 
             charts.trend = new Chart(ctx, {
                 type: 'bar',
-                data: { labels: labels.length ? labels : ['无'], datasets: [{ data: values.length ? values : [0], backgroundColor: isDark ? '#5ec48f' : '#14663d', borderRadius: 6, barPercentage: 0.5 }] },
+                data: { labels: labels.length ? labels : ['无'], datasets: [{ data: values.length ? values : [0], backgroundColor: isDark ? '#5ec48f' : '#46624F', borderRadius: 6, barPercentage: 0.5 }] },
                 options: { 
                     responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { backgroundColor: isDark ? 'rgba(28,28,30,0.9)' : 'rgba(255,255,255,0.9)', titleColor: isDark ? '#fff' : '#000', bodyColor: isDark ? '#ccc' : '#666', callbacks: { label: c => c.parsed.y + ' 小时' } } },
                     scales: { y: { beginAtZero: true, grid: { color: gridColor }, border:{display:false}, ticks:{color: textColor, font:{size:11}} }, x: { grid: { display: false }, ticks: { color: textColor, font: {family: 'monospace'}, maxRotation: 0 } } } 
@@ -375,7 +375,7 @@
 
         charts.hour = new Chart(ctx, {
             type: 'bar',
-            data: { labels: labels, datasets: [{ data: values, backgroundColor: isDark ? '#5ec48f' : '#1a7a4a', borderRadius: 4, hoverBackgroundColor: '#f59e0b' }] },
+            data: { labels: labels, datasets: [{ data: values, backgroundColor: isDark ? '#5ec48f' : '#46624F', borderRadius: 4, hoverBackgroundColor: '#f59e0b' }] },
             options: { 
                 responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip:{callbacks:{label: c => c.parsed.y + ' 次'}} },
                 scales: { y: { display: false }, x: { grid: { display: false }, ticks: { color: textColor, font: {family: 'monospace', size: 10}, maxRotation: 0, maxTicksLimit: 12 } } }
@@ -434,7 +434,7 @@
         
         const isDark = document.documentElement.classList.contains('dark');
         const textColor = isDark ? '#9ca3af' : '#6b7280'; const borderColor = isDark ? '#1C1C1E' : '#ffffff';
-        const macaronColors = ['#14663d', '#3aa76c', '#b97a1a', '#2563a8', '#c0392b', '#55625a'];
+        const macaronColors = ['#46624F', '#5E7F6C', '#b97a1a', '#2563a8', '#c0392b', '#55625a'];
 
         charts.device = new Chart(ctx, {
             type: 'doughnut', data: { labels: labels, datasets: [{ data: values, backgroundColor: macaronColors, borderWidth: 3, borderColor: borderColor, borderRadius: 8, hoverOffset: 6 }] },

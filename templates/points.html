@@ -14,7 +14,7 @@
     .ep-switch input:checked + .track + .thumb { transform: translateX(20px); }
     .ep-checkbox-custom { appearance: none; width: 20px; height: 20px; border: 2px solid #D1D5DB; border-radius: 6px; outline: none; cursor: pointer; position: relative; }
     html.dark .ep-checkbox-custom { border-color: #4B5563; }
-    .ep-checkbox-custom:checked { background-color: #14663d; border-color: #14663d; }
+    .ep-checkbox-custom:checked { background-color: var(--p-side-active-bg); border-color: var(--j-ink); }
     .ep-checkbox-custom:checked::after { content: ''; position: absolute; left: 6px; top: 2px; width: 5px; height: 10px; border: solid white; border-width: 0 2px 2px 0; transform: rotate(45deg); }
 </style>
 {% endblock %}

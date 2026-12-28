@@ -87,11 +87,11 @@
 /* ---- 徽标 ---- */
 .lt-badge { display: inline-block; padding: 0 6px; border-radius: 999px; font-size: 10px;
             line-height: 1.75; border: 1px solid transparent; font-weight: 600; }
-.lt-b-user   { background: rgba(20,102,61,.12);  color: #14663d; }
-.lt-b-device { background: #eef6f0; color: #1a7a4a; }
+.lt-b-user   { background: rgba(20,102,61,.12);  color: var(--j-ink); }
+.lt-b-device { background: var(--j-card-3); color: var(--j-leaf-deep); }
 .lt-b-ip     { background: var(--p-surface-3);   color: var(--p-text-2); }
 .lt-b-iploc  { background: rgba(217,119,6,.14);  color: #b45309; }
-.lt-b-sys    { background: #fdf0dc; color: #b97a1a; }
+.lt-b-sys    { background: var(--j-warn-soft); color: var(--j-warn); }
 .lt-b-high   { background: rgba(220,38,38,.12);  color: var(--lt-strong); }
 .lt-b-mid    { background: rgba(217,119,6,.14);  color: var(--lt-mid); }
 /* 推断出来的身份：虚线边框，和日志里直接读到的名字区分开 */
@@ -103,11 +103,11 @@
    但默认顺序仍是服务端的「次/分」，不点就不改变原有观感。 */
 .lt-th-sort { cursor: pointer; user-select: none; white-space: nowrap; }
 .lt-th-sort:hover { color: var(--p-text-1); }
-.lt-th-sort:focus-visible { outline: 2px solid var(--p-brand, #14663d); outline-offset: -2px; }
+.lt-th-sort:focus-visible { outline: 2px solid var(--p-brand, var(--j-ink)); outline-offset: -2px; }
 .lt-sort-ind { display: inline-block; width: 11px; margin-left: 2px; font-size: 11px;
                color: var(--p-text-2); opacity: .85; }
 .lt-th-sort.on { color: var(--p-text-1); }
-.lt-th-sort.on .lt-sort-ind { opacity: 1; color: var(--p-brand, #14663d); }
+.lt-th-sort.on .lt-sort-ind { opacity: 1; color: var(--p-brand, var(--j-ink)); }
 
 /* ---- 异常线索 ---- */
 .lt-ans { display: grid; grid-template-columns: 1fr 1fr; gap: 0 20px; padding: 2px 16px 8px; }
@@ -124,7 +124,7 @@
 .lt-bar-name { width: 86px; flex: 0 0 auto; font-size: 12px; color: var(--p-text-2);
                overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lt-bar-track { flex: 1 1 auto; height: 6px; border-radius: 999px; background: var(--p-surface-3); overflow: hidden; }
-.lt-bar-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #14663d, #3aa76c); }
+.lt-bar-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--j-leaf-deep), var(--j-leaf)); }
 .lt-bar-val { width: 96px; flex: 0 0 auto; text-align: right; font-size: 11.5px;
               color: var(--p-text-3); font-variant-numeric: tabular-nums; }
 .lt-bars { padding: 4px 16px 12px; }
@@ -767,7 +767,7 @@
             data: {
                 labels: s.labels || [],
                 datasets: [
-                    { label: '用户', data: s.user || [], borderColor: '#14663d',
+                    { label: '用户', data: s.user || [], borderColor: '#46624F',
                       backgroundColor: 'rgba(20,102,61,.14)', borderWidth: 2, fill: true,
                       tension: .3, pointRadius: 0, pointHoverRadius: 4 },
                     { label: '系统', data: s.sys || [], borderColor: '#b97a1a',
@@ -798,14 +798,14 @@
             data: {
                 labels: n.labels || [],
                 datasets: [
-                    { label: 'load1', data: n.load1 || [], borderColor: '#14663d',
+                    { label: 'load1', data: n.load1 || [], borderColor: '#46624F',
                       borderWidth: 2, tension: .3, pointRadius: 0, yAxisID: 'y', spanGaps: true },
                     { label: 'CPU %', data: n.cpu || [], borderColor: '#f59e0b',
                       borderWidth: 1.6, tension: .3, pointRadius: 0, yAxisID: 'y1', spanGaps: true },
                     { label: 'iowait %', data: n.iowait || [], borderColor: '#ef4444',
                       borderWidth: 1.4, borderDash: [4, 3], tension: .3, pointRadius: 0,
                       yAxisID: 'y1', spanGaps: true },
-                    { label: '在线会话', data: c.sessions || [], borderColor: '#22c55e',
+                    { label: '在线会话', data: c.sessions || [], borderColor: '#5E7F6C',
                       borderWidth: 1.6, tension: .3, pointRadius: 0, yAxisID: 'y2', spanGaps: true }
                 ]
             },
@@ -822,7 +822,7 @@
                     x: axis(isDark).x,
                     y: { beginAtZero: true, position: 'left',
                          grid: { color: isDark ? 'rgba(255,255,255,.06)' : 'rgba(0,0,0,.05)' },
-                         ticks: { color: '#14663d', font: { size: 10 }, maxTicksLimit: 5 } },
+                         ticks: { color: '#46624F', font: { size: 10 }, maxTicksLimit: 5 } },
                     y1: { beginAtZero: true, position: 'right', suggestedMax: 100,
                           grid: { display: false },
                           ticks: { color: '#f59e0b', font: { size: 10 }, maxTicksLimit: 5 } },
