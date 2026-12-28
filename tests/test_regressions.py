@@ -14656,3 +14656,118 @@ class ControlBoxSurfaceUniformTest(unittest.TestCase):
         light, dark = css.split("html.dark {", 1)
         self.assertIn("--j-ink-fg: #FBF7EE;", light)
         self.assertIn("--j-ink-fg: #FBF7EE;", dark)
+
+
+class ListPagerPerfTest(unittest.TestCase):
+    """分页列表加载提速 + 黑名单写法口径（2026-12-28）。
+
+    1. /api/manage/users 的 /Items/Counts 过期后先回旧值、后台刷新，不再每 5 分钟卡 0.7s；
+    2. 用户列表首屏先渲染，不再串行等 plays30 的第二次往返；plays30 按 Emby 缓存 60s；
+    3. 播放历史默认筛选的总数 + 第一窗在启动/定时后台预热，打开历史页直接命中；
+    4. 黑名单卡片写的是「已收录 N 种写法」（实际观测），不是「全平台 N 写法」；
+    5. 软件联想展示名优先取基础写法（Infuse 而非 Infuse Direct）。
+    """
+
+    def _read(self, *parts):
+        with open(os.path.join(APP_ROOT, *parts), encoding="utf-8") as f:
+            return f.read()
+
+    def test_emby_counts_stale_while_revalidate(self):
+        from app.routers import users as _u
+        stale = {"movie": 10, "series": 2, "episode": 3, "total": 15, "ok": True}
+        calls = []
+
+        class _Resp:
+            status_code = 200
+
+            def json(self):
+                calls.append(1)
+                return {"MovieCount": 99, "SeriesCount": 2, "EpisodeCount": 3}
+
+        class _Api:
+            def get(self, path, **kw):
+                return _Resp()
+
+        orig = _u._adapter
+        try:
+            with _u._EMBY_COUNTS_LOCK:
+                _u._EMBY_COUNTS_CACHE.clear()
+                _u._EMBY_COUNTS_REFRESHING.clear()
+                _u._EMBY_COUNTS_CACHE[1] = (time.time() - 400, stale)
+            _u._adapter = lambda w: _Api()
+            t0 = time.time()
+            out = _u._emby_counts(1)
+            self.assertLess(time.time() - t0, 0.2)      # 立即返回旧值，不等上游
+            self.assertEqual(out["movie"], 10)
+            for _ in range(60):
+                with _u._EMBY_COUNTS_LOCK:
+                    hit = _u._EMBY_COUNTS_CACHE.get(1)
+                if hit and hit[1].get("movie") == 99:
+                    break
+                time.sleep(0.02)
+            with _u._EMBY_COUNTS_LOCK:
+                self.assertEqual(_u._EMBY_COUNTS_CACHE[1][1]["movie"], 99)
+                self.assertNotIn(1, _u._EMBY_COUNTS_REFRESHING)
+            self.assertEqual(len(calls), 1)
+        finally:
+            _u._adapter = orig
+            with _u._EMBY_COUNTS_LOCK:
+                _u._EMBY_COUNTS_CACHE.clear()
+                _u._EMBY_COUNTS_REFRESHING.clear()
+
+    def test_users_list_first_paint_does_not_wait_plays30(self):
+        tpl = self._read("templates", "users.html")
+        self.assertNotIn("await loadPlays30();", tpl)
+        self.assertIn("const PLAYS30_CACHE = {};", tpl)
+        self.assertIn("loadPlays30().then(() => renderUsers());", tpl)
+
+    def test_history_first_window_warmed_in_background(self):
+        h = self._read("app", "routers", "history.py")
+        self.assertIn("def warm_first_window():", h)
+        m = self._read("app", "main.py")
+        self.assertIn("def _warm_history_loop():", m)
+        self.assertIn("_h.warm_first_window()", m)
+        self.assertIn('name="history-warm"', m)
+
+    def test_warm_first_window_fills_count_and_window(self):
+        from app.routers import history as H
+        calls = {"count": 0, "rows": 0}
+        orig_total, orig_rows = H._hist_total, H._hist_rows
+        with H._HIST_LOCK:
+            H._HIST_COUNT.clear()
+            H._HIST_WIN.clear()
+        try:
+            def _fake_total(fk, w, p):
+                calls["count"] += 1
+                return 42
+
+            def _fake_rows(fk, w, p, s):
+                calls["rows"] += 1
+                return []
+
+            H._hist_total = _fake_total
+            H._hist_rows = _fake_rows
+            self.assertTrue(H.warm_first_window())
+            self.assertEqual(calls["count"], 1)
+            self.assertEqual(calls["rows"], 1)
+        finally:
+            H._hist_total, H._hist_rows = orig_total, orig_rows
+            with H._HIST_LOCK:
+                H._HIST_COUNT.clear()
+                H._HIST_WIN.clear()
+
+    def test_blacklist_wording_reports_observed_spellings(self):
+        tpl = self._read("templates", "clients.html")
+        self.assertNotIn("全平台 ${vs.length + 1} 写法", tpl)
+        self.assertIn("已收录 ${vs.length + 1} 种写法", tpl)
+        self.assertIn("按软件名拦截（不限平台）", tpl)
+
+    def test_grouped_apps_display_prefers_base_variant(self):
+        from app.routers import clients as C
+        fake = {"Infuse Direct": 45, "Infuse": 20, "Infuse Library": 12}
+        with mock.patch.object(C, "_collect_app_names", return_value=fake):
+            g = C._grouped_apps()
+        self.assertIn("infuse", g)
+        self.assertEqual(g["infuse"]["name"], "Infuse")
+        self.assertIn("Infuse Library", g["infuse"]["variants"])
+        self.assertEqual(g["infuse"]["count"], 77)

@@ -114,7 +114,13 @@ def _grouped_apps() -> Dict[str, dict]:
             groups[key] = g
 
     for g in groups.values():
-        g["name"] = max(g["variants"].items(), key=lambda kv: kv[1])[0]
+        # 展示名优先取「归一后就是该软件本身」的写法里最短的那个（Infuse 而不是 Infuse Direct），
+        # 其余同族写法（如被前缀并入的 Infuse Library）放到 variants 里展示；没有同 key 写法才退回最高频写法。
+        base = [v for v in g["variants"] if canon_app(v) == g["key"]]
+        if base:
+            g["name"] = sorted(base, key=lambda v: (len(v), -g["variants"][v]))[0]
+        else:
+            g["name"] = max(g["variants"].items(), key=lambda kv: kv[1])[0]
     return groups
 
 
@@ -234,7 +240,7 @@ async def add_blacklist(data: BlacklistModel):
             CR._bust()
             return {"status": "success", "app_name": r.get("app_name"), "app_key": key,
                     "variants": variants, "merged": True,
-                    "message": f"[{r.get('app_name')}] 已在名单，已刷新跨平台写法（{len(variants)} 个）"}
+                    "message": f"[{r.get('app_name')}] 已在名单，已刷新已收录写法（{len(variants)} 个）"}
 
     try:
         query_db("INSERT INTO client_blacklist (app_name, app_key, variants) VALUES (?, ?, ?)",
@@ -253,7 +259,7 @@ async def add_blacklist(data: BlacklistModel):
         pass
     return {"status": "success", "app_name": name, "app_key": key, "variants": variants,
             "kicked": kicked,
-            "message": f"已封杀 {name}，覆盖 {len(variants)} 种平台写法"
+            "message": f"已封杀 {name}，按软件名拦截（不限平台），已收录 {len(variants)} 种实际写法"
                        + (f"，已拦截 {kicked} 个设备" if kicked else "")}
 
 

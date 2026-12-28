@@ -168,6 +168,46 @@ def _hist_rows(fkey, where_sql, params, start):
         pending.set()
 
 
+def warm_first_window():
+    """后台预热默认筛选（全部用户 / 无关键词）的总数与第一窗。
+
+    PlaybackActivity 走远端插件，一次 COUNT + 一窗明细实测 1.4~1.8s；
+    启动与定时在后台把这两样先拉好，打开播放历史 / 翻第一页直接命中窗口缓存，
+    不必每次冷启动都等远端往返。
+    """
+    try:
+        fkey = _hist_filter_key(None, None)
+        where_sql, params = _hist_where(fkey)
+        now = time.time()
+        with _HIST_LOCK:
+            c_hit = _HIST_COUNT.get(fkey)
+            w_hit = _HIST_WIN.get((fkey, 0))
+        need_c = not (c_hit and now - c_hit[0] <= _COUNT_TTL)
+        need_w = not (w_hit and now - w_hit[0] <= _WIN_TTL)
+        if not need_c and not need_w:
+            return False
+        if need_w and need_c:
+            box = {}
+
+            def _count_worker():
+                try:
+                    box['total'] = _hist_total(fkey, where_sql, params)
+                except Exception:
+                    box['total'] = 0
+
+            t = threading.Thread(target=_count_worker, daemon=True, name="hist-warm-count")
+            t.start()
+            _hist_rows(fkey, where_sql, params, 0)   # 顺带预取下一窗
+            t.join(timeout=30)
+        elif need_w:
+            _hist_rows(fkey, where_sql, params, 0)
+        else:
+            _hist_total(fkey, where_sql, params)
+        return True
+    except Exception:
+        return False
+
+
 def _format_hist_row(row, user_map):
     item = dict(row)
     item['UserName'] = user_map.get(item['UserId'], "未知用户")

@@ -465,21 +465,15 @@ def _category_by_uid():
 
 # 各台 Emby 的「总资源量」（/Items/Counts）：带短缓存，列表接口每次刷新不必都打上游
 _EMBY_COUNTS_CACHE = {}
+_EMBY_COUNTS_LOCK = threading.Lock()
+_EMBY_COUNTS_REFRESHING = set()
+_EMBY_COUNTS_STALE = 1800.0   # 过期后最多再沿用 30 分钟旧值（同时后台刷新）
 
 
-def _emby_counts(which=1):
-    """取某台 Emby 的总资源量。返回 {"movie","series","episode","total","ok"}。
-
-    失败/未配置时返回 0 值并标 ok=False（失败只缓存 30 秒，成功缓存 300 秒）。
-    """
-    now = time.time()
-    hit = _EMBY_COUNTS_CACHE.get(which)
-    if hit is not None and now - hit[0] < (300 if hit[1].get("ok") else 30):
-        return hit[1]
+def _fetch_emby_counts(which=1):
     out = {"movie": 0, "series": 0, "episode": 0, "total": 0, "ok": False}
     try:
         if which == 2 and not em.emby2_configured():
-            _EMBY_COUNTS_CACHE[which] = (now, out)
             return out
         res = _adapter(which).get("/Items/Counts", timeout=5)
         if res.status_code == 200:
@@ -491,7 +485,42 @@ def _emby_counts(which=1):
                    "total": movie + series + episode, "ok": True}
     except Exception:
         pass
-    _EMBY_COUNTS_CACHE[which] = (now, out)
+    return out
+
+
+def _refresh_emby_counts_bg(which):
+    try:
+        out = _fetch_emby_counts(which)
+        with _EMBY_COUNTS_LOCK:
+            _EMBY_COUNTS_CACHE[which] = (time.time(), out)
+    finally:
+        with _EMBY_COUNTS_LOCK:
+            _EMBY_COUNTS_REFRESHING.discard(which)
+
+
+def _emby_counts(which=1):
+    """取某台 Emby 的总资源量。返回 {"movie","series","episode","total","ok"}。
+
+    失败/未配置时返回 0 值并标 ok=False（失败只缓存 30 秒，成功缓存 300 秒）。
+    过期后先返回旧值、后台刷新（stale-while-revalidate）：/Items/Counts 冷拉实测
+    0.7s，原来每 5 分钟过期那一次会让用户列表刷新整整卡一下。
+    """
+    now = time.time()
+    with _EMBY_COUNTS_LOCK:
+        hit = _EMBY_COUNTS_CACHE.get(which)
+        if hit is not None:
+            age = now - hit[0]
+            if age < (300 if hit[1].get("ok") else 30):
+                return hit[1]
+            if age < _EMBY_COUNTS_STALE:
+                if which not in _EMBY_COUNTS_REFRESHING:
+                    _EMBY_COUNTS_REFRESHING.add(which)
+                    threading.Thread(target=_refresh_emby_counts_bg, args=(which,),
+                                     daemon=True, name="emby-counts-refresh").start()
+                return hit[1]
+    out = _fetch_emby_counts(which)
+    with _EMBY_COUNTS_LOCK:
+        _EMBY_COUNTS_CACHE[which] = (time.time(), out)
     return out
 
 

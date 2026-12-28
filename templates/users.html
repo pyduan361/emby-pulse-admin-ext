@@ -885,12 +885,25 @@ async function loadLibraries() {
 
 function _playsWhich() { return currentCategory === 'fresh' ? 2 : 1; }
 
-async function loadPlays30() {
+// 播放次数按 Emby 分别缓存 60s：切分类页签/反复筛选不再每次都多打一次接口
+const PLAYS30_CACHE = {};
+const PLAYS30_TTL = 60000;
+
+async function loadPlays30(force) {
     const w = _playsWhich();
+    const hit = PLAYS30_CACHE[w];
+    if (!force && hit && (Date.now() - hit.ts) < PLAYS30_TTL) {
+        PLAYS30 = { which: w, data: hit.data };
+        return;
+    }
     try {
         const r = await fetch('/api/manage/users/plays30?which=' + w);
         const j = await r.json();
-        if (j && j.status === 'success') PLAYS30 = { which: w, data: j.data || {} };
+        if (j && j.status === 'success') {
+            const d = j.data || {};
+            PLAYS30_CACHE[w] = { ts: Date.now(), data: d };
+            if (_playsWhich() === w) PLAYS30 = { which: w, data: d };
+        }
     } catch (e) { /* 列显示 — */ }
 }
 
@@ -934,13 +947,9 @@ async function loadUsers() {
             });
             // 确保页面加载时应用默认下拉框排序
             _usersSyncStamp();
-            await loadPlays30();
-            const sortSelect = document.getElementById('sort-select');
-            if (sortSelect && sortSelect.value === 'default') {
-                renderUsers();
-            } else {
-                renderUsers();
-            }
+            // 列表先出（不再串行等 plays30 的第二次往返），播放次数到了再补一列
+            renderUsers();
+            loadPlays30().then(() => renderUsers());
         }
     } catch (err) {}
 }

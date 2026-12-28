@@ -350,7 +350,7 @@
                 </button>
             </div>
             <p id="block-hint" class="text-[11px] text-gray-400 dark:text-gray-500 mb-5 pl-1 leading-relaxed">
-                按软件封禁，不分系统：同一 App 的 iOS / Android / 鸿蒙 / TV 写法会一起拦住。
+                按软件封禁，不分系统：同一 App 的 iOS / Android / 鸿蒙 / TV 写法会一起拦住；下方只列实际观测到的写法，没出现过的平台写法同样按软件名拦截。
             </p>
             
             <div class="text-[11px] font-bold text-gray-400 uppercase tracking-widest mb-3 pl-1">当前已封杀名单</div>
@@ -841,7 +841,7 @@ async function fetchBlacklist() {
         const display = item.display || item.app_name;
         const vs = (item.variants || []).filter(v => v && v !== item.app_name);
         const badge = vs.length
-            ? `<span class="ml-1.5 align-middle text-[10px] font-bold text-red-500/90 bg-red-100 dark:bg-red-900/40 px-1.5 py-0.5 rounded">全平台 ${vs.length + 1} 写法</span>`
+            ? `<span class="ml-1.5 align-middle text-[10px] font-bold text-red-500/90 bg-red-100 dark:bg-red-900/40 px-1.5 py-0.5 rounded" title="按软件名拦截，不限平台；这里是已观测到的写法数">已收录 ${vs.length + 1} 种写法</span>`
             : '';
         return `
         <li class="flex justify-between items-center px-4 py-2.5 bg-red-50 dark:bg-red-900/10 border border-red-100 dark:border-red-800/30 rounded-xl group transition-all hover:bg-red-100 dark:hover:bg-red-900/30">
@@ -961,7 +961,7 @@ async function addBlacklist() {
         hideSuggest();
         const hint = document.getElementById('block-hint');
         if (hint && data.variants) {
-            hint.innerHTML = `已封 <b class="text-red-500">${escapeHtml(data.app_name || val)}</b>，${data.variants.length} 种平台写法一起生效：<span class="font-mono text-gray-500 dark:text-gray-400">${escapeHtml(data.variants.join(' / '))}</span>`;
+            hint.innerHTML = `已封 <b class="text-red-500">${escapeHtml(data.app_name || val)}</b>，按软件名拦截（不限平台），已收录 ${data.variants.length} 种实际写法：<span class="font-mono text-gray-500 dark:text-gray-400">${escapeHtml(data.variants.join(' / '))}</span>`;
         }
         fetchBlacklist();
         fetchClientsData();

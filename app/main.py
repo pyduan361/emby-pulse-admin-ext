@@ -42,6 +42,22 @@ init_db()
 # ==============================================================================
 # 🔥 定制化纯中文启动面板 (一口气输出完毕防插队)
 # ==============================================================================
+def _warm_history_loop():
+    """后台定时预热播放历史默认视图（远端插件 COUNT + 首窗明细 1.4~1.8s）。
+
+    启动后先等 12s（让 /Users 预热先跑完），之后每 120s 续一次（窗口 TTL 180s），
+    管理员打开播放历史时首屏直接命中窗口缓存，翻页由既有预取接力。
+    """
+    time.sleep(12)
+    while True:
+        try:
+            from app.routers import history as _h
+            _h.warm_first_window()
+        except Exception:
+            pass
+        time.sleep(120)
+
+
 def _prewarm_users():
     """启动后台预热：用户缓存、报表、求片与运维页面常用数据。"""
     try:
@@ -158,6 +174,11 @@ async def lifespan(app: FastAPI):
     # 🔥 预热 /Users（1.7MB / 约 1.9s）：用户页和报表都靠它，
     # 放在启动后台跑，重启后的第一个请求就不用为这 2 秒买单。
     threading.Thread(target=_prewarm_users, daemon=True, name="users-warm").start()
+    # 📜 播放历史首屏预热：默认筛选的总数 + 第一窗在后台拉好，打开历史页不用等远端 1.5s
+    try:
+        threading.Thread(target=_warm_history_loop, daemon=True, name="history-warm").start()
+    except Exception as _e:
+        print(f"[播放历史] 预热线程启动失败（不影响启动）: {_e}")
     # 🎬 登录页海报墙预热：先把海报池刷出来、再把图片批量落盘到本地
     # poster_cache，首访登录页不用等国内直连 image.tmdb.org（1.2~1.4s/张）。
     try:
