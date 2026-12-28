@@ -4842,7 +4842,9 @@ class RequestFrequencyScopeTest(unittest.TestCase):
         self.assertIn('"reqfreq.html"', seg2)
         self.assertIn('"myfreq.html"', seg2)
         me = self._read("templates", "me.html")
-        self.assertIn('href="/myfreq"><span>请求频率</span>', me)
+        # 个人中心入口行改为「图标盒 + 标题/说明 + 箭头」，入口地址与标题文案不变
+        self.assertIn('href="/myfreq"', me)
+        self.assertIn('<span>请求频率</span>', me)
         # 接口补充种类计数供总览表使用
         ana = self._read("app", "routers", "analytics.py")
         self.assertIn('"uas": len(cli), "types": len(cls_cnt)', ana)
@@ -13820,3 +13822,71 @@ class ReqAttributionPanelsTest(unittest.TestCase):
         me = self._read(TEMPLATES_DIR, "me.html")
         self.assertIn("--gold-ink: var(--j-gold-ink);", me)
         self.assertNotIn("html.dark", me)
+
+
+class MemberPanelLayoutTest(unittest.TestCase):
+    """会员端（我的 / 求片 / 菜单）按参考面板做的版式与排版调整。
+
+    个人中心：名字行不再堆四枚标签，有效期改成「剩余 N 天 + 进度条」块，
+    三格状态条标签在上数值在下，底部入口行补图标盒（与菜单页同一套）。
+    """
+
+    def _read(self, *parts):
+        with open(os.path.join(*parts), encoding="utf-8") as f:
+            return f.read()
+
+    def test_me_profile_row_is_not_crowded(self):
+        tpl = self._read(TEMPLATES_DIR, "me.html")
+        # 名字行只剩「名字 + 称号」，来源徽标与入驻信息降到 me-meta 一行
+        i_row = tpl.index('class="me-name-row"')
+        i_row_end = tpl.index("</div>", i_row)
+        row = tpl[i_row:i_row_end]
+        self.assertIn('id="me-name"', row)
+        self.assertNotIn('id="me-exp"', row)
+        self.assertNotIn('id="me-emby-badge"', row)
+        self.assertIn('class="me-meta"', tpl)
+        self.assertIn('id="me-join-line"', tpl)
+        # 入驻信息用「第 N 位花友 · 入驻 N 天」
+        self.assertIn("位花友 · 入驻 ", tpl)
+
+    def test_me_expiry_block_shows_days_left_and_bar(self):
+        tpl = self._read(TEMPLATES_DIR, "me.html")
+        for k in ('id="me-exp-block"', 'id="me-exp-days"', 'id="me-exp-unit"',
+                  'id="me-exp-end"', 'id="me-exp-bar"', 'id="me-exp-fill"'):
+            self.assertIn(k, tpl)
+        self.assertIn("function paintExpire(u)", tpl)
+        self.assertIn("paintExpire(u);", tpl)
+        # 过期时间只取日期部分，不再把 2027-01-09 00:00:00 整串塞进徽标
+        self.assertIn("var s = raw.slice(0, 10);", tpl)
+        self.assertIn("'有效期至 ' + s", tpl)
+        # 永久账号隐藏进度条
+        self.assertIn("bar.classList.add('hidden')", tpl)
+        # 剩余不足一周变金色提醒
+        self.assertIn("bar.classList.toggle('warn', days <= 7)", tpl)
+
+    def test_me_stat_cells_label_on_top(self):
+        tpl = self._read(TEMPLATES_DIR, "me.html")
+        seg = tpl[tpl.index('<div class="me-stats">'):tpl.index('</div>\n    </div>\n\n    <div class="me-quick"')]
+        # 三格统一「标签在上、数值在下」，与参考面板的统计三格一致
+        self.assertLess(seg.index('>茉莉币<'), seg.index('id="coinVal"'))
+        self.assertLess(seg.index('>今日<'), seg.index('id="me-checkin-state"'))
+        self.assertLess(seg.index('>我的求片<'), seg.index('id="reqCount"'))
+        # 我的求片格可以点进 /me/reqs
+        self.assertIn('class="me-stat me-req-cell" href="/me/reqs"', tpl)
+
+    def test_me_rows_have_icon_boxes_like_menu(self):
+        tpl = self._read(TEMPLATES_DIR, "me.html")
+        self.assertIn("me-row-ic", tpl)
+        self.assertIn("me-row-main", tpl)
+        self.assertIn("me-row-s", tpl)
+        self.assertEqual(tpl.count('class="me-row-ic"'), 4)
+
+    def test_member_hero_eyebrow_and_empty_state(self):
+        reqs = self._read(TEMPLATES_DIR, "reqs.html")
+        menu = self._read(TEMPLATES_DIR, "menu.html")
+        self.assertIn('<div class="pv-eyebrow"><span class="pv-dot"></span>REQUEST</div>', reqs)
+        self.assertIn('<div class="pv-eyebrow"><span class="pv-dot"></span>SETTINGS</div>', menu)
+        self.assertIn("req-empty", reqs)
+        self.assertIn("req-empty-ic", reqs)
+        css = self._read(APP_ROOT, "static", "css", "jasmine.css")
+        self.assertIn("html body .req-hero > .pv-eyebrow", css)

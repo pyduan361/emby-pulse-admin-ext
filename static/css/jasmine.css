@@ -943,6 +943,14 @@ html body .tk-hero {
     overflow: visible !important;
     position: relative;
 }
+/* 会员端页头的小标（复用 .pv-eyebrow）：需独立成行，避免与 inline-flex 的 h1 挤在一行 */
+html body .req-hero > .pv-eyebrow,
+html body .menu-hero > .pv-eyebrow,
+html body .m-hero > .pv-eyebrow,
+html body .rank-hero > .pv-eyebrow {
+    display: flex;
+    margin: 0 0 6px;
+}
 html body .m-hero h1,
 html body .req-hero h1,
 html body .rank-hero h1,

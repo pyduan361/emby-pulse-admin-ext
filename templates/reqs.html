@@ -55,6 +55,8 @@
     .hot-row:last-child { border-bottom: none; }
     .hot-poster { width: 48px; height: 64px; flex: 0 0 auto; border-radius: 10px; overflow: hidden; background: var(--j-leaf-soft); display: flex; align-items: center; justify-content: center; color: var(--j-ink); font-size: 13px; font-weight: 700; box-shadow: 0 3px 10px rgba(40, 56, 42, .10); }
     .hot-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    /* 无海报时的占位字：只放片名前两字，别把四字标题挤成两行 */
+    .hot-poster span, .req-rank-poster span { max-width: 100%; padding: 0 3px; font-size: 15px; line-height: 1.2; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .hot-main { flex: 1 1 auto; min-width: 0; }
     .hot-title { font-size: 15px; font-weight: 700; color: var(--j-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .hot-bar { height: 6px; margin-top: 6px; border-radius: 999px; background: #f3ece0; overflow: hidden; }
@@ -67,6 +69,11 @@
     .want-plus { position: absolute; left: 50%; top: -14px; transform: translateX(-50%); font-size: 12px; font-weight: 800; color: #e07b39; animation: want-up .8s ease-out forwards; pointer-events: none; }
     @keyframes want-up { from { opacity: 1; transform: translate(-50%, 0); } to { opacity: 0; transform: translate(-50%, -18px); } }
     .p-empty { padding: 18px 0; text-align: center; color: var(--j-ink-3); font-size: 13px; }
+    /* 空态：参照用户面板的「图标盒 + 标题 + 说明」，不再是光秃秃一行灰字 */
+    .req-empty { display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 22px 16px 26px; text-align: center; }
+    .req-empty-ic { width: 46px; height: 46px; margin-bottom: 5px; border-radius: 15px; background: var(--green-50); border: 1px solid var(--j-leaf-soft); color: var(--green-700); display: flex; align-items: center; justify-content: center; font-size: 18px; }
+    .req-empty b { font-size: 14px; font-weight: 700; color: var(--ink); }
+    .req-empty span:not(.req-empty-ic) { max-width: 250px; font-size: 12px; line-height: 1.6; color: var(--muted); }
 
     /* 播放频率排行（原「频率」页并入求片页） */
     .req-rank-row { display: flex; align-items: center; gap: 10px; padding: 11px 0; border-bottom: 1px solid var(--j-line); }
@@ -153,6 +160,7 @@
 {% block content %}
 <div class="p-page req-page">
     <header class="req-hero">
+        <div class="pv-eyebrow"><span class="pv-dot"></span>REQUEST</div>
         <h1>求片</h1>
         <p>想看的片子库里没有？提交给站长补上</p>
     </header>
@@ -481,13 +489,17 @@ async function loadHot() {
     const d = await getJSON('/api/requests/hot?limit=3');
     const rows = (d && d.status == 'success' && d.data) || [];
     HOT = rows;
-    if (!rows.length) { el.innerHTML = '<div class="p-empty">暂无热门求片</div>'; return; }
+    if (!rows.length) {
+        el.innerHTML = '<div class="req-empty"><span class="req-empty-ic"><i class="fa-solid fa-fire"></i></span>'
+            + '<b>暂无热门求片</b><span>还没有人点「+1 想看」，你可以先提交一部，帮大家把热度顶起来</span></div>';
+        return;
+    }
     const maxC = Math.max(1, Number(rows[0].wants || 1));
     el.innerHTML = rows.map((h, i) => {
         const title = String(h.title || '—');
         const poster = h.poster_path
             ? '<img src="' + esc(posterUrl(h.poster_path, 200)) + '" alt="' + esc(title) + '海报" loading="lazy" onerror="this.style.display=\'none\'">'
-            : '<span>' + esc(title.length > 4 ? title.slice(0, 4) : title) + '</span>';
+            : '<span>' + esc(String(title || '').slice(0, 2)) + '</span>';
         const meta = [h.year || '', h.genre || (h.media_type === 'tv' ? '剧集' : '电影'), h.rating ? ('<span class="hot-star">★ ' + esc(h.rating) + '</span>') : ''].filter(x => x).join(' · ');
         return '<div class="hot-row">'
             + '<div class="hot-poster">' + poster + '</div>'
@@ -659,13 +671,17 @@ async function loadRank() {
     const d = await getJSON('/api/stats/top_content?range=7d&limit=8');
     const data = (d && d.status == 'success' && d.data) || {};
     const rows = data.items || [];
-    if (!rows.length) { el.innerHTML = '<div class="p-empty">暂无观看排行数据</div>'; return; }
+    if (!rows.length) {
+        el.innerHTML = '<div class="req-empty"><span class="req-empty-ic"><i class="fa-solid fa-chart-simple"></i></span>'
+            + '<b>暂无观看排行数据</b><span>这一周还没有足够的播放记录，过两天再来看看</span></div>';
+        return;
+    }
     const maxC = Math.max(1, Number(rows[0].plays || 1));
     el.innerHTML = rows.map((r, i) => {
         const title = String(r.name || '—');
         const poster = r.poster
             ? '<img src="' + esc(posterUrl(r.poster, 200)) + '" alt="' + esc(title) + '海报" loading="lazy" onerror="this.style.display=\'none\'">'
-            : '<span>' + esc(title.slice(0, 1)) + '</span>';
+            : '<span>' + esc(String(title || '').slice(0, 2)) + '</span>';
         const kind = (r.kind === 'movie' || r.item_type === 'Movie') ? '电影' : '剧集';
         const dur = rankDur(r.avg_secs);
         const meta = kind + (dur ? (' · 平均 ' + dur) : '');

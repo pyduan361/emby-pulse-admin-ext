@@ -23,8 +23,8 @@
     .me-bell .dot { position: absolute; top: 4px; right: 4px; width: 8px; height: 8px; border-radius: 50%; background: linear-gradient(135deg, #f7d774, #eeb84a); border: 1.5px solid var(--j-card); }
 
     /* 个人卡（原头图标题已隐藏，直接从卡片开始） */
-    .me-profile { position: relative; margin-top: 14px; padding: 14px 16px 12px; background: var(--card); border-radius: 20px; box-shadow: var(--shadow); }
-    .me-pr-top { display: flex; align-items: center; gap: 12px; padding-right: 32px; }
+    .me-profile { position: relative; margin-top: 14px; padding: 16px 16px 14px; background: var(--card); border-radius: 22px; box-shadow: var(--shadow); }
+    .me-pr-top { display: flex; align-items: flex-start; gap: 12px; padding-right: 32px; }
     .me-ava { position: relative; width: 54px; height: 54px; flex: 0 0 auto; border: none; border-radius: 50%; overflow: visible; padding: 0; background: transparent; cursor: pointer; }
     .me-ava-box { width: 54px; height: 54px; border-radius: 50%; overflow: hidden; display: block; position: relative; background: var(--j-ink-grad); color: #FBF7EE; font-size: 20px; font-weight: 700; }
     .me-ava-box .me-ava-letter { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
@@ -32,7 +32,7 @@
     .me-ava-edit { position: absolute; right: -2px; bottom: -2px; width: 20px; height: 20px; border-radius: 50%; background: var(--j-card); border: 1px solid var(--line); color: var(--green-700); display: flex; align-items: center; justify-content: center; font-size: 10px; box-shadow: 0 2px 6px rgba(40, 56, 42, .16); z-index: 2; }
     .me-pr-main { flex: 1 1 auto; min-width: 0; }
     .me-name-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-    .me-name { font-size: 16.5px; font-weight: 700; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 150px; }
+    .me-name { font-size: 18px; font-weight: 700; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 172px; letter-spacing: -.01em; }
     .me-badge-gold { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; background: linear-gradient(135deg, #f7d774, #eeb84a); color: var(--gold-ink); font-size: 10.5px; font-weight: 700; white-space: nowrap; }
     .me-badge-emby { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; background: var(--green-50); border: 1px solid var(--j-leaf-line); color: var(--green-700); font-size: 10.5px; font-weight: 700; white-space: nowrap; }
     /* Emby 来源切换条（仅当账号在「常规 / 追新」两台都有时显示；单台用户整条隐藏） */
@@ -56,37 +56,56 @@
     .me-flower-bar i { display: block; height: 100%; width: var(--w, 0%); border-radius: 999px; background: linear-gradient(90deg, var(--j-leaf-deep), var(--j-leaf)); transition: width .5s cubic-bezier(.2, .8, .2, 1); }
     .me-flower-left { font-size: 11.5px; color: var(--muted); white-space: nowrap; }
     .me-flower-row .chev { color: var(--faint); font-size: 13px; }
+    /* 名字下一行：来源徽标 + 入驻信息（对应参考面板的「加入于 … · 最近登录 …」） */
+    .me-meta { display: flex; align-items: center; gap: 6px; margin-top: 8px; min-width: 0; }
+    .me-meta .me-badge-emby { flex: 0 0 auto; }
+    .me-join { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; letter-spacing: .01em; font-variant-numeric: tabular-nums; }
+
+    /* 有效期块：左「剩余 N 天」右「有效期至 …」，下方一条进度 —— 与参考面板同构 */
+    .me-exp { margin-top: 12px; padding: 11px 12px 12px; border-radius: 16px; background: var(--green-50); }
+    .me-exp-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+    .me-exp-left { display: inline-flex; align-items: baseline; gap: 4px; font-size: 12.5px; color: var(--muted); }
+    .me-exp-left b { font-size: 18px; font-weight: 800; line-height: 1; color: var(--green-900); font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+    .me-exp-end { font-size: 11.5px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .me-exp-bar { margin-top: 9px; height: 6px; border-radius: 999px; background: rgba(70, 98, 79, .13); overflow: hidden; }
+    .me-exp-bar i { display: block; height: 100%; width: var(--w, 0%); border-radius: 999px; background: linear-gradient(90deg, var(--j-leaf-deep), var(--j-leaf)); transition: width .6s cubic-bezier(.2, .8, .2, 1); }
+    .me-exp-bar.warn i { background: linear-gradient(90deg, #b8863a, #e2bb72); }
+    .me-exp-bar.hidden { display: none !important; }
+    .me-exp.is-per .me-exp-left b { font-size: 14px; font-weight: 800; color: var(--green-700); }
+    .me-exp.is-out .me-exp-left b, .me-exp.is-out .me-exp-end { color: var(--j-danger); }
 
     /* 状态条三格 */
-    .me-stats { display: grid; grid-template-columns: 1fr 1fr 1fr; margin-top: 12px; padding: 8px 0 2px; background: var(--green-50); border-radius: 16px; }
-    .me-stat { min-width: 0; padding: 6px 6px 8px; border: none; background: transparent; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 3px; cursor: default; }
+    .me-stats { display: grid; grid-template-columns: 1fr 1fr 1fr; margin-top: 12px; padding: 10px 0 6px; background: var(--green-50); border-radius: 16px; }
+    .me-stat { min-width: 0; padding: 4px 6px 8px; border: none; background: transparent; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 3px; cursor: default; text-decoration: none; }
     .me-stat + .me-stat { border-left: 1px solid rgba(70, 98, 79, .14); }
-    .me-stat-v { font-size: 23px; font-weight: 700; color: var(--green-900); line-height: 1.15; font-variant-numeric: tabular-nums; }
-    .me-stat-k { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 4px; }
-    .me-signin-cell { cursor: pointer; justify-content: center; padding: 6px 6px 8px; gap: 5px; }
-    .me-signin-v { font-size: 18px; transition: color .2s ease; }
+    .me-stat-v { font-size: 22px; font-weight: 700; color: var(--green-900); line-height: 1.15; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+    .me-stat-k { font-size: 11.5px; color: var(--muted); display: flex; align-items: center; gap: 4px; letter-spacing: .01em; }
+    .me-signin-cell { cursor: pointer; justify-content: center; padding: 4px 6px 8px; gap: 4px; }
+    .me-signin-v { font-size: 17px; transition: color .2s ease; }
     .me-signin-v.done { color: var(--green-700); }
-    .me-coin-cell { cursor: pointer; padding: 6px 6px 8px; text-decoration: none; }
-    .me-coin-cell:active .me-stat-v { transform: scale(.9); }
-    .me-coin-cell .me-stat-v { transition: transform .22s cubic-bezier(.34, 1.56, .64, 1); }
-    .me-stat-more { font-size: 10px; color: var(--green-700); opacity: .85; white-space: nowrap; }
+    .me-coin-cell { cursor: pointer; padding: 4px 6px 8px; text-decoration: none; }
+    .me-req-cell { cursor: pointer; padding: 4px 6px 8px; text-decoration: none; }
+    .me-coin-cell:active .me-stat-v, .me-req-cell:active .me-stat-v { transform: scale(.9); }
+    .me-coin-cell .me-stat-v, .me-req-cell .me-stat-v { transition: transform .22s cubic-bezier(.34, 1.56, .64, 1); }
+    .me-stat-more { font-size: 10.5px; color: var(--green-700); opacity: .82; white-space: nowrap; line-height: 1.2; }
     .me-tap-hint { padding: 1px 6px; border-radius: 999px; background: var(--j-amber-soft); color: var(--j-warn); font-size: 10px; font-weight: 700; white-space: nowrap; }
-    .me-signin-only { padding: 4px 13px; border-radius: 999px; background: linear-gradient(135deg, #f7d774, #eeb84a); color: var(--gold-ink); font-size: 12.5px; font-weight: 800; white-space: nowrap; box-shadow: 0 3px 10px rgba(238, 184, 74, .26); transition: transform .22s cubic-bezier(.34, 1.56, .64, 1); }
+    .me-signin-only { padding: 3px 10px; border-radius: 999px; background: linear-gradient(135deg, #f7d774, #eeb84a); color: var(--gold-ink); font-size: 11px; font-weight: 800; white-space: nowrap; box-shadow: 0 2px 8px rgba(238, 184, 74, .22); transition: transform .22s cubic-bezier(.34, 1.56, .64, 1); }
     .me-signin-cell:active .me-signin-only { transform: scale(.92); }
     .me-signin-cell.is-busy { pointer-events: none; opacity: .72; }
 
     /* 快捷入口 */
-    .me-quick { margin-top: 14px; padding: 12px 6px; background: var(--card); border-radius: 20px; box-shadow: var(--shadow); }
-    .me-quick-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
-    .me-tile-btn { display: flex; flex-direction: column; align-items: center; gap: 6px; border: none; background: transparent; padding: 4px 0; text-decoration: none; color: var(--ink); min-width: 0; cursor: pointer; }
-    .me-tile { width: 56px; height: 56px; border-radius: 16px; display: flex; align-items: center; justify-content: center; background: var(--green-100); color: var(--green-700); }
-    .me-tile svg { width: 26px; height: 26px; display: block; }
-    .me-tile-lbl { font-size: 12.5px; color: var(--ink); text-align: center; white-space: nowrap; }
+    .me-quick { margin-top: 12px; padding: 12px 8px 10px; background: var(--card); border-radius: 22px; box-shadow: var(--shadow); }
+    .me-quick-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+    .me-tile-btn { display: flex; flex-direction: column; align-items: center; gap: 7px; border: none; background: transparent; padding: 2px 0; text-decoration: none; color: var(--ink); min-width: 0; cursor: pointer; }
+    /* 瓦片改为「浅底 + 细描边」的空心块，和参考面板的「更多功能」格子一致，不再四块实心绿 */
+    .me-tile { width: 52px; height: 52px; border-radius: 16px; display: flex; align-items: center; justify-content: center; background: var(--green-50); border: 1px solid var(--j-leaf-soft); color: var(--green-700); }
+    .me-tile svg { width: 24px; height: 24px; display: block; }
+    .me-tile-lbl { font-size: 12px; font-weight: 600; color: var(--ink); text-align: center; white-space: nowrap; }
 
     /* 卡片 / 勋章卡 */
-    .me-card { margin-top: 12px; padding: 16px; background: var(--card); border-radius: 20px; box-shadow: var(--shadow); }
+    .me-card { margin-top: 12px; padding: 16px; background: var(--card); border-radius: 22px; box-shadow: var(--shadow); }
     .me-card-hd { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-    .me-card-t { font-size: 19px; font-weight: 700; color: var(--ink); display: flex; align-items: center; gap: 8px; }
+    .me-card-t { font-size: 17px; font-weight: 700; color: var(--ink); display: flex; align-items: center; gap: 8px; letter-spacing: -.01em; }
     .me-count { font-size: 12px; font-weight: 400; color: var(--muted); }
     .me-all { border: none; background: transparent; padding: 4px 0; color: var(--muted); font-size: 12.5px; text-decoration: none; cursor: pointer; }
     .me-quota-ic { display: inline-flex; align-items: center; gap: 3px; margin-left: 4px; }
@@ -105,11 +124,15 @@
     .me-bar i { display: block; height: 100%; width: var(--w, 0%); border-radius: 999px; background: linear-gradient(90deg, var(--j-leaf-deep), var(--j-leaf)); transition: width .5s ease; }
     .me-exp-unlock { flex: 0 0 auto; padding: 8px 10px; border-radius: 12px; border: none; background: linear-gradient(135deg, #f7d774, #eeb84a); color: var(--gold-ink); font-size: 11px; font-weight: 700; line-height: 1.35; cursor: pointer; text-align: center; }
 
-    /* 底部两行入口 */
-    .me-rows { padding: 4px 16px; }
-    .me-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 15px 0; color: var(--ink); font-size: 15px; text-decoration: none; border: none; background: transparent; width: 100%; cursor: pointer; }
+    /* 底部入口：与菜单页同一套「图标盒 + 标题/说明 + 箭头」行，不再只是一行光文字 */
+    .me-rows { padding: 2px 16px; }
+    .me-row { display: flex; align-items: center; justify-content: flex-start; gap: 12px; padding: 13px 0; color: var(--ink); font-size: 15px; text-decoration: none; border: none; background: transparent; width: 100%; cursor: pointer; text-align: left; }
     .me-row + .me-row { border-top: 1px solid var(--line); }
-    .me-row .chev { color: var(--faint); font-size: 16px; }
+    .me-row-ic { width: 34px; height: 34px; flex: 0 0 auto; border-radius: 10px; background: var(--j-leaf-soft); color: var(--j-ink); display: flex; align-items: center; justify-content: center; font-size: 14px; }
+    .me-row-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+    .me-row-main > span:first-child { font-size: 15px; font-weight: 600; color: var(--ink); line-height: 1.3; }
+    .me-row-s { font-size: 11.5px; color: var(--muted); line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .me-row .chev { color: var(--faint); font-size: 16px; flex: 0 0 auto; }
 
     /* 通用：弹窗抽屉 / 输入 / 按钮 */
     .sheet-overlay { position: fixed; inset: 0; z-index: 95; display: flex; align-items: flex-end; justify-content: center; background: rgba(24, 30, 25, .55); backdrop-filter: blur(5px); -webkit-backdrop-filter: blur(5px); }
@@ -321,8 +344,6 @@
             <div class="me-pr-main">
                 <div class="me-name-row">
                     <span class="me-name" id="me-name">—</span>
-                    <span class="me-badge-emby" id="me-emby-badge" style="display:none">—</span>
-                    <span class="me-badge-gold" id="me-exp">永久有效</span>
                     <button type="button" class="me-title-badge hidden" id="me-title-badge" onclick="openSheet('sheetTitles')">—</button>
                 </div>
                 <button type="button" class="me-jasmine-line" id="me-jasmine-btn" onclick="openSheet('sheetJasmine')">
@@ -335,8 +356,20 @@
                     <span class="me-flower-left" id="me-flower-left">—</span>
                     <span class="chev">›</span>
                 </button>
+                <div class="me-meta">
+                    <span class="me-badge-emby" id="me-emby-badge" style="display:none">—</span>
+                    <span class="me-join" id="me-join-line">—</span>
+                </div>
             </div>
             <input type="file" id="me-avatar-file" accept="image/*" class="hidden" onchange="onAvatarPicked()">
+        </div>
+        <!-- 有效期：参照用户面板的「剩余 N 天」块，没用过进度条的用户也一眼看出还剩多久 -->
+        <div class="me-exp" id="me-exp-block">
+            <div class="me-exp-top">
+                <span class="me-exp-left"><b id="me-exp-days">—</b><span id="me-exp-unit">天有效期</span></span>
+                <span class="me-exp-end" id="me-exp-end">—</span>
+            </div>
+            <div class="me-exp-bar" id="me-exp-bar"><i id="me-exp-fill" style="--w:0%"></i></div>
         </div>
         <!-- 两台 Emby 都有账号时才显示；只有一台则整条隐藏，只展示那一台的信息 -->
         <div class="me-src-row hidden" id="me-src-row">
@@ -345,14 +378,20 @@
         </div>
         <div class="me-stats">
             <a class="me-stat me-coin-cell" id="coinBtn" href="/me/coins">
+                <div class="me-stat-k">茉莉币</div>
                 <div class="me-stat-v" id="coinVal">—</div>
-                <div class="me-stat-k">茉莉币 <span class="me-stat-more">流水 ›</span></div>
+                <div class="me-stat-more">流水 ›</div>
             </a>
             <button type="button" class="me-stat me-signin-cell" id="signinBtn" onclick="onCheckinTap()">
+                <div class="me-stat-k">今日</div>
                 <div class="me-stat-v me-signin-v" id="me-checkin-state">未签到</div>
                 <div class="me-signin-only me-tap-hint" id="signinEntry">看花开</div>
             </button>
-            <div class="me-stat"><div class="me-stat-v" id="reqCount">—</div><div class="me-stat-k">我的求片</div></div>
+            <a class="me-stat me-req-cell" href="/me/reqs">
+                <div class="me-stat-k">我的求片</div>
+                <div class="me-stat-v" id="reqCount">—</div>
+                <div class="me-stat-more">全部 ›</div>
+            </a>
         </div>
     </div>
 
@@ -381,10 +420,10 @@
     </div>
 
     <div class="me-card me-rows">
-        <a class="me-row" href="/myfreq"><span>请求频率</span><span class="chev">›</span></a>
-        <a class="me-row" href="/me/lines"><span>Emby 线路</span><span class="chev">›</span></a>
-        <a class="me-row" href="/me/pwd"><span>修改密码</span><span class="chev">›</span></a>
-        <a class="me-row" href="/menu"><span>账号设置</span><span class="chev">›</span></a>
+        <a class="me-row" href="/myfreq"><span class="me-row-ic"><i class="fa-solid fa-wave-square"></i></span><span class="me-row-main"><span>请求频率</span><small class="me-row-s">什么时候请求最密、哪些请求变慢</small></span><span class="chev">›</span></a>
+        <a class="me-row" href="/me/lines"><span class="me-row-ic"><i class="fa-solid fa-server"></i></span><span class="me-row-main"><span>Emby 线路</span><small class="me-row-s">内网 / 外网地址查看</small></span><span class="chev">›</span></a>
+        <a class="me-row" href="/me/pwd"><span class="me-row-ic"><i class="fa-solid fa-key"></i></span><span class="me-row-main"><span>修改密码</span><small class="me-row-s">换一个更好记的登录密码</small></span><span class="chev">›</span></a>
+        <a class="me-row" href="/menu"><span class="me-row-ic"><i class="fa-solid fa-sliders"></i></span><span class="me-row-main"><span>账号设置</span><small class="me-row-s">通知、深色模式与退出登录</small></span><span class="chev">›</span></a>
     </div>
 
     <!-- 签到花开 -->
@@ -717,6 +756,46 @@ async function switchSource(which) {
     try { if (typeof refreshTopbarAvatar === 'function' && _meUid) refreshTopbarAvatar(_meUid, ''); } catch (e) {}
 }
 
+/* 有效期：参照用户面板的「剩余 N 天有效期 + 进度条」块。
+   原先这里只是一枚金色药丸，内容还是带时分秒的完整时间戳（2027-01-09 00:00:00），
+   名字行被三枚标签挤到折行。现在挪成独立的有效期块，永久账号只留一行字。 */
+function paintExpire(u) {
+    var block = document.getElementById('me-exp-block');
+    if (!block) return;
+    var raw = String((u && u.expire_date) || '').trim();
+    var s = raw.slice(0, 10);
+    var per = !raw || raw.indexOf('2099') === 0 || raw.indexOf('3000') === 0 ||
+        raw.indexOf('永久') >= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(s);
+    var daysEl = document.getElementById('me-exp-days');
+    var unitEl = document.getElementById('me-exp-unit');
+    var endEl = document.getElementById('me-exp-end');
+    var bar = document.getElementById('me-exp-bar');
+    var fill = document.getElementById('me-exp-fill');
+    block.classList.toggle('is-per', per);
+    block.classList.remove('is-out');
+    if (per) {
+        daysEl.textContent = '永久';
+        unitEl.textContent = '有效 · 不限时长';
+        endEl.textContent = '无到期时间';
+        if (bar) bar.classList.add('hidden');
+        return;
+    }
+    var t = new Date(s + 'T00:00:00');
+    var now = new Date();
+    now.setHours(0, 0, 0, 0);
+    var days = Math.round((t.getTime() - now.getTime()) / 86400000);
+    if (days < 0) days = 0;
+    daysEl.textContent = String(days);
+    unitEl.textContent = days > 0 ? '天有效期' : '天 · 已到期';
+    endEl.textContent = '有效期至 ' + s;
+    if (bar) {
+        bar.classList.remove('hidden');
+        bar.classList.toggle('warn', days <= 7);
+    }
+    if (fill) fill.style.setProperty('--w', Math.max(0, Math.min(100, Math.round(days / 30 * 100))) + '%');
+    if (days <= 0) block.classList.add('is-out');
+}
+
 async function loadProfile() {
     const d = await getJSON('/api/requests/check');
     if (!d || d.status != 'success' || !d.user) { document.getElementById('me-name').textContent = '未登录或会话已过期'; return; }
@@ -732,9 +811,7 @@ async function loadProfile() {
         if (_txt) { _eb.textContent = _txt; _eb.title = String(u.emby_status || _st || _txt); _eb.style.display = ''; }
         else { _eb.style.display = 'none'; }
     }
-    const exp = String(u.expire_date || '');
-    const per = exp.includes('2099') || exp.includes('3000') || exp.includes('永久') || !exp;
-    document.getElementById('me-exp').textContent = per ? '永久有效' : exp;
+    paintExpire(u);
     const initial = String(u.Name || '?').slice(0, 1);
     const avatarTag = String(u.PrimaryImageTag || '');
     let avatarHtml = '<span class="me-ava-letter">' + esc(initial) + '</span>';
@@ -768,6 +845,8 @@ function renderIdentity() {
     document.getElementById('me-jasmine-no').textContent = no;
     document.getElementById('noCurrent').textContent = no;
     document.getElementById('noCurrentSeq').textContent = '第' + (ID.join_seq || 0) + ' 位花友 · 入驻 ' + (ID.join_days || 0) + ' 天';
+    const _jl = document.getElementById('me-join-line');
+    if (_jl) _jl.textContent = '第' + (ID.join_seq || 0) + ' 位花友 · 入驻 ' + (ID.join_days || 0) + ' 天';
     rollNumber(document.getElementById('coinVal'), ID.coins == null ? 0 : Number(ID.coins), 650);
     paintCheckinState();
     const f = flowerStageOf(Number(ID.growth || 0));
