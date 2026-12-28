@@ -5523,9 +5523,10 @@ class EditUserModalMobileScrollTest(unittest.TestCase):
     def test_modal_overlays_use_visual_viewport_height(self):
         html = self._read(TEMPLATES_DIR, "users.html")
         css = self._read(APP_ROOT, "static", "css", "pulse.css")
-        # 用户管理页 6 个弹窗遮罩统一挂上 ep-modal-dvh（h-screen 仅作旧浏览器回退）
+        # 用户管理页 7 个弹窗遮罩（含新增的媒体库排序弹窗）统一挂上 ep-modal-dvh（h-screen 仅作旧浏览器回退）
         self.assertIn('id="edit-user-modal" class="ep-modal-dvh fixed', html)
-        self.assertEqual(html.count("ep-modal-dvh fixed inset-0 z-[100]"), 6)
+        self.assertIn('id="lib-order-modal" class="ep-modal-dvh fixed', html)
+        self.assertEqual(html.count("ep-modal-dvh fixed inset-0 z-[100]"), 7)
         # 核心修复：用 dvh/svh 而不是 vh，卡片高度扣除遮罩内边距；窄屏再扣安全区
         self.assertIn(".ep-modal-dvh {", css)
         self.assertIn("height: 100dvh !important;", css)
@@ -13893,7 +13894,9 @@ class MemberPanelLayoutTest(unittest.TestCase):
         self.assertIn("me-row-ic", tpl)
         self.assertIn("me-row-main", tpl)
         self.assertIn("me-row-s", tpl)
-        self.assertEqual(tpl.count('class="me-row-ic"'), 4)
+        # 5 行：媒体库排序 + 请求频率 + Emby 线路 + 修改密码 + 账号设置
+        self.assertEqual(tpl.count('class="me-row-ic"'), 5)
+        self.assertIn('href="/me/libraries"', tpl)
 
     def test_member_hero_eyebrow_and_empty_state(self):
         reqs = self._read(TEMPLATES_DIR, "reqs.html")
@@ -14910,3 +14913,229 @@ class PersonalFreqTableCleanupTest(unittest.TestCase):
         self.assertIn('id="evt-who-th"', tpl)
         self.assertIn("const whoTd = mine ? '' :", tpl)
         self.assertIn("'<tr><td colspan=\"' + (mine ? 4 : 5)", tpl)
+
+
+class LibraryOrderServiceTest(unittest.TestCase):
+    """媒体库顺序（OrderedViews / MyMediaExcludes）：合并顺序、权限过滤、写入回读、批量。"""
+
+    @classmethod
+    def setUpClass(cls):
+        from app.services import library_order as lo
+        cls.lo = lo
+        cls.libs = [
+            {"id": "aaa", "name": "国产动漫", "type": "tvshows"},
+            {"id": "bbb", "name": "国产剧集", "type": "tvshows"},
+            {"id": "ccc", "name": "欧美电影", "type": "movies"},
+        ]
+
+    def test_build_state_orders_by_ordered_views_and_marks_hidden(self):
+        lo = self.lo
+        out = lo._build_state(self.libs, ["ccc"], ["bbb"],
+                              {"EnableAllFolders": True, "EnabledFolders": []}, admin=True)
+        self.assertEqual([x["id"] for x in out], ["ccc", "aaa", "bbb"])
+        self.assertEqual([x["hidden"] for x in out], [False, False, True])
+        self.assertEqual([x["pos"] for x in out], [0, 1, 2])
+
+    def test_member_view_only_lists_allowed_libraries(self):
+        lo = self.lo
+        policy = {"EnableAllFolders": False, "EnabledFolders": ["aaa", "bbb"]}
+        member = lo._build_state(self.libs, [], [], policy, admin=False)
+        self.assertEqual([x["id"] for x in member], ["aaa", "bbb"])
+        self.assertTrue(all(x["allowed"] for x in member))
+        admin = lo._build_state(self.libs, [], [], policy, admin=True)
+        self.assertEqual([x["id"] for x in admin], ["aaa", "bbb", "ccc"])
+        self.assertFalse(admin[-1]["allowed"])
+
+    def _fake_api(self, user_payload, post_code=200, fail_get=False):
+        calls = {"get": [], "post": []}
+
+        class Resp:
+            def __init__(self, code, data=None):
+                self.status_code = code
+                self._data = data or {}
+
+            def json(self):
+                return self._data
+
+        class FakeApi:
+            def get(self, path, **kw):
+                calls["get"].append(path)
+                if fail_get:
+                    raise RuntimeError("boom")
+                return Resp(200, user_payload)
+
+            def post(self, path, **kw):
+                calls["post"].append({"path": path, "json": kw.get("json")})
+                return Resp(post_code, {})
+
+        return FakeApi(), calls
+
+    def _with_cache(self, fn):
+        lo = self.lo
+        old_cache = dict(lo._LIB_CACHE)
+        lo._LIB_CACHE[1] = (time.time(), [dict(x) for x in self.libs])
+        try:
+            return fn()
+        finally:
+            lo._LIB_CACHE.clear()
+            lo._LIB_CACHE.update(old_cache)
+
+    def test_save_order_writes_ordered_views_and_excludes(self):
+        lo = self.lo
+        payload = {
+            "Policy": {"EnableAllFolders": True, "EnabledFolders": []},
+            "Configuration": {"OrderedViews": ["aaa", "bbb", "ccc"], "MyMediaExcludes": ["aaa"], "HidePlayedInLatest": True},
+        }
+        fake, calls = self._fake_api(payload)
+
+        def run():
+            with mock.patch.object(lo, "_api", return_value=fake), \
+                 mock.patch.object(lo, "_mirror"):
+                return lo.save_order(1, "u1", order_ids=["ccc", "aaa", "zzz"], hidden_ids=["bbb"])
+
+        res = self._with_cache(run)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["ordered"], ["ccc", "aaa", "bbb"])
+        self.assertEqual(res["hidden"], ["bbb"])
+        self.assertEqual(len(calls["post"]), 1)
+        posted = calls["post"][0]
+        self.assertEqual(posted["path"], "/Users/u1/Configuration")
+        self.assertEqual(posted["json"]["OrderedViews"], ["ccc", "aaa", "bbb"])
+        self.assertEqual(posted["json"]["MyMediaExcludes"], ["bbb"])
+        # 其它配置字段原样保留，不能只提交局部字段把用户其它偏好覆盖掉
+        self.assertEqual(posted["json"]["HidePlayedInLatest"], True)
+
+    def test_member_save_ignores_unpermitted_ids_and_keeps_hidden_when_none(self):
+        lo = self.lo
+        payload = {
+            "Policy": {"EnableAllFolders": False, "EnabledFolders": ["aaa", "bbb"]},
+            "Configuration": {"OrderedViews": ["ccc", "aaa", "bbb"], "MyMediaExcludes": ["ccc"]},
+        }
+        fake, calls = self._fake_api(payload)
+
+        def run():
+            with mock.patch.object(lo, "_api", return_value=fake), \
+                 mock.patch.object(lo, "_mirror"):
+                return lo.save_order(1, "u2", order_ids=["bbb", "ccc", "aaa"], hidden_ids=None, admin=False)
+
+        res = self._with_cache(run)
+        self.assertTrue(res["ok"], res)
+        posted = calls["post"][0]["json"]
+        # 没有权限的 ccc 不能插到 bbb/aaa 前面，保留在最后
+        self.assertEqual(posted["OrderedViews"], ["bbb", "aaa", "ccc"])
+        # hidden_ids=None 不改显隐：原有 MyMediaExcludes 原样保留
+        self.assertEqual(posted["MyMediaExcludes"], ["ccc"])
+        # 会员想隐藏没权限的库也不生效（管理员未开放的库不在本人可操作范围内）
+        payload2 = {
+            "Policy": {"EnableAllFolders": False, "EnabledFolders": ["aaa", "bbb"]},
+            "Configuration": {"OrderedViews": ["aaa", "bbb", "ccc"], "MyMediaExcludes": []},
+        }
+        fake2, calls2 = self._fake_api(payload2)
+
+        def run2():
+            with mock.patch.object(lo, "_api", return_value=fake2), \
+                 mock.patch.object(lo, "_mirror"):
+                return lo.save_order(1, "u2", order_ids=None, hidden_ids=["ccc", "aaa"], admin=False)
+
+        res2 = self._with_cache(run2)
+        self.assertTrue(res2["ok"], res2)
+        self.assertEqual(calls2["post"][0]["json"]["MyMediaExcludes"], ["aaa"])
+
+    def test_save_order_reports_http_failure(self):
+        lo = self.lo
+        payload = {"Policy": {}, "Configuration": {}}
+        fake, _ = self._fake_api(payload, post_code=500)
+
+        def run():
+            with mock.patch.object(lo, "_api", return_value=fake), \
+                 mock.patch.object(lo, "_mirror"):
+                return lo.save_order(1, "u3", order_ids=["aaa"])
+
+        res = self._with_cache(run)
+        self.assertFalse(res["ok"])
+        self.assertIn("HTTP 500", res["err"])
+
+    def test_user_state_falls_back_to_local_mirror_when_upstream_fails(self):
+        lo = self.lo
+        fake, _ = self._fake_api({}, fail_get=True)
+        local = {"ccc": {"pos": 0, "hidden": False, "name": "欧美电影"},
+                 "aaa": {"pos": 1, "hidden": True, "name": "国产动漫"}}
+
+        def run():
+            with mock.patch.object(lo, "_api", return_value=fake), \
+                 mock.patch.object(lo, "_local_rows", return_value=local):
+                return lo.user_state(1, "u4", admin=False)
+
+        st = self._with_cache(run)
+        self.assertTrue(st["ok"])
+        self.assertTrue(st["stale"])
+        self.assertEqual([x["id"] for x in st["libs"]], ["ccc", "aaa", "bbb"])
+        self.assertTrue(st["libs"][1]["hidden"])
+        self.assertEqual(st["shown"], 2)
+
+    def test_apply_bulk_counts_success_and_failures(self):
+        lo = self.lo
+        seen = []
+
+        def fake_save(which, uid, **kw):
+            seen.append((which, uid, kw.get("admin")))
+            return {"ok": uid != "bad", "err": "" if uid != "bad" else "HTTP 500"}
+
+        with mock.patch.object(lo, "save_order", side_effect=fake_save):
+            res = lo.apply_bulk(1, [("p1", "u1"), ("p2", "bad"), ("p3", "u3")],
+                                order_ids=["aaa"], hidden_ids=None)
+        self.assertEqual(res["ok"], 2)
+        self.assertEqual(res["failed"], 1)
+        self.assertEqual(res["errors"][0]["user_id"], "p2")
+        self.assertTrue(all(w == 1 and admin for w, _u, admin in seen))
+        self.assertEqual(lo.apply_bulk(1, [], order_ids=["aaa"]), {"ok": 0, "failed": 0, "errors": []})
+
+
+class LibraryOrderWiringTest(unittest.TestCase):
+    """媒体库排序入口接线：会员个人中心 + 管理端用户管理（批量/单人）。"""
+
+    def _read(self, rel):
+        with open(os.path.join(APP_ROOT, rel), encoding="utf-8") as f:
+            return f.read()
+
+    def test_router_registered_and_member_api_allowed(self):
+        main = self._read("app/main.py")
+        self.assertIn("from app.routers import library_order", main)
+        self.assertIn("app.include_router(library_order.router)", main)
+        self.assertIn('"/api/me/libraries"', main.split("_MEMBER_PATHS = (")[1].split(")")[0])
+        views = self._read("app/routers/views.py")
+        self.assertIn('/me/libraries', views)
+        self.assertIn('"me_libraries.html"', views)
+
+    def test_member_page_has_drag_updown_toggle_and_autosave(self):
+        tpl = self._read("templates/me_libraries.html")
+        self.assertIn("loadLibs()", tpl)
+        self.assertIn("'/api/me/libraries'", tpl)
+        self.assertIn("onGripDown", tpl)
+        self.assertIn("onGripMove", tpl)
+        self.assertIn("onGripUp", tpl)
+        self.assertIn("moveLib(", tpl)
+        self.assertIn("toggleLib(", tpl)
+        self.assertIn("saveLibs()", tpl)
+        self.assertIn("lib-count", tpl)
+        me = self._read("templates/me.html")
+        self.assertIn('href="/me/libraries"', me)
+        self.assertIn("媒体库排序", me)
+
+    def test_admin_users_page_has_batch_and_single_entry(self):
+        html = self._read("templates/users.html")
+        self.assertIn("openLibOrderModal('batch')", html)
+        self.assertIn("openLibOrderModal('single')", html)
+        self.assertIn('id="lib-order-modal"', html)
+        self.assertIn("applyLibOrder", html)
+        self.assertIn("refreshEditLibOrderState", html)
+        self.assertIn("/api/manage/libraries/all?which=", html)
+        self.assertIn("/api/manage/users/libraries/batch", html)
+        self.assertIn("sync_hidden", html)
+        self.assertIn("lib-order-sync-hidden", html)
+
+    def test_new_templates_compile(self):
+        from jinja2 import Environment, FileSystemLoader
+        env = Environment(loader=FileSystemLoader(TEMPLATES_DIR))
+        for n in ("me_libraries.html", "users.html", "me.html", "layout.html"):
+            env.get_template(n)

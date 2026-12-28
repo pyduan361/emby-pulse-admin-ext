@@ -171,6 +171,9 @@
         <button onclick="openBatchRenewModal()" class="flex items-center gap-1.5 px-3 md:px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-xs md:text-[13px] font-bold transition shadow-md active:scale-95 whitespace-nowrap">
             <i class="fa-solid fa-calendar-plus"></i><span class="hidden sm:inline">批量续期</span><span class="sm:hidden">续期</span>
         </button>
+        <button onclick="openLibOrderModal('batch')" class="flex items-center gap-1.5 px-2.5 md:px-3 py-2 bg-brand-50 dark:bg-brand-900/20 hover:bg-brand-100 dark:hover:bg-brand-900/40 text-brand-600 dark:text-brand-400 rounded-xl text-xs md:text-[13px] font-bold transition whitespace-nowrap border border-transparent hover:border-brand-200 dark:hover:border-brand-800/50 active:scale-95" title="调整选中用户的媒体库顺序与显示/隐藏">
+            <i class="fa-solid fa-layer-group"></i><span class="hidden sm:inline">媒体库排序</span><span class="sm:hidden">排序</span>
+        </button>
         <button onclick="openBatchTemplateModal()" class="flex items-center gap-1.5 px-3 md:px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-xs md:text-[13px] font-bold transition shadow-md active:scale-95 whitespace-nowrap">
             <i class="fa-solid fa-wand-magic-sparkles"></i><span class="hidden sm:inline">批量套用</span><span class="sm:hidden">套用</span>
         </button>
@@ -523,6 +526,14 @@
                     </div>
                     <div id="edit-library-list" class="ed-lib-list"></div>
                 </div>
+
+                <div class="ed-block">
+                    <div class="ed-head-row">
+                        <div class="ed-sec-title" style="margin:0">媒体库顺序</div>
+                        <button type="button" onclick="openLibOrderModal('single')" class="ed-link-btn"><i class="fa-solid fa-arrow-down-short-wide"></i> 调整排序</button>
+                    </div>
+                    <div class="ed-hint" id="edit-lib-order-state">点「调整排序」可单独调整该用户的「我的媒体」顺序与显示/隐藏。</div>
+                </div>
             </div>
 
             <div id="edit-tab-policy" class="hidden space-y-3">
@@ -669,6 +680,33 @@
             <button onclick="submitBatchTemplate()" id="batch-template-btn" class="px-6 py-2.5 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-[13px] font-bold shadow-md transition active:scale-95">
                 执行套用
             </button>
+        </div>
+    </div>
+</div>
+
+<div id="lib-order-modal" class="ep-modal-dvh fixed inset-0 z-[100] hidden items-center justify-center h-screen w-screen bg-black/50 backdrop-blur-sm px-4 py-6">
+    <div class="bg-white dark:bg-apple-cardDark rounded-2xl shadow-2xl w-full max-w-lg flex flex-col max-h-[90vh] border border-gray-100 dark:border-white/5">
+        <div class="p-5 pb-3 border-b border-gray-100 dark:border-white/5 flex items-center justify-between shrink-0">
+            <h3 class="text-lg font-bold text-gray-900 dark:text-white flex items-center gap-2"><i class="fa-solid fa-layer-group text-brand-500"></i> 媒体库排序</h3>
+            <button type="button" onclick="closeLibOrderModal()" class="w-8 h-8 rounded-lg text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-apple-hoverDark transition" aria-label="关闭"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+        <div class="p-5 overflow-y-auto mac-scrollbar flex-1">
+            <p id="lib-order-desc" class="text-[12.5px] text-gray-500 dark:text-gray-400 mb-3 leading-relaxed"></p>
+            <div id="lib-order-tabs" class="flex items-center gap-1.5 mb-3"></div>
+            <div class="flex items-center justify-between gap-2 mb-2">
+                <span class="text-[11.5px] text-gray-400 leading-relaxed">按住左侧手柄拖动，或用上下按钮调整；保存后写入 Emby 的「我的媒体」顺序。</span>
+                <span id="lib-order-count" class="shrink-0 text-[11px] font-bold px-2 py-0.5 rounded-lg bg-gray-100 dark:bg-black/30 text-gray-600 dark:text-gray-300">—</span>
+            </div>
+            <div id="lib-order-list" class="space-y-1.5"></div>
+            <label class="flex items-center gap-2 text-[12.5px] font-bold text-gray-700 dark:text-gray-200 mt-4 cursor-pointer select-none">
+                <input type="checkbox" id="lib-order-sync-hidden" onchange="syncLibOrderSwitchState()" class="w-4 h-4 rounded text-brand-600 focus:ring-brand-500">
+                同时同步显示 / 隐藏
+            </label>
+            <p class="text-[11.5px] text-gray-400 mt-1 leading-relaxed">不勾选时只调整顺序，保留每个用户各自原来的显示 / 隐藏设置；勾选后右侧开关才可点，隐藏的库不出现在「我的媒体」里（不影响媒体库访问权限）。</p>
+        </div>
+        <div class="p-4 border-t border-gray-100 dark:border-white/5 flex justify-end gap-3 shrink-0">
+            <button type="button" onclick="closeLibOrderModal()" class="px-5 py-2.5 bg-gray-100 dark:bg-apple-hoverDark text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-apple-activeDark rounded-xl text-[13px] font-bold transition">取消</button>
+            <button type="button" onclick="applyLibOrder()" id="lib-order-apply" class="px-6 py-2.5 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-[13px] font-bold shadow-md transition active:scale-95 disabled:opacity-60 disabled:cursor-wait">保存</button>
         </div>
     </div>
 </div>
@@ -2101,6 +2139,7 @@ async function openEditUserModal(uid) {
     updateEditScopeUI();
     _updateEditFoot();
     populateTemplates('edit-template-select', uid);
+    refreshEditLibOrderState(uid);
 }
 
 function renderLibraryCheckboxes(user) {
@@ -2686,5 +2725,291 @@ document.addEventListener('keydown', e => {
         }
     }, true);
 })();
+
+/* ===================== 媒体库排序（管理端） =====================
+   入口 1：用户管理「批量操作条 → 媒体库排序」，对已选用户批量套用顺序（可选同时同步显隐）；
+   入口 2：编辑用户弹层「媒体库 → 媒体库顺序 → 调整排序」，只调整这一个用户。
+   顺序写 Emby 的 User.Configuration.OrderedViews，隐藏写 MyMediaExcludes，
+   两台 Emby 的媒体库各自独立（Guid 不同），所以按台（常规台 / 追新台）分开套用。 */
+let libOrderCtx = { mode: 'batch', uid: '', which: 1, tabs: [], libs: [], busy: false };
+
+function _libOrderTabs(mode, uid) {
+    if (!window.EMBY2_ENABLED) return [1];
+    if (mode === 'single') {
+        const u = users.find(x => x.Id === uid);
+        const f = userFlags(u);
+        const out = [];
+        if (f.in1) out.push(1);
+        if (f.in2) out.push(2);
+        return out.length ? out : [1];
+    }
+    if (currentCategory === 'fresh') return [2];
+    if (currentCategory === 'regular') return [1];
+    return [1, 2];
+}
+
+async function openLibOrderModal(mode, uid) {
+    const ctx = libOrderCtx;
+    ctx.mode = (mode === 'single') ? 'single' : 'batch';
+    ctx.uid = ctx.mode === 'single' ? (uid || document.getElementById('edit-userid').value || '') : '';
+    ctx.tabs = _libOrderTabs(ctx.mode, ctx.uid);
+    ctx.which = ctx.tabs[0];
+    ctx.libs = [];
+    ctx.busy = false;
+    const desc = document.getElementById('lib-order-desc');
+    const applyBtn = document.getElementById('lib-order-apply');
+    const syncBox = document.getElementById('lib-order-sync-hidden');
+    if (ctx.mode === 'single') {
+        const u = users.find(x => x.Id === ctx.uid);
+        desc.innerHTML = '单独调整 <b>' + escHtml((u && u.Name) || ctx.uid) + '</b> 的媒体库顺序，保存后立即对该账号生效。';
+        applyBtn.textContent = '保存排序';
+        syncBox.checked = true;
+    } else {
+        desc.innerHTML = '将套用到已选的 <b>' + selectedUsers.size + '</b> 个用户（只对该台 Emby 上有账号的用户生效），初始顺序取首个选中用户的当前顺序。';
+        applyBtn.textContent = '套用到选中用户';
+        syncBox.checked = false;
+    }
+    const modal = document.getElementById('lib-order-modal');
+    modal.classList.remove('hidden');
+    setTimeout(() => modal.classList.add('flex'), 10);
+    await loadLibOrder(ctx.which);
+}
+
+function closeLibOrderModal() {
+    const modal = document.getElementById('lib-order-modal');
+    if (!modal) return;
+    modal.classList.remove('flex');
+    modal.classList.add('hidden');
+    libOrderCtx.libs = [];
+    libOrderCtx.busy = false;
+}
+
+function renderLibOrderTabs() {
+    const box = document.getElementById('lib-order-tabs');
+    if (!box) return;
+    const ctx = libOrderCtx;
+    const label = w => (Number(w) === 2 ? '追新台' : '常规台');
+    if ((ctx.tabs || []).length < 2) {
+        box.innerHTML = '<span class="text-[11.5px] font-bold px-2.5 py-1 rounded-lg bg-brand-50 dark:bg-brand-900/20 text-brand-600 dark:text-brand-400">' + label(ctx.which) + '</span>';
+        return;
+    }
+    box.innerHTML = ctx.tabs.map(w =>
+        '<button type="button" onclick="switchLibOrderTab(' + w + ')" class="px-3 py-1.5 rounded-lg text-[12px] font-bold transition '
+        + (w === ctx.which ? 'bg-brand-600 text-white shadow-sm' : 'bg-gray-100 dark:bg-apple-hoverDark text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-apple-activeDark')
+        + '">' + label(w) + '</button>'
+    ).join('');
+}
+
+async function switchLibOrderTab(w) {
+    if (libOrderCtx.busy || Number(w) === Number(libOrderCtx.which)) return;
+    libOrderCtx.which = Number(w);
+    await loadLibOrder(libOrderCtx.which);
+}
+
+async function loadLibOrder(which) {
+    const ctx = libOrderCtx;
+    renderLibOrderTabs();
+    const box = document.getElementById('lib-order-list');
+    const cnt = document.getElementById('lib-order-count');
+    box.innerHTML = '<div class="text-center text-[12.5px] text-gray-400 py-8">加载媒体库…</div>';
+    if (cnt) cnt.textContent = '—';
+    let libs = [];
+    try {
+        const r = await fetch('/api/manage/libraries/all?which=' + encodeURIComponent(which));
+        const j = await r.json();
+        if (j.status === 'success') libs = j.data || [];
+        else { box.innerHTML = '<div class="text-center text-[12.5px] text-red-500 py-8">' + escHtml(j.message || '媒体库读取失败') + '</div>'; return; }
+    } catch (e) {
+        box.innerHTML = '<div class="text-center text-[12.5px] text-red-500 py-8">媒体库读取失败，请稍后重试</div>';
+        return;
+    }
+    // 参考顺序：单人 → 该用户当前顺序；批量 → 首个选中用户的当前顺序（读不到就用默认顺序）
+    const refUid = ctx.mode === 'single' ? ctx.uid : Array.from(selectedUsers)[0];
+    let state = null;
+    if (refUid) {
+        try {
+            const r2 = await fetch('/api/manage/users/libraries?user_id=' + encodeURIComponent(refUid) + '&which=' + encodeURIComponent(which));
+            const j2 = await r2.json();
+            if (j2.status === 'success' && j2.data) state = j2.data;
+        } catch (e) { state = null; }
+    }
+    const hiddenSet = new Set();
+    const map = {};
+    libs.forEach(l => { map[String(l.id)] = { id: String(l.id), name: l.name || '未命名媒体库', hidden: false }; });
+    const ordered = [];
+    if (state && (state.libs || []).length) {
+        (state.libs || []).forEach(x => {
+            const id = String(x.id);
+            if (map[id]) { if (x.hidden) hiddenSet.add(id); ordered.push(map[id]); delete map[id]; }
+        });
+    }
+    Object.keys(map).forEach(id => ordered.push(map[id]));
+    ordered.forEach(x => { x.hidden = hiddenSet.has(x.id); });
+    ctx.libs = ordered;
+    renderLibOrderList();
+}
+
+function renderLibOrderList() {
+    const box = document.getElementById('lib-order-list');
+    const ctx = libOrderCtx;
+    if (!ctx.libs.length) {
+        box.innerHTML = '<div class="text-center text-[12.5px] text-gray-400 py-8">该台 Emby 上还没有媒体库</div>';
+        return;
+    }
+    box.innerHTML = ctx.libs.map((x, i) =>
+        '<div class="lo-row flex items-center gap-2 px-2.5 py-2 rounded-xl bg-white dark:bg-apple-hoverDark border border-gray-200/70 dark:border-white/10" data-id="' + escHtml(x.id) + '">'
+        + '<span class="lo-grip shrink-0 w-6 h-8 flex items-center justify-center text-gray-400 cursor-grab" style="touch-action:none" title="按住拖动"><i class="fa-solid fa-grip-vertical"></i></span>'
+        + '<span class="shrink-0 w-6 h-6 rounded-lg bg-gray-100 dark:bg-black/30 text-[11px] font-bold flex items-center justify-center text-gray-600 dark:text-gray-300">' + String(i + 1).padStart(2, '0') + '</span>'
+        + '<span class="flex-1 min-w-0 text-[13px] font-bold truncate ' + (x.hidden ? 'text-gray-400 dark:text-gray-500 line-through' : 'text-gray-800 dark:text-gray-100') + '">' + escHtml(x.name) + '</span>'
+        + '<button type="button" class="shrink-0 w-7 h-7 rounded-lg border border-gray-200 dark:border-white/10 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-apple-activeDark disabled:opacity-30 disabled:cursor-default" ' + (i === 0 ? 'disabled ' : '') + 'onclick="moveLibOrder(' + i + ',-1)" aria-label="上移"><i class="fa-solid fa-chevron-up text-[11px]"></i></button>'
+        + '<button type="button" class="shrink-0 w-7 h-7 rounded-lg border border-gray-200 dark:border-white/10 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-apple-activeDark disabled:opacity-30 disabled:cursor-default" ' + (i === ctx.libs.length - 1 ? 'disabled ' : '') + 'onclick="moveLibOrder(' + i + ',1)" aria-label="下移"><i class="fa-solid fa-chevron-down text-[11px]"></i></button>'
+        + '<button type="button" class="lo-sw shrink-0 relative w-11 h-6 rounded-full transition ' + (x.hidden ? 'bg-gray-300 dark:bg-gray-600' : 'bg-brand-600') + '" onclick="toggleLibOrderHidden(' + i + ')" title="' + (x.hidden ? '已隐藏，点击改为显示' : '显示中，点击改为隐藏') + '" aria-label="显示/隐藏"><span class="absolute top-[2px] left-[2px] w-5 h-5 rounded-full bg-white shadow transition-all" style="transform:translateX(' + (x.hidden ? '0px' : '20px') + ')"></span></button>'
+        + '</div>'
+    ).join('');
+    const cnt = document.getElementById('lib-order-count');
+    if (cnt) cnt.textContent = '顺序 ' + ctx.libs.length + ' 项';
+    bindLibOrderGrips();
+    syncLibOrderSwitchState();
+}
+
+function syncLibOrderSwitchState() {
+    const box = document.getElementById('lib-order-sync-hidden');
+    const on = !!(box && box.checked);
+    document.querySelectorAll('#lib-order-list .lo-sw').forEach(b => {
+        b.disabled = !on;
+        b.style.opacity = on ? '1' : '.4';
+        b.style.pointerEvents = on ? 'auto' : 'none';
+    });
+}
+
+function moveLibOrder(i, dir) {
+    const libs = libOrderCtx.libs;
+    const j = i + dir;
+    if (i < 0 || i >= libs.length || j < 0 || j >= libs.length) return;
+    const t = libs[i]; libs[i] = libs[j]; libs[j] = t;
+    renderLibOrderList();
+}
+
+function toggleLibOrderHidden(i) {
+    const it = libOrderCtx.libs[i];
+    if (!it) return;
+    it.hidden = !it.hidden;
+    renderLibOrderList();
+}
+
+let _loDrag = null;
+function bindLibOrderGrips() {
+    document.querySelectorAll('#lib-order-list .lo-grip').forEach(g => {
+        if (g._bound) return;
+        g._bound = true;
+        g.addEventListener('pointerdown', onLoGripDown);
+        g.addEventListener('pointermove', onLoGripMove);
+        g.addEventListener('pointerup', onLoGripUp);
+        g.addEventListener('pointercancel', onLoGripUp);
+    });
+}
+function onLoGripDown(e) {
+    const row = e.currentTarget.closest('.lo-row');
+    const list = document.getElementById('lib-order-list');
+    if (!row || !list) return;
+    e.preventDefault();
+    _loDrag = { row: row, list: list, pointerId: e.pointerId, startY: e.clientY, moved: false };
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch (err) {}
+    row.classList.add('ring-2', 'ring-brand-400');
+}
+function onLoGripMove(e) {
+    if (!_loDrag || e.pointerId !== _loDrag.pointerId) return;
+    e.preventDefault();
+    if (Math.abs(e.clientY - _loDrag.startY) < 4) return;
+    _loDrag.moved = true;
+    const y = e.clientY;
+    const rows = Array.from(_loDrag.list.querySelectorAll('.lo-row'));
+    for (const r of rows) {
+        if (r === _loDrag.row) continue;
+        const b = r.getBoundingClientRect();
+        if (y >= b.top && y <= b.bottom) {
+            const after = y > (b.top + b.height / 2);
+            const ref = after ? r.nextSibling : r;
+            if (ref !== _loDrag.row && ref !== _loDrag.row.nextSibling) {
+                _loDrag.list.insertBefore(_loDrag.row, ref);
+            }
+            break;
+        }
+    }
+}
+function onLoGripUp(e) {
+    if (!_loDrag || e.pointerId !== _loDrag.pointerId) return;
+    const d = _loDrag;
+    _loDrag = null;
+    try { d.row.classList.remove('ring-2', 'ring-brand-400'); } catch (err) {}
+    if (!d.moved) return;
+    const ids = Array.from(d.list.querySelectorAll('.lo-row')).map(r => r.getAttribute('data-id'));
+    const map = {};
+    libOrderCtx.libs.forEach(x => { map[x.id] = x; });
+    const next = [];
+    ids.forEach(id => { if (map[id]) next.push(map[id]); });
+    libOrderCtx.libs.forEach(x => { if (ids.indexOf(x.id) < 0) next.push(x); });
+    libOrderCtx.libs = next;
+    renderLibOrderList();
+}
+
+async function applyLibOrder() {
+    const ctx = libOrderCtx;
+    if (ctx.busy) return;
+    if (!ctx.libs.length) { showUsersToast('没有可套用的媒体库', false); return; }
+    const userIds = ctx.mode === 'single' ? [ctx.uid] : Array.from(selectedUsers);
+    if (!userIds.length) { showUsersToast('请先选择用户', false); return; }
+    const syncHidden = !!document.getElementById('lib-order-sync-hidden').checked;
+    const btn = document.getElementById('lib-order-apply');
+    const restore = lockBatchBtn(btn, '保存中…');
+    ctx.busy = true;
+    try {
+        const res = await fetch('/api/manage/users/libraries/batch', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                user_ids: userIds, which: ctx.which,
+                order: ctx.libs.map(x => x.id),
+                hidden: ctx.libs.filter(x => x.hidden).map(x => x.id),
+                sync_hidden: syncHidden
+            })
+        });
+        const json = await res.json();
+        if (json.status === 'success') {
+            showUsersToast(json.message || '已保存');
+            if (ctx.mode === 'single') {
+                const el = document.getElementById('edit-lib-order-state');
+                if (el) el.textContent = '已由管理端调整顺序' + (syncHidden ? '（含显示/隐藏）' : '') + '，可再次点「调整排序」修改。';
+            }
+            closeLibOrderModal();
+        } else {
+            showUsersToast(json.message || '保存失败', false);
+        }
+    } catch (e) {
+        showUsersToast('网络异常，保存失败', false);
+    } finally {
+        ctx.busy = false;
+        restore();
+    }
+}
+
+async function refreshEditLibOrderState(uid) {
+    const el = document.getElementById('edit-lib-order-state');
+    if (!el) return;
+    el.textContent = '读取媒体库顺序…';
+    const w = editTargetWhich || 1;
+    try {
+        const r = await fetch('/api/manage/users/libraries?user_id=' + encodeURIComponent(uid) + '&which=' + encodeURIComponent(w));
+        const j = await r.json();
+        if (j.status === 'success' && j.data) {
+            const hidden = (j.data.libs || []).filter(x => x.hidden).length;
+            el.textContent = (j.data.custom ? '已在面板里调整过顺序' : '未在面板里调整过（当前为 Emby 默认顺序）')
+                + (hidden ? '，隐藏 ' + hidden + ' 个库' : '') + '；点「调整排序」可修改。';
+        } else {
+            el.textContent = '点「调整排序」可单独调整该用户的「我的媒体」顺序与显示/隐藏。';
+        }
+    } catch (e) {
+        el.textContent = '';
+    }
+}
 </script>
 {% endblock %}

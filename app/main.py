@@ -28,6 +28,7 @@ from app.routers import views, auth, users, stats, bot as bot_router, system, pr
 from app.routers import admin_ext
 from app.routers import cards, announce, watch
 from app.routers import favorites
+from app.routers import library_order
 from app.routers import tickets
 from app.routers import analytics
 from app.services.admin_ops import start_enforcer
@@ -269,6 +270,8 @@ _MEMBER_PATHS = (
     "/api/user/lines",
     # 个人中心：EMBY1 / EMBY2 来源切换（接口层只允许切到本人真实存在的实例）
     "/api/user/source",
+    # 个人中心：媒体库顺序自助调整（接口层只按会话本人账号读写）
+    "/api/me/libraries",
     "/api/user/image",
     "/register",
     "/api/register",
@@ -440,6 +443,7 @@ app.include_router(watch.router)      # 🍿 智能追剧订阅
 app.include_router(analytics.router)  # 📊 播放报表统计
 app.include_router(favorites.router)  # ❤️ 会员收藏（Emby FavoriteItems）
 app.include_router(tickets.router)    # 🎫 用户工单（Bot/面板共用）
+app.include_router(library_order.router)  # 🗂 媒体库顺序（会员自助 + 管理端批量）
 
 if __name__ == "__main__":
     import uvicorn

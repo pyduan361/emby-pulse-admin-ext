@@ -1,0 +1,299 @@
+{% extends "layout.html" %}
+{% set active_page = 'me' %}
+
+{% block title %}媒体库排序 - 茉莉 Emby{% endblock %}
+
+{% block head %}
+<style>
+    .m-page { max-width: 412px; margin: 0 auto; padding: 0 16px 116px; color: var(--j-ink); }
+    .m-hero { position: relative; overflow: hidden; margin: 0 -16px; padding: 22px 18px 24px; background: linear-gradient(135deg, var(--j-ink) 0%, var(--j-leaf-deep) 100%); color: #FBF7EE; border-bottom-left-radius: 24px; border-bottom-right-radius: 24px; }
+    .m-hero h1 { margin: 0; font-size: 30px; font-weight: 700; line-height: 1.1; }
+    .m-hero p { margin: 8px 0 0; font-size: 13px; color: rgba(255, 255, 255, .8); }
+    .m-back { position: absolute; left: 12px; top: 16px; width: 34px; height: 34px; border: none; border-radius: 50%; background: rgba(255, 255, 255, .16); color: #FBF7EE; font-size: 13px; cursor: pointer; display: flex; align-items: center; justify-content: center; z-index: 2; }
+    .m-back:active { transform: scale(.94); }
+    .m-card { margin-top: 12px; padding: 10px 12px; background: var(--j-card); border-radius: 20px; box-shadow: var(--j-shadow-card); }
+    .src-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; padding: 7px 8px 7px 14px; border-radius: 16px; background: var(--j-card-3); border: 1px solid var(--j-line); }
+    .src-row.hidden { display: none !important; }
+    .src-lbl { font-size: 12.5px; font-weight: 700; color: var(--j-ink); white-space: nowrap; }
+    .src-seg { display: flex; gap: 2px; padding: 3px; border-radius: 999px; background: var(--j-card); border: 1px solid var(--j-leaf-line); }
+    .src-btn { padding: 4px 14px; border: none; border-radius: 999px; background: transparent; color: var(--j-ink-3); font-size: 12.5px; font-weight: 700; cursor: pointer; transition: all .18s; }
+    .src-btn.active { background: var(--j-ink-grad); color: #FBF7EE; box-shadow: 0 2px 8px rgba(40, 56, 42, .22); }
+    .lib-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 14px 2px 0; }
+    .lib-bar-t { font-size: 12px; color: var(--j-ink-3); line-height: 1.5; }
+    .lib-count { flex: 0 0 auto; padding: 5px 11px; border-radius: 999px; background: var(--j-card); border: 1px solid var(--j-line); color: var(--j-ink); font-size: 11.5px; font-weight: 700; white-space: nowrap; }
+    .lib-row { display: flex; align-items: center; gap: 8px; padding: 10px 8px; border-radius: 16px; background: var(--j-card); border: 1px solid var(--j-line); margin: 8px 0; touch-action: pan-y; }
+    .lib-row:first-child { margin-top: 2px; }
+    .lib-row:last-child { margin-bottom: 2px; }
+    .lib-row.dragging { border-color: var(--j-leaf-line); background: var(--j-leaf-soft); box-shadow: 0 10px 24px rgba(24, 30, 25, .18); position: relative; z-index: 3; }
+    .lib-row.is-off .lib-name { color: var(--j-ink-3); }
+    .lib-grip { flex: 0 0 auto; width: 26px; height: 34px; display: flex; align-items: center; justify-content: center; color: var(--j-ink-3); cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+    .lib-grip:active { cursor: grabbing; }
+    .lib-idx { flex: 0 0 auto; width: 26px; height: 26px; border-radius: 9px; background: var(--j-card-3); border: 1px solid var(--j-line); color: var(--j-ink); font-size: 11px; font-weight: 800; display: flex; align-items: center; justify-content: center; font-variant-numeric: tabular-nums; }
+    .lib-name { flex: 1 1 auto; min-width: 0; font-size: 14px; font-weight: 700; color: var(--j-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .lib-arrows { flex: 0 0 auto; display: flex; gap: 4px; }
+    .lib-arrow { width: 28px; height: 28px; border-radius: 9px; border: 1px solid var(--j-line); background: var(--j-card); color: var(--j-ink); font-size: 11px; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+    .lib-arrow:active { transform: scale(.94); }
+    .lib-arrow:disabled { opacity: .3; cursor: default; }
+    .lib-sw { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 5px 0 10px; border-radius: 999px; border: none; background: var(--j-leaf-soft); color: var(--j-ink); font-size: 11.5px; font-weight: 700; cursor: pointer; }
+    .lib-sw i { width: 20px; height: 20px; border-radius: 50%; background: var(--j-leaf-deep); position: relative; transition: background .18s; flex: 0 0 auto; }
+    .lib-sw i::after { content: ""; position: absolute; left: 3px; top: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--j-card); transition: transform .18s; }
+    .lib-sw:not(.on) { background: var(--j-card-3); color: var(--j-ink-3); padding: 0 10px 0 5px; }
+    .lib-sw:not(.on) i { background: var(--j-ink-3); }
+    .lib-sw:not(.on) i::after { left: auto; right: 3px; background: var(--j-card); transform: scale(.72); }
+    .coin-empty { padding: 22px 0; text-align: center; font-size: 12.5px; color: var(--j-ink-3); }
+    .m-note { margin: 10px 0 0; text-align: center; font-size: 11.5px; color: var(--j-ink-3); line-height: 1.6; }
+    .m-toast { position: fixed; left: 50%; bottom: 96px; z-index: 150; transform: translate(-50%, 16px); max-width: 86vw; padding: 10px 16px; border-radius: 14px; background: rgba(30, 36, 31, .94); color: #FBF7EE; font-size: 13px; font-weight: 600; box-shadow: 0 10px 26px rgba(0, 0, 0, .3); opacity: 0; pointer-events: none; transition: transform .26s cubic-bezier(.34, 1.3, .64, 1), opacity .2s ease; text-align: center; }
+    .m-toast.show { transform: translate(-50%, 0); opacity: 1; }
+    @media (min-width: 768px) { .m-page { max-width: 1080px; padding: 18px 24px 44px; } .m-hero { margin: 0; padding: 22px 24px 24px; border-radius: 24px; } .m-hero h1 { font-size: 26px; } }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="p-page m-page">
+    <header class="m-hero">
+        <button type="button" class="m-back" onclick="libGoBack()" aria-label="返回上一页">
+            <i class="fa-solid fa-chevron-left" aria-hidden="true"></i>
+        </button>
+        <div class="pv-eyebrow"><span class="pv-dot"></span>MY LIBRARY</div>
+        <h1>媒体库排序</h1>
+        <p>拖动手柄或上下按钮调整顺序，松手后自动保存</p>
+    </header>
+
+    <div class="src-row hidden" id="libSrcRow">
+        <span class="src-lbl"><i class="fa-solid fa-server" style="margin-right:4px"></i>当前 Emby</span>
+        <div class="src-seg" id="libSrcSeg"></div>
+    </div>
+
+    <div class="lib-bar">
+        <span class="lib-bar-t">按你喜欢的顺序排好，客户端「我的媒体」就照这个顺序展示</span>
+        <span class="lib-count" id="libCount">—</span>
+    </div>
+    <div class="m-card">
+        <div id="libList"><div class="coin-empty">加载媒体库…</div></div>
+    </div>
+    <p class="m-note">
+        排序与显示/隐藏会直接保存到你的 Emby 账号，不需要管理员审核。<br>
+        「已隐藏」只是不在你的「我的媒体」里展示，不影响媒体库访问权限，随时可以重新打开。<br>
+        同一账号在常规 / 追新两台 Emby 的媒体库各自独立，可分别调整。
+    </p>
+    <div class="m-toast" id="libToast"></div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[c]));
+}
+function ltoast(msg) {
+    const el = document.getElementById('libToast');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(ltoast._t);
+    ltoast._t = setTimeout(() => el.classList.remove('show'), 1800);
+}
+function libGoBack() {
+    let sameOriginRef = false;
+    try {
+        sameOriginRef = !!(document.referrer && new URL(document.referrer).origin === location.origin);
+    } catch (e) { sameOriginRef = false; }
+    if (window.history.length > 1 && sameOriginRef) { window.history.back(); return; }
+    location.href = '/me';
+}
+
+let LIBS = [];          // [{id, name, hidden, allowed}]
+let _libSaving = false;
+let _libDirty = false;
+
+function renderSrcSwitch(src, list) {
+    const row = document.getElementById('libSrcRow');
+    const seg = document.getElementById('libSrcSeg');
+    if (!row || !seg) return;
+    const items = (list || []).filter(x => x && (x.which === 1 || x.which === 2));
+    if (items.length < 2) { row.classList.add('hidden'); seg.innerHTML = ''; return; }
+    const cur = Number((src && src.which) || 1);
+    row.classList.remove('hidden');
+    seg.innerHTML = items.map(x => {
+        const w = Number(x.which);
+        return '<button type="button" class="src-btn' + (w === cur ? ' active' : '')
+            + '" data-which="' + w + '" onclick="switchLibSource(' + w + ')">'
+            + esc(x.label || (w === 2 ? '追新' : '常规')) + '</button>';
+    }).join('');
+}
+let _switching = false;
+async function switchLibSource(which) {
+    if (_switching) return;
+    const cur = document.querySelector('#libSrcSeg .src-btn.active');
+    if (cur && Number(cur.dataset.which) === Number(which)) return;
+    _switching = true;
+    let d = null;
+    try {
+        const r = await fetch('/api/user/source', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ which: Number(which) })
+        });
+        d = await r.json();
+    } catch (e) { d = null; }
+    _switching = false;
+    if (!d || d.status !== 'success') {
+        ltoast((d && d.message) || '切换失败，稍后重试');
+        return;
+    }
+    await loadLibs();
+}
+
+function paintCount() {
+    const el = document.getElementById('libCount');
+    if (!el) return;
+    const shown = LIBS.filter(x => !x.hidden).length;
+    el.textContent = '显示 ' + shown + ' / 共 ' + LIBS.length;
+}
+
+function libRowHtml(x, i) {
+    return '<div class="lib-row' + (x.hidden ? ' is-off' : '') + '" data-id="' + esc(x.id) + '">'
+        + '<span class="lib-grip" aria-label="拖动排序" title="按住拖动"><i class="fa-solid fa-grip-vertical"></i></span>'
+        + '<span class="lib-idx">' + String(i + 1).padStart(2, '0') + '</span>'
+        + '<span class="lib-name">' + esc(x.name || '未命名媒体库') + '</span>'
+        + '<span class="lib-arrows">'
+        + '<button type="button" class="lib-arrow" aria-label="上移" onclick="moveLib(\'' + esc(x.id) + '\',-1)"' + (i === 0 ? ' disabled' : '') + '><i class="fa-solid fa-chevron-up"></i></button>'
+        + '<button type="button" class="lib-arrow" aria-label="下移" onclick="moveLib(\'' + esc(x.id) + '\',1)"' + (i === LIBS.length - 1 ? ' disabled' : '') + '><i class="fa-solid fa-chevron-down"></i></button>'
+        + '</span>'
+        + '<button type="button" class="lib-sw' + (x.hidden ? '' : ' on') + '" role="switch" aria-checked="' + (x.hidden ? 'false' : 'true') + '" onclick="toggleLib(\'' + esc(x.id) + '\')"><span>' + (x.hidden ? '已隐藏' : '显示中') + '</span><i></i></button>'
+        + '</div>';
+}
+
+function renderLibs() {
+    const box = document.getElementById('libList');
+    if (!box) return;
+    if (!LIBS.length) {
+        box.innerHTML = '<div class="coin-empty">这一台 Emby 上还没有你可以看到的媒体库</div>';
+        paintCount();
+        return;
+    }
+    box.innerHTML = LIBS.map(libRowHtml).join('');
+    paintCount();
+    bindGrips();
+}
+
+function moveLib(id, dir) {
+    const i = LIBS.findIndex(x => x.id === id);
+    const j = i + dir;
+    if (i < 0 || j < 0 || j >= LIBS.length) return;
+    const t = LIBS[i]; LIBS[i] = LIBS[j]; LIBS[j] = t;
+    renderLibs();
+    saveLibs();
+}
+
+function toggleLib(id) {
+    const it = LIBS.find(x => x.id === id);
+    if (!it) return;
+    it.hidden = !it.hidden;
+    renderLibs();
+    saveLibs();
+}
+
+/* 拖动排序：只由左侧手柄发起（列表其它区域仍可正常上下滚动）。
+   pointermove 里按落点把节点插入目标位置，松手时按 DOM 顺序回写 LIBS 并保存。 */
+let _drag = null;
+function bindGrips() {
+    document.querySelectorAll('#libList .lib-grip').forEach(g => {
+        if (g._bound) return;
+        g._bound = true;
+        g.addEventListener('pointerdown', onGripDown);
+        g.addEventListener('pointermove', onGripMove);
+        g.addEventListener('pointerup', onGripUp);
+        g.addEventListener('pointercancel', onGripUp);
+    });
+}
+function onGripDown(e) {
+    const row = e.currentTarget.closest('.lib-row');
+    const list = document.getElementById('libList');
+    if (!row || !list) return;
+    e.preventDefault();
+    _drag = { row: row, list: list, pointerId: e.pointerId, moved: false, startY: e.clientY };
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch (err) {}
+    row.classList.add('dragging');
+}
+function onGripMove(e) {
+    if (!_drag || e.pointerId !== _drag.pointerId) return;
+    e.preventDefault();
+    if (Math.abs(e.clientY - _drag.startY) < 4) return;
+    _drag.moved = true;
+    const y = e.clientY;
+    const rows = Array.from(_drag.list.querySelectorAll('.lib-row'));
+    for (const r of rows) {
+        if (r === _drag.row) continue;
+        const b = r.getBoundingClientRect();
+        if (y >= b.top && y <= b.bottom) {
+            const after = y > (b.top + b.height / 2);
+            const ref = after ? r.nextSibling : r;
+            if (ref !== _drag.row && ref !== _drag.row.nextSibling) {
+                _drag.list.insertBefore(_drag.row, ref);
+            }
+            break;
+        }
+    }
+}
+function onGripUp(e) {
+    if (!_drag || e.pointerId !== _drag.pointerId) return;
+    const d = _drag;
+    _drag = null;
+    try { d.row.classList.remove('dragging'); } catch (err) {}
+    if (!d.moved) return;
+    const ids = Array.from(d.list.querySelectorAll('.lib-row')).map(r => r.getAttribute('data-id'));
+    const map = {};
+    LIBS.forEach(x => { map[x.id] = x; });
+    const next = [];
+    ids.forEach(id => { if (map[id]) next.push(map[id]); });
+    LIBS.forEach(x => { if (ids.indexOf(x.id) < 0) next.push(x); });
+    LIBS = next;
+    renderLibs();
+    saveLibs();
+}
+
+async function saveLibs() {
+    if (_libSaving) { _libDirty = true; return; }
+    _libSaving = true;
+    _libDirty = false;
+    let ok = false;
+    try {
+        const r = await fetch('/api/me/libraries', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                order: LIBS.map(x => x.id),
+                hidden: LIBS.filter(x => x.hidden).map(x => x.id)
+            })
+        });
+        const d = await r.json();
+        if (d && d.status === 'success') { ok = true; ltoast('已保存'); }
+        else ltoast((d && d.message) || '保存失败，请重试');
+    } catch (e) {
+        ltoast('网络异常，保存失败');
+    }
+    _libSaving = false;
+    if (ok && _libDirty) { saveLibs(); return; }
+    if (!ok) { await loadLibs(true); }
+}
+
+async function loadLibs(keepList) {
+    const box = document.getElementById('libList');
+    if (!box) return;
+    if (!keepList) box.innerHTML = '<div class="coin-empty">加载媒体库…</div>';
+    let d = null;
+    try { const r = await fetch('/api/me/libraries', { cache: 'no-store' }); d = await r.json(); } catch (e) { d = null; }
+    if (!d || d.status !== 'success') {
+        box.innerHTML = '<div class="coin-empty">' + esc((d && d.message) || '媒体库列表取不到，稍后重试') + '</div>';
+        return;
+    }
+    const data = d.data || {};
+    renderSrcSwitch(data.source, data.sources);
+    LIBS = (data.libs || []).map(x => ({ id: String(x.id), name: x.name || '', hidden: !!x.hidden, allowed: x.allowed !== false }));
+    renderLibs();
+    if (data.stale) ltoast('Emby 暂时连不上，显示的是上次保存的顺序');
+}
+loadLibs();
+</script>
+{% endblock %}

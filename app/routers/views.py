@@ -535,6 +535,14 @@ async def me_lines_page(request: Request):
     return templates.TemplateResponse("me_lines.html", get_common_vars(request, "me"))
 
 
+@router.get("/me/libraries", response_class=HTMLResponse)
+async def me_libraries_page(request: Request):
+    """个人中心二级页：调整自己的媒体库顺序与显示/隐藏。"""
+    if not (request.session.get("user") or request.session.get("req_user")):
+        return RedirectResponse("/login")
+    return templates.TemplateResponse("me_libraries.html", get_common_vars(request, "me"))
+
+
 @router.get("/me/pwd", response_class=HTMLResponse)
 async def me_pwd_page(request: Request):
     """个人中心二级页：修改登录密码。"""
