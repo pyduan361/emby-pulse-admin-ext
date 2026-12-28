@@ -13651,6 +13651,30 @@ class ReqAttributionPanelsTest(unittest.TestCase):
         self.assertIn("def _cand_by_session(minutes, ua, ver, limit=6):", code)
         self.assertIn('"cand": cand', code)
         self.assertIn('"top_mins": [{"m": k, "n": v}', code)
+        self.assertIn("SELECT DISTINCT minute FROM session_snap ORDER BY minute", code)
+
+    def test_snap_fix_tz_handles_mixed_window(self):
+        """混合窗口（采集器刚升级：新行北京时间、旧行 UTC）只平移空档之前的行。"""
+        import sqlite3
+        from app.routers import analytics as A
+        conn = sqlite3.connect(":memory:")
+        conn.execute(
+            "CREATE TABLE session_snap(minute TEXT, session_id TEXT, user_id TEXT, "
+            "username TEXT, device_id TEXT, remote_ip TEXT, client TEXT, app_ver TEXT, "
+            "item_id TEXT, item_name TEXT, series_name TEXT, play_method TEXT, "
+            "bitrate INT, width INT, height INT, paused INT, pos_sec INT)")
+        conn.execute("CREATE TABLE req_min(minute TEXT)")
+        for m in ("2026-12-28 05:27", "2026-12-28 05:28"):
+            conn.execute("INSERT INTO session_snap(minute, session_id, username) "
+                         "VALUES(?, 's1', 'bob')", (m,))
+        conn.execute("INSERT INTO session_snap(minute, session_id, username) "
+                     "VALUES('2026-12-28 13:28', 's2', 'alice')")
+        conn.execute("INSERT INTO req_min(minute) VALUES('2026-12-28 13:28')")
+        A._snap_fix_tz(conn)
+        mins = sorted(r[0] for r in conn.execute(
+            "SELECT minute FROM session_snap").fetchall())
+        self.assertNotIn("2026-12-28 05:27", mins)
+        self.assertEqual(mins, ["2026-12-28 13:27", "2026-12-28 13:28", "2026-12-28 13:28"])
 
     def test_triage_infers_ip_actor_account_or_lists_candidates(self):
         from app.routers import analytics as A

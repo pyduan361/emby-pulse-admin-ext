@@ -2162,20 +2162,47 @@ def _snap_fix_tz(conn):
 
     session_snap.minute 必须与 req_min.minute 同口径（北京时间），
     否则「按同分钟在线会话反查账号」永远命中不了——榜单上那些
-    IP 指纹就只剩「无法归因」。采集器已改为北京时间，这里把整表
-    平移一次，判据是两者最新分钟差 4 小时以上（正常只差几秒）。
+    IP 指纹就只剩「无法归因」。采集器已改为北京时间，这里做两种自愈：
+      1) 整表还是 UTC：最新分钟差 4 小时以上 → 全部 +8h；
+      2) 混合窗口（采集器刚升级，新行已是北京时间，旧行还差 8 小时）：
+         找相邻分钟之间最大的空档，只平移空档之前的行。
     """
     try:
         ma = (conn.execute("SELECT MAX(minute) FROM session_snap").fetchone() or [""])[0] or ""
         mb = (conn.execute("SELECT MAX(minute) FROM req_min").fetchone() or [""])[0] or ""
-        if len(str(ma)) < 16 or len(str(mb)) < 16:
-            return
-        da = datetime.datetime.strptime(str(ma)[:16], "%Y-%m-%d %H:%M")
-        db_ = datetime.datetime.strptime(str(mb)[:16], "%Y-%m-%d %H:%M")
     except Exception:
         return
-    if (db_ - da).total_seconds() < 4 * 3600:
-        return
+    boundary = ""
+    if len(str(ma)) < 16 or len(str(mb)) < 16:
+        boundary = ""
+    else:
+        try:
+            da = datetime.datetime.strptime(str(ma)[:16], "%Y-%m-%d %H:%M")
+            db_ = datetime.datetime.strptime(str(mb)[:16], "%Y-%m-%d %H:%M")
+            if (db_ - da).total_seconds() >= 4 * 3600:
+                boundary = str(ma)[:16]
+        except Exception:
+            boundary = ""
+    if not boundary:
+        # 混合窗口：RequMin 的最新分钟已经和快照对得上，但更早的行仍是 UTC。
+        try:
+            mins = [r[0] for r in conn.execute(
+                "SELECT DISTINCT minute FROM session_snap ORDER BY minute").fetchall()]
+        except Exception:
+            return
+        best, cut = 0.0, ""
+        for a, b in zip(mins, mins[1:]):
+            try:
+                ga = datetime.datetime.strptime(str(a)[:16], "%Y-%m-%d %H:%M")
+                gb = datetime.datetime.strptime(str(b)[:16], "%Y-%m-%d %H:%M")
+            except Exception:
+                continue
+            gap = float((gb - ga).total_seconds())
+            if gap > best:
+                best, cut = gap, str(a)[:16]
+        if best < 6 * 3600 or not cut:
+            return
+        boundary = cut
     try:
         conn.execute(
             "INSERT OR REPLACE INTO session_snap(minute,session_id,user_id,username,"
@@ -2184,10 +2211,10 @@ def _snap_fix_tz(conn):
             "SELECT strftime('%Y-%m-%d %H:%M', minute, '+8 hours'), session_id, "
             "user_id, username, device_id, remote_ip, client, app_ver, item_id, "
             "item_name, series_name, play_method, bitrate, width, height, paused, "
-            "pos_sec FROM session_snap WHERE minute <= ?", (str(ma)[:16],))
-        conn.execute("DELETE FROM session_snap WHERE minute <= ?", (str(ma)[:16],))
+            "pos_sec FROM session_snap WHERE minute <= ?", (boundary,))
+        conn.execute("DELETE FROM session_snap WHERE minute <= ?", (boundary,))
         conn.commit()
-        logger.info("[负载排查] 迁移：会话快照分钟整体 +8h（对齐北京时间）")
+        logger.info("[负载排查] 迁移：会话快照分钟 +8h（对齐北京时间，截止 %s）", boundary)
     except Exception as e:
         logger.warning("[负载排查] 会话快照时区修复失败: %s | %s",
                        type(e).__name__, str(e)[:120])
