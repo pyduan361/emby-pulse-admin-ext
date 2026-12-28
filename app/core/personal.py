@@ -109,6 +109,139 @@ def emby_born_of(uid: str, which: int = 0, name: str = "") -> tuple:
     return "", 0
 
 
+def _norm_born(v) -> str:
+    """统一成 'YYYY-MM-DD HH:MM:SS'（北京时间），便于比较/排序。"""
+    s = str(v or "").strip()
+    if not s:
+        return ""
+    return born_str({"DateCreated": s})[:19].replace("T", " ")
+
+
+def _placeholder_stamp_set(values) -> set:
+    """被大批账号共用的同一时刻：Emby 重建/批量导入时把 DateCreated 写成同一个值的占位。"""
+    from collections import Counter
+    vals = [x for x in values if x]
+    if len(vals) < 20:
+        return set()
+    cnt = Counter(vals)
+    return {k for k, n in cnt.items() if n >= 20 and n >= len(vals) * 0.2}
+
+
+def born_map(which: int) -> dict:
+    """该台 Emby 的 {userId: 归一化真实注册时间}；全员共用的占位时间置空。"""
+    m = {}
+    for u in _emby_users_for(which) or []:
+        uid = str((u or {}).get("Id") or "").strip()
+        b = _norm_born(born_str(u))
+        if uid and b:
+            m[uid] = b
+    bad = _placeholder_stamp_set(list(m.values()))
+    if not bad:
+        return m
+    return {u: ("" if v in bad else v) for u, v in m.items()}
+
+
+def placeholder_born_stamps(which: int) -> set:
+    """该台 Emby 里属于「占位」的注册时间集合（归一化后的串）。"""
+    vals = []
+    for u in _emby_users_for(which) or []:
+        b = _norm_born(born_str(u))
+        if b:
+            vals.append(b)
+    return _placeholder_stamp_set(vals)
+
+
+def born_is_placeholder(which: int, born) -> bool:
+    b = _norm_born(born)
+    if not b:
+        return False
+    try:
+        return b in placeholder_born_stamps(int(which or 1) or 1)
+    except Exception:
+        return False
+
+
+def _link_pair(uid, q=None, cur=None):
+    uid = str(uid or "").strip()
+    if not uid:
+        return "", ""
+    try:
+        rows = _exec(cur, q,
+                     "SELECT emby1_id, emby2_id FROM emby_user_links "
+                     "WHERE primary_id = ? OR emby1_id = ? OR emby2_id = ? LIMIT 1",
+                     (uid, uid, uid), fetch=True)
+    except Exception:
+        rows = []
+    if not rows:
+        return "", ""
+    r = rows[0]
+    try:
+        d = dict(r)
+        return str(d.get("emby1_id") or "").strip(), str(d.get("emby2_id") or "").strip()
+    except Exception:
+        try:
+            return str(r[0] or "").strip(), str(r[1] or "").strip()
+        except Exception:
+            return "", ""
+
+
+def linked_real_born(uid, which=0, q=None, cur=None) -> str:
+    """同账号另一台的真實注册时间（本台 DateCreated 是占位时间时的兜底）。"""
+    uid = str(uid or "").strip()
+    e1, e2 = _link_pair(uid, q=q, cur=cur)
+    if which == 1:
+        other, ow = (e2, 2) if e2 and e2 != uid else ("", 0)
+    elif which == 2:
+        other, ow = (e1, 1) if e1 and e1 != uid else ("", 0)
+    elif uid == e1:
+        other, ow = (e2, 2) if e2 else ("", 0)
+    elif uid == e2:
+        other, ow = (e1, 1) if e1 else ("", 0)
+    else:
+        other, ow = "", 0
+    if not other:
+        return ""
+    b = born_map(ow).get(other, "")
+    if b:
+        return b.replace(" ", "T")
+    try:
+        rows = _exec(cur, q, "SELECT created_at FROM users_meta WHERE user_id = ?", (other,), fetch=True)
+    except Exception:
+        rows = []
+    if rows:
+        r = rows[0]
+        try:
+            v = str(dict(r).get("created_at") or "")
+        except Exception:
+            try:
+                v = str(r[0] or "")
+            except Exception:
+                v = ""
+        nv = _norm_born(v)
+        if nv and nv not in placeholder_born_stamps(ow):
+            return nv.replace(" ", "T")
+    return ""
+
+
+def real_born_for(uid, which=0, name="", q=None, cur=None) -> str:
+    """该账号在某台的可用注册时间。
+
+    · 本台 Emby 的 DateCreated 真实可用 → 直接用；
+    · 本台是重建/导入占位时间（全员同一时刻，如 2026-01-01T00:00:00Z）→ 不采信，
+      沿用同账号另一台的真实注册时间（按 emby_user_links 关联）；
+    · 都取不到 → 返回空串（调用方保留/清空原值，不写入占位日期）。
+    """
+    try:
+        born, bw = emby_born_of(uid, which=which, name=name)
+    except Exception:
+        born, bw = "", 0
+    if born:
+        w = int(which or bw or 1)
+        if not born_is_placeholder(w, born):
+            return born
+    return linked_real_born(uid, which=which, q=q, cur=cur)
+
+
 def _exec(cur, q, sql, params=(), fetch=False):
     """用 cursor（优先）或 query_db 执行；fetch=True 时返回结果行列表。"""
     if cur is None and q is None:
@@ -252,7 +385,8 @@ def ensure_row(uid, canonical="", q=None, cur=None, name: str = "", which: int =
         own_born = str(born or "").strip()
         if not own_born:
             try:
-                own_born, _w = emby_born_of(uid, which=which, name=name)
+                # 该台 DateCreated 是导入占位时间时，沿用同账号另一台的真实注册时间
+                own_born = real_born_for(uid, which=which, name=name, cur=cur)
             except Exception:
                 own_born = ""
         if not own_born:
@@ -289,9 +423,9 @@ def heal_created_at(uid, which: int = 0, name: str = "", q=None, cur=None) -> st
         except Exception:
             return ""
     try:
-        born, w = emby_born_of(uid, which=which, name=name)
+        born = real_born_for(uid, which=which, name=name, q=q, cur=cur)
     except Exception:
-        born, w = "", 0
+        born = ""
     if born:
         try:
             _exec(cur, q, "UPDATE users_meta SET created_at = ? WHERE user_id = ?", (born, uid))

@@ -37,6 +37,7 @@ SSH_PORT = os.getenv("EMBY_SSH_PORT", "55510")
 SSH_PASS = os.getenv("EMBY_SSH_PASS", "")
 LOG = "/data/emby-config/logs/embyserver.txt"
 STATE = "/opt/req-collector/state.json"
+HTTP_STATE = "/opt/req-collector/http_state.json"
 BACKFILL = 30000
 FLUSH_SEC = 10
 SNAP_SEC = 60
@@ -570,7 +571,141 @@ def snap_loop(smap, tok, once=False, stop=None):
         time.sleep(SNAP_SEC)
 
 
+def http_mode() -> bool:
+    """拿不到 Emby 宿主机 SSH 密码（或显式 --http）时走 HTTP 日志接口。
+
+    原理：Emby 的 /System/Logs 列出日志文件大小与修改时间（很小），
+    发现 embyserver.txt 有变化才下载全文（gzip 后约 1MB），按上次读到的
+    行数只产出新增部分；日志轮转 / 截断时回退到尾部重读。
+    这样不用 SSH、不用 sshpass，只需要面板配置里已有的 Emby API Key。
+    """
+    return ("--http" in sys.argv) or (not SSH_PASS)
+
+
+def _cfg():
+    try:
+        with open(CONFIG, encoding="utf-8") as f:
+            return json.load(f) or {}
+    except Exception:
+        return {}
+
+
+class HttpLogTail:
+    """用 Emby HTTP API 增量读取访问日志，接口对齐 Popen(stdout=...)。"""
+
+    POLL = 15
+    MAX_WINDOW = 6000          # 轮转后最多回读的尾部行数
+
+    def __init__(self, backfill=0):
+        self.backfill = int(backfill or 0)
+        self.n = 0
+        self.sig = ""
+        self.size = None
+        self.mtime = ""
+        st = {}
+        try:
+            with open(HTTP_STATE, encoding="utf-8") as f:
+                st = json.load(f) or {}
+        except Exception:
+            st = {}
+        try:
+            self.n = int(st.get("lines") or 0)
+        except Exception:
+            self.n = 0
+        self.sig = str(st.get("sig") or "")
+        self.size = st.get("size")
+        self.mtime = str(st.get("mtime") or "")
+
+    def _save(self):
+        try:
+            with open(HTTP_STATE, "w", encoding="utf-8") as f:
+                json.dump({"lines": self.n, "sig": self.sig,
+                           "size": self.size, "mtime": self.mtime}, f)
+        except Exception:
+            pass
+
+    @staticmethod
+    def _open(url, key, timeout):
+        import gzip as _gz
+        req = urllib.request.Request(url, headers={
+            "X-Emby-Token": key, "Accept-Encoding": "gzip",
+            "Accept": "*/*", "User-Agent": "python-urllib"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            raw = r.read()
+            if (r.headers.get("Content-Encoding") or "").lower() == "gzip":
+                raw = _gz.decompress(raw)
+            return raw.decode("utf-8", "ignore")
+
+    def _info(self, host, key):
+        txt = self._open(host + "/System/Logs", key, 20)
+        for it in json.loads(txt or "[]"):
+            if str((it or {}).get("Name") or "") == "embyserver.txt":
+                return it
+        return {}
+
+    def _download(self, host, key):
+        txt = self._open(host + "/System/Logs/Log?name=embyserver.txt", key, 180)
+        return txt.splitlines()
+
+    @staticmethod
+    def _sig(line):
+        return hashlib.sha1((line or "").encode("utf-8", "ignore")).hexdigest()[:12]
+
+    def lines(self):
+        warned = False
+        while True:
+            try:
+                c = _cfg()
+                host = str(c.get("emby_host") or "").rstrip("/")
+                key = str(c.get("emby_api_key") or "")
+                if not (host and key):
+                    if not warned:
+                        print("[采集器HTTP] 缺少 emby_host / emby_api_key", flush=True)
+                        warned = True
+                    time.sleep(15)
+                    continue
+                info = self._info(host, key)
+                size = int((info or {}).get("Size") or 0)
+                mtime = str((info or {}).get("DateModified") or "")
+                changed = (info and (size != self.size or mtime != self.mtime))
+                first = bool(info) and not self.sig and self.size is None
+                if changed or first:
+                    body = self._download(host, key)
+                    total = len(body)
+                    if first:
+                        skip = self.backfill if self.backfill > 0 else 0
+                        self.n = max(0, total - skip) if skip else total
+                    elif self.n > total or (
+                            self.n >= 1 and total >= self.n and
+                            self._sig(body[self.n - 1]) != self.sig):
+                        # 日志被轮转 / 截断：行号对不上，回退重读尾部，交给上层按分钟去重
+                        self.n = max(0, total - self.MAX_WINDOW)
+                    fresh = body[self.n:]
+                    # 先记断点再产出：进程中途重启不会把同一分钟重复计数，
+                    # 与上层 state.json 的 last_minute 去重口径一致。
+                    self.n = total
+                    self.sig = self._sig(body[-1]) if body else ""
+                    self.size = size
+                    self.mtime = mtime
+                    self._save()
+                    for ln in fresh:
+                        yield ln
+                time.sleep(self.POLL)
+            except Exception as e:
+                print("[采集器HTTP] 拉取日志失败 %s: %s" % (type(e).__name__, e), flush=True)
+                time.sleep(15)
+
+    def kill(self):
+        return
+
+    @property
+    def stdout(self):
+        return self.lines()
+
+
 def stream(backfill):
+    if http_mode():
+        return HttpLogTail(backfill)
     cmd = ["sshpass", "-p", SSH_PASS, "ssh",
            "-o", "StrictHostKeyChecking=no",
            "-o", "ServerAliveInterval=15",
@@ -607,7 +742,9 @@ def run_live():
     stop = threading.Event()
     threading.Thread(target=snap_loop, args=(smap, tok),
                      kwargs={"stop": stop}, daemon=True).start()
-    threading.Thread(target=node_loop, args=(tok, stop), daemon=True).start()
+    if not http_mode():
+        # 主机负载（/proc）只能 SSH 读；HTTP 模式拿不到就跳过，不影响请求频率采集
+        threading.Thread(target=node_loop, args=(tok, stop), daemon=True).start()
     upbuf = []
     while True:
         proc = stream(0 if last_minute else BACKFILL)
@@ -773,7 +910,14 @@ def main():
         run_replay(path, out, snap)
         return
 
-    if not SSH_PASS:
+    if http_mode():
+        c = _cfg()
+        if not (c.get("emby_host") and c.get("emby_api_key")):
+            print("[采集器] 既没有 EMBY_SSH_PASS，也没有可用的 emby_host / emby_api_key，"
+                  "无法读取 Emby 日志", flush=True)
+            sys.exit(2)
+        print("[采集器] HTTP 模式：通过 Emby /System/Logs 增量读取访问日志（无需 SSH）", flush=True)
+    elif not SSH_PASS:
         print("[采集器] 缺少 EMBY_SSH_PASS，读不到 Emby 日志。请在 "
               "/opt/req-collector/collector.env 里配置（systemd EnvironmentFile 注入）",
               flush=True)

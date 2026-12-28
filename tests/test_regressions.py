@@ -8824,6 +8824,66 @@ class MemberSourceSwitchTest(unittest.TestCase):
             try: os.remove(tmp)
             except Exception: pass
 
+    def test_jasmine_no_per_source_uses_real_born_even_if_other_instance_placeholder(self):
+        """某台 Emby 的 DateCreated 是全员占位时间（如重建后统一 2026-01-01）时，
+        茉莉号不能按占位时间乱排：两台各自按同账号的真实注册时间编号。"""
+        import sqlite3 as _s, tempfile
+        from app.routers import points as P
+        from app.core import personal as PM
+        tmp = os.path.join(tempfile.gettempdir(), "ep_jasmine_placeholder_%d.db" % os.getpid())
+        try: os.remove(tmp)
+        except Exception: pass
+        users1, users2 = [], []
+        base = 1
+        for i in range(1, 26):
+            day = "2026-10-%02dT0%d:00:00Z" % (min(28, 1 + i), i % 9)
+            users1.append({"Id": "e1_%02d" % i, "Name": "u%02d" % i, "DateCreated": day})
+            users2.append({"Id": "e2_%02d" % i, "Name": "u%02d" % i,
+                           "DateCreated": "2026-01-01T00:00:00Z"})
+        conn = _s.connect(tmp)
+        conn.executescript("""
+        CREATE TABLE users_meta (user_id TEXT PRIMARY KEY, created_at TEXT, jasmine_no TEXT,
+                                 jasmine_custom INTEGER DEFAULT 0);
+        CREATE TABLE point_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT, action TEXT);
+        CREATE TABLE emby_user_links (name_key TEXT, emby1_id TEXT, emby2_id TEXT, primary_id TEXT);
+        """)
+        for i in range(1, 26):
+            a, b = "e1_%02d" % i, "e2_%02d" % i
+            conn.execute("INSERT INTO users_meta VALUES (?,?,?,0)", (a, "", "000999"))
+            conn.execute("INSERT INTO users_meta VALUES (?,?,?,0)", (b, "2026-01-01T08:00:00", "000888"))
+            conn.execute("INSERT INTO emby_user_links VALUES (?,?,?,?)", ("u%02d" % i, a, b, a))
+        conn.execute("INSERT INTO point_logs (user_id, action) VALUES ('e1_03', '更换茉莉号: 000777')")
+        conn.execute("UPDATE users_meta SET jasmine_no='000777', jasmine_custom=1 WHERE user_id='e1_03'")
+        conn.commit()
+        c = conn.cursor()
+        old_get = PM._emby_users_for
+        PM._emby_users_for = lambda w: users1 if int(w) == 1 else users2
+        try:
+            self.assertTrue(PM.born_is_placeholder(2, "2026-01-01T08:00:00"),
+                            "全员同一时刻应识别为占位注册时间")
+            self.assertFalse(PM.born_is_placeholder(1, users1[0]["DateCreated"]))
+            self.assertEqual(P._ensure_jasmine(c, "e1_01"), "000001")
+            self.assertEqual(P._ensure_jasmine(c, "e2_01"), "000001",
+                             "追新台虽然全是占位时间，也要按同账号在常规的真实注册时间编号")
+            self.assertEqual(P._ensure_jasmine(c, "e2_04"), "000004",
+                             "追新台按真实注册顺序连续编号")
+            self.assertEqual(P._ensure_jasmine(c, "e1_04"), "000003",
+                             "常规台 000003 是换过的个性号之外顺延（个性号不占用自动号位）")
+            got = dict(conn.execute("SELECT user_id, jasmine_no FROM users_meta").fetchall())
+            self.assertEqual(got["e1_03"], "000777", "花币换的个性号不能被重排")
+            self.assertEqual(got["e2_03"], "000003", "同账号追新台仍按真实注册顺序拿自动号")
+            self.assertEqual(P._jasmine_peer_ids(c, "e1_01"),
+                             {"e1_%02d" % i for i in range(1, 26)},
+                             "同来源查重只在本台内")
+            self.assertEqual(PM.real_born_for("e2_02", which=2, cur=c),
+                             PM.real_born_for("e1_02", which=1, cur=c),
+                             "占位时间兜底沿用同账号另一台的真实注册时间")
+        finally:
+            PM._emby_users_for = old_get
+            conn.close()
+            try: os.remove(tmp)
+            except Exception: pass
+
     def test_watch_stats_reads_selected_source_playback(self):
         from app.routers import points as P
         from app.core import database as D

@@ -422,14 +422,50 @@ _TITLE_DEFS = [
 ]
 
 
-def _ensure_jasmine(c, uid):
-    """分配茉莉号：按注册时间（users_meta.created_at）排序，不按绑定/首次打开先后。
+def _jasmine_links(c):
+    """从 emby_user_links 得到 {user_id: 来源分组('1' 常规/'2' 追新)} 与同账号另一台 user_id。"""
+    src_of, mate_of = {}, {}
+    try:
+        rows = c.execute("SELECT primary_id, emby1_id, emby2_id FROM emby_user_links").fetchall()
+    except Exception:
+        rows = []
+    for r in rows or []:
+        try:
+            p = str(r[0] or "").strip()
+            a = str(r[1] or "").strip()
+            b = str(r[2] or "").strip()
+        except Exception:
+            continue
+        if a:
+            src_of[a] = "1"
+            if b:
+                mate_of[a] = b
+        if b:
+            src_of[b] = "2"
+            if a:
+                mate_of[b] = a
+        if p and p not in src_of:
+            src_of[p] = "2" if (p == b and p != a) else "1"
+    return src_of, mate_of
 
-    · 以前是谁先产生 users_meta 行（先绑定/先打开个人中心）谁就拿 1 号，
-      后来先注册但晚绑定的老账号反而排在后面；现在每次都按注册时间重排，
-      刚补进 users_meta 的老账号也会回到它应有的顺序。
-    · 花茉莉币更换过的专属号（point_logs 有「更换茉莉号」记录）保持不动，
-      自动编号跳过这些已占用的号码。
+
+def _jasmine_peer_ids(c, uid):
+    """同来源（同台 Emby）的全部用户 id：号码占用只在本台内比较。"""
+    src_of, _mate = _jasmine_links(c)
+    grp = src_of.get(str(uid or ""), "1")
+    peers = {u for u, g in src_of.items() if g == grp}
+    return peers | {str(uid)}
+
+
+def _ensure_jasmine(c, uid):
+    """分配茉莉号：按各台 Emby 的真实注册时间（DateCreated）排序编号。
+
+    · 不按谁先产生 users_meta 行（先绑定 / 先打开个人中心）排；
+    · 常规、追新各自一套从 000001 起的连续编号（茉莉号按来源独立）；
+    · 某台 DateCreated 若被重建 / 导入写成全员同一个占位时间（例如
+      2026-01-01T00:00:00Z），不参与排序，改用同账号另一台的真实注册时间；
+    · 花茉莉币更换过的专属号（jasmine_custom / 历史换号流水）保持不动，
+      本台的自动编号跳过这些已占用的号码。
     """
     try:
         c.execute("SELECT user_id, jasmine_no, created_at, jasmine_custom FROM users_meta")
@@ -454,8 +490,56 @@ def _ensure_jasmine(c, uid):
     except Exception:
         custom_log = set()
 
-    reserved = set()
-    items = []
+    src_of, mate_of = _jasmine_links(c)
+    try:
+        born_maps = {"1": _personal.born_map(1), "2": _personal.born_map(2)}
+        ph_sets = {"1": _personal.placeholder_born_stamps(1),
+                   "2": _personal.placeholder_born_stamps(2)}
+    except Exception:
+        born_maps, ph_sets = {"1": {}, "2": {}}, {"1": set(), "2": set()}
+
+    def _nk(v):
+        return str(v or "").strip()[:19].replace("T", " ")
+
+    raw_cr = {}
+    for r in rows:
+        u = str(_f(r, "user_id", 0) or "")
+        if u:
+            raw_cr[u] = str(_f(r, "created_at", 2) or "").strip()
+
+    # 同一台里被大批账号共用的 created_at 也按占位处理（接口拿不到真实时间时的兜底）
+    row_ph = {}
+    groups_u = {}
+    for u in raw_cr:
+        groups_u.setdefault(src_of.get(u, "1"), []).append(u)
+    for grp, us in groups_u.items():
+        from collections import Counter as _C
+        cnt = _C(_nk(raw_cr.get(x)) for x in us if _nk(raw_cr.get(x)))
+        row_ph[grp] = {k for k, n in cnt.items() if n >= 20 and n >= len(us) * 0.2}
+
+    def _born_key(u, grp):
+        """该行参与排序的注册时间：本台真实时间 → 同账号另一台真实时间 → 本行记录。"""
+        for grp_try, uid_try in ((grp, u),):
+            b = born_maps.get(grp_try, {}).get(uid_try, "")
+            if b:
+                return _nk(b)
+        mate = mate_of.get(u)
+        if mate:
+            mg = src_of.get(mate, "1")
+            b = born_maps.get(mg, {}).get(mate, "")
+            if b:
+                return _nk(b)
+            cr = raw_cr.get(mate, "")
+            ncr = _nk(cr)
+            if ncr and ncr not in row_ph.get(mg, set()) and ncr not in ph_sets.get(mg, set()):
+                return ncr
+        ncr = _nk(raw_cr.get(u, ""))
+        if ncr and ncr not in row_ph.get(grp, set()) and ncr not in ph_sets.get(grp, set()):
+            return ncr
+        return ""
+
+    reserved = {}   # grp -> set(自定义号)
+    groups = {}     # grp -> [(u, key, old)]
     by_uid = {}
     for r in rows:
         u = str(_f(r, "user_id", 0) or "")
@@ -467,27 +551,31 @@ def _ensure_jasmine(c, uid):
         except Exception:
             jnum = None
         by_uid[u] = jnum
+        grp = src_of.get(u, "1")
         is_custom = bool(_f(r, "jasmine_custom", 3)) or (u in custom_log)
         if is_custom and jnum is not None:
-            reserved.add(jnum)
+            reserved.setdefault(grp, set()).add(jnum)
             continue
-        cr = str(_f(r, "created_at", 2) or "").strip()
-        cr_key = cr[:19].replace("T", " ") if cr else "9999-12-31 23:59:59"
-        items.append((cr_key, u, jnum))
+        groups.setdefault(grp, []).append((u, _born_key(u, grp), jnum))
 
-    items.sort(key=lambda x: (x[0], x[1]))
-    nxt = 1
-    for _cr, u, old in items:
-        while nxt in reserved:
+    for grp, items in groups.items():
+        items.sort(key=lambda x: (x[1] or "9999-12-31 23:59:59", x[0]))
+        rsv = reserved.setdefault(grp, set())
+        nxt = 1
+        for u, _key, old in items:
+            while nxt in rsv:
+                nxt += 1
+            cur = nxt
+            if old != cur:
+                c.execute("UPDATE users_meta SET jasmine_no = ? WHERE user_id = ?", ("%06d" % cur, u))
+            by_uid[u] = cur
             nxt += 1
-        cur = nxt
-        if old != cur:
-            c.execute("UPDATE users_meta SET jasmine_no = ? WHERE user_id = ?", ("%06d" % cur, u))
-        by_uid[u] = cur
-        nxt += 1
-    num = by_uid.get(uid)
+
+    num = by_uid.get(str(uid or ""))
     if num is None:
-        num = next((x for x in range(1, len(reserved) + 2) if x not in reserved), 1)
+        grp = src_of.get(str(uid or ""), "1")
+        rsv = reserved.get(grp, set())
+        num = next((x for x in range(1, len(rsv) + 2) if x not in rsv), 1)
     return "%06d" % num
 
 
@@ -547,11 +635,18 @@ def _identity_payload(uid, use_cache=True, which=1, raw_uid="", name=""):
         _personal.ensure_row(uid, canonical=canonical, cur=c, name=name, which=which)
     except Exception:
         pass
-    # 创建时间取该台 Emby 真实建号时间（历史沿用别台的会被校正）
+    # 创建时间取该台 Emby 真实建号时间（历史沿用别台的会被校正）；
+    # 该台 DateCreated 是重建/导入占位时间时，沿用同账号另一台的真实注册时间
     try:
-        _born, _bw = _personal.emby_born_of(uid, which=which, name=name)
+        _born = _personal.real_born_for(uid, which=which, name=name, cur=c)
         if _born:
             c.execute("UPDATE users_meta SET created_at = ? WHERE user_id = ?", (_born, uid))
+        else:
+            c.execute("SELECT created_at FROM users_meta WHERE user_id = ?", (uid,))
+            _r0 = c.fetchone()
+            _cr0 = str((_r0[0] if _r0 else "") or "")
+            if _cr0 and _personal.born_is_placeholder(which, _cr0):
+                c.execute("UPDATE users_meta SET created_at = '' WHERE user_id = ?", (uid,))
     except Exception:
         pass
     no = _ensure_jasmine(c, uid)
@@ -573,7 +668,9 @@ def _identity_payload(uid, use_cache=True, which=1, raw_uid="", name=""):
         su = _ms.source_user(which, raw_uid, name)
         src_created = str((su or {}).get("DateCreated") or "")
         if src_created:
-            src_days = _days_since(src_created)
+            _sb = _personal.born_str({"DateCreated": src_created})
+            if not _personal.born_is_placeholder(which, _sb):
+                src_days = _days_since(src_created)
     except Exception:
         src_days = None
     join_days = meta_days if meta_days > 0 else (src_days if src_days is not None else 0)
@@ -682,8 +779,11 @@ async def check_jasmine_no(request: Request):
         elif v == cur_no:
             code, msg = "current", "这已经是你的当前号码"
         else:
-            # 茉莉号按来源独立：本台自己的号与别台不同，占用查重仍全局唯一
-            c.execute("SELECT 1 FROM users_meta WHERE jasmine_no = ? AND user_id != ?", (v, uid))
+            # 茉莉号按来源独立：每台一套编号，占用查重只在本台内比较
+            _peers = _jasmine_peer_ids(c, uid)
+            _pq = ",".join("?" for _ in _peers)
+            c.execute("SELECT 1 FROM users_meta WHERE jasmine_no = ? AND user_id != ? AND user_id IN (%s)" % _pq,
+                      (v, uid, *sorted(_peers)))
             if c.fetchone():
                 code, msg = "taken", "该号码已被占用，换一个试试"
             elif _is_pretty_no(v):
@@ -712,7 +812,10 @@ async def change_jasmine_no(request: Request):
             conn.close(); return {"status": "error", "message": "号码需为 4–8 位纯数字"}
         if v == cur_no:
             conn.close(); return {"status": "error", "message": "这已经是你的当前号码"}
-        c.execute("SELECT 1 FROM users_meta WHERE jasmine_no = ? AND user_id != ?", (v, uid))
+        _peers = _jasmine_peer_ids(c, uid)
+        _pq = ",".join("?" for _ in _peers)
+        c.execute("SELECT 1 FROM users_meta WHERE jasmine_no = ? AND user_id != ? AND user_id IN (%s)" % _pq,
+                  (v, uid, *sorted(_peers)))
         if c.fetchone():
             conn.close(); return {"status": "error", "message": "该号码已被占用，换一个试试"}
         if _is_pretty_no(v):
