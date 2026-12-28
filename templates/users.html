@@ -1207,6 +1207,10 @@ function renderUsers() {
         const remarkTag = remarkVal ? `<span class="pv-tag soft xs" title="${escHtml(remarkVal)}">${escHtml(remarkVal)}</span>` : '';
         const handle = u.TgUsername ? ('@' + u.TgUsername)
             : (u.TgChatId ? (u.TgFirstName || (u.TgSyncedAt ? '未设用户名' : '已绑定 TG')) : '未绑定 TG');
+        // 用户列表展示 Telegram 数字 ID（tg_bindings.chat_id），未绑定则不占位
+        const tgIdTag = u.TgChatId
+            ? `<span class="sep">·</span><span class="mono" title="Telegram 数字 ID">TG ID ${escHtml(u.TgChatId)}</span>`
+            : '';
         const expTxt = u.ExpireDate || (u.LastLoginDate ? '永久有效' : '—');
         const expMut = !u.ExpireDate && !u.LastLoginDate;
         const _pid = _pw === 2 ? (u.Emby2Id || u.Id) : (u.Emby1Id || u.Id);
@@ -1229,7 +1233,7 @@ function renderUsers() {
                     ${avatarTag}
                     <div class="min-w-0">
                         <div class="pv-u-name">${escHtml(u.Name)} ${boundTag} ${vipTag} ${adminTag}</div>
-                        <div class="pv-u-sub"><span>${escHtml(handle)}</span><span class="sep">·</span><span class="mono">ID ${escHtml(u.Id)}</span>${remarkTag}</div>
+                        <div class="pv-u-sub"><span>${escHtml(handle)}</span>${tgIdTag}${remarkTag}</div>
                     </div>
                 </div>
                 <span class="pv-u-exp${expMut ? ' mut' : ''}">${expTxt}</span>

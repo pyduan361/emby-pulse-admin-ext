@@ -14523,3 +14523,28 @@ class MemberSidebarNavTest(unittest.TestCase):
         self.assertIn('class="p-side-link{% if _cur_path == it.url %} active{% endif %}"', layout)
         self.assertIn("toggleSideGroup('{{ g.key }}')", layout)
         self.assertIn("data-group=\"{{ g.key }}\"", layout)
+
+
+class UsersListShowsTgIdTest(unittest.TestCase):
+    """用户管理列表：副标题显示用户的 Telegram 数字 ID（tg_bindings.chat_id），不再显示 Emby 哈希 ID。"""
+
+    def _read(self, *parts):
+        with open(os.path.join(APP_ROOT, *parts), encoding="utf-8") as f:
+            return f.read()
+
+    def test_list_row_uses_tg_chat_id_instead_of_emby_id(self):
+        tpl = self._read("templates", "users.html")
+        # 行内副标题改为 TG ID 片段
+        self.assertIn("const tgIdTag = u.TgChatId", tpl)
+        self.assertIn('TG ID ${escHtml(u.TgChatId)}', tpl)
+        self.assertIn('<div class="pv-u-sub"><span>${escHtml(handle)}</span>${tgIdTag}${remarkTag}</div>', tpl)
+        # 旧的 Emby 哈希 ID 不再出现在列表行里
+        self.assertNotIn('<span class="mono">ID ${escHtml(u.Id)}</span>', tpl)
+        # 未绑定用户没有 TG ID，不渲染该片段（避免出现空「TG ID」）
+        seg = tpl[tpl.index("const tgIdTag = u.TgChatId"):tpl.index("const expTxt")]
+        self.assertIn(": '';", seg)
+
+    def test_api_exposes_tg_chat_id_for_list(self):
+        api = self._read("app", "routers", "users.py")
+        self.assertIn('"TgChatId": tg.get(\'chat_id\'),', api)
+        self.assertIn("SELECT chat_id, user_id, username, bound_at, tg_username, tg_first_name, tg_synced_at FROM tg_bindings", api)
