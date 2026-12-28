@@ -41,7 +41,7 @@ def _cached_call(key, ttl, fn):
 
 
 def ensure_db_schema():
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=15)
     c = conn.cursor()
     c.execute("PRAGMA table_info(media_requests)")
     cols = c.fetchall()
@@ -125,7 +125,7 @@ def ensure_db_schema():
 ensure_db_schema()
 
 def execute_sql(query, params=()):
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=15)
     c = conn.cursor()
     try:
         c.execute(query, params)
@@ -877,7 +877,7 @@ async def submit_media_request(request: Request):
         except Exception as e:
             logger.warning(f"[求片] 片库查重异常（放行）: {e}")
 
-        conn = sqlite3.connect(DB_PATH)
+        conn = sqlite3.connect(DB_PATH, timeout=15)
         c = conn.cursor()
         
         c.execute("SELECT value FROM point_config WHERE key = 'enable_req_cost'")
@@ -977,7 +977,7 @@ def get_my_requests(request: Request):
     if not user: return {"status": "error", "message": "未登录"}
     uid, _canon, _which = _member_data(request, user)
     shared_id = _canon or uid  # 求片记录账号通用
-    conn = sqlite3.connect(DB_PATH); c = conn.cursor()
+    conn = sqlite3.connect(DB_PATH, timeout=15); c = conn.cursor()
     query = "SELECT m.tmdb_id, m.title, m.year, m.poster_path, m.status, m.season, m.media_type, r.requested_at, m.reject_reason FROM request_users r JOIN media_requests m ON r.tmdb_id = m.tmdb_id AND r.season = m.season WHERE r.user_id = ? ORDER BY r.requested_at DESC"
     c.execute(query, (shared_id,))
     rows = c.fetchall()
@@ -1139,7 +1139,7 @@ async def app_submit_request(request: Request):
         except Exception as e:
             logger.warning(f"[求片] 片库查重异常（放行）: {e}")
 
-        conn = sqlite3.connect(DB_PATH); c = conn.cursor()
+        conn = sqlite3.connect(DB_PATH, timeout=15); c = conn.cursor()
         cost = 5
         c.execute("SELECT value FROM point_config WHERE key = 'req_form_cost'")
         cf = c.fetchone()
@@ -1228,7 +1228,7 @@ async def app_submit_request(request: Request):
 def _app_req_all_scope(uid: str = ""):
     """管理员账号在求片页切「全站求片」时用的全站列表（字段与会员端「我的求片」一致）。"""
     try:
-        conn = sqlite3.connect(DB_PATH); conn.row_factory = sqlite3.Row; c = conn.cursor()
+        conn = sqlite3.connect(DB_PATH, timeout=15); conn.row_factory = sqlite3.Row; c = conn.cursor()
         c.execute(
             "SELECT m.tmdb_id, m.media_type, m.title, COALESCE(m.season, 0) AS season, "
             "COALESCE(m.status, 0) AS status, COALESCE(m.poster_path, '') AS poster_path, "
@@ -1292,7 +1292,7 @@ def get_app_my_requests(request: Request, scope: str = "mine"):
             return {"status": "error", "message": "无权查看全站求片"}
         return _app_req_all_scope(shared_id)
     try:
-        conn = sqlite3.connect(DB_PATH); conn.row_factory = sqlite3.Row; c = conn.cursor()
+        conn = sqlite3.connect(DB_PATH, timeout=15); conn.row_factory = sqlite3.Row; c = conn.cursor()
         c.execute(
             "SELECT a.tmdb_id AS id, a.title, a.type, a.note, a.created_at, COALESCE(a.season, 0) AS season, "
             "COALESCE(m.status, 0) AS status, COALESCE(m.poster_path, '') AS poster_path, "
@@ -1412,7 +1412,7 @@ def get_app_my_requests(request: Request, scope: str = "mine"):
         resp = {"status": "success", "data": result, "total": len(result), "scope": "mine"}
         if is_admin:
             try:
-                conn2 = sqlite3.connect(DB_PATH); c2 = conn2.cursor()
+                conn2 = sqlite3.connect(DB_PATH, timeout=15); c2 = conn2.cursor()
                 c2.execute("SELECT COUNT(DISTINCT tmdb_id || ':' || COALESCE(season, 0)) FROM media_requests")
                 all_cnt = int(c2.fetchone()[0] or 0); conn2.close()
             except Exception:
@@ -1444,7 +1444,7 @@ def get_hot_requests(request: Request, limit: str = "6"):
 
     def _work():
         try:
-            conn = sqlite3.connect(DB_PATH); conn.row_factory = sqlite3.Row; c = conn.cursor()
+            conn = sqlite3.connect(DB_PATH, timeout=15); conn.row_factory = sqlite3.Row; c = conn.cursor()
             c.execute("SELECT tmdb_id, season, title, year, poster_path, media_type, rating, genre FROM media_requests ORDER BY created_at DESC LIMIT 400")
             mrows = c.fetchall()
             c.execute("SELECT tmdb_id, season, COUNT(DISTINCT user_id) AS cnt FROM request_users GROUP BY tmdb_id, season")
@@ -1492,7 +1492,7 @@ async def want_media_request(request: Request):
         tmdb_id = int(data.get("tmdb_id") or 0); season = int(data.get("season") or 0)
         title = data.get("title") or ""
         if tmdb_id <= 0: return {"status": "error", "message": "缺少片名 id"}
-        conn = sqlite3.connect(DB_PATH); c = conn.cursor()
+        conn = sqlite3.connect(DB_PATH, timeout=15); c = conn.cursor()
         c.execute("SELECT 1 FROM req_wants WHERE tmdb_id = ? AND season = ? AND user_id = ?", (tmdb_id, season, shared_id))
         exists = bool(c.fetchone())
         if exists:
@@ -1585,7 +1585,7 @@ def _req_episode_progress(tmdb_id, media_type, season=0):
 
 
 @router.get("/api/manage/requests")
-def get_all_requests(request: Request):
+def get_all_requests(request: Request, page: int = 0, limit: int = 0):
     if not request.session.get("user"): return {"status": "error", "message": "无权访问"}
     # 当前登录管理员（同时也有 req_user）的 Emby 用户 ID，用于区分「我的求片 / 全站求片」
     cur_uid = ""
@@ -1594,7 +1594,7 @@ def get_all_requests(request: Request):
     if not cur_uid:
         u = request.session.get("user") or {}
         cur_uid = str(u.get("id") or u.get("Id") or "")
-    conn = sqlite3.connect(DB_PATH); c = conn.cursor()
+    conn = sqlite3.connect(DB_PATH, timeout=15); c = conn.cursor()
     query = "SELECT m.tmdb_id, m.media_type, m.title, m.year, m.poster_path, m.status, m.season, m.created_at, COUNT(r.user_id) as cnt, GROUP_CONCAT(COALESCE(r.username, '系统用户'), ', ') as users, m.reject_reason, GROUP_CONCAT(r.user_id, '|') as uids FROM media_requests m LEFT JOIN request_users r ON m.tmdb_id = r.tmdb_id AND m.season = r.season GROUP BY m.tmdb_id, m.season ORDER BY m.status ASC, m.created_at DESC"
     c.execute(query)
     rows = c.fetchall()
@@ -1607,12 +1607,23 @@ def get_all_requests(request: Request):
         if r[1] == 'tv' and int(r[5] or 0) == 2:
             ep_done, ep_total = _req_episode_progress(r[0], r[1], r[6])
         ids = [x for x in str(r[11] or "").split("|") if x]
-        results.append({"tmdb_id": r[0], "media_type": r[1], "title": base_title + (f" 第 {r[6]} 季" if r[1]=='tv' else ""),
+        results.append({"tmdb_id": r[0], "media_type": r[1], "title": base_title + (f" 第 {r[6]} 季" if r[1]=='tv' and int(r[6] or 0) > 0 else ""),
                         "base_title": base_title, "year": r[3], "poster_path": r[4], "status": r[5], "season": r[6],
                         "created_at": r[7], "request_count": r[8], "requested_by": r[9], "reject_reason": r[10],
                         "ep_done": ep_done, "ep_total": ep_total,
                         "requester_ids": ids, "mine": bool(cur_uid and cur_uid in ids)})
-    return {"status": "success", "data": results, "current_user_id": cur_uid}
+    total = len(results)
+    if page and page > 0:
+        limit = max(1, min(200, int(limit or 20)))
+        start_idx = (int(page) - 1) * limit
+        page_results = results[start_idx:start_idx + limit]
+    else:
+        limit = total or 1
+        page = 1
+        page_results = results
+    return {"status": "success", "data": page_results, "current_user_id": cur_uid,
+            "pagination": {"page": int(page), "limit": int(limit), "total": total,
+                           "total_pages": (total + limit - 1) // limit if total else 0}}
 
 @router.post("/api/manage/requests/batch")
 def batch_manage_action(data: BulkAdminActionModel, request: Request):
@@ -1681,7 +1692,7 @@ def manage_request_action(data: AdminActionModel, request: Request):
 def get_pending_notify(request: Request):
     if not request.session.get("user"): return {"status": "error"}
     try:
-        conn = sqlite3.connect(DB_PATH); conn.row_factory = sqlite3.Row; c = conn.cursor()
+        conn = sqlite3.connect(DB_PATH, timeout=15); conn.row_factory = sqlite3.Row; c = conn.cursor()
         
         c.execute("SELECT COUNT(*) as cnt FROM media_requests WHERE status = 0")
         req_count = (c.fetchone() or {'cnt': 0})['cnt']
@@ -1743,7 +1754,7 @@ def submit_feedback(data: FeedbackSubmitModel, request: Request):
         actual_poster = f"{base_url}{actual_poster}"
         
     if not actual_poster or 'undefined' in actual_poster:
-        conn = sqlite3.connect(DB_PATH); c = conn.cursor()
+        conn = sqlite3.connect(DB_PATH, timeout=15); c = conn.cursor()
         c.execute("SELECT poster_path FROM media_requests WHERE ? LIKE title || '%' LIMIT 1", (data.item_name,))
         r = c.fetchone()
         if r and r[0]: actual_poster = r[0]
@@ -1751,7 +1762,7 @@ def submit_feedback(data: FeedbackSubmitModel, request: Request):
         
     if not actual_poster or 'undefined' in actual_poster: actual_poster = ""
 
-    conn = sqlite3.connect(DB_PATH); c = conn.cursor()
+    conn = sqlite3.connect(DB_PATH, timeout=15); c = conn.cursor()
     c.execute("INSERT INTO media_feedback (item_name, user_id, username, issue_type, description, poster_path) VALUES (?, ?, ?, ?, ?, ?)",
               (data.item_name, shared_id, uname, data.issue_type, data.description, actual_poster))
     feed_id = c.lastrowid
@@ -1791,27 +1802,38 @@ def get_my_feedback(request: Request):
     if not user: return {"status": "error", "message": "未登录"}
     uid, _canon, _which = _member_data(request, user)
     shared_id = _canon or uid
-    conn = sqlite3.connect(DB_PATH); c = conn.cursor()
+    conn = sqlite3.connect(DB_PATH, timeout=15); c = conn.cursor()
     c.execute("SELECT id, item_name, issue_type, description, status, created_at FROM media_feedback WHERE user_id = ? ORDER BY created_at DESC", (shared_id,))
     rows = c.fetchall(); conn.close()
     results = [{"id": r[0], "item_name": r[1], "issue_type": r[2], "description": r[3], "status": r[4], "created_at": r[5]} for r in rows]
     return {"status": "success", "data": results}
 
 @router.get("/api/manage/feedback")
-def get_all_feedback(request: Request):
+def get_all_feedback(request: Request, page: int = 0, limit: int = 0):
     if not request.session.get("user"): return {"status": "error"}
-    conn = sqlite3.connect(DB_PATH); c = conn.cursor()
+    conn = sqlite3.connect(DB_PATH, timeout=15); c = conn.cursor()
     c.execute("SELECT id, item_name, username, issue_type, description, status, created_at FROM media_feedback ORDER BY status ASC, created_at DESC")
     rows = c.fetchall(); conn.close()
     results = [{"id": r[0], "item_name": r[1], "username": r[2], "issue_type": r[3], "description": r[4], "status": r[5], "created_at": r[6]} for r in rows]
-    return {"status": "success", "data": results}
+    total = len(results)
+    if page and page > 0:
+        limit = max(1, min(200, int(limit or 20)))
+        start_idx = (int(page) - 1) * limit
+        page_results = results[start_idx:start_idx + limit]
+    else:
+        limit = total or 1
+        page = 1
+        page_results = results
+    return {"status": "success", "data": page_results,
+            "pagination": {"page": int(page), "limit": int(limit), "total": total,
+                           "total_pages": (total + limit - 1) // limit if total else 0}}
 
 @router.post("/api/manage/feedback/action")
 def manage_feedback_action(data: FeedbackActionModel, request: Request):
     if not request.session.get("user"): return {"status": "error"}
     status_map = {"fix": 1, "done": 2, "reject": 3, "delete": -1}
     st = status_map.get(data.action, 0)
-    conn = sqlite3.connect(DB_PATH); c = conn.cursor()
+    conn = sqlite3.connect(DB_PATH, timeout=15); c = conn.cursor()
     if st == -1: c.execute("DELETE FROM media_feedback WHERE id = ?", (data.id,))
     else: c.execute("UPDATE media_feedback SET status = ? WHERE id = ?", (st, data.id))
     conn.commit(); conn.close()
@@ -1822,7 +1844,7 @@ def batch_feedback_action(data: BulkFeedbackActionModel, request: Request):
     if not request.session.get("user"): return {"status": "error"}
     status_map = {"fix": 1, "done": 2, "reject": 3, "delete": -1}
     st = status_map.get(data.action, 0)
-    conn = sqlite3.connect(DB_PATH); c = conn.cursor()
+    conn = sqlite3.connect(DB_PATH, timeout=15); c = conn.cursor()
     for fid in data.items:
         if st == -1: c.execute("DELETE FROM media_feedback WHERE id = ?", (fid,))
         else: c.execute("UPDATE media_feedback SET status = ? WHERE id = ?", (st, fid))

@@ -96,7 +96,7 @@ COMMON_TASK_DICT = {
 # ==========================================
 def ensure_task_config_schema():
     try:
-        conn = sqlite3.connect(DB_PATH)
+        conn = sqlite3.connect(DB_PATH, timeout=15)
         c = conn.cursor()
         c.execute('''CREATE TABLE IF NOT EXISTS task_config (key TEXT PRIMARY KEY, value TEXT)''')
         c.execute("INSERT OR IGNORE INTO task_config (key, value) VALUES ('enable_notify', '1')")
@@ -113,7 +113,7 @@ class TaskConfigModel(BaseModel):
 async def get_task_config(request: Request):
     if not request.session.get("user"): return {"status": "error"}
     try:
-        conn = sqlite3.connect(DB_PATH)
+        conn = sqlite3.connect(DB_PATH, timeout=15)
         c = conn.cursor()
         row = c.execute("SELECT value FROM task_config WHERE key = 'enable_notify'").fetchone()
         conn.close()
@@ -125,7 +125,7 @@ async def set_task_config(data: TaskConfigModel, request: Request):
     if not request.session.get("user"): return {"status": "error"}
     try:
         val = '1' if data.enable_notify else '0'
-        conn = sqlite3.connect(DB_PATH)
+        conn = sqlite3.connect(DB_PATH, timeout=15)
         c = conn.cursor()
         c.execute("INSERT OR REPLACE INTO task_config (key, value) VALUES ('enable_notify', ?)", (val,))
         conn.commit()
@@ -170,7 +170,7 @@ async def poll_emby_tasks():
                                 # 🔥 检查是否开启了推送开关
                                 notify_enabled = True
                                 try:
-                                    conn = sqlite3.connect(DB_PATH)
+                                    conn = sqlite3.connect(DB_PATH, timeout=15)
                                     c = conn.cursor()
                                     row = c.execute("SELECT value FROM task_config WHERE key = 'enable_notify'").fetchone()
                                     if row and row[0] == '0': notify_enabled = False
@@ -212,7 +212,7 @@ async def start_task_poller():
 # ==========================================
 def ensure_task_translation_schema():
     try:
-        conn = sqlite3.connect(DB_PATH)
+        conn = sqlite3.connect(DB_PATH, timeout=15)
         c = conn.cursor()
         c.execute('''CREATE TABLE IF NOT EXISTS task_translations (
                         original_name TEXT PRIMARY KEY,

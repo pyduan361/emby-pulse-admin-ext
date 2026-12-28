@@ -5,17 +5,35 @@ import sqlite3
 from app.core.database import DB_PATH
 import requests
 
+import time
+import concurrent.futures
+
 router = APIRouter(prefix="/api/notify_rules", tags=["Notification Rules"])
 
+_USERS_CACHE = {"ts": 0.0, "key": "", "data": None, "lock": __import__("threading").Lock()}
+
+
 @router.get("/users")
-async def get_emby_users():
+def get_emby_users():
     key = cfg.get("emby_api_key"); host = cfg.get("emby_host")
     if not key or not host: return {"success": False, "data": []}
+    cache_key = f"{host}|{key}"
+    now = time.time()
+    with _USERS_CACHE["lock"]:
+        if _USERS_CACHE["data"] is not None and _USERS_CACHE["key"] == cache_key and now - _USERS_CACHE["ts"] < 60:
+            return {"success": True, "data": _USERS_CACHE["data"], "cached": True}
     try:
-        res = requests.get(f"{host}/emby/Users?api_key={key}", timeout=5)
+        res = requests.get(f"{host}/emby/Users?api_key={key}", timeout=3)
         if res.status_code == 200:
-            return {"success": True, "data": [{"id": u["Id"], "name": u["Name"]} for u in res.json()]}
-    except: pass
+            data = [{"id": u["Id"], "name": u["Name"]} for u in res.json()]
+            with _USERS_CACHE["lock"]:
+                _USERS_CACHE.update({"ts": time.time(), "key": cache_key, "data": data})
+            return {"success": True, "data": data}
+    except Exception:
+        pass
+    with _USERS_CACHE["lock"]:
+        if _USERS_CACHE["data"] is not None and _USERS_CACHE["key"] == cache_key:
+            return {"success": True, "data": _USERS_CACHE["data"], "stale": True}
     return {"success": False, "data": []}
 
 @router.get("/mutes")
@@ -38,7 +56,7 @@ async def save_mutes(req: Request):
     login_users = data.get("login", [])
     
     try:
-        conn = sqlite3.connect(DB_PATH)
+        conn = sqlite3.connect(DB_PATH, timeout=15)
         c = conn.cursor()
         c.execute("DELETE FROM notify_mutes")
         

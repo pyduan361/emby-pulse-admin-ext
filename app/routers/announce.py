@@ -80,11 +80,23 @@ def api_active(limit: int = 0):
 
 
 @router.get("/api/announce/list")
-def api_list(request: Request):
+def api_list(request: Request, page: int = 0, limit: int = 0):
     if not _admin(request):
         return {"status": "error", "message": "未登录"}
     rows = query_db("SELECT * FROM announcements ORDER BY pinned DESC, created_at DESC LIMIT 200") or []
-    return {"status": "success", "data": [dict(r) for r in rows]}
+    all_rows = [dict(r) for r in rows]
+    total = len(all_rows)
+    if page and page > 0:
+        ps = max(1, min(100, int(limit or 10)))
+        start = (int(page) - 1) * ps
+        data = all_rows[start:start + ps]
+    else:
+        ps = total or 1
+        page = 1
+        data = all_rows
+    return {"status": "success", "data": data,
+            "pagination": {"page": int(page), "limit": int(ps), "total": total,
+                           "total_pages": (total + ps - 1) // ps if total else 0}}
 
 
 @router.post("/api/announce/save")

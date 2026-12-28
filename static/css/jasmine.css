@@ -795,3 +795,120 @@ html.dark #bottom-sheet { background: rgba(26, 30, 23, .95) !important; }
 @media (prefers-reduced-motion: reduce) {
     .apple-card, .p-card, .p-kpi { transition: none !important; transform: none !important; }
 }
+
+/* ==========================================================================
+   可读性强化层（jasmine 在 pulse 之后加载，但 pulse 的 .p-page-head .x 双类选择器
+   特异性更高，会把纸感页头的深墨字压回白字 —— 这里用 html 前缀提升特异性统一收回）
+   ========================================================================== */
+html .p-page-head, html .lt-head, html .p-head { background: transparent !important; color: var(--j-ink) !important; }
+html .p-page-head .p-page-title,
+html .lt-head .p-page-title,
+html .p-head h1, html .p-head h2 { color: var(--j-ink) !important; }
+html .p-page-head .p-page-title i, html .lt-head .p-page-title i { color: var(--j-amber) !important; }
+html .p-page-head .p-page-desc,
+html .lt-head .p-page-desc,
+html .p-head p,
+html .p-head [class*="text-gray-500"],
+html .p-head [class*="text-gray-400"],
+html .p-head [class*="text-gray-300"] { color: var(--j-ink-3) !important; }
+html .p-head [class*="text-gray-900"], html .p-head [class*="text-gray-800"] { color: var(--j-ink) !important; }
+html .p-head [class*="text-gray-700"], html .p-head [class*="text-gray-600"] { color: var(--j-ink-2) !important; }
+html .p-head button[class*="text-gray-500"] { color: var(--j-ink-2) !important; }
+html .p-head .lt-fresh { color: var(--j-ink-3) !important; }
+html .p-page-head .p-seg, html .lt-head .p-seg, html .p-head .p-seg {
+    background: var(--j-paper-deep) !important;
+    border-color: rgba(78, 96, 80, .14) !important;
+}
+html .p-page-head .p-seg-item, html .lt-head .p-seg-item, html .p-head .p-seg-item { color: var(--j-ink-3) !important; }
+html .p-page-head .p-seg-item.active, html .lt-head .p-seg-item.active, html .p-head .p-seg-item.active {
+    background: var(--j-ink-grad) !important;
+    color: #FBF7EE !important;
+}
+html .p-page-head .p-btn-ghost, html .lt-head .p-btn-ghost, html .p-head .p-btn-ghost,
+html .p-head button[class*="bg-white"], html .p-head button[class*="bg-gray-100"],
+html .p-head a[class*="bg-white"], html .p-head a[class*="bg-gray-100"] {
+    background: rgba(253, 251, 244, .82) !important;
+    border-color: var(--j-line-strong) !important;
+    color: var(--j-ink) !important;
+}
+html .p-page-head .p-btn-primary, html .lt-head .p-btn-primary, html .p-head .p-btn-primary,
+html .p-head button[class*="bg-brand-500"], html .p-head button[class*="bg-brand-600"] {
+    background: var(--j-ink-grad) !important;
+    color: #FBF7EE !important;
+}
+html .p-head [class*="w-12"][class*="h-12"], html .p-head [class*="rounded-[14px]"] {
+    background: var(--j-ink-grad) !important;
+    color: #E9CC96 !important;
+}
+
+/* 侧栏署名与分组标题：10.5px/#979E94 对比过低，放大并加深 */
+.p-brand-sub { font-size: 11px !important; color: var(--j-ink-3) !important; letter-spacing: .12em; }
+.p-side-group-btn { font-size: 12px !important; color: var(--j-ink-3) !important; letter-spacing: .12em; }
+.p-side-search button { color: var(--j-ink-3); font-size: 13px; }
+.p-crumb-root { color: var(--j-ink-3); }
+
+/* 过小的辅助字号统一抬到可读下限 */
+[class*="text-[9px]"] { font-size: 11px !important; }
+[class*="text-[10px]"] { font-size: 11.5px !important; }
+[class*="text-[10.5px]"] { font-size: 11.5px !important; }
+[class*="text-[11px]"] { font-size: 12px !important; }
+[class*="text-[11.5px]"] { font-size: 12px !important; }
+
+/* 求片管理 / 播放报表头图回收为纸感标题区（与 .p-head 同一视觉语言） */
+body .rq-hero,
+body .pr-hero,
+body .pr-hero.pr-hero-admin {
+    background: transparent !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    margin: 0 0 12px !important;
+    padding: 4px 2px 8px !important;
+    color: var(--j-ink) !important;
+    position: relative;
+    overflow: visible !important;
+}
+body .rq-hero h2,
+body .pr-hero h1 {
+    color: var(--j-ink) !important;
+    font-family: var(--j-serif) !important;
+    font-weight: 900 !important;
+    font-size: 30px !important;
+    letter-spacing: .01em;
+    line-height: 1.15;
+}
+body .rq-hero p,
+body .pr-hero p { color: var(--j-ink-3) !important; }
+body .rq-scope,
+body .rq-tabs,
+body .pr-hero .p-seg {
+    background: var(--j-paper-deep) !important;
+    border: 1px solid rgba(78, 96, 80, .14) !important;
+    border-radius: 999px !important;
+}
+body .rq-scope-btn,
+body .rq-tab,
+body .pr-hero .pr-chip {
+    background: transparent !important;
+    color: var(--j-ink-3) !important;
+    border: none !important;
+    box-shadow: none !important;
+    font-size: 13px !important;
+    font-weight: 600 !important;
+    padding: 8px 14px !important;
+    border-radius: 999px !important;
+}
+body .pr-hero .pr-chip { border: 1px solid rgba(78, 96, 80, .14) !important; }
+body .rq-scope-btn.on,
+body .rq-tab.on,
+body .pr-hero .pr-chip.active {
+    background: var(--j-ink-grad) !important;
+    color: #FBF7EE !important;
+    box-shadow: var(--j-shadow-ink) !important;
+    border-color: transparent !important;
+}
+body .pr-hero-btn {
+    background: rgba(253, 251, 244, .82) !important;
+    border-color: var(--j-line-strong) !important;
+    color: var(--j-ink) !important;
+}
+body .rq-tab em, body .rq-scope-btn em { font-size: 11.5px !important; opacity: .85; }

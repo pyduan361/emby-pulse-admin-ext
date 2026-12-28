@@ -21,7 +21,7 @@ router = APIRouter()
 
 def ensure_blacklist_schema():
     try:
-        conn = sqlite3.connect(DB_PATH)
+        conn = sqlite3.connect(DB_PATH, timeout=15)
         c = conn.cursor()
         c.execute('''CREATE TABLE IF NOT EXISTS client_blacklist (
                         app_name TEXT PRIMARY KEY,

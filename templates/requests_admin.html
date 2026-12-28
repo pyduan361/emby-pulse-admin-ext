@@ -70,7 +70,7 @@
     .rq-mini { min-height: 32px; padding: 5px 11px; border-radius: 10px; border: none; font-size: 12px; font-weight: 700; cursor: pointer; white-space: nowrap; transition: .16s; }
     .rq-mini.ok { background: #e2f2e6; color: #1a7a4a; }
     .rq-mini.no { background: #fdf0dc; color: #b97a1a; }
-    .rq-mini.del { background: #f4f7f4; color: #7c8a80; }
+    .rq-mini.del { background: #f4f7f4; color: #55625a; }
     .rq-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 14px; }
     .rq-card { position: relative; display: flex; flex-direction: column; background: #fff; border-radius: 20px; overflow: hidden; box-shadow: 0 6px 24px rgba(14, 77, 46, .07); transition: transform .2s ease, box-shadow .2s ease; }
     .rq-card:hover { transform: translateY(-2px); box-shadow: 0 12px 30px rgba(14, 77, 46, .12); }
@@ -91,9 +91,9 @@
     .rq-prog-bar i { display: block; height: 100%; background: #7fd3a3; border-radius: 999px; }
     .rq-body { display: flex; flex-direction: column; gap: 6px; padding: 11px 12px 12px; flex: 1; }
     .rq-title { font-size: 14.5px; font-weight: 700; color: #1c2b21; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 2.7em; }
-    .rq-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 11.5px; color: #7c8a80; }
+    .rq-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 11.5px; color: #55625a; }
     .rq-kind { padding: 2px 7px; border-radius: 6px; background: #eef6f0; color: #1a7a4a; font-weight: 700; font-size: 10.5px; }
-    .rq-user { font-size: 11.5px; color: #7c8a80; display: flex; align-items: center; gap: 5px; min-width: 0; }
+    .rq-user { font-size: 11.5px; color: #55625a; display: flex; align-items: center; gap: 5px; min-width: 0; }
     .rq-user span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .rq-actions { display: flex; align-items: center; gap: 4px; margin-top: auto; padding-top: 4px; }
     .rq-btn { flex: 1 1 auto; min-width: 0; min-height: 32px; padding: 6px 4px; border-radius: 10px; border: none; font-size: 11.5px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 3px; white-space: nowrap; transition: .16s; }
@@ -104,9 +104,9 @@
     .rq-btn.finish:hover { background: #e2f2e6; }
     .rq-btn.no { background: #fdf0dc; color: #b97a1a; }
     .rq-btn.no:hover { background: #f9e3c0; }
-    .rq-btn.del { flex: 0 0 30px; padding: 0; background: #f4f7f4; color: #7c8a80; }
+    .rq-btn.del { flex: 0 0 30px; padding: 0; background: #f4f7f4; color: #55625a; }
     .rq-btn.del:hover { background: #fdeceb; color: #c0392b; }
-    .rq-empty { padding: 40px 16px; text-align: center; color: #7c8a80; font-size: 13px; background: #fff; border-radius: 20px; box-shadow: 0 6px 24px rgba(14, 77, 46, .07); }
+    .rq-empty { padding: 40px 16px; text-align: center; color: #55625a; font-size: 13px; background: #fff; border-radius: 20px; box-shadow: 0 6px 24px rgba(14, 77, 46, .07); }
     @media (max-width: 560px) {
         .rq-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
         .rq-hero { padding: 18px 16px 20px; border-radius: 20px; }
@@ -195,7 +195,7 @@
                 </div>
                 <div class="rq-tools">
                     <label class="rq-check" x-show="filteredRequests.length > 0">
-                        <input type="checkbox" class="w-4 h-4 rounded cursor-pointer" @click="toggleSelectAll()" :checked="selectedKeys.length === filteredRequests.length && filteredRequests.length > 0">
+                        <input type="checkbox" class="w-4 h-4 rounded cursor-pointer" @click="toggleSelectAll()" :checked="pagedRequests.length > 0 && pagedRequests.every(i => selectedKeys.includes(i.tmdb_id + '_' + i.season))">
                         全选当前列表
                     </label>
                     <div x-show="selectedKeys.length > 0" x-cloak class="flex items-center gap-1.5 flex-wrap">
@@ -207,8 +207,20 @@
                 </div>
             </div>
 
-            <div class="rq-grid" x-show="filteredRequests.length > 0">
-                <template x-for="item in filteredRequests" :key="item.tmdb_id + '_' + item.season">
+            <div x-show="loading && requests.length === 0" x-cloak class="py-20 text-center text-[13px] font-bold text-gray-500 dark:text-gray-400">
+                <i class="fa-solid fa-circle-notch fa-spin mr-2 text-brand-500"></i>正在加载求片工单…
+            </div>
+            <div x-show="loadError && requests.length === 0" x-cloak class="my-6 rounded-[18px] border border-red-200 bg-red-50 px-5 py-6 text-center dark:border-red-500/30 dark:bg-red-500/10">
+                <div class="text-[13px] font-bold text-red-600 dark:text-red-300"><i class="fa-solid fa-circle-exclamation mr-1.5"></i><span x-text="loadError"></span></div>
+                <button type="button" class="mt-3 px-5 py-2 rounded-xl bg-red-500 text-white text-[12px] font-bold hover:bg-red-600" @click="loadData()">重新加载</button>
+            </div>
+            <div x-show="loadError && requests.length > 0" x-cloak class="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-[12px] font-bold text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
+                <span><i class="fa-solid fa-triangle-exclamation mr-1.5"></i>刷新失败，当前显示上次加载的数据</span>
+                <button type="button" class="underline underline-offset-2" @click="loadData()">重试</button>
+            </div>
+
+            <div class="rq-grid" x-show="filteredRequests.length > 0" x-cloak>
+                <template x-for="item in pagedRequests" :key="item.tmdb_id + '_' + item.season">
                     <div class="rq-card" :class="selectedKeys.includes(item.tmdb_id + '_' + item.season) ? 'sel' : ''">
                         <div class="rq-poster">
                             <img x-show="item.poster_path" :src="item.poster_path" :alt="item.title" loading="lazy" @error="$el.style.display='none'; const ph=$el.parentElement.querySelector('.rq-ph'); if(ph) ph.style.display='flex'">
@@ -243,7 +255,17 @@
                 </template>
             </div>
 
-            <div class="rq-empty" x-show="filteredRequests.length === 0" x-cloak x-text="emptyText"></div>
+            <div class="rq-empty" x-show="!loading && !loadError && filteredRequests.length === 0" x-cloak x-text="emptyText"></div>
+            <div class="p-pager" x-show="reqTotalPages > 1" x-cloak>
+                <span class="p-pager-info">共 <b x-text="filteredRequests.length"></b> 条 · 第 <b x-text="reqCurPage"></b> / <b x-text="reqTotalPages"></b> 页</span>
+                <div class="p-pager-btns">
+                    <button type="button" class="p-pager-btn" :disabled="reqCurPage <= 1" @click="reqPage = reqCurPage - 1">上一页</button>
+                    <template x-for="p in reqPageList" :key="'rq-' + p">
+                        <button type="button" class="p-pager-btn" :class="p === reqCurPage ? 'is-active' : ''" :disabled="p === '…'" @click="p !== '…' && (reqPage = p)" x-text="p"></button>
+                    </template>
+                    <button type="button" class="p-pager-btn" :disabled="reqCurPage >= reqTotalPages" @click="reqPage = reqCurPage + 1">下一页</button>
+                </div>
+            </div>
         </div>
     </div>
 
@@ -267,15 +289,23 @@
             </div>
         </div>
 
+        <div x-show="loadingFeedback && feedbacks.length === 0" x-cloak class="py-16 text-center text-[13px] font-bold text-gray-500 dark:text-gray-400">
+            <i class="fa-solid fa-circle-notch fa-spin mr-2 text-brand-500"></i>正在加载报错工单…
+        </div>
+        <div x-show="feedbackError && feedbacks.length === 0" x-cloak class="my-6 rounded-[18px] border border-red-200 bg-red-50 px-5 py-6 text-center dark:border-red-500/30 dark:bg-red-500/10">
+            <div class="text-[13px] font-bold text-red-600 dark:text-red-300"><i class="fa-solid fa-circle-exclamation mr-1.5"></i><span x-text="feedbackError"></span></div>
+            <button type="button" class="mt-3 px-5 py-2 rounded-xl bg-red-500 text-white text-[12px] font-bold hover:bg-red-600" @click="loadFeedback()">重新加载</button>
+        </div>
+
         <div class="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-4 md:gap-5">
             <div class="col-span-full flex items-center px-3 pb-1" x-show="filteredFeedbacks.length > 0">
                 <label class="flex items-center gap-2 cursor-pointer group">
-                    <input type="checkbox" @click="toggleSelectAllFeeds()" :checked="selectedFeedbacks.length === filteredFeedbacks.length && filteredFeedbacks.length > 0" class="w-4 h-4 text-red-500 rounded cursor-pointer bg-white dark:bg-apple-hoverDark border-gray-300 dark:border-gray-600">
+                    <input type="checkbox" @click="toggleSelectAllFeeds()" :checked="pagedFeedbacks.length > 0 && pagedFeedbacks.every(f => selectedFeedbacks.includes(f.id))" class="w-4 h-4 text-red-500 rounded cursor-pointer bg-white dark:bg-apple-hoverDark border-gray-300 dark:border-gray-600">
                     <span class="text-[13px] text-gray-500 dark:text-gray-400 group-hover:text-gray-800 dark:group-hover:text-gray-200 font-bold transition">全选当前列表</span>
                 </label>
             </div>
 
-            <template x-for="item in filteredFeedbacks" :key="item.id">
+            <template x-for="item in pagedFeedbacks" :key="item.id">
                 <div class="pulse-list-row bg-white dark:bg-apple-cardDark p-5 md:p-6 rounded-[24px] border border-gray-100 dark:border-white/5 shadow-[0_4px_20px_rgba(0,0,0,0.03)] dark:shadow-[0_4px_20px_rgba(0,0,0,0.2)] flex flex-col justify-between relative transition-all"
                      :class="selectedFeedbacks.includes(item.id) ? 'ring-2 ring-red-500 bg-red-50/30 dark:bg-red-900/10' : ''">
                     
@@ -316,7 +346,17 @@
             </template>
         </div>
         
-        <div x-show="filteredFeedbacks.length === 0" class="text-center py-32 apple-card !rounded-[24px]" x-cloak>
+        <div class="p-pager" x-show="feedTotalPages > 1" x-cloak>
+            <span class="p-pager-info">共 <b x-text="filteredFeedbacks.length"></b> 条 · 第 <b x-text="feedCurPage"></b> / <b x-text="feedTotalPages"></b> 页</span>
+            <div class="p-pager-btns">
+                <button type="button" class="p-pager-btn" :disabled="feedCurPage <= 1" @click="feedPage = feedCurPage - 1">上一页</button>
+                <template x-for="p in feedPageList" :key="'fd-' + p">
+                    <button type="button" class="p-pager-btn" :class="p === feedCurPage ? 'is-active' : ''" :disabled="p === '…'" @click="p !== '…' && (feedPage = p)" x-text="p"></button>
+                </template>
+                <button type="button" class="p-pager-btn" :disabled="feedCurPage >= feedTotalPages" @click="feedPage = feedCurPage + 1">下一页</button>
+            </div>
+        </div>
+        <div x-show="!loadingFeedback && !feedbackError && filteredFeedbacks.length === 0" class="text-center py-32 apple-card !rounded-[24px]" x-cloak>
             <div class="text-5xl mb-4 opacity-20"><i class="fa-solid fa-check-double text-emerald-500"></i></div>
             <p class="text-gray-400 dark:text-gray-500 font-bold tracking-widest text-[13px] uppercase">没有需要处理的报错</p>
         </div>
@@ -375,6 +415,13 @@
             viewMode: 'request', 
             requests: [],
             feedbacks: [],
+            loading: true,
+            loadError: '',
+            loadingFeedback: true,
+            feedbackError: '',
+            reqPage: 1,
+            feedPage: 1,
+            pageSize: 12,
             filterStatus: 'pending',
             scope: 'all',
             feedFilter: 'all', 
@@ -391,6 +438,9 @@
                 if (urlParams.get('tab') === 'feedback') {
                     this.viewMode = 'feedback';
                 }
+                this.$watch('filterStatus', () => { this.reqPage = 1; });
+                this.$watch('scope', () => { this.reqPage = 1; });
+                this.$watch('feedFilter', () => { this.feedPage = 1; });
                 this.loadData();
                 this.loadFeedback();
                 setInterval(() => {
@@ -435,9 +485,29 @@
                 return base;
             },
 
+            get pagedRequests() {
+                const total = this.reqTotalPages, p = Math.min(Math.max(1, this.reqPage), total);
+                const start = (p - 1) * this.pageSize;
+                return this.filteredRequests.slice(start, start + this.pageSize);
+            },
+            get reqTotalPages() { return Math.max(1, Math.ceil(this.filteredRequests.length / this.pageSize)); },
+            get reqCurPage() { return Math.min(Math.max(1, this.reqPage), this.reqTotalPages); },
+            get reqPageList() { return this.pageList(this.reqCurPage, this.reqTotalPages); },
+
             get emptyText() {
                 if (this.scope === 'mine') return this.filterStatus === 'all' ? '当前账号还没有提交过求片' : '我的求片中当前分类暂无记录';
                 return '当前分类下暂无求片';
+            },
+
+            pageList(cur, total) {
+                if (total <= 7) return Array.from({length: total}, (_, i) => i + 1);
+                const out = [1];
+                if (cur > 4) out.push('…');
+                const lo = Math.max(2, cur - 1), hi = Math.min(total - 1, cur + 1);
+                for (let i = lo; i <= hi; i++) out.push(i);
+                if (cur < total - 3) out.push('…');
+                out.push(total);
+                return out;
             },
 
             setScope(scope) {
@@ -472,6 +542,14 @@
                 if (this.feedFilter === 'all') return this.feedbacks;
                 return this.feedbacks.filter(f => f.status === this.feedFilter);
             },
+            get pagedFeedbacks() {
+                const total = this.feedTotalPages, p = Math.min(Math.max(1, this.feedPage), total);
+                const start = (p - 1) * this.pageSize;
+                return this.filteredFeedbacks.slice(start, start + this.pageSize);
+            },
+            get feedTotalPages() { return Math.max(1, Math.ceil(this.filteredFeedbacks.length / this.pageSize)); },
+            get feedCurPage() { return Math.min(Math.max(1, this.feedPage), this.feedTotalPages); },
+            get feedPageList() { return this.pageList(this.feedCurPage, this.feedTotalPages); },
 
             showToast(msg, type = 'success') {
                 this.toast = { show: true, message: msg, type };
@@ -479,29 +557,42 @@
             },
 
             async loadData() {
+                this.loading = true;
                 try {
-                    const res = await fetch('/api/manage/requests', { headers: { 'Accept': 'application/json' } });
-                    if (!res.ok) throw new Error('HTTP ' + res.status);
+                    const res = await fetch('/api/manage/requests', { headers: { 'Accept': 'application/json' }, cache: 'no-store' });
+                    if (!res.ok) throw new Error('服务返回 HTTP ' + res.status);
                     const data = await res.json();
-                    if (data.status === 'success') {
-                        this.requests = data.data;
-                        const currentKeys = this.requests.map(r => r.tmdb_id + '_' + r.season);
-                        this.selectedKeys = this.selectedKeys.filter(k => currentKeys.includes(k));
-                    }
-                } catch (e) { console.error(e); }
+                    if (data.status !== 'success') throw new Error(data.message || '接口返回异常');
+                    this.requests = data.data || [];
+                    this.loadError = '';
+                    const currentKeys = this.requests.map(r => r.tmdb_id + '_' + r.season);
+                    this.selectedKeys = this.selectedKeys.filter(k => currentKeys.includes(k));
+                } catch (e) {
+                    console.error(e);
+                    this.loadError = '求片列表加载失败：' + (e.message || '网络异常');
+                } finally {
+                    this.loading = false;
+                }
             },
 
             async loadFeedback() {
+                this.loadingFeedback = true;
                 try {
-                    const res = await fetch('/api/manage/feedback', { headers: { 'Accept': 'application/json' } });
-                    if (!res.ok) throw new Error('HTTP ' + res.status);
+                    const res = await fetch('/api/manage/feedback', { headers: { 'Accept': 'application/json' }, cache: 'no-store' });
+                    if (!res.ok) throw new Error('服务返回 HTTP ' + res.status);
                     const data = await res.json();
-                    if (data.status === 'success') {
-                        this.feedbacks = data.data;
-                        const currentFeeds = this.feedbacks.map(f => f.id);
-                        this.selectedFeedbacks = this.selectedFeedbacks.filter(id => currentFeeds.includes(id));
-                    }
-                } catch (e) { this.showToast('报错列表加载失败：' + e.message, 'error'); }
+                    if (data.status !== 'success') throw new Error(data.message || '接口返回异常');
+                    this.feedbacks = data.data || [];
+                    this.feedbackError = '';
+                    const currentFeeds = this.feedbacks.map(f => f.id);
+                    this.selectedFeedbacks = this.selectedFeedbacks.filter(id => currentFeeds.includes(id));
+                } catch (e) {
+                    console.error(e);
+                    this.feedbackError = '报错列表加载失败：' + (e.message || '网络异常');
+                    this.showToast(this.feedbackError, 'error');
+                } finally {
+                    this.loadingFeedback = false;
+                }
             },
 
             async feedAction(id, action) {
@@ -535,13 +626,17 @@
             },
 
             toggleSelectAll() {
-                if (this.selectedKeys.length === this.filteredRequests.length) { this.selectedKeys = []; } 
-                else { this.selectedKeys = this.filteredRequests.map(i => i.tmdb_id + '_' + i.season); }
+                const keys = this.pagedRequests.map(i => i.tmdb_id + '_' + i.season);
+                const allOn = keys.length > 0 && keys.every(k => this.selectedKeys.includes(k));
+                if (allOn) this.selectedKeys = this.selectedKeys.filter(k => !keys.includes(k));
+                else this.selectedKeys = Array.from(new Set([...this.selectedKeys, ...keys]));
             },
 
             toggleSelectAllFeeds() {
-                if (this.selectedFeedbacks.length === this.filteredFeedbacks.length) { this.selectedFeedbacks = []; } 
-                else { this.selectedFeedbacks = this.filteredFeedbacks.map(f => f.id); }
+                const ids = this.pagedFeedbacks.map(f => f.id);
+                const allOn = ids.length > 0 && ids.every(id => this.selectedFeedbacks.includes(id));
+                if (allOn) this.selectedFeedbacks = this.selectedFeedbacks.filter(id => !ids.includes(id));
+                else this.selectedFeedbacks = Array.from(new Set([...this.selectedFeedbacks, ...ids]));
             },
 
             _getKeysAsObjects() {

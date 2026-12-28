@@ -74,10 +74,23 @@ async def cards_page(request: Request):
 
 
 @router.get("/api/cards")
-def api_cards(request: Request, status: str = "all", batch: str = "", kw: str = "", limit: int = 500):
+def api_cards(request: Request, status: str = "all", batch: str = "", kw: str = "", limit: int = 500,
+              page: int = 0, page_size: int = 20):
     if not _admin(request):
         return {"status": "error", "message": "未登录"}
-    return {"status": "success", "data": svc.list_cards(status, batch, kw, limit)}
+    rows = svc.list_cards(status, batch, kw, limit)
+    total = len(rows)
+    if page and page > 0:
+        ps = max(1, min(200, int(page_size or 20)))
+        start = (int(page) - 1) * ps
+        data = rows[start:start + ps]
+    else:
+        ps = total or 1
+        page = 1
+        data = rows
+    return {"status": "success", "data": data,
+            "pagination": {"page": int(page), "limit": int(ps), "total": total,
+                           "total_pages": (total + ps - 1) // ps if total else 0}}
 
 
 @router.get("/api/cards/stats")

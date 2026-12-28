@@ -183,7 +183,7 @@ def get_common_vars(request: Request, active_page: str, extra_vars: dict = None)
     try:
         import sqlite3
         from app.core.config import DB_PATH
-        conn = sqlite3.connect(DB_PATH)
+        conn = sqlite3.connect(DB_PATH, timeout=15)
         status_row = conn.execute("SELECT status FROM sys_license LIMIT 1").fetchone()
         conn.close()
         if status_row and status_row[0] == 'pro':

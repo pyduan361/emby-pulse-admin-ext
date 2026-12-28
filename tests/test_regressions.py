@@ -3904,8 +3904,10 @@ class MemberFavoritesTest(unittest.TestCase):
         self.assertIn("{% if is_admin %}", layout[i - 200:i])
         i = layout.index("openNotifyMuteModal()")
         self.assertIn("{% if is_admin %}", layout[i - 400:i])
-        # 非管理员不再轮询 /api/stats/live
-        self.assertIn("{% if is_admin %}setTimeout(fetchGlobalLive", layout)
+        # 非管理员不再轮询 /api/stats/live（异步调度仍包在 is_admin 条件里，且间隔降为 30s）
+        i = layout.index("setTimeout(fetchGlobalLive")
+        self.assertIn("{% if is_admin %}", layout[i - 40:i])
+        self.assertIn("}, 30000);", layout[i:i + 200])
 
 
 class FavoritesApiBehaviorTest(unittest.TestCase):
@@ -13297,3 +13299,84 @@ class JasmineV3LayoutTest(unittest.TestCase):
                   "em.addEventListener('input', _updateEditFoot)", "保存 ' + n + ' 项改动",
                   "仅写入这 "):
             self.assertIn(k, tpl, k)
+
+
+class UnifiedPaginationAndReadabilityTest(unittest.TestCase):
+    """统一分页组件、加载/错误态、可读性与采集器状态提示的静态回归。"""
+
+    def _read(self, *parts):
+        if parts[0] == "templates":
+            parts = parts[1:]
+            base = TEMPLATES_DIR
+        else:
+            base = APP_ROOT
+        with open(os.path.join(base, *parts), "r", encoding="utf-8") as f:
+            return f.read()
+
+    def test_layout_loads_pager_assets(self):
+        layout = self._read("templates", "layout.html")
+        self.assertIn("pager.css", layout)
+        self.assertIn("pager.js", layout)
+        self.assertIn("EPager", self._read("static", "js", "pager.js"))
+
+    def test_history_uses_shared_pager(self):
+        tpl = self._read("templates", "history.html")
+        self.assertIn('id="history-pager"', tpl)
+        self.assertIn("EPager.render", tpl)
+        for gone in ('id="page-info"', 'id="btn-prev"', 'id="btn-next"'):
+            self.assertNotIn(gone, tpl)
+
+    def test_lists_have_pager_containers(self):
+        for name, cid in (("cards.html", "card-pager"), ("announce.html", "an-pager"),
+                          ("tickets.html", "tkPager"), ("tickets_admin.html", "tkAdminPager")):
+            tpl = self._read("templates", name)
+            self.assertIn(f'id="{cid}"', tpl, name)
+            self.assertIn("EPager.render", tpl, name)
+
+    def test_requests_admin_loading_error_and_pager(self):
+        tpl = self._read("templates", "requests_admin.html")
+        for k in ("loadError", "loadingFeedback", "feedbackError", "pagedRequests",
+                  "pagedFeedbacks", "reqTotalPages", "feedTotalPages", "class=\"p-pager"):
+            self.assertIn(k, tpl, k)
+
+    def test_tickets_backend_pagination_meta(self):
+        src = self._read("app", "routers", "tickets.py")
+        self.assertIn("def _page_rows(", src)
+        self.assertIn('"pagination": meta', src)
+
+    def test_calendar_never_blocks_on_emby(self):
+        src = self._read("app", "services", "calendar_service.py")
+        self.assertIn("_trigger_refresh", src)
+        self.assertIn('"refreshing": bool(refreshing)', src)
+        # 旧同步抓取分支应保持禁用
+        self.assertIn("if False and (not has_db_data or force_refresh)", src)
+        tpl = self._read("templates", "calendar.html")
+        self.assertIn('id="cal-refreshing"', tpl)
+
+    def test_risk_filters_demo_rows(self):
+        src = self._read("app", "routers", "risk.py")
+        self.assertIn("demo_filter", src)
+        self.assertIn("'测试用户'", src)
+        tpl = self._read("templates", "risk.html")
+        self.assertIn("AbortController", tpl)
+        self.assertIn("if (!document.hidden)", tpl)
+
+    def test_collector_status_endpoint(self):
+        src = self._read("app", "routers", "analytics.py")
+        self.assertIn("def _collector_status", src)
+        self.assertIn("/api/load/collector_status", src)
+        for name in ("reqfreq.html", "loadtriage.html"):
+            self.assertIn("collector-banner", self._read("templates", name), name)
+
+    def test_readability_overrides(self):
+        css = self._read("static", "css", "jasmine.css")
+        self.assertIn("html .p-page-head .p-page-title", css)
+        self.assertIn('.p-side-group-btn { font-size: 12px !important;', css)
+        self.assertIn('[class*="text-[10px]"]', css)
+
+    def test_sqlite_connect_has_timeout(self):
+        import glob
+        for path in glob.glob(os.path.join(APP_ROOT, "app", "**", "*.py"), recursive=True):
+            with open(path, "r", encoding="utf-8") as f:
+                s = f.read()
+            self.assertNotRegex(s, r"sqlite3\.connect\(DB_PATH\)", path)

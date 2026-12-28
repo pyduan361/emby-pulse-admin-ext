@@ -44,7 +44,7 @@ def ban_user(user_id: str):
 
 def log_risk_action(user_id: str, username: str, action: str, reason: str):
     try:
-        conn = sqlite3.connect(DB_PATH)
+        conn = sqlite3.connect(DB_PATH, timeout=15)
         cur = conn.cursor()
         cur.execute("INSERT INTO risk_logs (user_id, username, action, reason) VALUES (?, ?, ?, ?)", (user_id, username, action, reason))
         if action == "ban":
@@ -336,7 +336,7 @@ def scan_shared_accounts() -> int:
 # ==========================================
 def get_user_concurrent_limit(user_id: str) -> int:
     try:
-        conn = sqlite3.connect(DB_PATH)
+        conn = sqlite3.connect(DB_PATH, timeout=15)
         cur = conn.cursor()
         cur.execute("SELECT max_concurrent FROM users_meta WHERE user_id = ?", (user_id,))
         row = cur.fetchone()

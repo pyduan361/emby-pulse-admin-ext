@@ -2,6 +2,9 @@ from fastapi import APIRouter, Request
 from fastapi.responses import StreamingResponse
 import requests
 import io
+import time
+import threading
+import concurrent.futures
 from app.core.config import cfg
 # 🔥 引入核心适配器
 from app.core.media_adapter import media_api
@@ -107,6 +110,11 @@ def extract_media_badges(item):
             badges.append({"type": "audio", "text": f"{codec} {channel_str}", "color": "bg-slate-700 text-slate-200 border-slate-600"})
     return badges
 
+_SEARCH_CACHE = {}
+_SEARCH_LOCK = threading.Lock()
+_SEARCH_TTL = 120.0
+
+
 @router.get("/api/library/search")
 def global_library_search(query: str, request: Request):
     if not (request.session.get("user") or request.session.get("req_user")):
@@ -121,29 +129,34 @@ def global_library_search(query: str, request: Request):
     sys_info = get_emby_sys_info()
     use_new_route = is_new_emby_router(sys_info)
 
+    ck = (str(query or "").strip().lower(), str(admin_id), bool(use_new_route), public_host)
+    now = time.time()
+    with _SEARCH_LOCK:
+        hit = _SEARCH_CACHE.get(ck)
+        if hit and now - hit[0] < _SEARCH_TTL:
+            return {"status": "success", "data": hit[1], "cached": True}
+
     try:
         # 🚀 替换为 media_api
         params = {
             "SearchTerm": query,
             "IncludeItemTypes": "Movie,Series",
             "Recursive": "true",
-            "Fields": "Overview,MediaSources,ProviderIds,ImageTags,ProductionYear", 
-            "Limit": 8 
+            "Fields": "Overview,MediaSources,ProviderIds,ImageTags,ProductionYear",
+            "Limit": 8
         }
         res = media_api.get(f"/Users/{admin_id}/Items", params=params, timeout=10).json()
         items = res.get("Items", [])
 
-        results = []
-        for item in items:
+        def build_item(item):
             media_type = "movie" if item["Type"] == "Movie" else "tv"
-            
             poster_url = ""
             if item.get("ImageTags", {}).get("Primary"): poster_url = f"/api/library/image/{item['Id']}?type=Primary&width=400"
             elif item.get("ImageTags", {}).get("Backdrop"): poster_url = f"/api/library/image/{item['Id']}?type=Backdrop&width=400"
             else:
                 tmdb_id = item.get("ProviderIds", {}).get("Tmdb")
                 if tmdb_id: poster_url = f"https://image.tmdb.org/t/p/w500/{tmdb_id}.jpg"
-                else: poster_url = "/static/img/logo-dark.png" 
+                else: poster_url = "/static/img/logo-dark.png"
 
             if use_new_route: emby_url = f"{public_host}/web/index.html#!/item?id={item['Id']}&serverId={item.get('ServerId', '')}"
             else: emby_url = f"{public_host}/web/index.html#!/item/details.html?id={item['Id']}&serverId={item.get('ServerId', '')}"
@@ -151,30 +164,39 @@ def global_library_search(query: str, request: Request):
             info = {
                 "id": item["Id"], "name": item["Name"], "year": item.get("ProductionYear", "未知"),
                 "overview": item.get("Overview", "暂无简介"), "type": media_type, "poster": poster_url,
-                "emby_url": emby_url, "badges": [] 
+                "emby_url": emby_url, "badges": []
             }
 
             if media_type == "movie":
                 info["badges"].extend(extract_media_badges(item))
             elif media_type == "tv":
                 try:
-                    # 🚀 替换为 media_api
-                    eps_res = media_api.get(f"/Shows/{item['Id']}/Episodes", params={"UserId": admin_id, "Fields": "ParentIndexNumber"}, timeout=5).json()
+                    # 一次拿全集（季号+媒体流），同时完成分季计数与首集画质徽章
+                    first_ep_res = media_api.get(f"/Shows/{item['Id']}/Episodes", params={"UserId": admin_id, "Fields": "ParentIndexNumber,MediaSources"}, timeout=4).json()
+                    episodes = first_ep_res.get("Items", [])
                     season_counts = {}
-                    for ep in eps_res.get("Items", []):
+                    for ep in episodes:
                         s_idx = ep.get("ParentIndexNumber")
                         if s_idx and s_idx > 0: season_counts[s_idx] = season_counts.get(s_idx, 0) + 1
-                    
                     for s_idx in sorted(season_counts.keys()):
                         info["badges"].append({"type": "season", "text": f"第{s_idx}季: {season_counts[s_idx]}集", "color": "bg-emerald-500 text-white border-emerald-400"})
+                    if episodes:
+                        info["badges"].extend(extract_media_badges(episodes[0]))
+                except Exception:
+                    pass
+            return info
 
-                    first_ep_res = media_api.get(f"/Shows/{item['Id']}/Episodes", params={"UserId": admin_id, "Limit": 1, "Fields": "MediaSources"}, timeout=3).json()
-                    if first_ep_res.get("Items"):
-                        info["badges"].extend(extract_media_badges(first_ep_res["Items"][0]))
-                except: pass
-            
-            results.append(info)
+        # 每部剧集的补全请求并发执行，避免原来 8 部剧串行等待
+        if items:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(items))) as pool:
+                results = list(pool.map(build_item, items))
+        else:
+            results = []
 
+        with _SEARCH_LOCK:
+            if len(_SEARCH_CACHE) > 64:
+                _SEARCH_CACHE.clear()
+            _SEARCH_CACHE[ck] = (time.time(), results)
         return {"status": "success", "data": results}
     except Exception as e:
         return {"status": "error", "message": f"全局搜索请求失败: {str(e)}"}

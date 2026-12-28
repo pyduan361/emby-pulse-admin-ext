@@ -22,7 +22,7 @@ APP_VERSION = os.environ.get("APP_VERSION", "1.2.0.Dev")
 
 def ensure_points_schema():
     try:
-        conn = sqlite3.connect(DB_PATH)
+        conn = sqlite3.connect(DB_PATH, timeout=15)
         c = conn.cursor()
         c.execute("PRAGMA table_info(users_meta)")
         cols = [col[1] for col in c.fetchall()]
@@ -172,7 +172,7 @@ def get_points_config(request: Request):
 async def save_points_config(request: Request):
     if not request.session.get("user"): return {"status": "error"}
     data = await request.json()
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=15)
     c = conn.cursor()
     for k, v in data.get('configs', {}).items():
         if k == 'store_items' and isinstance(v, list):
@@ -213,7 +213,7 @@ def get_users_points(request: Request):
 def batch_update_points(data: BatchPointsModel, request: Request):
     if not request.session.get("user"): return {"status": "error"}
     try:
-        conn = sqlite3.connect(DB_PATH); c = conn.cursor()
+        conn = sqlite3.connect(DB_PATH, timeout=15); c = conn.cursor()
         users = media_api.get("/Users", timeout=5).json()
         name_map = {u['Id']: u['Name'] for u in users}
         count = 0
@@ -234,7 +234,7 @@ def batch_update_points(data: BatchPointsModel, request: Request):
 def get_point_logs(request: Request, user_id: str = None):
     if not request.session.get("user"): return {"status": "error"}
     try:
-        conn = sqlite3.connect(DB_PATH); c = conn.cursor()
+        conn = sqlite3.connect(DB_PATH, timeout=15); c = conn.cursor()
         if user_id:
             _lg_uid = _canon_with_cursor(c, user_id)
             c.execute("SELECT * FROM point_logs WHERE user_id = ? ORDER BY created_at DESC LIMIT 100", (_lg_uid,))
@@ -255,7 +255,7 @@ def get_user_points_info(request: Request):
     try:
         uid, canon, _which = _member_ctx(request, user)
         shared_uid = canon or uid
-        conn = sqlite3.connect(DB_PATH); c = conn.cursor()
+        conn = sqlite3.connect(DB_PATH, timeout=15); c = conn.cursor()
         _ensure_shared_row(c, shared_uid)
         row = c.execute("SELECT points FROM users_meta WHERE user_id = ?", (shared_uid,)).fetchone()
         points = row[0] if row else 0
@@ -282,7 +282,7 @@ def get_my_point_logs(request: Request):
     try:
         uid, canon, _which = _member_ctx(request, user)
         shared_uid = canon or uid
-        conn = sqlite3.connect(DB_PATH); c = conn.cursor()
+        conn = sqlite3.connect(DB_PATH, timeout=15); c = conn.cursor()
         c.execute("SELECT action, amount, balance, created_at FROM point_logs WHERE user_id = ? ORDER BY created_at DESC LIMIT 50", (shared_uid,))
         cols = [desc[0] for desc in c.description]
         logs = [dict(zip(cols, row)) for row in c.fetchall()]
@@ -298,7 +298,7 @@ def user_checkin(request: Request):
         uid, canon, _which = _member_ctx(request, user)
         # 茉莉币 / 签到状态按账号共享（两台一致，不叠加；签到每天仅一次）
         shared_uid = canon or uid
-        conn = sqlite3.connect(DB_PATH); c = conn.cursor()
+        conn = sqlite3.connect(DB_PATH, timeout=15); c = conn.cursor()
         if c.execute("SELECT 1 FROM point_logs WHERE user_id = ? AND action = '每日签到' AND date(created_at, 'localtime') = date('now', 'localtime')", (shared_uid,)).fetchone():
             conn.close(); return {"status": "error", "message": "今天已经签到过了，明天再来吧！"}
         config = {r[0]: int(r[1]) for r in c.execute("SELECT key, value FROM point_config WHERE key IN ('checkin_min', 'checkin_max')").fetchall()}
@@ -330,7 +330,7 @@ def user_redeem(data: RedeemModel, request: Request):
         uid, _canon, _which = _member_ctx(request, user)
         # 余额 / 到期时间 / 续期均为账号共享（两台一致）
         shared_uid = _canon or uid
-        conn = sqlite3.connect(DB_PATH); c = conn.cursor()
+        conn = sqlite3.connect(DB_PATH, timeout=15); c = conn.cursor()
         config = {r[0]: r[1] for r in c.execute("SELECT key, value FROM point_config").fetchall()}
         try: store_items = json.loads(config.get('store_items', '[]'))
         except: store_items = []
@@ -541,7 +541,7 @@ def _identity_payload(uid, use_cache=True, which=1, raw_uid="", name=""):
         hit = _IDENT_CACHE.get(ckey)
         if hit and hit[0] + 180 > time.time():
             return hit[1]
-    conn = sqlite3.connect(DB_PATH); conn.row_factory = sqlite3.Row; c = conn.cursor()
+    conn = sqlite3.connect(DB_PATH, timeout=15); conn.row_factory = sqlite3.Row; c = conn.cursor()
     _ensure_shared_row(c, canonical)
     try:
         _personal.ensure_row(uid, canonical=canonical, cur=c, name=name, which=which)
@@ -669,7 +669,7 @@ async def check_jasmine_no(request: Request):
         data = await request.json()
         v = str(data.get("no") or "").strip()
         uid, _canon, _which = _member_ctx(request, user)
-        conn = sqlite3.connect(DB_PATH); c = conn.cursor()
+        conn = sqlite3.connect(DB_PATH, timeout=15); c = conn.cursor()
         _personal.ensure_row(uid, canonical=_canon or uid, cur=c,
                              name=str(user.get("Name") or ""), which=_which)
         c.execute("INSERT OR IGNORE INTO users_meta (user_id, points, req_quota) VALUES (?, 0, -1)", (uid,))
@@ -703,7 +703,7 @@ async def change_jasmine_no(request: Request):
         v = str(data.get("no") or "").strip()
         uid, _canon, _which = _member_ctx(request, user); uname = user.get("Name") or ""
         shared_uid = _canon or uid  # 扣币 / 流水账号共享（两台一致）
-        conn = sqlite3.connect(DB_PATH); c = conn.cursor()
+        conn = sqlite3.connect(DB_PATH, timeout=15); c = conn.cursor()
         _ensure_shared_row(c, shared_uid)
         _personal.ensure_row(uid, canonical=shared_uid, cur=c, name=uname, which=_which)
         c.execute("INSERT OR IGNORE INTO users_meta (user_id, points, req_quota) VALUES (?, 0, -1)", (uid,))
@@ -749,7 +749,7 @@ async def wear_title(request: Request):
         uid = raw_uid or data_uid or canon
         shared_uid = canon or data_uid or uid
         ident = _identity_payload(shared_uid, use_cache=False, which=which, raw_uid=uid, name=uname)
-        conn = sqlite3.connect(DB_PATH); c = conn.cursor()
+        conn = sqlite3.connect(DB_PATH, timeout=15); c = conn.cursor()
         c.execute("INSERT OR IGNORE INTO users_meta (user_id, points, req_quota) VALUES (?, 0, -1)", (uid,))
         if tid:
             found = [t for t in ident["titles"] if t["id"] == tid and t["unlocked"]]
@@ -777,14 +777,14 @@ async def claim_medal_reward(request: Request):
         if not mid: return {"status": "error", "message": "缺少勋章 id"}
         uid, _canon, _which = _member_ctx(request, user); uname = user.get("Name") or ""
         shared_uid = _canon or uid  # 勋章按来源独立（uid），奖励币账号共享（shared_uid）
-        conn = sqlite3.connect(DB_PATH); c = conn.cursor()
+        conn = sqlite3.connect(DB_PATH, timeout=15); c = conn.cursor()
         _ensure_shared_row(c, shared_uid)
         _personal.ensure_row(uid, canonical=shared_uid, cur=c, name=uname, which=_which)
         c.execute("INSERT OR IGNORE INTO users_meta (user_id, points, req_quota) VALUES (?, 0, -1)", (uid,))
         c.execute("SELECT 1 FROM user_medals WHERE user_id = ? AND medal_id = ?", (uid, mid))
         if c.fetchone():
             conn.close()
-            c2 = sqlite3.connect(DB_PATH); cur2 = c2.cursor()
+            c2 = sqlite3.connect(DB_PATH, timeout=15); cur2 = c2.cursor()
             cur2.execute("SELECT points FROM users_meta WHERE user_id = ?", (shared_uid,))
             r2 = cur2.fetchone(); c2.close()
             return {"status": "success", "already": True, "reward": 0,
@@ -851,7 +851,7 @@ async def save_user_notify_prefs(request: Request):
         for key, _col in NOTIFY_PREF_COLS:
             if key in keys:
                 cur[key] = bool(data.get(key))
-        conn = sqlite3.connect(DB_PATH); c = conn.cursor()
+        conn = sqlite3.connect(DB_PATH, timeout=15); c = conn.cursor()
         c.execute("INSERT OR IGNORE INTO users_meta (user_id, points, req_quota) VALUES (?, 0, -1)", (uid,))
         c.execute(
             "UPDATE users_meta SET notify_req_tg = ?, notify_req_inapp = ?, notify_watch = ? WHERE user_id = ?",

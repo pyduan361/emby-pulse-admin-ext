@@ -21,7 +21,7 @@ router = APIRouter()
 
 def ensure_invitations_schema():
     try:
-        conn = sqlite3.connect(DB_PATH)
+        conn = sqlite3.connect(DB_PATH, timeout=15)
         c = conn.cursor()
         c.execute("PRAGMA table_info(invitations)")
         cols = [col[1] for col in c.fetchall()]

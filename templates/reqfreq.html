@@ -76,6 +76,13 @@
         </div>
     </div>
 
+    <div id="collector-banner" class="hidden mb-4 px-4 py-3 rounded-2xl bg-amber-50 border border-amber-200 text-[12px] font-bold text-amber-800 flex flex-wrap items-center gap-x-2 gap-y-1">
+        <i class="fa-solid fa-triangle-exclamation"></i>
+        <span>访问日志采集器未在运行，请求频率与负载排查暂无新数据。</span>
+        <span>最近一次上报：<span id="collector-last">—</span></span>
+        <span class="opacity-80">请在面板宿主机启用 req-collector 服务并确认可读取 Emby 访问日志。</span>
+    </div>
+
     <!-- ============ 总览 + 峰值 TOP10 ============ -->
     <div class="rf-grid2">
         <div class="p-card">
@@ -320,7 +327,25 @@
         });
     }
 
+    async function loadCollectorStatus() {
+        try {
+            const res = await fetch('/api/load/collector_status', { cache: 'no-store' });
+            const js = await res.json();
+            const d = (js && js.data) || {};
+            const box = document.getElementById('collector-banner');
+            if (!box) return;
+            if (js.status === 'success' && !d.running) {
+                const last = d.last_req || d.last_http || d.last_node || '';
+                document.getElementById('collector-last').textContent = last || '从未上报';
+                box.classList.remove('hidden');
+            } else {
+                box.classList.add('hidden');
+            }
+        } catch (e) { /* 状态检测失败不阻塞主内容 */ }
+    }
+
     async function load() {
+        loadCollectorStatus();
         const btn = $('btn-refresh');
         btn.disabled = true;
         try {

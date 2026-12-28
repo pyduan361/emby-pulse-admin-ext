@@ -35,7 +35,7 @@ router = APIRouter()
 # --------------------------------------------------------------------------
 _CACHE: Dict[str, Any] = {}
 _CACHE_LOCK = threading.Lock()
-_CACHE_TTL = 60.0
+_CACHE_TTL = 180.0
 _CACHE_MAX = 200
 
 # 请求频率页在插件上跑一次要 3~4 秒（插件是串行执行 SQL 的），
@@ -79,7 +79,7 @@ def _cache_set(key: str, val):
 # 所以过期后先返回旧值，后台单飞重建 —— 用户侧永远 ≤10ms，
 # 数据最多比真实值晚一轮刷新。完全没缓存（进程刚起）时才同步构建。
 # --------------------------------------------------------------------------
-_CACHE_STALE = 900.0
+_CACHE_STALE = 1800.0
 _REBUILD_LOCK = threading.Lock()
 _REBUILDING = set()
 
@@ -3000,6 +3000,51 @@ def api_load_triage(request: Request,
 #   · 管理员看「全站谁在压」，所以能看全部 actor、主机负载、上游依赖；
 #   · 会员只看「我自己发了多少请求」，uid 从会话里取，URL 不接受任何用户参数。
 # 页面 /myfreq 也一样：会员打开只有自己的曲线，看不到别人一个字节。
+
+def _collector_status():
+    """采集器心跳：以三张分钟表的最新 minute 判断是否在持续上报。"""
+    try:
+        _req_http_init()
+        _req2_init()
+    except Exception:
+        pass
+    now = datetime.datetime.now()
+
+    def _last(tbl):
+        try:
+            rows = query_db(f"SELECT MAX(minute) AS m FROM {tbl}")
+            return str((rows[0]["m"] if rows and rows[0] else "") or "")
+        except Exception:
+            return ""
+
+    last_req = _last("req_min")
+    last_http = _last("req_http_min")
+    last_node = _last("node_metric_min")
+    stamps = [x for x in (last_req, last_http, last_node) if x]
+    last = max(stamps) if stamps else ""
+    age_min = None
+    if last:
+        try:
+            age_min = round((now - datetime.datetime.strptime(last[:16], "%Y-%m-%d %H:%M")).total_seconds() / 60.0, 1)
+        except Exception:
+            age_min = None
+    running = age_min is not None and age_min <= 5
+    return {
+        "running": running,
+        "last_req": last_req,
+        "last_http": last_http,
+        "last_node": last_node,
+        "age_min": age_min,
+        "checked_at": now.strftime("%Y-%m-%d %H:%M"),
+    }
+
+
+@router.get("/api/load/collector_status")
+def api_collector_status(request: Request):
+    if not (request.session.get("user") or request.session.get("req_user")):
+        return {"status": "error", "message": "请先登录"}
+    return {"status": "success", "data": _collector_status()}
+
 
 @router.get("/api/load/myfreq")
 def api_my_freq(request: Request, range: str = "24h",

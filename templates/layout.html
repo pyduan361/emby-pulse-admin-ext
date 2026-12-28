@@ -280,6 +280,7 @@ window.epCopy = function (text, onOk, onFail) {
     <link rel="stylesheet" href="/static/css/jasmine.css?v=1">
     <!-- 夜茉莉 V3 布局层：分区顺序 / 层级 / 对齐与留白（在主题层之后覆盖） -->
     <link rel="stylesheet" href="/static/css/layout_v3.css?v=1">
+    <link rel="stylesheet" href="/static/css/pager.css?v=1">
 </head>
 
 {% set _topbar_keep = {'dashboard': 1} %}
@@ -881,6 +882,9 @@ window.epCopy = function (text, onOk, onFail) {
         // 热播代码
         // ==========================================
         async function fetchGlobalLive() {
+            // 顶栏只在仪表盘保留；其它页面不轮询，省掉 15s 一次的无效请求
+            const liveBtn = document.getElementById('global-live-btn');
+            if (!liveBtn || !liveBtn.offsetParent) return;
             try {
                 const res = await fetch('/api/stats/live'); const json = await res.json();
                 const listContainer = document.getElementById('global-live-list'); const badge = document.getElementById('global-live-badge'); const statusText = document.getElementById('global-live-status-text');
@@ -958,7 +962,15 @@ window.epCopy = function (text, onOk, onFail) {
             });
         }
 
-        document.addEventListener('DOMContentLoaded', () => { setTimeout(fetchNotifications, 1000); setInterval(() => { if (!document.hidden) fetchNotifications(); }, 30000); {% if is_admin %}setTimeout(fetchGlobalLive, 2000); setInterval(() => { if (!document.hidden) fetchGlobalLive(); }, 15000); document.addEventListener('visibilitychange', () => { if (!document.hidden) fetchGlobalLive(); });{% endif %} });
+        document.addEventListener('DOMContentLoaded', () => {
+            setTimeout(() => { if (!document.hidden) fetchNotifications(); }, 1200);
+            setInterval(() => { if (!document.hidden) fetchNotifications(); }, 60000);
+            {% if is_admin %}
+            setTimeout(fetchGlobalLive, 2200);
+            setInterval(() => { if (!document.hidden) fetchGlobalLive(); }, 30000);
+            document.addEventListener('visibilitychange', () => { if (!document.hidden) fetchGlobalLive(); });
+            {% endif %}
+        });
 
         function refreshTopbarAvatar(uid, tag) {
             const box = document.getElementById('p-user-avatar');
@@ -1188,5 +1200,6 @@ window.epCopy = function (text, onOk, onFail) {
         }, true); // 设置为 true 表示在捕获阶段最高优先级拦截
     </script>
 <script src="/static/js/mobile-dock.js?v=3" charset="utf-8"></script>
+<script src="/static/js/pager.js?v=1" charset="utf-8"></script>
 </body>
 </html>

@@ -31,6 +31,7 @@
     <div id="tkAdminList" class="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div class="col-span-full text-center py-20 text-gray-400 dark:text-gray-500 text-[13px]">加载中…</div>
     </div>
+    <div id="tkAdminPager"></div>
 
     <div id="tkAdminToast" class="fixed top-20 left-1/2 -translate-x-1/2 z-[110] px-6 py-3 rounded-full shadow-2xl bg-white/95 dark:bg-gray-800/95 border border-emerald-200 dark:border-emerald-500/30 text-emerald-600 dark:text-emerald-400 text-[13px] font-bold opacity-0 pointer-events-none transition-opacity"></div>
 </div>
@@ -45,7 +46,7 @@
     .tk-badge.st0 { background: #fdf0dc; color: #b97a1a; }
     .tk-badge.st1 { background: #e3f0e6; color: #14663d; }
     .tk-badge.st2 { background: #e6f6ec; color: #1a7a4a; }
-    .tk-badge.st3 { background: #eef1ef; color: #7c8a80; }
+    .tk-badge.st3 { background: #eef1ef; color: #55625a; }
     html.dark .tk-badge.st0 { background: rgba(185, 122, 26, .18); color: #e7c26a; }
     html.dark .tk-badge.st1 { background: rgba(26, 122, 74, .22); color: #8fe0b3; }
     html.dark .tk-badge.st2 { background: rgba(58, 167, 108, .22); color: #9be7bd; }
@@ -83,14 +84,18 @@ function paintTabs() {
         b.classList.toggle('on', String(b.dataset.st || '') === String(TK_FILTER || ''));
     });
 }
+let TK_ADMIN_PAGE = 1, TK_ADMIN_SIZE = 12;
 document.querySelectorAll('#tkTabs .tk-tab').forEach(btn => {
     btn.addEventListener('click', () => {
         TK_FILTER = btn.dataset.st || '';
+        TK_ADMIN_PAGE = 1;
         paintTabs();
         loadTickets();
     });
 });
-async function loadTickets() {
+async function loadTickets(page, size) {
+    if (page) TK_ADMIN_PAGE = page;
+    if (size) TK_ADMIN_SIZE = size;
     const box = document.getElementById('tkAdminList');
     const icon = document.getElementById('tkRefreshIcon');
     if (icon) icon.classList.add('animate-spin');
@@ -111,11 +116,17 @@ async function loadTickets() {
             if (el) el.textContent = String(counts[String(k)] || 0);
         });
         const rows = d.data || [];
+        const pager = document.getElementById('tkAdminPager');
         if (!rows.length) {
             box.innerHTML = '<div class="col-span-full text-center py-24 text-gray-400 dark:text-gray-500 text-[13px] font-bold">当前分类下暂无工单</div>';
+            if (pager) pager.innerHTML = '';
             return;
         }
-        box.innerHTML = rows.map(t => {
+        const pages = Math.max(1, Math.ceil(rows.length / TK_ADMIN_SIZE));
+        if (TK_ADMIN_PAGE > pages) TK_ADMIN_PAGE = pages;
+        if (TK_ADMIN_PAGE < 1) TK_ADMIN_PAGE = 1;
+        const pageRows = rows.slice((TK_ADMIN_PAGE - 1) * TK_ADMIN_SIZE, TK_ADMIN_PAGE * TK_ADMIN_SIZE);
+        box.innerHTML = pageRows.map(t => {
             const st = Number(t.status || 0);
             const srcIc = t.source === 'bot' ? 'fa-robot' : 'fa-globe';
             const who = tkAEsc(t.username || '未绑定用户') + (t.user_id ? '（UID ' + tkAEsc(t.user_id) + '）' : '');
@@ -142,6 +153,13 @@ async function loadTickets() {
                 + '</div>'
                 + '</div>';
         }).join('');
+        if (pager && window.EPager) {
+            window.EPager.render(pager, {
+                page: TK_ADMIN_PAGE, size: TK_ADMIN_SIZE, total: rows.length, sizes: [12, 24, 48],
+                onChange: function (p) { loadTickets(p); },
+                onSize: function (s) { loadTickets(1, s); }
+            });
+        }
     } catch (e) {
         box.innerHTML = '<div class="col-span-full text-center py-20 text-red-500 text-[13px]">网络异常，读取失败</div>';
     } finally {

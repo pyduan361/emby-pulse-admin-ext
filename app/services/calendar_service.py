@@ -5,7 +5,7 @@ import threading
 import time
 import sqlite3
 import json
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, as_completed, wait as futures_wait
 from app.core.config import cfg
 from app.core.database import DB_PATH
 
@@ -15,11 +15,27 @@ logger = logging.getLogger("uvicorn")
 class CalendarService:
     def __init__(self):
         # 内存缓存结构: { offset: {'data': ..., 'time': timestamp} }
-        self._cache = {} 
+        self._cache = {}
         self._cache_lock = threading.Lock()
-        
+        # 同一周的抓取只允许一个后台任务，避免多个访客同时触发把 TMDB 打爆
+        self._refresh_lock = threading.Lock()
+        self._refreshing = set()
+        # 管理员 ID 缓存，避免每抓一部剧都调一次 /Users
+        self._admin_cache = (0, "", "")
+        self._server_id_cache = (0.0, "")
+
         # 🔥 启动后台守护线程：定时执行全量同步
         self._start_background_sync()
+
+    def _refresh_offset(self, week_offset):
+        """按周偏移在后台刷新一周排期（不阻塞调用方）。"""
+        api_key = cfg.get("tmdb_api_key")
+        if not api_key:
+            return
+        target_date = datetime.date.today() + datetime.timedelta(weeks=week_offset)
+        start_of_week = target_date - datetime.timedelta(days=target_date.weekday())
+        end_of_week = start_of_week + datetime.timedelta(days=6)
+        self._trigger_refresh(week_offset, start_of_week, end_of_week, api_key)
 
     def _start_background_sync(self):
         """
@@ -27,21 +43,21 @@ class CalendarService:
         防止用户在服务器重启或长时间未访问后，首次打开页面加载过慢。
         """
         def sync_task():
-            # 延迟 60 秒启动，确保系统核心组件（如数据库、网络代理）已就绪
-            time.sleep(60)
+            # 延迟 15 秒启动，确保系统核心组件（如数据库、网络代理）已就绪
+            time.sleep(15)
             while True:
                 try:
                     logger.info("🔄 [定时任务] 开始在后台自动刷新追剧日历缓存...")
                     # 强制同步本周 (0) 和 下周 (1) 的数据
-                    self.get_weekly_calendar(force_refresh=True, week_offset=0)
-                    self.get_weekly_calendar(force_refresh=True, week_offset=1)
+                    self._refresh_offset(0)
+                    self._refresh_offset(1)
                     logger.info("✅ [定时任务] 追剧日历后台更新成功，数据已持久化至 SQLite。")
                 except Exception as e:
                     logger.error(f"❌ [定时任务] 后台同步日历失败: {e}")
-                
+
                 # 休眠 12 小时 (43200秒)
                 time.sleep(43200)
-        
+
         # daemon=True 确保主进程退出时线程能正常销毁
         t = threading.Thread(target=sync_task, daemon=True)
         t.start()
@@ -106,7 +122,7 @@ class CalendarService:
         if not force_refresh:
             with self._cache_lock:
                 cached_item = self._cache.get(week_offset)
-                if cached_item and (now - cached_item['time'] < cache_ttl):
+                if cached_item and (now - cached_item['time'] < cached_item.get('ttl', cache_ttl)):
                     return cached_item['data']
 
         api_key = cfg.get("tmdb_api_key")
@@ -118,26 +134,21 @@ class CalendarService:
         start_of_week = target_date - datetime.timedelta(days=target_date.weekday())
         end_of_week = start_of_week + datetime.timedelta(days=6)
         
-        # 3. 获取正在连载的剧集
-        continuing_series = self._get_emby_continuing_series()
-        if not continuing_series:
-            return {"days": []}
-
-        # 4. 第二层防御：从本地 SQLite 获取这一周的缓存数据
+        # 3. 先读本地 SQLite 缓存（不再先问 Emby，命中缓存时零上游请求）
         week_data = {i: [] for i in range(7)}
         start_date_str = start_of_week.strftime("%Y-%m-%d")
         end_date_str = end_of_week.strftime("%Y-%m-%d")
         
         has_db_data = False
         try:
-            conn = sqlite3.connect(DB_PATH)
+            conn = sqlite3.connect(DB_PATH, timeout=15)
             c = conn.cursor()
             c.execute("SELECT status, data_json FROM tv_calendar_cache WHERE air_date >= ? AND air_date <= ?", 
                       (start_date_str, end_date_str))
             rows = c.fetchall()
             
-            # 只有在非强制刷新且本地有数据时，才直接使用 DB 数据
-            if rows and not force_refresh:
+            # 有缓存就先用旧数据；即使 force_refresh 也只做后台刷新，不阻塞请求
+            if rows:
                 has_db_data = True
                 for row in rows:
                     db_status = row[0]
@@ -155,8 +166,13 @@ class CalendarService:
         except Exception as e:
             logger.error(f"SQLite 读取异常: {e}")
 
-        # 5. 第三层逻辑：如果本地无数据或强制刷新，执行异步抓取
-        if not has_db_data or force_refresh:
+        # 4. 本地无数据或强制刷新：后台抓取，立即返回现有数据/空骨架，前端自动轮询
+        refreshing = False
+        if (not has_db_data) or force_refresh:
+            refreshing = self._trigger_refresh(week_offset, start_of_week, end_of_week, api_key)
+
+        # 5. 兜底同步抓取实现（已停用，仅保留作离线参考；线上统一走 _refresh_week 后台线程）
+        if False and (not has_db_data or force_refresh):
             week_data = {i: [] for i in range(7)} # 重置结果集
             proxies = self._get_proxies()
             
@@ -179,7 +195,7 @@ class CalendarService:
             
             # 🔥 数据持久化：将新抓取的数据存入 SQLite
             try:
-                conn = sqlite3.connect(DB_PATH)
+                conn = sqlite3.connect(DB_PATH, timeout=15)
                 c = conn.cursor()
                 for i in range(7):
                     for data_dict in week_data[i]:
@@ -251,28 +267,113 @@ class CalendarService:
         # 获取 Emby 基本地址
         emby_url = (cfg.get("emby_public_url") or cfg.get("emby_host") or "").rstrip('/')
 
-        # 动态获取当前 Emby 的 ServerId 用于前端跳转播放
+        # 动态获取当前 Emby 的 ServerId 用于前端跳转播放（缓存 10 分钟，避免每次请求都等上游）
         server_id = ""
-        try:
-            key, host = cfg.get("emby_api_key"), cfg.get("emby_host")
-            sys_res = requests.get(f"{host}/emby/System/Info?api_key={key}", timeout=5)
-            if sys_res.status_code == 200:
-                server_id = sys_res.json().get("Id", "")
-        except: pass
+        sid_ts, sid_val = self._server_id_cache
+        if sid_val and now - sid_ts < 600:
+            server_id = sid_val
+        else:
+            try:
+                key, host = cfg.get("emby_api_key"), cfg.get("emby_host")
+                sys_res = requests.get(f"{host}/emby/System/Info?api_key={key}", timeout=3)
+                if sys_res.status_code == 200:
+                    server_id = sys_res.json().get("Id", "")
+                    self._server_id_cache = (now, server_id)
+            except Exception:
+                pass
 
         result = {
             "days": final_days, 
             "emby_url": emby_url,
             "server_id": server_id,
             "date_range": f"{start_of_week.strftime('%m/%d')} - {end_of_week.strftime('%m/%d')}",
-            "current_ttl": cache_ttl 
+            "current_ttl": cache_ttl,
+            "refreshing": bool(refreshing),
         }
         
-        # 写入内存缓存
+        # 写入内存缓存：后台刷新中只短暂缓存，让前端轮询尽快拿到新数据
         with self._cache_lock:
-            self._cache[week_offset] = {'data': result, 'time': now}
+            self._cache[week_offset] = {'data': result, 'time': now, 'ttl': (3 if refreshing else cache_ttl)}
             
         return result
+
+    def _trigger_refresh(self, week_offset, start_of_week, end_of_week, api_key):
+        """启动（或复用）单飞后台刷新任务；立即返回 True 表示刷新进行中。"""
+        with self._refresh_lock:
+            if week_offset not in self._refreshing:
+                self._refreshing.add(week_offset)
+                threading.Thread(
+                    target=self._refresh_worker,
+                    args=(week_offset, start_of_week, end_of_week, api_key),
+                    daemon=True, name="cal-refresh",
+                ).start()
+        return True
+
+    def _refresh_worker(self, week_offset, start_of_week, end_of_week, api_key):
+        try:
+            self._refresh_week(week_offset, start_of_week, end_of_week, api_key)
+        finally:
+            with self._refresh_lock:
+                self._refreshing.discard(week_offset)
+
+    def _refresh_week(self, week_offset, start_of_week, end_of_week, api_key):
+        """后台抓取一周排期并落库；失败只记日志，不影响已返回的旧缓存。"""
+        try:
+            continuing_series = self._get_emby_continuing_series()
+            if not continuing_series:
+                return
+            # 限制单次抓取数量，避免上百部连载剧把 TMDB 拖到超时/限流
+            series_list = continuing_series[:150]
+            proxies = self._get_proxies()
+            week_data = {i: [] for i in range(7)}
+            executor = ThreadPoolExecutor(max_workers=16)
+            try:
+                future_map = {
+                    executor.submit(self._fetch_series_status, s, api_key, start_of_week, end_of_week, proxies): s
+                    for s in series_list
+                }
+                done, pending = futures_wait(future_map.keys(), timeout=60)
+                for f in pending:
+                    f.cancel()
+                for future in done:
+                    try:
+                        results = future.result()
+                        if results:
+                            for item in results:
+                                idx = item['day_index']
+                                if 0 <= idx <= 6:
+                                    week_data[idx].append(item['data'])
+                    except Exception as e:
+                        logger.error(f"TMDB Fetcher Task Error: {e}")
+            finally:
+                executor.shutdown(wait=False)
+
+            # 数据持久化：将新抓取的数据存入 SQLite
+            try:
+                conn = sqlite3.connect(DB_PATH, timeout=15)
+                c = conn.cursor()
+                for i in range(7):
+                    for data_dict in week_data[i]:
+                        s_id = data_dict.get("series_id")
+                        sn = data_dict.get("season")
+                        en = data_dict.get("episode")
+                        air_d = data_dict.get("air_date")
+                        stat = data_dict.get("status")
+                        if s_id and sn is not None and en is not None:
+                            id_key = f"{s_id}_{sn}_{en}"
+                            c.execute('''INSERT OR REPLACE INTO tv_calendar_cache 
+                                         (id, series_id, season, episode, air_date, status, data_json) 
+                                         VALUES (?, ?, ?, ?, ?, ?, ?)''',
+                                      (id_key, s_id, sn, en, air_d, stat, json.dumps(data_dict)))
+                conn.commit()
+                conn.close()
+            except Exception as e:
+                logger.error(f"SQLite 写入异常: {e}")
+
+            with self._cache_lock:
+                self._cache.pop(week_offset, None)
+        except Exception as e:
+            logger.error(f"追剧日历后台刷新失败: {e}")
 
     def _get_emby_continuing_series(self):
         """从 Emby 获取所有状态为 Continuing 的剧集"""
@@ -322,6 +423,7 @@ class CalendarService:
                 target_seasons.add(data_series["seasons"][-1].get("season_number"))
 
             final_episodes = []
+            episode_set = None
 
             # 3. 遍历目标季，筛选出本周更新的单集
             for season_num in target_seasons:
@@ -338,8 +440,10 @@ class CalendarService:
                     try:
                         air_date = datetime.datetime.strptime(air_date_str, "%Y-%m-%d").date()
                         if start_date <= air_date <= end_date:
-                            # 🔥 严格物理校验：去 Emby 匹配物理文件
-                            has_file = self._check_emby_has_episode(series["Id"], ep["season_number"], ep["episode_number"])
+                            # 物理校验：整部剧只拉一次 Emby 集列表，再在内存里比对
+                            if episode_set is None:
+                                episode_set = self._get_emby_episode_set(series["Id"])
+                            has_file = (ep["season_number"], ep["episode_number"]) in episode_set
                             
                             today = datetime.date.today()
                             status = "ready" if has_file else "missing" if air_date < today else "today" if air_date == today else "upcoming"
@@ -364,49 +468,53 @@ class CalendarService:
             return final_episodes
         except: return []
 
-    def _check_emby_has_episode(self, series_id, season, episode):
-        """
-        [最严格物理校验]
-        拉取该系列所有集数，手动核对季号、集号，并确保 Path 或 MediaSources 存在
-        绕过 Emby API 无法按季集号过滤虚拟占位符的 Bug
-        """
+    def _get_emby_episode_set(self, series_id):
+        """一次拉取整部剧的集列表，返回 {(季, 集)} 集合，避免每集都请求一次 Emby。"""
         key, host = cfg.get("emby_api_key"), cfg.get("emby_host")
         user_id = self._get_admin_id()
-        if not key or not host or not user_id: return False
-        
+        found = set()
+        if not key or not host or not user_id: return found
         try:
             url = f"{host}/emby/Users/{user_id}/Items"
             params = {
                 "ParentId": series_id,
                 "Recursive": "true",
                 "IncludeItemTypes": "Episode",
-                "Fields": "Path,MediaSources,LocationType", 
+                "Fields": "Path,MediaSources,LocationType",
                 "api_key": key
             }
             res = requests.get(url, params=params, timeout=5)
             if res.status_code == 200:
-                items = res.json().get("Items", [])
-                for item in items:
-                    # 1. 核对季号和集号
-                    if item.get("ParentIndexNumber") == season and item.get("IndexNumber") == episode:
-                        # 2. 过滤虚拟和缺失标记
-                        if item.get("LocationType", "") == "Virtual": continue
-                        if item.get("IsMissing", False): continue
-                        # 3. 物理路径校验：必须有文件路径或媒体流信息
-                        if item.get("Path") or item.get("MediaSources"):
-                            return True
-        except: pass
-        return False
+                for item in res.json().get("Items", []):
+                    if item.get("LocationType", "") == "Virtual": continue
+                    if item.get("IsMissing", False): continue
+                    if item.get("Path") or item.get("MediaSources"):
+                        found.add((item.get("ParentIndexNumber"), item.get("IndexNumber")))
+        except Exception:
+            pass
+        return found
+
+    def _check_emby_has_episode(self, series_id, season, episode):
+        """[兼容旧调用] 判断某集是否已有物理文件。"""
+        return (season, episode) in self._get_emby_episode_set(series_id)
 
     def _get_admin_id(self):
-        """获取第一个管理员的 ID"""
+        """获取第一个管理员的 ID（缓存 10 分钟）"""
+        now = time.time()
+        ts, val, key_sig = self._admin_cache
+        cur_sig = f"{cfg.get('emby_host')}|{cfg.get('emby_api_key')}"
+        if val and now - ts < 600 and key_sig == cur_sig:
+            return val
         key, host = cfg.get("emby_api_key"), cfg.get("emby_host")
         try:
             res = requests.get(f"{host}/emby/Users?api_key={key}", timeout=3)
             if res.status_code == 200:
                 users = res.json()
-                return next((u['Id'] for u in users if u.get("Policy", {}).get("IsAdministrator")), users[0]['Id'])
-        except: pass
+                uid = next((u['Id'] for u in users if u.get("Policy", {}).get("IsAdministrator")), users[0]['Id'])
+                self._admin_cache = (now, uid, cur_sig)
+                return uid
+        except Exception:
+            pass
         return None
 
 # 单例实例化

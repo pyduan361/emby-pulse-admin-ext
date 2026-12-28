@@ -426,7 +426,7 @@ def get_admin_id(which=1):
 
 def init_notify_rules_db():
     try:
-        conn = sqlite3.connect(DB_PATH)
+        conn = sqlite3.connect(DB_PATH, timeout=15)
         c = conn.cursor()
         c.execute('''CREATE TABLE IF NOT EXISTS notify_mutes (
             user_id TEXT,

@@ -8520,7 +8520,7 @@ def _req_manual_tmdb_fix(tid, sea, row) -> int:
         poster = meta.get("poster_path") or ""
         year = str(meta.get("year") or "")
         rating = str(meta.get("rating") or "")
-        conn = sqlite3.connect(DB_PATH)
+        conn = sqlite3.connect(DB_PATH, timeout=15)
         c = conn.cursor()
         c.execute("SELECT tmdb_id FROM media_requests WHERE tmdb_id = ? AND season = ?", (real, sea))
         exists = c.fetchone() is not None

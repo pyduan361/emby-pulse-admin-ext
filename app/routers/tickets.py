@@ -73,26 +73,44 @@ async def submit_ticket(request: Request):
     return {"status": "success", "message": f"工单已提交（#{t.get('id')}），管理员会尽快处理", "ticket": _out(t)}
 
 
+def _page_rows(rows, page, limit):
+    total = len(rows)
+    if page and page > 0:
+        ps = max(1, min(100, int(limit or 10)))
+        start = (int(page) - 1) * ps
+        data = rows[start:start + ps]
+    else:
+        ps = total or 1
+        page = 1
+        data = rows
+    meta = {"page": int(page), "limit": int(ps), "total": total,
+            "total_pages": (total + ps - 1) // ps if total else 0}
+    return data, meta
+
+
 @router.get("/api/tickets/my")
-def my_tickets(request: Request):
+def my_tickets(request: Request, page: int = 0, limit: int = 0):
     uid, uname = _member_identity(request)
     if uid is None:
         return {"status": "error", "message": "请先登录"}
     rows = tk.list_user_tickets(uid, uname)
-    return {"status": "success", "data": [_out(r) for r in rows]}
+    data, meta = _page_rows([_out(r) for r in rows], page, limit)
+    return {"status": "success", "data": data, "pagination": meta}
 
 
 @router.get("/api/manage/tickets")
-def manage_tickets(request: Request, status: str = ""):
+def manage_tickets(request: Request, status: str = "", page: int = 0, limit: int = 0):
     if not _is_admin(request):
         return {"status": "error", "message": "无权限"}
     rows = tk.list_all_tickets(status=status or None)
-    data = [_out(r) for r in rows]
+    all_data = [_out(r) for r in rows]
     counts = {0: 0, 1: 0, 2: 0, 3: 0}
     for r in rows:
         counts[int(r.get("status") or 0)] = counts.get(int(r.get("status") or 0), 0) + 1
+    data, meta = _page_rows(all_data, page, limit)
     return {"status": "success", "data": data,
-            "counts": {str(k): v for k, v in counts.items()}}
+            "counts": {str(k): v for k, v in counts.items()},
+            "pagination": meta}
 
 
 @router.post("/api/manage/tickets/action")

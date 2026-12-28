@@ -52,7 +52,7 @@
     .cal-tools .cal-wbtn:active, .cal-tools .cal-refresh:active { transform: scale(.92); }
     .cal-tools .cal-refresh { width: 34px; height: 34px; flex: 0 0 auto; border: none; border-radius: 50%; background: #14663d; color: #fff; font-size: 12.5px; display: flex; align-items: center; justify-content: center; cursor: pointer; transition: transform .22s cubic-bezier(.34, 1.56, .64, 1); }
     .cal-member #mobile-day-nav { position: sticky; top: 0; z-index: 30; display: flex; gap: 6px; margin: 12px -16px 0; padding: 8px 16px; overflow-x: auto; background: rgba(244, 247, 244, .94); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border-bottom: 1px solid #e7ede8; }
-    .cal-member #mobile-day-nav .nav-btn-item { border: none; border-radius: 12px !important; background: #fff !important; color: #7c8a80 !important; box-shadow: 0 2px 8px rgba(14, 77, 46, .05) !important; transform: none !important; }
+    .cal-member #mobile-day-nav .nav-btn-item { border: none; border-radius: 12px !important; background: #fff !important; color: #55625a !important; box-shadow: 0 2px 8px rgba(14, 77, 46, .05) !important; transform: none !important; }
     .cal-member #mobile-day-nav .nav-btn-item.bg-brand-500 { background: #1a7a4a !important; color: #fff !important; box-shadow: 0 4px 12px rgba(26, 122, 74, .28) !important; }
     .cal-member #calendar-grid:not(.hidden) { display: block !important; padding-top: 4px; }
     .cal-member .day-section { gap: 10px; padding-top: 12px; }
@@ -66,16 +66,16 @@
     .cal-member .cal-title { font-size: 15px; font-weight: 700; color: #1c2b21; line-height: 1.3; margin: 0 0 6px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
     .cal-member .cal-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
     .cal-member .cal-ep { font-size: 11px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-weight: 700; color: #14663d; background: #eef6f0; border-radius: 6px; padding: 1px 6px; white-space: nowrap; }
-    .cal-member .cal-date { font-size: 11px; color: #7c8a80; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: nowrap; }
-    .cal-member .cal-desc { margin: 0 0 8px; font-size: 12px; color: #7c8a80; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    .cal-member .cal-date { font-size: 11px; color: #55625a; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: nowrap; }
+    .cal-member .cal-desc { margin: 0 0 8px; font-size: 12px; color: #55625a; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
     .cal-member .cal-status { display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; margin-top: auto; padding: 2px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 700; border: none !important; box-shadow: none !important; }
     .cal-member .cal-status .st-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; display: inline-block; margin: 0; animation: none !important; }
     .cal-member .cal-status.st-ready, .cal-member .cal-status.st-today { background: #e2f2e6 !important; color: #1a7a4a !important; }
     .cal-member .cal-status.st-missing { background: #fdf0dc !important; color: #b97a1a !important; }
     .cal-member .cal-status.st-upcoming { background: #eef6f0 !important; color: #14663d !important; }
-    .cal-member .cal-empty { padding: 28px 0; text-align: center; font-size: 12px; color: #a7b3aa; background: #fff; border-radius: 20px; border: none !important; box-shadow: 0 6px 24px rgba(14, 77, 46, .07); }
+    .cal-member .cal-empty { padding: 28px 0; text-align: center; font-size: 12px; color: #5f6b63; background: #fff; border-radius: 20px; border: none !important; box-shadow: 0 6px 24px rgba(14, 77, 46, .07); }
     .cal-member #loading i { color: #1a7a4a; }
-    .cal-member #loading p { color: #7c8a80; }
+    .cal-member #loading p { color: #55625a; }
     .cal-mmodal #modal-container { border-radius: 24px 24px 0 0; background: #fff; }
     .cal-mmodal #m-title { color: #0e4d2e; }
     .cal-mmodal #m-actions button { border-radius: 999px !important; }
@@ -163,6 +163,9 @@
     <div id="mobile-day-nav" class="md:hidden sticky top-[72px] z-30 -mx-4 px-4 py-3 bg-apple-bgLight/80 dark:bg-apple-bgDark/80 backdrop-blur-[24px] saturate-[1.5] border-b border-gray-200/50 dark:border-white/5 flex gap-2 overflow-x-auto no-scrollbar shadow-sm transition-all scroll-smooth">
     </div>
 
+    <div id="cal-refreshing" class="hidden mb-4 px-4 py-3 rounded-2xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-700/40 text-[12px] font-bold text-amber-700 dark:text-amber-300 flex items-center gap-2">
+        <i class="fa-solid fa-rotate fa-spin"></i><span>排期正在后台刷新，页面会自动更新，无需重复点击</span>
+    </div>
     <div id="loading" class="flex flex-col items-center justify-center py-40">
         <i class="fa-solid fa-circle-notch fa-spin text-4xl text-brand-500 mb-4"></i>
         <p class="mt-2 text-[11px] font-bold text-gray-500 dark:text-gray-400 animate-pulse tracking-widest uppercase">正在同步排期矩阵...</p>
@@ -238,16 +241,24 @@ async function updateTTL(val) {
     } catch (e) { console.error(e); }
 }
 
-async function fetchCalendar(forceRefresh = false) {
+let calRetryTimer = null;
+let calRetryCount = 0;
+
+async function fetchCalendar(forceRefresh = false, silent = false) {
     const loadingEl = document.getElementById('loading');
     const gridEl = document.getElementById('calendar-grid');
     const errorEl = document.getElementById('error-msg');
-    
-    gridEl.classList.add('hidden');
-    document.getElementById('mobile-day-nav').innerHTML = ''; 
-    loadingEl.classList.remove('hidden');
-    errorEl.classList.add('hidden');
-    lastActiveIndex = -1;
+    const refreshEl = document.getElementById('cal-refreshing');
+    if (calRetryTimer) { clearTimeout(calRetryTimer); calRetryTimer = null; }
+    if (forceRefresh) calRetryCount = 0;
+
+    if (!silent) {
+        gridEl.classList.add('hidden');
+        document.getElementById('mobile-day-nav').innerHTML = '';
+        loadingEl.classList.remove('hidden');
+        errorEl.classList.add('hidden');
+        lastActiveIndex = -1;
+    }
 
     try {
         const res = await fetch(`/api/calendar/weekly?refresh=${forceRefresh}&offset=${currentOffset}`);
@@ -269,10 +280,24 @@ async function fetchCalendar(forceRefresh = false) {
         setupScrollSpy(); 
         
         loadingEl.classList.add('hidden');
+        errorEl.classList.add('hidden');
         gridEl.classList.remove('hidden');
 
+        if (data.refreshing) {
+            if (refreshEl) refreshEl.classList.remove('hidden');
+            if (calRetryCount < 20) {
+                calRetryCount += 1;
+                calRetryTimer = setTimeout(() => {
+                    if (!document.hidden) fetchCalendar(false, true);
+                }, 3000);
+            }
+        } else if (refreshEl) {
+            refreshEl.classList.add('hidden');
+            calRetryCount = 0;
+        }
+
         // 默认定位到今天
-        if (currentOffset === 0 && window.innerWidth < 768) {
+        if (!silent && currentOffset === 0 && window.innerWidth < 768) {
             const todayIndex = data.days.findIndex(d => d.is_today);
             if (todayIndex !== -1) {
                 setTimeout(() => scrollToDay(todayIndex), 200); 

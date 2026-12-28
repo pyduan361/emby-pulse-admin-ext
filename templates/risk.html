@@ -226,20 +226,37 @@
 
     async function fetchRiskData() {
         if(!document.getElementById('tab-live').classList.contains('active')) return;
+        const container = document.getElementById('users-container');
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 12000);
         try {
-            const res = await fetch('/api/risk/online');
+            const res = await fetch('/api/risk/online', { signal: ctrl.signal, cache: 'no-store' });
+            if (!res.ok) throw new Error('HTTP ' + res.status);
             const json = await res.json();
-            if (!json.error) renderDashboard(json.data || []);
+            if (json.error) throw new Error(json.error);
+            renderDashboard(json.data || []);
             fetchSummaryData();
-        } catch (e) {}
+        } catch (e) {
+            const msg = (e && e.name === 'AbortError') ? '请求超时（12 秒）' : ((e && e.message) || '网络异常');
+            container.innerHTML = `<div class="col-span-full flex flex-col items-center justify-center py-16 text-red-500 bg-red-50/60 dark:bg-red-500/10 rounded-[24px] border border-red-200 dark:border-red-500/20"><i class="fa-solid fa-triangle-exclamation text-4xl mb-3"></i><p class="text-[14px] font-bold">天眼数据加载失败：${_epHtmlEsc(msg)}</p><button onclick="fetchRiskData()" class="mt-4 px-5 py-2 rounded-xl bg-red-500 text-white text-[12px] font-bold hover:bg-red-600">重新扫描</button></div>`;
+            const lu = document.getElementById('last-update');
+            if (lu) lu.innerText = '刷新失败';
+        } finally {
+            clearTimeout(timer);
+        }
     }
 
     async function fetchSummaryData() {
+        const container = document.getElementById('summary-container');
         try {
-            const res = await fetch('/api/risk/summary');
+            const res = await fetch('/api/risk/summary', { cache: 'no-store' });
+            if (!res.ok) throw new Error('HTTP ' + res.status);
             const json = await res.json();
-            if (!json.error) renderSummaryBoard(json);
-        } catch(e) {}
+            if (json.error) throw new Error(json.error);
+            renderSummaryBoard(json);
+        } catch (e) {
+            container.innerHTML = `<div class="col-span-full rounded-[20px] border border-red-200 bg-red-50 px-4 py-5 text-center text-[13px] font-bold text-red-600 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300"><i class="fa-solid fa-circle-exclamation mr-1.5"></i>安全战报加载失败：${_epHtmlEsc(e.message || '网络异常')}</div>`;
+        }
     }
 
     function renderDashboard(usersData) {
@@ -290,21 +307,31 @@
         if(!confirm(`物理拔网线警告：\n确定要强制掐断该设备吗？`)) return;
         try {
             const res = await fetch('/api/risk/kick', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ user_id: userId, username: username, session_id: sessionId, device_id: deviceId }) });
-            alert(res.ok ? "✅ 成功拔掉网线！" : `❌ 执行失败`); fetchRiskData();
-        } catch (e) {}
+            alert(res.ok ? "✅ 成功拔掉网线！" : `❌ 执行失败（HTTP ${res.status}）`); fetchRiskData();
+        } catch (e) { alert('❌ 网络异常，操作未完成'); }
     }
 
     async function banUser(userId, username) {
         if(!confirm(`⚠️ 终极警告：确定要封禁用户 [${username}] 吗？`)) return;
         try {
             const res = await fetch('/api/risk/ban', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ user_id: userId, username: username }) });
-            alert(res.ok ? `✅ 已冻结账号` : `❌ 失败`); fetchRiskData();
-        } catch (e) {}
+            alert(res.ok ? `✅ 已冻结账号` : `❌ 失败（HTTP ${res.status}）`); fetchRiskData();
+        } catch (e) { alert('❌ 网络异常，操作未完成'); }
     }
 
     let allLogs = [];
     async function fetchHistoryLogs() {
-        try { const res = await fetch('/api/risk/logs'); const json = await res.json(); allLogs = json.data || []; renderLogs(allLogs); } catch(e) {}
+        try {
+            const res = await fetch('/api/risk/logs', { cache: 'no-store' });
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            const json = await res.json();
+            if (json.error) throw new Error(json.error);
+            allLogs = json.data || [];
+            renderLogs(allLogs);
+        } catch (e) {
+            allLogs = [];
+            document.getElementById('logs-tbody').innerHTML = `<tr><td colspan="4" class="text-center py-10 text-red-500">审计日志加载失败：${_epHtmlEsc(e.message || '网络异常')}，请稍后重试</td></tr>`;
+        }
     }
     function renderLogs(logs) {
         const tbody = document.getElementById('logs-tbody');
@@ -381,8 +408,8 @@
         setActiveNavLink(); // 立即激活高亮效果
         fetchRuleConfig();
         fetchRiskData();
-        setInterval(fetchRuleConfig, 30000);
-        setInterval(fetchRiskData, 30000); 
+        setInterval(() => { if (!document.hidden) fetchRuleConfig(); }, 30000);
+        setInterval(() => { if (!document.hidden) fetchRiskData(); }, 30000); 
     });
 </script>
 {% endblock %}

@@ -104,8 +104,8 @@
 .lt-th-sort { cursor: pointer; user-select: none; white-space: nowrap; }
 .lt-th-sort:hover { color: var(--p-text-1); }
 .lt-th-sort:focus-visible { outline: 2px solid var(--p-brand, #14663d); outline-offset: -2px; }
-.lt-sort-ind { display: inline-block; width: 11px; margin-left: 2px; font-size: 10px;
-               color: var(--p-text-3); opacity: .55; }
+.lt-sort-ind { display: inline-block; width: 11px; margin-left: 2px; font-size: 11px;
+               color: var(--p-text-2); opacity: .85; }
 .lt-th-sort.on { color: var(--p-text-1); }
 .lt-th-sort.on .lt-sort-ind { opacity: 1; color: var(--p-brand, #14663d); }
 
@@ -161,6 +161,13 @@
             </button>
             <span class="lt-fresh" id="fresh">—</span>
         </div>
+    </div>
+
+    <div id="collector-banner" class="hidden mb-4 px-4 py-3 rounded-2xl bg-amber-50 border border-amber-200 text-[12px] font-bold text-amber-800 flex flex-wrap items-center gap-x-2 gap-y-1">
+        <i class="fa-solid fa-triangle-exclamation"></i>
+        <span>访问日志采集器未在运行，负载排查暂无新数据。</span>
+        <span>最近一次上报：<span id="collector-last">—</span></span>
+        <span class="opacity-80">请在面板宿主机启用 req-collector 服务并确认可读取 Emby 访问日志。</span>
     </div>
 
     <div class="p-card lt-timebar" id="timebar">
@@ -664,7 +671,7 @@
         $('lt-evt').innerHTML = view.map(e => {
             const msColor = e.ms >= 10000 ? '#dc2626' : (e.ms >= 3000 ? '#d97706' : 'inherit');
             const stColor = e.code >= 500 ? '#dc2626' : (e.code >= 400 ? '#d97706' : 'var(--p-text-3)');
-            return '<tr' + (e.noise ? ' style="opacity:.55"' : '') + '>' +
+            return '<tr' + (e.noise ? ' style="opacity:.82"' : '') + '>' +
                 '<td style="color:var(--p-text-3);font-variant-numeric:tabular-nums;">' +
                     esc((e.ts || '').slice(11, 19)) + '</td>' +
                 '<td class="lt-name"><span class="lt-who">' + kindBadge(e.kind) +
@@ -832,7 +839,25 @@
             ':' + p(d.getSeconds());
     }
 
+    async function loadCollectorStatus() {
+        try {
+            const res = await fetch('/api/load/collector_status', { cache: 'no-store' });
+            const js = await res.json();
+            const d = (js && js.data) || {};
+            const box = document.getElementById('collector-banner');
+            if (!box) return;
+            if (js.status === 'success' && !d.running) {
+                const last = d.last_req || d.last_http || d.last_node || '';
+                document.getElementById('collector-last').textContent = last || '从未上报';
+                box.classList.remove('hidden');
+            } else {
+                box.classList.add('hidden');
+            }
+        } catch (e) { /* 状态检测失败不阻塞主内容 */ }
+    }
+
     async function load() {
+        loadCollectorStatus();
         if (ST.busy) return;
         ST.busy = true;
         const btn = $('btn-refresh');

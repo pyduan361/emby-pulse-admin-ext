@@ -40,7 +40,7 @@ def _viewer_uid(request) -> str:
 
 def ensure_table_exists():
     try:
-        conn = sqlite3.connect(DB_PATH)
+        conn = sqlite3.connect(DB_PATH, timeout=15)
         c = conn.cursor()
         c.execute('''CREATE TABLE IF NOT EXISTS sys_notifications (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -110,7 +110,7 @@ async def get_notifications(request: Request, limit: int = 10, history: bool = F
 async def mark_as_read(req: MarkReadReq, request: Request):
     try:
         uid = _viewer_uid(request)
-        conn = sqlite3.connect(DB_PATH)
+        conn = sqlite3.connect(DB_PATH, timeout=15)
         cur = conn.cursor()
         if req.id:
             cur.execute("UPDATE sys_notifications SET is_read = 1 WHERE id = ?", (req.id,))
@@ -129,7 +129,7 @@ async def mark_as_read(req: MarkReadReq, request: Request):
 async def clear_notifications(request: Request):
     try:
         uid = _viewer_uid(request)
-        conn = sqlite3.connect(DB_PATH)
+        conn = sqlite3.connect(DB_PATH, timeout=15)
         cur = conn.cursor()
         # 🔥 核心逻辑：不再是 DELETE FROM，而是软删除（同时标记为已读并隐藏）
         if uid:

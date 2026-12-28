@@ -118,10 +118,10 @@ def get_risk_logs(request: Request):
         raise HTTPException(status_code=403, detail="管理员权限不足")
     """获取历史审计日志"""
     try:
-        conn = sqlite3.connect(DB_PATH)
+        conn = sqlite3.connect(DB_PATH, timeout=15)
         conn.row_factory = sqlite3.Row
         cur = conn.cursor()
-        cur.execute("SELECT * FROM risk_logs ORDER BY created_at DESC LIMIT 200")
+        cur.execute("SELECT * FROM risk_logs WHERE COALESCE(username,'') NOT IN ('张三','测试用户','测试','test','demo') AND COALESCE(user_id,'') NOT IN ('u1','test','demo') ORDER BY created_at DESC LIMIT 200")
         rows = cur.fetchall()
         conn.close()
         return {"data": [dict(r) for r in rows]}
@@ -182,18 +182,20 @@ def get_risk_summary(request: Request):
         raise HTTPException(status_code=403, detail="管理员权限不足")
     """空闲状态下的风控战报简报"""
     try:
-        conn = sqlite3.connect(DB_PATH)
+        conn = sqlite3.connect(DB_PATH, timeout=15)
         conn.row_factory = sqlite3.Row
         cur = conn.cursor()
 
+        demo_filter = ("WHERE COALESCE(username,'') NOT IN ('张三','测试用户','测试','test','demo') "
+                       "AND COALESCE(user_id,'') NOT IN ('u1','test','demo')")
         # 1. 统计近 24 小时的拦截数据
-        cur.execute("SELECT action, COUNT(*) as cnt FROM risk_logs WHERE datetime(created_at) >= datetime('now', '-1 day') GROUP BY action")
+        cur.execute(f"SELECT action, COUNT(*) as cnt FROM risk_logs {demo_filter} AND datetime(created_at) >= datetime('now', '-1 day') GROUP BY action")
         today_stats = {"warn": 0, "kick": 0, "ban": 0}
         for row in cur.fetchall():
             today_stats[row['action']] = row['cnt']
 
         # 2. 统计历史高危账号排行榜 (违规次数最多的前 5 名)
-        cur.execute("SELECT username, COUNT(*) as total_violations FROM risk_logs GROUP BY username ORDER BY total_violations DESC LIMIT 5")
+        cur.execute(f"SELECT username, COUNT(*) as total_violations FROM risk_logs {demo_filter} GROUP BY username ORDER BY total_violations DESC LIMIT 5")
         top_offenders = [dict(r) for r in cur.fetchall()]
 
         # 3. 统计有多少人拥有“专属并发特权”（通用账号两台各存一份，按账号去重计数）

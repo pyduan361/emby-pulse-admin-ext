@@ -68,6 +68,7 @@
             <button onclick="loadCards()" class="px-3 py-2 rounded-xl bg-gray-100 dark:bg-white/10 text-[12px] font-bold text-gray-700 dark:text-gray-200">筛选</button>
         </div>
         <div id="card-list" class="divide-y divide-gray-50 dark:divide-white/5"></div>
+        <div id="card-pager"></div>
     </div>
 </div>
 
@@ -160,6 +161,48 @@ async function loadStats() {
     } catch (e) {}
 }
 
+let CARD_ROWS = [], CARD_PAGE = 1, CARD_SIZE = 20;
+
+function renderCardsPage() {
+    const box = document.getElementById('card-list');
+    const pager = document.getElementById('card-pager');
+    const rows = CARD_ROWS;
+    if (!rows.length) {
+        box.innerHTML = '<div class="p-10 text-center text-[13px] text-gray-400">还没有卡密，点右上角「生成卡密」</div>';
+        if (pager) pager.innerHTML = '';
+        return;
+    }
+    const pages = Math.max(1, Math.ceil(rows.length / CARD_SIZE));
+    if (CARD_PAGE > pages) CARD_PAGE = pages;
+    const pageRows = rows.slice((CARD_PAGE - 1) * CARD_SIZE, CARD_PAGE * CARD_SIZE);
+    box.innerHTML = pageRows.map(c => {
+        const used = c.status == 1, voided = c.status == 2;
+        const badge = used ? '<span class="badge badge-ok">已使用</span>'
+            : voided ? '<span class="badge badge-off">已作废</span>'
+            : '<span class="badge badge-warn">未使用</span>';
+        const value = c.kind === 'renew' ? (c.days + ' 天')
+            : c.kind === 'quota' ? (c.quota + ' 次') : (c.days + ' 天 / ' + (c.quota || 30) + ' 个码');
+        const sub = used
+            ? ('使用者 ' + esc(c.used_by_name || c.used_by || '-') + ' · ' + esc(c.used_at || ''))
+            : ('创建 ' + esc(c.created_at || '') + (c.note ? ' · ' + esc(c.note) : ''));
+        return '<div class="px-5 py-3.5 flex items-center gap-3">'
+            + '<div class="min-w-0 flex-1">'
+            + '<div class="flex items-center gap-2"><span class="card-code text-[13px] font-bold text-gray-900 dark:text-white">' + esc(c.code) + '</span>' + badge + '</div>'
+            + '<div class="text-[11px] text-gray-400 mt-1 truncate">' + esc(c.kind_label) + ' · ' + value + ' · ' + sub + '</div>'
+            + '</div>'
+            + '<button onclick="copyOne(\'' + esc(c.code) + '\')" class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-gray-500 hover:bg-gray-100 dark:hover:bg-white/10"><i class="fa-solid fa-copy"></i></button>'
+            + (c.status == 0 ? '<button onclick="voidOne(\'' + esc(c.code) + '\')" class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-500/10">作废</button>' : '')
+            + '</div>';
+    }).join('');
+    if (pager && window.EPager) {
+        window.EPager.render(pager, {
+            page: CARD_PAGE, size: CARD_SIZE, total: rows.length, sizes: [20, 50, 100],
+            onChange: function (p) { CARD_PAGE = p; renderCardsPage(); },
+            onSize: function (s) { CARD_SIZE = s; CARD_PAGE = 1; renderCardsPage(); }
+        });
+    }
+}
+
 async function loadCards() {
     const status = document.getElementById('f-status').value;
     const kw = document.getElementById('f-kw').value.trim();
@@ -168,31 +211,13 @@ async function loadCards() {
     try {
         const r = await fetch('/api/cards?status=' + encodeURIComponent(status) + '&kw=' + encodeURIComponent(kw)).then(x => x.json());
         if (r.status !== 'success') throw new Error(r.message || '加载失败');
-        const rows = r.data || [];
-        if (!rows.length) {
-            box.innerHTML = '<div class="p-10 text-center text-[13px] text-gray-400">还没有卡密，点右上角「生成卡密」</div>';
-            return;
-        }
-        box.innerHTML = rows.map(c => {
-            const used = c.status == 1, voided = c.status == 2;
-            const badge = used ? '<span class="badge badge-ok">已使用</span>'
-                : voided ? '<span class="badge badge-off">已作废</span>'
-                : '<span class="badge badge-warn">未使用</span>';
-            const value = c.kind === 'renew' ? (c.days + ' 天')
-                : c.kind === 'quota' ? (c.quota + ' 次') : (c.days + ' 天 / ' + (c.quota || 30) + ' 个码');
-            const sub = used
-                ? ('使用者 ' + esc(c.used_by_name || c.used_by || '-') + ' · ' + esc(c.used_at || ''))
-                : ('创建 ' + esc(c.created_at || '') + (c.note ? ' · ' + esc(c.note) : ''));
-            return '<div class="px-5 py-3.5 flex items-center gap-3">'
-                + '<div class="min-w-0 flex-1">'
-                + '<div class="flex items-center gap-2"><span class="card-code text-[13px] font-bold text-gray-900 dark:text-white">' + esc(c.code) + '</span>' + badge + '</div>'
-                + '<div class="text-[11px] text-gray-400 mt-1 truncate">' + esc(c.kind_label) + ' · ' + value + ' · ' + sub + '</div>'
-                + '</div>'
-                + '<button onclick="copyOne(\'' + esc(c.code) + '\')" class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-gray-500 hover:bg-gray-100 dark:hover:bg-white/10"><i class="fa-solid fa-copy"></i></button>'
-                + (c.status == 0 ? '<button onclick="voidOne(\'' + esc(c.code) + '\')" class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-500/10">作废</button>' : '')
-                + '</div>';
-        }).join('');
+        CARD_ROWS = r.data || [];
+        CARD_PAGE = 1;
+        renderCardsPage();
     } catch (e) {
+        CARD_ROWS = [];
+        const pager = document.getElementById('card-pager');
+        if (pager) pager.innerHTML = '';
         box.innerHTML = '<div class="p-6 text-center text-[13px] text-rose-500">' + esc(e.message) + '</div>';
     }
 }

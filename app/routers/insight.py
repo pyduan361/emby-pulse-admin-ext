@@ -33,7 +33,7 @@ class BatchUnignoreModel(BaseModel):
 def ignore_item(data: IgnoreModel, request: Request):
     if not request.session.get("user"): return {"status": "error"}
     try:
-        conn = sqlite3.connect(DB_PATH)
+        conn = sqlite3.connect(DB_PATH, timeout=15)
         c = conn.cursor()
         c.execute("INSERT OR REPLACE INTO insight_ignores (item_id, item_name) VALUES (?, ?)", (data.item_id, data.item_name))
         conn.commit()
@@ -46,7 +46,7 @@ def ignore_item(data: IgnoreModel, request: Request):
 def ignore_items_batch(data: BatchIgnoreModel, request: Request):
     if not request.session.get("user"): return {"status": "error"}
     try:
-        conn = sqlite3.connect(DB_PATH)
+        conn = sqlite3.connect(DB_PATH, timeout=15)
         c = conn.cursor()
         # 组装数据，使用 executemany 极速写入
         records = [(item.item_id, item.item_name) for item in data.items]
@@ -61,7 +61,7 @@ def ignore_items_batch(data: BatchIgnoreModel, request: Request):
 def unignore_items_batch(data: BatchUnignoreModel, request: Request):
     if not request.session.get("user"): return {"status": "error"}
     try:
-        conn = sqlite3.connect(DB_PATH)
+        conn = sqlite3.connect(DB_PATH, timeout=15)
         c = conn.cursor()
         placeholders = ','.join(['?'] * len(data.item_ids))
         c.execute(f"DELETE FROM insight_ignores WHERE item_id IN ({placeholders})", data.item_ids)

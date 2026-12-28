@@ -434,7 +434,7 @@
         
         const isDark = document.documentElement.classList.contains('dark');
         const textColor = isDark ? '#9ca3af' : '#6b7280'; const borderColor = isDark ? '#1C1C1E' : '#ffffff';
-        const macaronColors = ['#14663d', '#3aa76c', '#b97a1a', '#2563a8', '#c0392b', '#7c8a80'];
+        const macaronColors = ['#14663d', '#3aa76c', '#b97a1a', '#2563a8', '#c0392b', '#55625a'];
 
         charts.device = new Chart(ctx, {
             type: 'doughnut', data: { labels: labels, datasets: [{ data: values, backgroundColor: macaronColors, borderWidth: 3, borderColor: borderColor, borderRadius: 8, hoverOffset: 6 }] },

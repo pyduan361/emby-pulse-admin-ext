@@ -150,7 +150,7 @@ def api_fix_db(request: Request):
     import os
     if not os.path.exists(DB_PATH): return {"status": "error", "message": "数据库不存在"}
     try:
-        conn = sqlite3.connect(DB_PATH)
+        conn = sqlite3.connect(DB_PATH, timeout=15)
         c = conn.cursor()
         results = []
 

@@ -24,7 +24,7 @@ scan_state = {
 
 def init_dedupe_db():
     try:
-        conn = sqlite3.connect(DB_PATH)
+        conn = sqlite3.connect(DB_PATH, timeout=15)
         c = conn.cursor()
         c.execute('''CREATE TABLE IF NOT EXISTS dedupe_results (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -191,7 +191,7 @@ def run_dedupe_scan(strategy: str = "quality", custom_weights: dict = None):
 
         scan_state["duplicate_groups"] = len(dup_groups)
         
-        conn = sqlite3.connect(DB_PATH)
+        conn = sqlite3.connect(DB_PATH, timeout=15)
         conn.cursor().execute("DELETE FROM dedupe_results")
         conn.commit()
 
@@ -329,7 +329,7 @@ async def get_results():
 @router.post("/ignore")
 async def ignore_groups(req: IgnoreReq):
     try:
-        conn = sqlite3.connect(DB_PATH); c = conn.cursor()
+        conn = sqlite3.connect(DB_PATH, timeout=15); c = conn.cursor()
         for item in req.items:
             c.execute("INSERT OR REPLACE INTO dedupe_whitelist (group_key, title) VALUES (?, ?)", (item.group_key, item.title))
             c.execute("DELETE FROM dedupe_results WHERE group_key = ?", (item.group_key,))
@@ -345,7 +345,7 @@ async def get_whitelist():
 @router.post("/whitelist/remove")
 async def remove_whitelist(req: RemoveWhitelistReq):
     try:
-        conn = sqlite3.connect(DB_PATH); c = conn.cursor()
+        conn = sqlite3.connect(DB_PATH, timeout=15); c = conn.cursor()
         for gk in req.group_keys: c.execute("DELETE FROM dedupe_whitelist WHERE group_key = ?", (gk,))
         conn.commit(); conn.close()
         return {"success": True, "msg": "已移出白名单"}

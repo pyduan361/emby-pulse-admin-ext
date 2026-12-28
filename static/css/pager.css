@@ -1,0 +1,83 @@
+/* 统一分页组件：所有列表页共用同一套视觉与交互（纸感浅色 / 深色自动跟随） */
+.p-pager {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 14px;
+    padding: 14px 16px;
+    margin-top: 14px;
+    border-radius: 16px;
+    background: var(--j-card, #FDFBF4);
+    border: 1px solid var(--j-line, #E2DDCD);
+    color: var(--j-ink-2, #363E37);
+    font-size: 12.5px;
+    line-height: 1.4;
+}
+html.dark .p-pager {
+    background: rgba(255, 255, 255, .04);
+    border-color: rgba(255, 255, 255, .08);
+    color: #D8DFD6;
+}
+.p-pager-info { font-weight: 700; letter-spacing: .01em; white-space: nowrap; }
+.p-pager-info b { font-weight: 800; color: var(--j-ink, #1E241F); }
+html.dark .p-pager-info b { color: #F3F6F1; }
+.p-pager-btns { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.p-pager-btn {
+    min-width: 32px;
+    height: 32px;
+    padding: 0 10px;
+    border-radius: 10px;
+    border: 1px solid var(--j-line-strong, #D3CDBA);
+    background: var(--j-card-2, #FFFEF9);
+    color: var(--j-ink-2, #363E37);
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background .16s ease, color .16s ease, border-color .16s ease, transform .12s ease;
+}
+.p-pager-btn:hover:not(:disabled):not(.is-active) {
+    background: var(--j-leaf-soft, #E7F0E9);
+    border-color: var(--j-leaf-line, #C6D8CB);
+    color: var(--j-leaf-deep, #46624F);
+}
+.p-pager-btn:active:not(:disabled) { transform: scale(.96); }
+.p-pager-btn.is-active {
+    background: linear-gradient(150deg, #293229, #171D19);
+    border-color: #1E241F;
+    color: #FBF7EE;
+    box-shadow: 0 8px 16px -10px rgba(22, 32, 25, .8);
+    cursor: default;
+}
+.p-pager-btn:disabled { opacity: .42; cursor: not-allowed; }
+.p-pager-ellipsis { color: var(--j-ink-4, #979E94); padding: 0 2px; font-weight: 800; }
+.p-pager-size {
+    height: 32px;
+    padding: 0 8px;
+    border-radius: 10px;
+    border: 1px solid var(--j-line-strong, #D3CDBA);
+    background: var(--j-card-2, #FFFEF9);
+    color: var(--j-ink-2, #363E37);
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+}
+html.dark .p-pager-btn,
+html.dark .p-pager-size {
+    background: rgba(255, 255, 255, .06);
+    border-color: rgba(255, 255, 255, .12);
+    color: #E6ECE4;
+}
+html.dark .p-pager-btn:hover:not(:disabled):not(.is-active) {
+    background: rgba(255, 255, 255, .12);
+}
+html.dark .p-pager-btn.is-active {
+    background: #E9CC96;
+    border-color: #E9CC96;
+    color: #1E241F;
+}
+@media (max-width: 640px) {
+    .p-pager { padding: 12px; justify-content: center; }
+    .p-pager-info { width: 100%; text-align: center; }
+    .p-pager-btns { justify-content: center; }
+}

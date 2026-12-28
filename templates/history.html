@@ -91,11 +91,7 @@
             </div>
 
         <div class="border-t border-gray-100 dark:border-white/5 p-4 md:px-6 flex items-center justify-between bg-gray-50/50 dark:bg-apple-cardDark shrink-0 rounded-b-2xl">
-            <span class="text-[12px] text-gray-500 font-bold tracking-widest uppercase" id="page-info">第 1 页</span>
-            <div class="flex gap-2.5">
-                <button onclick="changePage(-1)" id="btn-prev" class="px-4 py-2.5 text-[12px] font-bold rounded-[10px] bg-white dark:bg-apple-hoverDark border border-gray-200/50 dark:border-white/5 hover:bg-gray-50 dark:hover:bg-apple-activeDark text-gray-700 dark:text-gray-200 disabled:opacity-30 transition-all shadow-sm active:scale-95">上一页</button>
-                <button onclick="changePage(1)" id="btn-next" class="px-4 py-2.5 text-[12px] font-bold rounded-[10px] bg-white dark:bg-apple-hoverDark border border-gray-200/50 dark:border-white/5 hover:bg-gray-50 dark:hover:bg-apple-activeDark text-gray-700 dark:text-gray-200 disabled:opacity-30 transition-all shadow-sm active:scale-95">下一页</button>
-            </div>
+            <div class="p-pager w-full !mt-0 !border-0 !bg-transparent !p-0" id="history-pager"></div>
         </div>
     </div>
 </div>
@@ -103,6 +99,8 @@
 <script>
     let currentPage = 1;
     let totalPages = 1;
+    let totalCount = 0;
+    let currentLimit = 20;
 
     document.addEventListener('DOMContentLoaded', init);
 
@@ -144,7 +142,7 @@
         mobileList.innerHTML = isMobile ? mobileLoading : '';
 
         try {
-            const res = await fetch(`/api/history/list?page=${page}&limit=20&user_id=${userId}&keyword=${encodeURIComponent(keyword)}`);
+            const res = await fetch(`/api/history/list?page=${page}&limit=${currentLimit}&user_id=${userId}&keyword=${encodeURIComponent(keyword)}`);
             const json = await res.json();
             
             if(json.status === 'success') {
@@ -152,7 +150,8 @@
                 const pagination = json.pagination;
                 
                 currentPage = pagination.page;
-                totalPages = pagination.total_pages;
+                totalPages = pagination.total_pages || 1;
+                totalCount = pagination.total || 0;
                 updatePagination();
 
                 if(data.length === 0) {
@@ -236,9 +235,16 @@
     })();
 
     function updatePagination() {
-        document.getElementById('page-info').innerText = `第 ${currentPage} 页 / 共 ${totalPages} 页`;
-        document.getElementById('btn-prev').disabled = currentPage <= 1;
-        document.getElementById('btn-next').disabled = currentPage >= totalPages;
+        const box = document.getElementById('history-pager');
+        if (!box || !window.EPager) return;
+        window.EPager.render(box, {
+            page: currentPage,
+            size: currentLimit,
+            total: totalCount,
+            sizes: [10, 20, 50],
+            onChange: function (p) { loadHistory(p); },
+            onSize: function (s) { currentLimit = s; loadHistory(1); }
+        });
     }
 </script>
 {% endblock %}

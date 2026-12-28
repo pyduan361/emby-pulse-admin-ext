@@ -77,26 +77,40 @@ if not getattr(sys.stderr, '_is_tee', False):
 # ==========================================
 # 往下是常规的系统诊断与读取逻辑
 # ==========================================
+_NET_CACHE = {"ts": 0.0, "data": None}
+_NET_LOCK = __import__("threading").Lock()
+
+
 def ping_url(url, proxies=None):
     start = time.time()
     try:
-        res = requests.get(url, proxies=proxies, timeout=5)
+        res = requests.get(url, proxies=proxies, timeout=3)
         latency = int((time.time() - start) * 1000)
         return True, latency
     except Exception:
         return False, 0
 
 @router.get("/network_check")
-async def network_check():
+def network_check():
+    # 60s 内复用结果，避免每次打开设置页都串行等两个外网探测
+    now = time.time()
+    with _NET_LOCK:
+        if _NET_CACHE["data"] is not None and now - _NET_CACHE["ts"] < 60:
+            return {"success": True, "data": _NET_CACHE["data"], "cached": True}
     proxy_url = cfg.get("proxy_url")
     proxies = {"http": proxy_url, "https": proxy_url} if proxy_url else None
-    
-    tg_ok, tg_ping = ping_url("https://api.telegram.org", proxies)
-    
+
     tmdb_key = cfg.get("tmdb_api_key", "")
     tmdb_url = f"https://api.themoviedb.org/3/configuration?api_key={tmdb_key}" if tmdb_key else "https://api.themoviedb.org/3/"
-    tmdb_ok, tmdb_ping = ping_url(tmdb_url, proxies)
-    
+
+    # 两个外网探测互不依赖，并发执行；总耗时从最长 6s 降到约 3s
+    import concurrent.futures
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        f_tg = pool.submit(ping_url, "https://api.telegram.org", proxies)
+        f_tmdb = pool.submit(ping_url, tmdb_url, proxies)
+        tg_ok, tg_ping = f_tg.result()
+        tmdb_ok, tmdb_ping = f_tmdb.result()
+
     last_webhook = "暂无记录"
     try:
         rows = query_db("SELECT DateCreated FROM PlaybackActivity ORDER BY DateCreated DESC LIMIT 1")
@@ -107,14 +121,15 @@ async def network_check():
     except Exception:
         pass
 
-    return {
-        "success": True,
-        "data": {
-            "tg": {"ok": tg_ok, "ping": tg_ping},
-            "tmdb": {"ok": tmdb_ok, "ping": tmdb_ping},
-            "webhook": {"last_active": last_webhook}
-        }
+    data = {
+        "tg": {"ok": tg_ok, "ping": tg_ping},
+        "tmdb": {"ok": tmdb_ok, "ping": tmdb_ping},
+        "webhook": {"last_active": last_webhook}
     }
+    with _NET_LOCK:
+        _NET_CACHE["ts"] = time.time()
+        _NET_CACHE["data"] = data
+    return {"success": True, "data": data}
 
 @router.get("/logs")
 async def get_logs(lines: int = 150):
