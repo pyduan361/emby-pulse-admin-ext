@@ -210,7 +210,7 @@ async def add_blacklist(data: BlacklistModel):
         return {"status": "error", "message": "无法识别该软件名"}
 
     # 手动输入半截词（vid）后直接点「添加拦截」：若只可能对应一款软件，自动补全，
-    # 否则 key 太短（<4）不参与前缀匹配，封了也不生效。
+    # 否则三字以内的 key 会把同前缀的一串软件一起扫掉（黑名单 contains 三字即可匹配）。
     if len(key) < 4:
         groups = _grouped_apps()
         if key not in groups:

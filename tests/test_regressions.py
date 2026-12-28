@@ -7159,6 +7159,21 @@ class ClientBanAuditTest(unittest.TestCase):
         # 白名单仍走保守 prefix
         self.assertFalse(key_hit(canon_app("TVXEmby"), {"emby"}))
 
+    def test_three_char_short_key_matches_only_in_contains(self):
+        from app.core.client_rules import key_hit, canon_app
+        # 黑名单 contains 放宽到三字：封「爆米花」能拦住「网易爆米花」「爆米花TV」这类更长写法
+        self.assertTrue(key_hit(canon_app("网易爆米花 iOS"), {"爆米花"}, mode="contains"))
+        self.assertTrue(key_hit(canon_app("爆米花播放器"), {"爆米花"}, mode="contains"))
+        self.assertTrue(key_hit(canon_app("爆米花 TV"), {"爆米花"}, mode="contains"))
+        self.assertTrue(key_hit(canon_app("爆米花"), {"爆米花"}, mode="contains"))
+        # 反向不成立：名单词更长时，三字上报不会被子串误命中
+        self.assertFalse(key_hit(canon_app("爆米花"), {"网易爆米花"}, mode="contains"))
+        # 两字及以下仍不参与模糊匹配，防误杀
+        self.assertFalse(key_hit(canon_app("米花"), {"爆米花"}, mode="contains"))
+        # 白名单 prefix 保持四字门槛，三字前缀不扩散
+        self.assertFalse(key_hit(canon_app("VidHub"), {"vid"}, mode="prefix"))
+        self.assertFalse(key_hit("vidhub", {"vid"}))
+
     def test_decide_uses_contains_for_blacklist(self):
         rules = self._read("app", "core", "client_rules.py")
         self.assertIn('key_hit(key, blacklist_keys(), mode="contains")', rules)

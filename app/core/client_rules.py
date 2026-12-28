@@ -166,14 +166,19 @@ def key_hit(key: str, keys, mode: str = "prefix") -> bool:
                     用来追杀词中写法：封 emby 能拦 TVXEmby / qEmby /
                     Scripting Emby 这类把 emby 藏在中间的魔改客户端。
 
-    两个模式都要求 key 长度 ≥4 才参与前缀/包含匹配，短词只认全等，防误杀。
+    词中/前缀匹配有最短长度门槛，短词只认全等，防误杀：
+      · contains（黑名单）≥3 字即可参与 —— 三字短名（如「爆米花」）也要能
+        命中「网易爆米花」「爆米花TV」这类更长写法；
+      · prefix（白名单）仍要求 ≥4 字 —— 白名单是放宽放行，三字前缀容易把
+        同一前缀的一串软件一起放进来，保持保守。
     """
     if not key:
         return False
     if key in keys:
         return True
+    min_len = 3 if mode == "contains" else 4
     for k in keys:
-        if len(k) >= 4 and len(key) >= 4:
+        if len(k) >= min_len and len(key) >= min_len:
             if mode == "contains" and k in key:
                 return True
             if mode == "prefix" and key.startswith(k):
