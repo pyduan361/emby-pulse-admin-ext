@@ -1,0 +1,380 @@
+/* ==========================================================================
+   框体一致性规范层（uniform.css）
+   --------------------------------------------------------------------------
+   加载顺序：jasmine_preview.css 之后（layout.html 末尾，全站页面统一命中）。
+   只统一「框体元素」的视觉：底色 / 描边 / 圆角 / 文字颜色 / 字体族、字号、字重，
+   不改任何布局尺寸、结构与脚本逻辑，所有颜色都落到 jasmine.css 的 --j-* 令牌。
+
+   统一后的两档表面：
+     · 主卡面 / 弹窗 / 浮层：var(--j-card)（浅 #FDFBF4 / 深 #1A1E17）
+     · 次级容器 / 内嵌块 / 表头：var(--j-card-3)（浅 #F6F3E8 / 深 #22271E）
+   输入框 / 下拉框 / 多行框统一：
+     · 底色 var(--j-card-2)、描边 1px var(--j-line-strong)、圆角 12px
+     · 字色 var(--j-ink)、占位 var(--j-ink-4)
+     · 字体 var(--j-sans)、13px、400（不再出现等宽/12px/15px/700 混用）
+   ========================================================================== */
+
+/* ---------- 1. 输入框 / 下拉框 / 多行框 ---------- */
+html body input:not(#__uniform__):not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="hidden"], [type="submit"], [type="button"], [type="image"], [type="reset"]),
+html body select:not(#__uniform__),
+html body textarea:not(#__uniform__) {
+    background-color: var(--j-card-2) !important;
+    background-image: none !important;
+    color: var(--j-ink) !important;
+    border: 1px solid var(--j-line-strong) !important;
+    border-radius: 12px !important;
+    font-family: var(--j-sans) !important;
+    font-size: 13px !important;
+    font-weight: 400 !important;
+    box-shadow: none !important;
+    letter-spacing: normal !important;
+}
+html body input:focus:not(#__uniform__):not([type="checkbox"], [type="radio"], [type="range"], [type="file"]),
+html body select:focus:not(#__uniform__),
+html body textarea:focus:not(#__uniform__) {
+    border-color: var(--j-leaf) !important;
+    box-shadow: 0 0 0 4px rgba(94, 127, 108, .16) !important;
+    outline: none !important;
+}
+html.dark body input:focus:not(#__uniform__):not([type="checkbox"], [type="radio"], [type="range"], [type="file"]),
+html.dark body select:focus:not(#__uniform__),
+html.dark body textarea:focus:not(#__uniform__) {
+    box-shadow: 0 0 0 4px rgba(143, 174, 153, .18) !important;
+}
+html body input::placeholder,
+html body textarea::placeholder {
+    color: var(--j-ink-4) !important;
+    font-weight: 400 !important;
+    opacity: 1 !important;
+}
+html body select option {
+    background-color: var(--j-card-2) !important;
+    color: var(--j-ink) !important;
+    font-family: var(--j-sans) !important;
+    font-size: 13px !important;
+    font-weight: 400 !important;
+}
+html body input:disabled:not(#__uniform__),
+html body select:disabled:not(#__uniform__),
+html body textarea:disabled:not(#__uniform__) {
+    background-color: var(--j-paper-2) !important;
+    color: var(--j-ink-3) !important;
+    border-color: var(--j-line) !important;
+    opacity: 1 !important;
+    cursor: not-allowed;
+}
+/* 浏览器自动填充：底色仍用统一输入框色，避免深色下被刷成蓝/白 */
+html body input:-webkit-autofill,
+html body input:-webkit-autofill:hover,
+html body input:-webkit-autofill:focus,
+html body textarea:-webkit-autofill,
+html body select:-webkit-autofill {
+    -webkit-box-shadow: 0 0 0 100px var(--j-card-2) inset !important;
+    -webkit-text-fill-color: var(--j-ink) !important;
+    caret-color: var(--j-ink);
+}
+
+/* 内嵌在胶囊搜索壳里的无边框输入：壳负责底色描边，输入只需统一字体 */
+html body #ep-search-input,
+html body .pv-search input:not(#__uniform__),
+html body .fav-search input:not(#__uniform__) {
+    background-color: transparent !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    color: var(--j-ink) !important;
+    font-family: var(--j-sans) !important;
+    font-size: 13px !important;
+    font-weight: 400 !important;
+}
+html body .pv-search input::placeholder,
+html body .fav-search input::placeholder,
+html body #ep-search-input::placeholder {
+    color: var(--j-ink-4) !important;
+}
+/* 搜索壳本身也按统一输入框规范：同底色、同描边、同圆角 */
+html body :is(.pv-search, .fav-search):not(#__uniform__) {
+    background-color: var(--j-card-2) !important;
+    border: 1px solid var(--j-line-strong) !important;
+    border-radius: 12px !important;
+    color: var(--j-ink-3) !important;
+    font-family: var(--j-sans) !important;
+    font-size: 13px !important;
+    box-shadow: none !important;
+}
+html body :is(.pv-search, .fav-search):focus-within:not(#__uniform__) {
+    border-color: var(--j-leaf) !important;
+    box-shadow: 0 0 0 4px rgba(94, 127, 108, .16) !important;
+}
+
+/* ---------- 2. 卡片 / 容器：统一卡面、描边、字色与字体 ---------- */
+.p-card, .apple-card, .glass-panel, .p-kpi, .pv-card, .p-pop, .p-live-item {
+    font-family: var(--j-sans);
+    color: var(--j-ink);
+}
+/* 表头与次级容器统一走第三档表面（浅 #F6F3E8 / 深 #22271E） */
+.p-table th {
+    background: var(--j-card-3);
+    color: var(--j-ink-3);
+}
+
+/* 工具类里带透明度/冷灰的框体：统一收回令牌（浅色） */
+html:not(.dark) [class~="bg-white/40"],
+html:not(.dark) [class~="bg-white/50"],
+html:not(.dark) [class~="bg-white/60"],
+html:not(.dark) [class~="bg-white/70"],
+html:not(.dark) [class~="bg-white/75"],
+html:not(.dark) [class~="bg-white/80"],
+html:not(.dark) [class~="bg-white/90"],
+html:not(.dark) [class~="bg-white/95"],
+html:not(.dark) [class~="bg-apple-bgLight"],
+html:not(.dark) [class~="bg-apple-cardLight"] {
+    background-color: var(--j-card) !important;
+}
+html:not(.dark) [class~="bg-apple-bgLight/80"],
+html:not(.dark) [class~="bg-apple-bgLight/90"] {
+    background-color: rgba(243, 238, 226, .88) !important;
+}
+html:not(.dark) [class~="bg-gray-50/30"],
+html:not(.dark) [class~="bg-gray-50/40"],
+html:not(.dark) [class~="bg-gray-50/50"],
+html:not(.dark) [class~="bg-gray-50/80"],
+html:not(.dark) [class~="bg-gray-100/50"],
+html:not(.dark) [class~="bg-gray-100/80"],
+html:not(.dark) [class~="bg-slate-50/50"],
+html:not(.dark) [class~="bg-slate-100"] {
+    background-color: var(--j-card-3) !important;
+}
+html:not(.dark) [class~="bg-gray-400/50"],
+html:not(.dark) [class~="bg-gray-200/50"] {
+    background-color: var(--j-paper-deep) !important;
+}
+/* 品牌浅底（胶囊/提示块）与 --j-leaf-soft 同色 */
+html:not(.dark) [class~="bg-brand-50/20"],
+html:not(.dark) [class~="bg-brand-50/30"],
+html:not(.dark) [class~="bg-brand-50/50"],
+html:not(.dark) [class~="bg-brand-200/40"],
+html.dark [class~="dark:bg-brand-900/20"],
+html.dark [class~="dark:bg-brand-900/30"] {
+    background-color: var(--j-leaf-soft) !important;
+}
+/* 浅色冷灰轨道/开关底（bg-gray-200 系列）统一成暖纸深一档 */
+[class~="bg-gray-200"],
+[class~="bg-gray-200/50"],
+[class~="bg-gray-200/80"] {
+    background-color: var(--j-paper-deep) !important;
+}
+
+/* 工具类里带透明度/冷灰的框体：统一收回令牌（深色） */
+html.dark [class~="dark:bg-apple-cardDark"],
+html.dark [class~="dark:bg-apple-cardDark/40"],
+html.dark [class~="dark:bg-apple-cardDark/50"],
+html.dark [class~="dark:bg-apple-cardDark/60"],
+html.dark [class~="dark:bg-apple-cardDark/70"],
+html.dark [class~="dark:bg-apple-cardDark/75"],
+html.dark [class~="dark:bg-apple-cardDark/80"],
+html.dark [class~="dark:bg-apple-cardDark/90"],
+html.dark [class~="dark:bg-apple-cardDark/95"],
+html.dark [class~="dark:bg-gray-800"],
+html.dark [class~="dark:bg-gray-800/40"],
+html.dark [class~="dark:bg-gray-800/50"],
+html.dark [class~="dark:bg-gray-800/80"],
+html.dark [class~="dark:bg-gray-800/90"],
+html.dark [class~="dark:bg-gray-800/95"],
+html.dark [class~="dark:bg-gray-900/40"],
+html.dark [class~="dark:bg-gray-900/50"] {
+    background-color: var(--j-card) !important;
+}
+html.dark [class~="dark:bg-apple-hoverDark"],
+html.dark [class~="dark:bg-apple-hoverDark/50"],
+html.dark [class~="dark:bg-apple-hoverDark/90"],
+html.dark [class~="dark:bg-apple-hoverDark/95"],
+html.dark [class~="dark:bg-gray-600/50"],
+html.dark [class~="dark:bg-gray-700"],
+html.dark [class~="dark:bg-gray-700/80"],
+html.dark [class~="dark:bg-slate-900/30"],
+html.dark [class~="dark:bg-black/5"],
+html.dark [class~="dark:bg-black/10"],
+html.dark [class~="dark:bg-black/20"],
+html.dark [class~="dark:bg-black/30"],
+html.dark [class~="dark:bg-black/40"] {
+    background-color: var(--j-card-3) !important;
+}
+html.dark [class~="dark:bg-apple-activeDark"] {
+    background-color: var(--j-paper-deep) !important;
+}
+/* 交互态：只在实际 hover / active 时生效（属性选择器无法表达状态，改用类名转义） */
+html.dark .dark\:hover\:bg-apple-hoverDark:hover,
+html.dark .dark\:hover\:bg-apple-hoverDark\/50:hover {
+    background-color: var(--j-card-3) !important;
+}
+html.dark .dark\:hover\:bg-apple-activeDark:hover,
+html.dark .dark\:active\:bg-apple-hoverDark\/50:active,
+html.dark .dark\:active\:bg-apple-activeDark:active {
+    background-color: var(--j-paper-deep) !important;
+}
+html.dark [class~="dark:bg-apple-bgDark/80"],
+html.dark [class~="dark:bg-apple-bgDark/90"] {
+    background-color: rgba(18, 21, 15, .9) !important;
+}
+
+/* ---------- 3. 语义浅底提示框 / 标签：统一到 jasmine 的 ok/warn/danger 令牌 ---------- */
+html:not(.dark) [class~="bg-amber-50"],
+html:not(.dark) [class~="bg-amber-50/70"],
+html:not(.dark) [class~="bg-amber-50/80"],
+html:not(.dark) [class~="bg-orange-50/80"],
+html:not(.dark) [class~="bg-yellow-50"],
+html.dark [class~="dark:bg-amber-500/10"],
+html.dark [class~="dark:bg-amber-500/20"],
+html.dark [class~="dark:bg-amber-900/10"],
+html.dark [class~="dark:bg-amber-900/20"],
+html.dark [class~="dark:bg-orange-500/10"],
+html.dark [class~="dark:bg-orange-500/20"],
+html.dark [class~="dark:bg-orange-900/10"],
+html.dark [class~="dark:bg-yellow-500/10"],
+html.dark [class~="dark:bg-yellow-500/20"] {
+    background-color: var(--j-warn-soft) !important;
+}
+html:not(.dark) [class~="bg-red-50"],
+html:not(.dark) [class~="bg-red-50/30"],
+html:not(.dark) [class~="bg-red-50/50"],
+html:not(.dark) [class~="bg-red-50/60"],
+html:not(.dark) [class~="bg-red-50/80"],
+html:not(.dark) [class~="bg-red-500/10"],
+html:not(.dark) [class~="bg-rose-50/30"],
+html:not(.dark) [class~="bg-rose-500/10"],
+html.dark [class~="dark:bg-red-500/10"],
+html.dark [class~="dark:bg-red-500/15"],
+html.dark [class~="dark:bg-red-500/20"],
+html.dark [class~="dark:bg-red-900/10"],
+html.dark [class~="dark:bg-red-900/20"],
+html.dark [class~="dark:bg-red-900/40"],
+html.dark [class~="dark:bg-rose-500/10"],
+html.dark [class~="dark:bg-rose-900/10"],
+html.dark [class~="dark:bg-rose-900/20"],
+html.dark [class~="dark:bg-rose-900/30"] {
+    background-color: var(--j-danger-soft) !important;
+}
+html:not(.dark) [class~="bg-emerald-50"],
+html:not(.dark) [class~="bg-emerald-50/50"],
+html:not(.dark) [class~="bg-emerald-50/60"],
+html:not(.dark) [class~="bg-green-50"],
+html.dark [class~="dark:bg-emerald-500/5"],
+html.dark [class~="dark:bg-emerald-500/10"],
+html.dark [class~="dark:bg-emerald-900/10"],
+html.dark [class~="dark:bg-emerald-900/20"],
+html.dark [class~="dark:bg-emerald-900/30"],
+html.dark [class~="dark:bg-green-500/10"] {
+    background-color: var(--j-ok-soft) !important;
+}
+html.dark [class~="dark:bg-brand-500/10"],
+html.dark [class~="dark:bg-brand-500/20"] {
+    background-color: var(--j-leaf-soft) !important;
+}
+
+/* 提示框描边 */
+[class~="border-amber-100"],
+[class~="border-amber-200"],
+[class~="border-amber-200/50"],
+[class~="border-orange-200/60"],
+[class~="dark:border-amber-500/20"],
+[class~="dark:border-amber-500/30"],
+[class~="dark:border-amber-700/40"],
+[class~="dark:border-amber-800/30"],
+[class~="dark:border-orange-500/20"],
+[class~="dark:border-orange-500/30"],
+[class~="dark:border-orange-900/30"],
+[class~="dark:border-yellow-500/30"] {
+    border-color: var(--j-warn-line) !important;
+}
+[class~="border-red-100"],
+[class~="border-red-200"],
+[class~="border-rose-100/50"],
+[class~="border-rose-200/50"],
+[class~="dark:border-red-500/20"],
+[class~="dark:border-red-500/30"],
+[class~="dark:border-red-800/30"],
+[class~="dark:border-red-800/50"],
+[class~="dark:border-red-900/30"],
+[class~="dark:border-rose-500/20"],
+[class~="dark:border-rose-500/30"],
+[class~="dark:border-rose-800/30"],
+[class~="dark:border-rose-900/30"],
+[class~="dark:border-rose-900/50"] {
+    border-color: var(--j-danger-line) !important;
+}
+[class~="border-emerald-100"],
+[class~="border-emerald-200"],
+[class~="border-emerald-200/50"],
+[class~="border-green-200"],
+[class~="border-green-200/70"],
+[class~="dark:border-emerald-500/20"],
+[class~="dark:border-emerald-500/30"],
+[class~="dark:border-emerald-800/30"],
+[class~="dark:border-emerald-800/50"] {
+    border-color: var(--j-ok-line) !important;
+}
+[class~="dark:border-brand-500/20"],
+[class~="border-brand-100/50"],
+[class~="border-brand-200/50"],
+[class~="border-brand-200/70"],
+[class~="border-brand-200/80"] {
+    border-color: var(--j-leaf-line) !important;
+}
+[class~="border-gray-200/50"],
+[class~="border-gray-200/60"],
+[class~="border-gray-200/70"],
+[class~="border-gray-200/80"],
+[class~="border-gray-100/50"],
+[class~="border-gray-100/70"],
+[class~="border-slate-200/50"],
+[class~="border-gray-300"],
+[class~="dark:border-white/5"],
+[class~="dark:border-white/10"],
+[class~="dark:border-gray-700"],
+[class~="dark:border-gray-700/50"],
+[class~="dark:border-gray-700/60"],
+[class~="dark:border-gray-800"],
+[class~="dark:border-slate-700/50"],
+[class~="dark:border-apple-cardDark"] {
+    border-color: var(--j-line) !important;
+}
+
+/* ---------- 4. 字体颜色：冷灰 / 纯白 收回暖墨令牌 ---------- */
+.text-slate-900, .text-slate-800, .text-slate-700 { color: var(--j-ink) !important; }
+.text-slate-600, .text-slate-500 { color: var(--j-ink-3) !important; }
+.text-slate-400 { color: var(--j-ink-4) !important; }
+.text-gray-300 { color: var(--j-ink-4) !important; }
+.text-red-500, .text-red-600, .text-red-700,
+.text-rose-500, .text-rose-600 { color: var(--j-danger) !important; }
+.text-amber-400, .text-amber-500, .text-amber-600, .text-amber-700,
+.text-amber-800, .text-amber-900,
+.text-orange-500, .text-orange-600, .text-orange-700,
+.text-yellow-600, .text-yellow-700 { color: var(--j-warn) !important; }
+.text-emerald-500, .text-emerald-600,
+.text-green-500, .text-green-600 { color: var(--j-ok) !important; }
+html.dark [class~="dark:text-white"],
+html.dark [class~="dark:text-gray-100"],
+html.dark [class~="dark:text-gray-200"],
+html.dark [class~="dark:text-slate-100"],
+html.dark [class~="dark:text-slate-200"] {
+    color: var(--j-ink) !important;
+}
+html.dark [class~="dark:text-gray-300"],
+html.dark [class~="dark:text-slate-300"] {
+    color: var(--j-ink-2) !important;
+}
+html.dark [class~="dark:text-red-400"],
+html.dark [class~="dark:text-rose-400"] {
+    color: var(--j-danger) !important;
+}
+html.dark [class~="dark:text-emerald-400"],
+html.dark [class~="dark:text-green-400"] {
+    color: var(--j-ok) !important;
+}
+html.dark [class~="dark:text-amber-300"],
+html.dark [class~="dark:text-amber-400"],
+html.dark [class~="dark:text-orange-400"],
+html.dark [class~="dark:text-yellow-400"] {
+    color: var(--j-warn) !important;
+}

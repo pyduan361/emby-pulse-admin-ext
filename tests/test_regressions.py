@@ -14413,3 +14413,71 @@ class EditUserSheetTabsAndDarkTest(unittest.TestCase):
         self.assertIn("点「保存配置」后同时写入常规与追新，仅提交改动的字段。", tpl)
         # 原来卡片右侧和提示重复讲两遍「仅更新改动的字段」，现在只留一句
         self.assertNotIn('class="edit-target-r"', tpl)
+
+
+class UniformBoxStyleTest(unittest.TestCase):
+    """全站框体一致性规范层（uniform.css）：输入框 / 卡片 / 弹窗的底色、字色、字体统一。"""
+
+    def _read(self, *parts):
+        with open(os.path.join(APP_ROOT, *parts), encoding="utf-8") as f:
+            return f.read()
+
+    def test_uniform_layer_loaded_last_on_layout_pages(self):
+        layout = self._read("templates", "layout.html")
+        pv = layout.find("/static/css/jasmine_preview.css?v=")
+        un = layout.find("/static/css/uniform.css?v=")
+        self.assertGreater(pv, 0)
+        self.assertGreater(un, pv, "uniform.css 必须在 jasmine_preview.css 之后加载才能统一收口")
+        self.assertIn("/static/css/uniform.css?v={{ asset_v('css/uniform.css') }}", layout)
+        # 登录 / 注册是独立的影院海报墙视觉，不套用管理端框体规范
+        for name in ("login.html", "register.html"):
+            tpl = self._read("templates", name)
+            self.assertNotIn("uniform.css", tpl)
+
+    def test_fields_use_single_token_set(self):
+        css = self._read("static", "css", "uniform.css")
+        i = css.index("html body input:not(#__uniform__)")
+        block = css[i:i + 900]
+        for k in ("background-color: var(--j-card-2) !important;",
+                  "color: var(--j-ink) !important;",
+                  "border: 1px solid var(--j-line-strong) !important;",
+                  "border-radius: 12px !important;",
+                  "font-family: var(--j-sans) !important;",
+                  "font-size: 13px !important;",
+                  "font-weight: 400 !important;"):
+            self.assertIn(k, block, k)
+        self.assertIn("html body input::placeholder,", css)
+        self.assertIn("color: var(--j-ink-4) !important;", css)
+        self.assertIn("html body select option {", css)
+        self.assertIn("background-color: var(--j-card-2) !important;", css)
+        # 内嵌在胶囊搜索壳里的输入框不套双层边框，壳与输入框统一字体
+        self.assertIn("html body .pv-search input:not(#__uniform__),", css)
+        self.assertIn("html body .fav-search input:not(#__uniform__)", css)
+        self.assertIn("html body :is(.pv-search, .fav-search):not(#__uniform__) {", css)
+
+    def test_card_tokens_and_cold_utility_remaps(self):
+        jm = self._read("static", "css", "jasmine.css")
+        self.assertIn("--j-u-soft: #F6F3E8;", jm)
+        self.assertIn(".p-table th {\n    background: var(--j-card-3);", jm)
+        self.assertNotIn("background: #F7F2E5;", jm)
+        css = self._read("static", "css", "uniform.css")
+        for k in ('[class~="bg-white/80"]',
+                  '[class~="bg-gray-50/50"]',
+                  '[class~="dark:bg-apple-cardDark"]',
+                  '[class~="dark:bg-apple-hoverDark"]',
+                  '[class~="dark:bg-gray-800"]',
+                  '[class~="dark:text-white"]',
+                  '[class~="bg-amber-50"]',
+                  '[class~="dark:bg-amber-500/10"]',
+                  '[class~="bg-brand-50/50"]',
+                  "background-color: var(--j-card) !important;",
+                  "background-color: var(--j-card-3) !important;",
+                  "background-color: var(--j-ok-soft) !important;",
+                  "background-color: var(--j-warn-soft) !important;",
+                  "background-color: var(--j-danger-soft) !important;"):
+            self.assertIn(k, css, k)
+        # 交互态必须用 :hover/:active 限定，不能写成属性选择器（否则静态命中、整页底色跑偏）
+        self.assertNotIn('[class~="dark:hover:', css)
+        self.assertNotIn('[class~="dark:active:', css)
+        self.assertIn("html.dark .dark\\:hover\\:bg-apple-hoverDark:hover,", css)
+        self.assertIn("html.dark .dark\\:hover\\:bg-apple-activeDark:hover,", css)

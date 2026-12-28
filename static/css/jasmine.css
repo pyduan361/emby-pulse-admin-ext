@@ -85,7 +85,7 @@
 
     /* 工具类偏色（供改写 tailwind 灰阶/品牌色，深浅自动跟随） */
     --j-u-surface: #FDFBF4;
-    --j-u-soft: #F0EBDD;
+    --j-u-soft: #F6F3E8;  /* 与 --j-card-3 同档：内嵌框 / 表头 / 次级容器统一暖纸浅一档 */
     --j-u-line: #E7E2D4;
     --j-u-ink: #1E241F;
     --j-u-ink2: #363E37;
@@ -708,17 +708,17 @@ html.dark .p-hero {
     background: transparent;
 }
 .p-table th {
-    background: #F7F2E5;
+    background: var(--j-card-3);
     color: var(--j-ink-3);
     font-size: 11.5px;
     font-weight: 600;
     letter-spacing: .06em;
     border-bottom: 1px solid var(--j-line);
 }
-html.dark .p-table th { background: #20251C; }
+
 .p-table td { border-bottom: 1px solid var(--j-line-soft); color: var(--j-ink-2); }
 .p-table tbody tr:hover td { background: rgba(233, 226, 210, .38); }
-html.dark .p-table tbody tr:hover td { background: rgba(255, 255, 255, .03); }
+html.dark .p-table tbody tr:hover td { background: rgba(237, 231, 216, .04); }
 
 /* 按钮 / 分段 / 开关 */
 .p-btn-primary {
