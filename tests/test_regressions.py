@@ -14276,3 +14276,19 @@ class LoginWallSpeedTest(unittest.TestCase):
                 shutil.rmtree(tmp)
             except Exception:
                 pass
+
+
+class LoginWallProxyPublicTest(unittest.TestCase):
+    """登录页是未登录态：海报代理必须在 _PUBLIC_PATHS 里，否则图片全 401。"""
+
+    def test_tmdb_image_proxy_is_public(self):
+        with open(os.path.join(APP_ROOT, "app", "main.py"), encoding="utf-8") as f:
+            main_py = f.read()
+        i = main_py.index("_PUBLIC_PATHS = (")
+        j = main_py.index(")", i)
+        block = main_py[i:j]
+        self.assertIn('"/api/proxy/tmdb_image"', block)
+        # 仍只代理 TMDB 图源域名（防止成为任意 URL 的开放代理）
+        with open(os.path.join(APP_ROOT, "app", "routers", "proxy.py"), encoding="utf-8") as f:
+            proxy_py = f.read()
+        self.assertIn('if not ("image.tmdb.org" in url or "themoviedb.org" in url):', proxy_py)

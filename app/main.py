@@ -275,6 +275,8 @@ _PUBLIC_PATHS = (
     "/api/wallpaper",
     "/api/requests",
     "/api/proxy/user_image",
+    # 登录页海报墙：未登录也要能取图（接口已限定只代理 image.tmdb.org / themoviedb.org）
+    "/api/proxy/tmdb_image",
     "/api/announce",
     # Emby 入库 Webhook：自带 ?token= 校验（webhook_token），不能要求登录态，
     # 否则 Emby 侧永远 401，入库通知只能靠库扫描兜底
