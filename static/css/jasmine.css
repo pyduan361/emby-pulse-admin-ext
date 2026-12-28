@@ -781,8 +781,11 @@ html.dark #bottom-sheet { background: rgba(26, 30, 23, .95) !important; }
 
 /* 移动端页面底部留白（与纸面底栏呼应） */
 @media (max-width: 767px) {
+    /* 悬浮底栏下的横向兜底：任何页面内容都不允许把版面撑出屏幕右侧
+       （clip 不产生滚动容器，不影响 fixed 浮层与内部横向滚动区） */
+    body.has-mobile-dock main { overflow-x: clip; }
     body.has-mobile-dock .p-page:not(.me-page):not(.mr-page):not(.fav-page):not(.m-page):not(.req-page):not(.rank-page):not(.menu-page):not(.pr-member):not(.cal-member):not(.ab-page) {
-        padding: 14px 14px calc(104px + env(safe-area-inset-bottom, 0px));
+        padding: 14px 14px calc(112px + env(safe-area-inset-bottom, 0px));
     }
     .p-page-head, .lt-head, .p-head { padding: 2px 0 8px !important; margin-bottom: 12px !important; }
     .p-page-title, .lt-head .p-page-title, .p-head h1, .p-head h2 { font-size: 25px !important; }

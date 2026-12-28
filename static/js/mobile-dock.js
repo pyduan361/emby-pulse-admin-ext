@@ -109,7 +109,36 @@
         }
     }
 
+    /* ------------------------------------------------------------------
+       墨滴指示块（借鉴 xiaxia-motion 第 37 期「墨滴相连」10-ink 的动势）
+       切换入口时：指示块先从旧药丸横向拉长，连成覆盖新旧落点的一颗墨滴，
+       再减速收束回新入口并轻微回弹；落点图标同时轻弹一下。
+       ------------------------------------------------------------------ */
+    let inkLast = null;       // 上一次墨滴落点 {left, width}
+    let inkTimer = null;      // 拉伸 → 收束 的阶段定时器
+    let inkPopTimer = null;   // 图标轻弹复位
+
+    function prefersReducedMotion() {
+        try {
+            return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+        } catch (e) { return false; }
+    }
+
+    function popIcon(node) {
+        if (!node || !node.classList) return;
+        try {
+            node.classList.remove('is-pop');
+            void node.offsetWidth;   // 强制重排，重启 keyframes
+            node.classList.add('is-pop');
+            if (inkPopTimer) clearTimeout(inkPopTimer);
+            inkPopTimer = setTimeout(function () {
+                try { node.classList.remove('is-pop'); } catch (e) {}
+            }, 480);
+        } catch (e) {}
+    }
+
     function moveInk() {
+        const animate = arguments.length ? arguments[0] : true;
         try {
             const items = document.getElementById('mobile-dynamic-nav-container');
             const ink = document.getElementById('ep-dock-ink');
@@ -118,14 +147,47 @@
             const act = nodes && nodes.length ? nodes[0] : null;
             if (!act || !act.getBoundingClientRect || !items.getBoundingClientRect) {
                 ink.classList.add('is-hide');
+                inkLast = null;
                 return;
             }
             const r = act.getBoundingClientRect();
             const pr = items.getBoundingClientRect();
-            if (!r || !pr || r.width <= 0) { ink.classList.add('is-hide'); return; }
+            if (!r || !pr || r.width <= 0) { ink.classList.add('is-hide'); inkLast = null; return; }
             ink.classList.remove('is-hide');
-            ink.style.width = Math.round(r.width) + 'px';
-            ink.style.transform = 'translateX(' + Math.round(r.left - pr.left) + 'px)';
+            const target = { left: Math.round(r.left - pr.left), width: Math.round(r.width) };
+            if (inkTimer) { clearTimeout(inkTimer); inkTimer = null; }
+            const prev = inkLast;
+            inkLast = target;
+
+            const canStretch = animate !== false && !!prev && !prefersReducedMotion() &&
+                Math.abs(prev.left - target.left) > 1;
+            if (!canStretch) {
+                ink.classList.remove('is-stretch');
+                ink.style.transition = '';
+                ink.style.width = target.width + 'px';
+                ink.style.transform = 'translateX(' + target.left + 'px)';
+                return;
+            }
+
+            // 第一段：从旧落点拉长，覆盖新旧两个落点之间的整段（墨滴被横向拉开）
+            const spanLeft = Math.min(prev.left, target.left);
+            const spanRight = Math.max(prev.left + prev.width, target.left + target.width);
+            ink.style.transition = 'transform .14s cubic-bezier(.22, .72, .3, 1), width .14s cubic-bezier(.22, .72, .3, 1)';
+            ink.classList.add('is-stretch');
+            ink.style.width = (spanRight - spanLeft) + 'px';
+            ink.style.transform = 'translateX(' + spanLeft + 'px)';
+
+            // 第二段：减速收束回新入口，落点处轻微回弹
+            inkTimer = setTimeout(function () {
+                inkTimer = null;
+                try {
+                    ink.classList.remove('is-stretch');
+                    ink.style.transition = 'transform .26s cubic-bezier(.34, 1.32, .5, 1), width .26s cubic-bezier(.34, 1.32, .5, 1)';
+                    ink.style.width = target.width + 'px';
+                    ink.style.transform = 'translateX(' + target.left + 'px)';
+                } catch (e) {}
+            }, 140);
+            popIcon(act);
         } catch (e) {}
     }
 
@@ -305,6 +367,17 @@
             renderAndSync();
             setTimeout(moveInk, 60);
             setTimeout(moveInk, 320);
+            // 字体加载完 / 旋屏 / 键盘弹出导致宽度变化时，无动画地把墨滴重新对齐落点
+            try {
+                if (document.fonts && document.fonts.ready && document.fonts.ready.then) {
+                    document.fonts.ready.then(function () { inkLast = null; moveInk(false); });
+                }
+            } catch (e) {}
+            let dockResizeTimer = null;
+            window.addEventListener('resize', function () {
+                if (dockResizeTimer) clearTimeout(dockResizeTimer);
+                dockResizeTimer = setTimeout(function () { inkLast = null; moveInk(false); }, 120);
+            });
             injectSettingsButton();
             document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') closeConfig(); });
             document.addEventListener('pageshow', function () { syncActive(); });

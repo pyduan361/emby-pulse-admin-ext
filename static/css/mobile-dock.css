@@ -6,15 +6,20 @@
    ========================================================================== */
 
 #ep-mobile-dock {
-    /* 夜茉莉纸感：纸面渐变底栏 + 墨色药丸选中 + 花蕊金图标 */
-    --ep-dock-bg: linear-gradient(180deg, rgba(248, 245, 235, 0) 0%, rgba(248, 245, 235, .92) 34%, #F6F2E6 64%);
-    --ep-dock-border: rgba(78, 96, 80, .12);
-    --ep-dock-text: #69726A;
+    /* 夜茉莉纸感 · 玻璃悬浮底栏：半透明磨砂纸玻璃 + 墨色药丸选中 + 花蕊金图标 */
+    --ep-dock-text: #5B645C;
     --ep-dock-active: #FBF7EE;
     --ep-dock-active-bg: linear-gradient(150deg, #293229, #171D19);
     --ep-dock-gold: #E9CC96;
-    --ep-dock-sep: rgba(78, 96, 80, .12);
+    --ep-dock-sep: rgba(78, 96, 80, .16);
     --ep-dock-shadow: 0 10px 22px -12px rgba(22, 32, 25, .78);
+    --ep-dock-glass: linear-gradient(168deg, rgba(253, 251, 244, .80) 0%, rgba(242, 237, 224, .62) 100%);
+    --ep-dock-glass-edge: rgba(255, 255, 255, .72);
+    --ep-dock-glass-shadow:
+        0 18px 42px -16px rgba(22, 32, 25, .55),
+        0 3px 10px rgba(22, 32, 25, .12),
+        inset 0 1px 0 rgba(255, 255, 255, .85),
+        inset 0 -1px 0 rgba(78, 96, 80, .07);
     position: fixed;
     left: 0;
     right: 0;
@@ -22,49 +27,80 @@
     z-index: 55;
     display: none;
     pointer-events: none;
-    padding-left: env(safe-area-inset-left, 0px);
-    padding-right: env(safe-area-inset-right, 0px);
-    padding-bottom: env(safe-area-inset-bottom, 0px);
-    background: var(--ep-dock-bg);
-    border-top: 1px solid var(--ep-dock-border);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
+    padding-left: calc(10px + env(safe-area-inset-left, 0px));
+    padding-right: calc(10px + env(safe-area-inset-right, 0px));
+    padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    background: transparent;
+    border: none;
 }
 
 html.dark #ep-mobile-dock {
-    --ep-dock-bg: linear-gradient(180deg, rgba(18, 21, 15, 0) 0%, rgba(22, 26, 20, .92) 34%, #151912 64%);
-    --ep-dock-border: rgba(255, 255, 255, .08);
-    --ep-dock-text: #A29D8D;
+    --ep-dock-text: #B4AD9C;
     --ep-dock-active: #FBF7EE;
     --ep-dock-active-bg: linear-gradient(150deg, #2E372D, #1E241F);
     --ep-dock-gold: #DFBE8E;
-    --ep-dock-sep: rgba(255, 255, 255, .08);
+    --ep-dock-sep: rgba(255, 255, 255, .10);
     --ep-dock-shadow: 0 10px 24px -12px rgba(0, 0, 0, .7);
+    --ep-dock-glass: linear-gradient(168deg, rgba(38, 44, 35, .74) 0%, rgba(18, 22, 16, .58) 100%);
+    --ep-dock-glass-edge: rgba(255, 255, 255, .14);
+    --ep-dock-glass-shadow:
+        0 18px 44px -14px rgba(0, 0, 0, .75),
+        0 3px 10px rgba(0, 0, 0, .35),
+        inset 0 1px 0 rgba(255, 255, 255, .16),
+        inset 0 -1px 0 rgba(0, 0, 0, .4);
 }
 
 @media (max-width: 767px) {
     #ep-mobile-dock { display: block; }
 }
 
+/* 悬浮玻璃胶囊：左右与屏幕留出纸面，四角大圆角，磨砂透出下方滚动内容 */
 .ep-dock-inner {
     pointer-events: auto;
+    position: relative;
+    box-sizing: border-box;
     margin: 0 auto;
     width: 100%;
-    max-width: 560px;
-    min-height: 68px;
+    max-width: 460px;
+    min-height: 60px;
     display: flex;
     align-items: stretch;
     justify-content: space-between;
     gap: 4px;
-    padding: 8px 12px 10px;
-    background: transparent;
-    border: none;
-    border-radius: 0;
-    box-shadow: none;
+    padding: 6px 8px;
+    background: var(--ep-dock-glass);
+    border: 1px solid var(--ep-dock-glass-edge);
+    border-radius: 30px;
+    box-shadow: var(--ep-dock-glass-shadow);
+    -webkit-backdrop-filter: blur(22px) saturate(175%);
+    backdrop-filter: blur(22px) saturate(175%);
+}
+/* 顶部高光带：玻璃厚度感，不遮挡内部图标 */
+.ep-dock-inner::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    border-radius: inherit;
+    background: linear-gradient(180deg, rgba(255, 255, 255, .34) 0%, rgba(255, 255, 255, 0) 48%);
+    pointer-events: none;
+}
+html.dark .ep-dock-inner::before {
+    background: linear-gradient(180deg, rgba(255, 255, 255, .10) 0%, rgba(255, 255, 255, 0) 48%);
+}
+/* 不支持 backdrop-filter 的旧内核退回更实的纸面，避免文字透底 */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    #ep-mobile-dock {
+        --ep-dock-glass: linear-gradient(168deg, rgba(253, 251, 244, .96) 0%, rgba(243, 238, 226, .94) 100%);
+    }
+    html.dark #ep-mobile-dock {
+        --ep-dock-glass: linear-gradient(168deg, rgba(32, 37, 30, .96) 0%, rgba(20, 24, 18, .95) 100%);
+    }
 }
 
 .ep-dock-items {
     position: relative;
+    z-index: 1;
     flex: 1 1 auto;
     min-width: 0;
     display: flex;
@@ -73,11 +109,11 @@ html.dark #ep-mobile-dock {
     gap: 2px;
 }
 
-/* 胶囊高亮块：墨色药丸，跟随当前入口滑动，切换页时是「滑过去」而不是硬切 */
+/* 墨滴指示块：墨色药丸，跟随当前入口移动；切换时由 JS 拉长成墨滴再收圆 */
 .ep-dock-ink {
     position: absolute;
-    top: 6px;
-    bottom: 6px;
+    top: 5px;
+    bottom: 5px;
     left: 0;
     width: 0;
     z-index: 0;
@@ -86,13 +122,18 @@ html.dark #ep-mobile-dock {
     box-shadow: var(--ep-dock-shadow);
     pointer-events: none;
     opacity: 1;
+    will-change: transform, width;
     transition: transform .32s cubic-bezier(.4, 0, .2, 1), width .32s cubic-bezier(.4, 0, .2, 1), opacity .2s ease;
 }
 .ep-dock-ink.is-hide { opacity: 0; }
+.ep-dock-ink.is-stretch {
+    box-shadow: 0 8px 18px -8px rgba(22, 32, 25, .55), 0 0 0 1px rgba(233, 204, 150, .22);
+}
 
 .ep-dock-item {
     position: relative;
     z-index: 1;
+    box-sizing: border-box;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -100,11 +141,11 @@ html.dark #ep-mobile-dock {
     gap: 3px;
     flex: 1 1 0;
     min-width: 0;
-    height: 52px;
-    padding: 6px 3px 5px;
+    height: 48px;
+    padding: 5px 3px 4px;
     border-radius: 19px;
     color: var(--ep-dock-text);
-    font-size: 10px;
+    font-size: 11px;
     font-weight: 600;
     letter-spacing: .02em;
     text-decoration: none;
@@ -132,7 +173,7 @@ button.ep-dock-item {
 
 .ep-dock-item .ep-dock-text {
     max-width: 100%;
-    font-size: 10px;
+    font-size: 11px;
     font-weight: 600;
     line-height: 1.15;
     overflow: hidden;
@@ -165,8 +206,18 @@ button.ep-dock-item {
     transition: transform .1s ease-out;
 }
 
+/* 选中入口图标轻弹一下（配合墨滴拉长收束的落点） */
+@keyframes ep-dock-pop {
+    0% { transform: translateY(2px) scale(.86); }
+    58% { transform: translateY(-1.5px) scale(1.09); }
+    100% { transform: translateY(0) scale(1); }
+}
+.ep-dock-item.is-pop .ep-dock-icon {
+    animation: ep-dock-pop .44s cubic-bezier(.34, 1.4, .64, 1);
+}
+
 .ep-dock-menu {
-    flex: 0 0 56px;
+    flex: 0 0 54px;
     border-left: 1px solid var(--ep-dock-sep);
     margin-left: 2px;
     border-radius: 19px;
@@ -245,33 +296,34 @@ html.dark .ep-dock-theme .ep-dock-theme-light { display: none; }
 html.dark .ep-dock-badge { border-color: #151912; }
 .ep-dock-badge.hidden { display: none !important; }
 
-/* 内容避让：固定底栏本身不盖住页面底部内容（仅手机端） */
+/* 内容避让：悬浮底栏本身不盖住页面底部内容（仅手机端） */
 @media (max-width: 767px) {
     body.has-mobile-dock main {
-        padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)) !important;
+        padding-bottom: calc(112px + env(safe-area-inset-bottom, 0px)) !important;
     }
     /* 会员页容器（.mr-page/.fav-page/...）自带 16px 边距与 hero 负边距，
        这里不能把它们统一压成 12px，否则 hero 会横向溢出 4px。 */
     body.has-mobile-dock .p-page:not(.me-page):not(.mr-page):not(.fav-page):not(.m-page):not(.req-page):not(.rank-page):not(.menu-page):not(.pr-member):not(.cal-member):not(.ab-page) {
-        padding: 14px 12px calc(96px + env(safe-area-inset-bottom, 0px));
+        padding: 14px 12px calc(112px + env(safe-area-inset-bottom, 0px));
     }
     body.has-mobile-dock .wrap {
-        padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+        padding-bottom: calc(112px + env(safe-area-inset-bottom, 0px));
     }
     body.has-mobile-dock #toast-container,
     body.has-mobile-dock #global-toast-container {
-        bottom: calc(84px + env(safe-area-inset-bottom, 0px)) !important;
+        bottom: calc(96px + env(safe-area-inset-bottom, 0px)) !important;
     }
 }
 
 @media (max-width: 360px) {
     .ep-dock-inner {
-        width: calc(100vw - 12px);
         min-height: 54px;
-        padding: 4px 4px;
+        padding: 4px 6px;
+        border-radius: 26px;
     }
     .ep-dock-item {
-        padding: 6px 2px 5px;
+        height: 44px;
+        padding: 4px 2px 4px;
         gap: 2px;
     }
     .ep-dock-item .ep-dock-icon,
@@ -279,11 +331,17 @@ html.dark .ep-dock-badge { border-color: #151912; }
         font-size: 16px;
         width: 20px;
     }
-    .ep-dock-item .ep-dock-text { font-size: 9.5px; }
+    .ep-dock-item .ep-dock-text { font-size: 10.5px; }
     .ep-dock-menu { flex-basis: 48px; }
     .ep-dock-theme { flex-basis: 48px; }
     .ep-dock-item .ep-dock-theme-track { width: 32px; height: 20px; }
     html.dark .ep-dock-theme-knob { transform: translateX(11px); }
+}
+
+/* 减少动画偏好：取消墨滴拉伸与图标轻弹 */
+@media (prefers-reduced-motion: reduce) {
+    .ep-dock-ink { transition: opacity .2s ease !important; }
+    .ep-dock-item.is-pop .ep-dock-icon { animation: none !important; }
 }
 
 /* ==========================================================================

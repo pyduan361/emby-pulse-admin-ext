@@ -40,7 +40,7 @@
     #batch-action-bar:not(.bar-on) { pointer-events: none; }
     /* 手机端：批量条改为多行换行，不再横向裁掉按钮；位置抬高避开底部导航 */
     @media (max-width: 767px) {
-        #batch-action-bar { left: 10px !important; right: 10px !important; bottom: 84px !important;
+        #batch-action-bar { left: 10px !important; right: 10px !important; bottom: 98px !important;
             width: auto !important; max-width: none !important;
             flex-wrap: wrap; justify-content: flex-start; align-items: center;
             row-gap: 8px; column-gap: 6px;
@@ -57,7 +57,11 @@
             backdrop-filter: none;
             -webkit-backdrop-filter: none;
             transition: none;
+            min-width: 0;
+            max-width: 100%;
+            overflow: hidden;   /* 兜底：任何超长内容都不得把卡片撑出屏幕 */
         }
+        #user-list-body-mobile .u-mobile-meta { line-height: 1.55; }
     }
 
     input:-webkit-autofill, input:-webkit-autofill:hover, input:-webkit-autofill:focus, input:-webkit-autofill:active{ -webkit-box-shadow: 0 0 0 30px white inset !important; }
@@ -1227,31 +1231,29 @@ function renderUsers() {
             </tr>`;
 
         if (mobileView) mobileHtml += `
-            <div class="apple-card p-4 !rounded-2xl flex items-start gap-3 shadow-sm border border-gray-100 dark:border-white/5">
-                <input type="checkbox" value="${u.Id}" onchange="toggleSelectUser('${u.Id}', this.checked)" class="user-checkbox mt-1.5 w-4 h-4 rounded text-brand-500" ${isChecked}>
+            <div class="apple-card u-mobile-card p-4 !rounded-2xl flex items-start gap-3 shadow-sm border border-gray-100 dark:border-white/5">
+                <input type="checkbox" value="${u.Id}" onchange="toggleSelectUser('${u.Id}', this.checked)" class="user-checkbox mt-1.5 w-4 h-4 rounded text-brand-500 shrink-0" ${isChecked}>
                 <div class="flex-1 min-w-0">
-                    <div class="flex justify-between items-center mb-3">
-                        <div class="flex items-center gap-3">
+                    <div class="flex justify-between items-center mb-3 gap-2">
+                        <div class="flex items-center gap-3 min-w-0 flex-1">
                             ${avatarTag}
-                            <div>
-                                <div class="font-bold text-gray-900 dark:text-white text-[15px] flex items-center max-w-full overflow-hidden">${u.Name} ${vipBadge} ${remarkHtml}</div>
+                            <div class="min-w-0 flex-1">
+                                <div class="font-bold text-gray-900 dark:text-white text-[15px] flex items-center gap-1 min-w-0 max-w-full overflow-hidden">${u.Name} ${vipBadge} ${remarkHtml}</div>
                                 <div class="mt-1 flex items-center gap-1.5 flex-wrap">${embyStatusBadge(u)}</div>
                                 ${u.CreatedAt ? `<div class="text-[10px] text-gray-400 font-mono mt-1">注册 ${String(u.CreatedAt).slice(0,10)}</div>` : ''}
                                 ${u.TgChatId ? `<div class="text-[10px] mt-1 flex items-center gap-1 flex-wrap">
                                     <i class="fa-brands fa-telegram text-brand-500"></i>
-                                    <span class="${u.TgUsername ? 'text-brand-600 dark:text-brand-400' : (u.TgSyncedAt ? 'text-gray-600 dark:text-gray-300' : 'text-amber-600 dark:text-amber-400')} font-bold">${u.TgUsername ? '@' + escHtml(u.TgUsername) : escHtml(u.TgFirstName || (u.TgSyncedAt ? '未设用户名' : '已绑定·未同步'))}</span>
+                                    <span class="min-w-0 break-all ${u.TgUsername ? 'text-brand-600 dark:text-brand-400' : (u.TgSyncedAt ? 'text-gray-600 dark:text-gray-300' : 'text-amber-600 dark:text-amber-400')} font-bold">${u.TgUsername ? '@' + escHtml(u.TgUsername) : escHtml(u.TgFirstName || (u.TgSyncedAt ? '未设用户名' : '已绑定·未同步'))}</span>
                                     <span class="text-gray-400 font-mono">${escHtml(u.TgChatId)}</span>
                                 </div>` : ''}
-                                <div class="text-[10px] text-gray-400 uppercase font-mono mt-0.5 flex items-center gap-1.5 whitespace-nowrap">
-                                    <span>到期: ${u.ExpireDate||'永久'}</span>
-                                    <span class="text-gray-300 dark:text-gray-600">|</span>
-                                    <span>并发: ${concurrentTextMob}</span>
-                                    <span class="text-gray-300 dark:text-gray-600">|</span>
-                                    <span>求片额度: ${reqQuota < 0 ? '<i class="fa-solid fa-infinity text-[11px]" style="color:#d99a16" title="求片额度不限" aria-label="求片额度不限"></i>' : reqQuota + ' 次'}</span>
+                                <div class="u-mobile-meta text-[10px] text-gray-500 dark:text-gray-400 font-mono mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
+                                    <span class="whitespace-nowrap">到期: ${u.ExpireDate||'永久'}</span>
+                                    <span class="whitespace-nowrap">并发: ${concurrentTextMob}</span>
+                                    <span class="whitespace-nowrap inline-flex items-center gap-1">求片额度: ${reqQuota < 0 ? '<i class="fa-solid fa-infinity text-[11px]" style="color:#d99a16" title="求片额度不限" aria-label="求片额度不限"></i>' : reqQuota + ' 次'}</span>
                                 </div>
                             </div>
                         </div>
-                        ${badge}
+                        <span class="shrink-0">${badge}</span>
                     </div>
                     <div class="grid grid-cols-2 gap-3 mt-3 pt-3 border-t border-gray-100 dark:border-white/5">
                         <button onclick="openEditUserModal('${u.Id}')" class="w-full py-2 text-[12px] font-bold bg-gray-100 dark:bg-apple-hoverDark text-gray-700 dark:text-gray-200 rounded-xl active:scale-95 transition-all">配置</button>

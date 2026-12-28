@@ -1553,12 +1553,12 @@ class MobileDockVisualTest(unittest.TestCase):
         tpl = self._read(TEMPLATES_DIR, "myfreq.html")
         self.assertIn("fa-solid", tpl)               # 页面底栏确实用图标字体
         self.assertIn("/static/vendor/fa/all.min.css", tpl)
-        self.assertIn("/static/css/mobile-dock.css?v=10", tpl)
+        self.assertIn("/static/css/mobile-dock.css?v=11", tpl)
 
     def test_layout_includes_fontawesome_and_bumped_dock_css(self):
         tpl = self._read(TEMPLATES_DIR, "layout.html")
         self.assertIn("/static/vendor/fa/all.min.css", tpl)
-        self.assertIn("/static/css/mobile-dock.css?v=10", tpl)
+        self.assertIn("/static/css/mobile-dock.css?v=11", tpl)
 
 
 class MyFreqUiApiTest(unittest.TestCase):
@@ -5049,7 +5049,7 @@ class PageDesignConsistencyTest(unittest.TestCase):
             self.assertIn(k, css)
         layout = self._read(TEMPLATES_DIR, "layout.html")
         self.assertIn("/static/css/pulse.css?v=22", layout)
-        self.assertIn("/static/css/mobile-dock.css?v=10", layout)
+        self.assertIn("/static/css/mobile-dock.css?v=11", layout)
 
     def test_site_pages_all_get_common_layout_vars(self):
         # 公告中心 / 卡密 / 茉莉币 / 追剧日历 都要走 get_common_vars，否则 is_admin 丢失只剩会员侧栏
@@ -13171,8 +13171,8 @@ class JasminePaperThemeTest(unittest.TestCase):
         self.assertIn("border-radius: 19px", css)
         self.assertIn(".ep-dock-ink", css)
         self.assertNotIn("translate-x", css)
-        self.assertIn("/static/css/mobile-dock.css?v=10", self._read("templates", "layout.html"))
-        self.assertIn("/static/css/mobile-dock.css?v=10", self._read("templates", "myfreq.html"))
+        self.assertIn("/static/css/mobile-dock.css?v=11", self._read("templates", "layout.html"))
+        self.assertIn("/static/css/mobile-dock.css?v=11", self._read("templates", "myfreq.html"))
 
     def test_myfreq_uses_paper_palette(self):
         tpl = self._read("templates", "myfreq.html")
@@ -13380,3 +13380,52 @@ class UnifiedPaginationAndReadabilityTest(unittest.TestCase):
             with open(path, "r", encoding="utf-8") as f:
                 s = f.read()
             self.assertNotRegex(s, r"sqlite3\.connect\(DB_PATH\)", path)
+
+
+class GlassFloatingDockTest(unittest.TestCase):
+    """手机底栏玻璃悬浮化 + 墨滴相连动效 + 用户页横向溢出修复。"""
+
+    def _read(self, *parts):
+        with open(os.path.join(APP_ROOT, *parts), encoding="utf-8") as f:
+            return f.read()
+
+    def test_dock_is_floating_glass_pill(self):
+        css = self._read("static", "css", "mobile-dock.css")
+        # 整条底栏不再铺满屏幕底色，玻璃材质落在悬浮胶囊上
+        self.assertIn("background: var(--ep-dock-glass);", css)
+        self.assertIn("backdrop-filter: blur(22px) saturate(175%);", css)
+        self.assertIn("-webkit-backdrop-filter: blur(22px) saturate(175%);", css)
+        self.assertIn("border-radius: 30px;", css)
+        self.assertIn("--ep-dock-glass-edge:", css)
+        self.assertNotIn("border-top: 1px solid var(--ep-dock-border);", css)
+        # 不支持模糊的旧内核有实色兜底
+        self.assertIn("@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)))", css)
+
+    def test_dock_ink_droplet_motion(self):
+        js = self._read("static", "js", "mobile-dock.js")
+        css = self._read("static", "css", "mobile-dock.css")
+        self.assertIn("is-stretch", js)
+        self.assertIn("spanLeft", js)
+        self.assertIn("popIcon(act)", js)
+        self.assertIn("prefers-reduced-motion", js)
+        self.assertIn(".ep-dock-ink.is-stretch", css)
+        self.assertIn("@keyframes ep-dock-pop", css)
+        self.assertIn(".ep-dock-item.is-pop .ep-dock-icon", css)
+        self.assertIn("prefers-reduced-motion: reduce", css)
+
+    def test_users_mobile_card_meta_wraps(self):
+        tpl = self._read("templates", "users.html")
+        self.assertIn("u-mobile-meta", tpl)
+        self.assertIn("flex-wrap items-center gap-x-3 gap-y-1", tpl)
+        # 元信息行不得再整体 nowrap 把卡片撑出屏幕
+        self.assertNotIn("mt-0.5 flex items-center gap-1.5 whitespace-nowrap", tpl)
+        self.assertIn("overflow: hidden;   /* 兜底：任何超长内容都不得把卡片撑出屏幕 */", tpl)
+
+    def test_mobile_main_clips_horizontal_overflow(self):
+        css = self._read("static", "css", "jasmine.css")
+        self.assertIn("body.has-mobile-dock main { overflow-x: clip; }", css)
+
+    def test_dock_items_readable_and_clear_bottom_spacing(self):
+        css = self._read("static", "css", "mobile-dock.css")
+        self.assertIn("calc(112px + env(safe-area-inset-bottom, 0px))", css)
+        self.assertIn("font-size: 11px;\n    font-weight: 600;\n    letter-spacing: .02em;", css)
