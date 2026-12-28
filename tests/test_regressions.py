@@ -14680,7 +14680,8 @@ class ListPagerPerfTest(unittest.TestCase):
     2. 用户列表首屏先渲染，不再串行等 plays30 的第二次往返；plays30 按 Emby 缓存 60s；
     3. 播放历史默认筛选的总数 + 第一窗在启动/定时后台预热，打开历史页直接命中；
     4. 黑名单卡片写的是「已收录 N 种写法」（实际观测），不是「全平台 N 写法」；
-    5. 软件联想展示名优先取基础写法（Infuse 而非 Infuse Direct）。
+    5. 软件联想展示名优先取基础写法；Infuse / Infuse-Direct / Infuse-Library 是三种独立写法，
+       聚合与黑名单包含匹配都拆开，基础名不吞模式写法。
     """
 
     def _read(self, *parts):
@@ -14782,7 +14783,32 @@ class ListPagerPerfTest(unittest.TestCase):
         fake = {"Infuse Direct": 45, "Infuse": 20, "Infuse Library": 12}
         with mock.patch.object(C, "_collect_app_names", return_value=fake):
             g = C._grouped_apps()
+        # Infuse / Infuse-Direct / Infuse-Library 拆成三种写法，不再并入同一个 infuse 组
         self.assertIn("infuse", g)
+        self.assertIn("infusedirect", g)
+        self.assertIn("infuselibrary", g)
         self.assertEqual(g["infuse"]["name"], "Infuse")
-        self.assertIn("Infuse Library", g["infuse"]["variants"])
-        self.assertEqual(g["infuse"]["count"], 77)
+        self.assertEqual(g["infuse"]["count"], 20)
+        self.assertEqual(g["infusedirect"]["name"], "Infuse Direct")
+        self.assertEqual(g["infusedirect"]["count"], 45)
+        self.assertEqual(g["infuselibrary"]["name"], "Infuse Library")
+        self.assertEqual(g["infuselibrary"]["count"], 12)
+        self.assertNotIn("Infuse Library", g["infuse"]["variants"])
+
+    def test_infuse_modes_are_three_distinct_keys(self):
+        from app.core.client_rules import canon_app, key_hit, MODE_TOKENS
+        # direct 不再当噪声剥掉：三种写法三个 key
+        self.assertEqual(canon_app("Infuse"), "infuse")
+        self.assertEqual(canon_app("Infuse-Direct"), "infusedirect")
+        self.assertEqual(canon_app("Infuse Direct iOS"), "infusedirect")
+        self.assertEqual(canon_app("Infuse-Library"), "infuselibrary")
+        self.assertIn("direct", MODE_TOKENS)
+        self.assertIn("library", MODE_TOKENS)
+        # 封基础名 Infuse 不再顺带吞掉两种模式写法
+        self.assertTrue(key_hit(canon_app("Infuse"), {"infuse"}, mode="contains"))
+        self.assertFalse(key_hit(canon_app("Infuse-Direct"), {"infuse"}, mode="contains"))
+        self.assertFalse(key_hit(canon_app("Infuse-Library"), {"infuse"}, mode="contains"))
+        # 封某个模式只看该模式自己
+        self.assertTrue(key_hit(canon_app("Infuse-Direct"), {"infusedirect"}, mode="contains"))
+        self.assertFalse(key_hit(canon_app("Infuse-Library"), {"infusedirect"}, mode="contains"))
+        self.assertFalse(key_hit(canon_app("Infuse"), {"infusedirect"}, mode="contains"))

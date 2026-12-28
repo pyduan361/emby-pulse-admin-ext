@@ -96,13 +96,16 @@ def _grouped_apps() -> Dict[str, dict]:
         g["count"] += int(n)
 
     # 被截断或带版本尾巴的写法会生成不同 key（afusektreleasep / afusektreleaseplayer），
-    # 按「短 key 是长 key 前缀且不短于 5」并组，避免联想框里跳出同一款 App 的多条残片
+    # 按「短 key 是长 key 前缀且不短于 5」并组，避免联想框里跳出同一款 App 的多条残片；
+    # 但「基础名 + 模式词」（Infuse / Infuse-Direct / Infuse-Library）是三种独立写法，不并组
     groups: Dict[str, dict] = {}
     for key in sorted(raw_groups, key=len):
         g = raw_groups[key]
         target = None
         for exist in groups:
             if len(exist) >= 5 and key.startswith(exist):
+                if key[len(exist):] in CR.MODE_TOKENS:
+                    continue
                 target = exist
                 break
         if target:
@@ -114,8 +117,8 @@ def _grouped_apps() -> Dict[str, dict]:
             groups[key] = g
 
     for g in groups.values():
-        # 展示名优先取「归一后就是该软件本身」的写法里最短的那个（Infuse 而不是 Infuse Direct），
-        # 其余同族写法（如被前缀并入的 Infuse Library）放到 variants 里展示；没有同 key 写法才退回最高频写法。
+        # 展示名优先取「归一后就是该软件本身」的写法里最短的那个（如 Infuse-Direct 取 Infuse-Direct），
+        # 其余同族写法（前缀并入的残片 / 同 key 的平台写法）放到 variants 里展示；没有同 key 写法才退回最高频写法。
         base = [v for v in g["variants"] if canon_app(v) == g["key"]]
         if base:
             g["name"] = sorted(base, key=lambda v: (len(v), -g["variants"][v]))[0]

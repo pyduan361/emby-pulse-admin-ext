@@ -47,7 +47,11 @@ _PLATFORM_TOKENS = {
 }
 
 # 只用于归一 key，不参与展示名裁剪 —— 否则「Cuvee Player」的展示名会被削成「Cuvee」
-_NOISE_TOKENS = {"release", "beta", "alpha", "standard", "player", "direct"}
+# 注意：direct 不能当噪声剥掉，Infuse-Direct 是播放器的独立模式写法，要保留成自己的 key
+_NOISE_TOKENS = {"release", "beta", "alpha", "standard", "player"}
+# 播放器模式词：基础名 + 模式词（Infuse / Infuse-Direct / Infuse-Library）算三款独立写法，
+# 聚合和黑名单匹配都不让基础名顺带吞掉带模式词的写法。
+MODE_TOKENS = frozenset({"direct", "library"})
 _VERSION_RE = re.compile(r"v?\d+(?:[._]\d+)*")
 _ENTITY_RE = re.compile(r"&[a-z]+;|&#\d+;", re.I)
 
@@ -180,6 +184,9 @@ def key_hit(key: str, keys, mode: str = "prefix") -> bool:
     for k in keys:
         if len(k) >= min_len and len(key) >= min_len:
             if mode == "contains" and k in key:
+                # 基础名 + 模式词各算一款：封 infuse 不连带吞掉 infusedirect / infuselibrary
+                if key.startswith(k) and key[len(k):] in MODE_TOKENS:
+                    continue
                 return True
             if mode == "prefix" and key.startswith(k):
                 return True
