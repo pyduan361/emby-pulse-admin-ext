@@ -1249,7 +1249,7 @@ function renderUsers() {
                     <div class="u-mobile-meta text-[10px] text-gray-500 dark:text-gray-400 font-mono mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
                         <span class="whitespace-nowrap">到期: ${u.ExpireDate || '永久'}</span>
                         <span class="whitespace-nowrap">并发: ${concurrentTextMob}</span>
-                        <span class="whitespace-nowrap inline-flex items-center gap-1">求片额度: ${reqQuota < 0 ? '<i class="fa-solid fa-infinity text-[11px]" style="color:var(--j-amber)" title="求片额度不限" aria-label="求片额度不限"></i>' : reqQuota + ' 次'}</span>
+                        <span class="whitespace-nowrap inline-flex items-center gap-1">求片额度: ${reqQuota < 0 ? '<i class="fa-solid fa-infinity text-[11px]" style="color:var(--j-amber);margin-right:2px" title="求片额度不限" aria-label="求片额度不限"></i> ' : reqQuota + ' 次'}</span>
                         ${u.CreatedAt ? `<span class="whitespace-nowrap">注册 ${String(u.CreatedAt).slice(0,10)}</span>` : ''}
                     </div>
                 </div>

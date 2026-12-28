@@ -14292,3 +14292,66 @@ class LoginWallProxyPublicTest(unittest.TestCase):
         with open(os.path.join(APP_ROOT, "app", "routers", "proxy.py"), encoding="utf-8") as f:
             proxy_py = f.read()
         self.assertIn('if not ("image.tmdb.org" in url or "themoviedb.org" in url):', proxy_py)
+
+
+class DarkModeTokensAndMobileChromeTest(unittest.TestCase):
+    """深色模式一致性 + 顶栏图标等大 + 用户页操作条换行 + ♾ 后留空格。
+
+    - 预览层把墨色渐变 / rgba(255,255,255,.55) 写死，深色下 --j-ink 变浅米色，
+      激活胶囊和浅底按钮成了「浅底浅字」；琥珀速览卡还是奶白底，与整体割裂；
+    - 顶栏图标按钮 38×38 圆，头像按钮因 padding 右侧多 7px，比图标框大一截；
+    - 用户页操作条在手机端 nowrap 把「导出 CSV」及之后按钮裁出屏幕；
+    - 手机卡片元信息行的 gap-x-3 只有 md: 变体，移动端无间距，「♾注册」粘在一起。
+    """
+
+    def _read(self, *parts):
+        with open(os.path.join(APP_ROOT, *parts), encoding="utf-8") as f:
+            return f.read()
+
+    def test_dark_tokens_paired(self):
+        css = self._read("static", "css", "jasmine.css")
+        light, dark = css.split("html.dark {", 1)
+        for token in ("--j-on-bg:", "--j-on-fg:", "--j-on-shadow:", "--j-glass-fill:",
+                      "--j-chip-fill:", "--j-fcard-amber-bg:"):
+            self.assertIn(token, light, token)
+            self.assertIn(token, dark, token)
+        self.assertIn("--j-on-bg: linear-gradient(150deg, #F3EAD6, #DDCFB2);", dark)
+        self.assertIn("--j-on-fg: #1B211B;", dark)
+
+    def test_preview_layer_has_no_hardcoded_light_on_surfaces(self):
+        pv = self._read("static", "css", "jasmine_preview.css")
+        for k in (
+            ".pv-btn.line { background: var(--j-glass-fill-strong);",
+            ".pv-fcard.amber-line { border-color: var(--j-amber-line); background: var(--j-fcard-amber-bg); }",
+            "#category-bar .category-tab.is-on { background: var(--j-on-bg); color: var(--j-on-fg); box-shadow: var(--j-on-shadow); }",
+            "#filter-chips .filter-chip.is-active { background: var(--j-on-bg); border-color: transparent; color: var(--j-on-fg); box-shadow: var(--j-on-shadow); }",
+            ".pv-chip.on { background: var(--j-on-bg); border-color: transparent; color: var(--j-on-fg);",
+        ):
+            self.assertIn(k, pv, k)
+        for bad in (
+            ".pv-btn.line { background: rgba(255, 255, 255, .6)",
+            "#filter-chips .filter-chip.is-active { background: var(--j-ink)",
+            "#category-bar .category-tab.is-on { background: var(--j-ink)",
+            "background: linear-gradient(180deg, #FDF9F0, #FCFAF4); }",
+        ):
+            self.assertNotIn(bad, pv, bad)
+
+    def test_topbar_icons_and_avatar_uniform_in_dark(self):
+        css = self._read("static", "css", "jasmine.css")
+        self.assertIn("html.dark .p-icon-btn { background: rgba(255, 255, 255, .07);", css)
+        self.assertIn("html.dark .p-user { background: rgba(255, 255, 255, .07); }", css)
+        self.assertIn("@media (max-width: 640px) {\n    .p-user { padding: 4px; gap: 0; justify-content: center; }\n}", css)
+
+    def test_users_mobile_action_bar_wraps(self):
+        pv = self._read("static", "css", "jasmine_preview.css")
+        self.assertIn(".users-head-r { flex-wrap: wrap; row-gap: 8px; }", pv)
+        self.assertIn(".users-head-r > * { flex-shrink: 0; }", pv)
+        self.assertIn(".users-head-r > div { flex-wrap: nowrap; }", pv)
+
+    def test_infinity_icon_followed_by_space_and_meta_gap(self):
+        tpl = self._read("templates", "users.html")
+        self.assertIn(
+            'style="color:var(--j-amber);margin-right:2px" title="求片额度不限" aria-label="求片额度不限"></i> \'',
+            tpl)
+        pv = self._read("static", "css", "jasmine_preview.css")
+        self.assertIn(".pv-mrow .u-mobile-meta { column-gap: 10px; row-gap: 4px; }", pv)

@@ -67,6 +67,22 @@
     --j-shadow-ink: 0 10px 22px -12px rgba(22, 32, 25, .78);
     --j-ink-grad: linear-gradient(150deg, #293229, #171D19);
 
+    /* ---- 强调胶囊 / 玻璃底（浅底 = 墨色渐变 + 纸白字；深色下反转成暖纸渐变 + 墨字） ----
+       预览层里大量 .pv-* 选中态、主按钮、墨色标签都用 var(--j-ink) 或写死的墨色渐变，
+       深色下 --j-ink 会变成浅米色，配 #FBF7EE 的字就成了浅底浅字（看不清）。
+       统一走这两组令牌，深浅各自成对，后续新组件不要再写死颜色。 */
+    --j-on-bg: linear-gradient(150deg, #293229, #171D19);
+    --j-on-fg: #FAF6EC;
+    --j-on-dot: #E9CC96;
+    --j-on-shadow: 0 10px 22px -12px rgba(22, 32, 25, .78);
+    --j-glass-fill: rgba(255, 255, 255, .55);
+    --j-glass-fill-strong: rgba(255, 255, 255, .6);
+    --j-chip-fill: rgba(253, 251, 244, .55);
+    --j-hover-fill: rgba(255, 255, 255, .55);
+    --j-fcard-amber-bg: linear-gradient(180deg, #FDF9F0, #FCFAF4);
+    --j-bar-dim: linear-gradient(180deg, #E7D9BD, #D9C6A2);
+    --j-bar-today: linear-gradient(180deg, #34302A, #1E1C18);
+
     /* 工具类偏色（供改写 tailwind 灰阶/品牌色，深浅自动跟随） */
     --j-u-surface: #FDFBF4;
     --j-u-soft: #F0EBDD;
@@ -214,6 +230,19 @@ html.dark {
     --p-side-active-text: #FBF7EE;
     --p-side-group: #7C8172;
     --j-shadow-card: 0 1px 0 rgba(255, 255, 255, .04) inset, 0 14px 34px -22px rgba(0, 0, 0, .7);
+
+    /* 深色反转：强调胶囊改暖纸渐变 + 墨字，玻璃底改白色低透明度，避免出现亮白方块 */
+    --j-on-bg: linear-gradient(150deg, #F3EAD6, #DDCFB2);
+    --j-on-fg: #1B211B;
+    --j-on-dot: #8A6A33;
+    --j-on-shadow: 0 8px 18px -12px rgba(0, 0, 0, .85);
+    --j-glass-fill: rgba(255, 255, 255, .07);
+    --j-glass-fill-strong: rgba(255, 255, 255, .08);
+    --j-chip-fill: rgba(255, 255, 255, .05);
+    --j-hover-fill: rgba(255, 255, 255, .06);
+    --j-fcard-amber-bg: linear-gradient(180deg, rgba(201, 163, 106, .16), rgba(26, 30, 23, .94));
+    --j-bar-dim: linear-gradient(180deg, #4C4534, #363125);
+    --j-bar-today: linear-gradient(180deg, #E9D3A5, #C9A36A);
 }
 
 /* ==========================================================================
@@ -448,23 +477,31 @@ html.dark .p-topbar { background: rgba(18, 21, 15, .82) !important; }
     width: 38px;
     height: 38px;
     border-radius: 50%;
-    background: rgba(255, 255, 255, .55);
+    background: var(--j-glass-fill);
     border: 1px solid var(--j-line-strong);
     color: var(--j-ink-2);
 }
 .p-icon-btn:hover { background: var(--j-card); color: var(--j-ink); }
+html.dark .p-icon-btn { background: rgba(255, 255, 255, .07); color: var(--j-ink-2); }
+html.dark .p-icon-btn:hover { background: rgba(255, 255, 255, .12); color: var(--j-ink); }
 .p-user {
-    background: rgba(255, 255, 255, .55);
+    background: var(--j-glass-fill);
     border: 1px solid var(--j-line-strong);
     padding: 4px 11px 4px 4px;
 }
 .p-user:hover { background: var(--j-card); border-color: var(--j-leaf-line); }
+html.dark .p-user { background: rgba(255, 255, 255, .07); }
+html.dark .p-user:hover { background: rgba(255, 255, 255, .12); }
 .p-avatar {
     background: linear-gradient(140deg, #CDA873, #92703F);
     border: 2px solid var(--j-card);
     box-shadow: 0 4px 10px -6px rgba(24, 34, 27, .62);
 }
 .p-user-name { color: var(--j-ink-2); }
+/* 手机端：头像按钮收成和图标按钮同尺寸的正圆（脉宽 38 高 38，不再因右侧内边距多出一截） */
+@media (max-width: 640px) {
+    .p-user { padding: 4px; gap: 0; justify-content: center; }
+}
 
 /* ==========================================================================
    页头：去掉绿渐变头图，回到纸面编辑式大标题
