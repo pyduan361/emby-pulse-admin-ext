@@ -1499,6 +1499,7 @@ _FJ_CACHE = {}       # cid -> (ts, state, missing_tuple, err)；state ∈ joined
 _FJ_RESOLVE = {}     # 原始 chat_id -> 解析成功的 chat_id
 _FJ_REFRESHING = set()  # 正在后台刷新成员资格的 cid（单飞，避免并发重复打 Telegram）
 _FJ_REFRESH_LOCK = threading.Lock()
+_FJ_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="fj-probe")
 _FJ_INFO = {}        # 原始 chat_id -> (ts, {"title","url"})
 _FJ_OK_TTL = 300
 _FJ_NO_TTL = 20
@@ -1640,12 +1641,9 @@ def _fj_check3(cid, force=False):
         state, missing, err = "unknown", [], "not_private_chat"
         _FJ_CACHE[key] = (now, state, tuple(missing), err)
         return state, missing, err
-    missing = []
-    had_fail = False
-    fail_err = ""
-    for label, raw in chats:
+    def _probe_one(label, raw):
+        """查一个群/频道：返回 (label, raw, True/False/None, 失败原因)。"""
         targets = [_FJ_RESOLVE[raw]] if raw in _FJ_RESOLVE else _fj_candidates(raw)
-        joined = None
         for t in targets:
             ok, err = _fj_status(t, uid)
             if ok is None:
@@ -1653,16 +1651,26 @@ def _fj_check3(cid, force=False):
                 if "chat not found" in low or "peer_id_invalid" in low or "invalid" in low:
                     continue   # 这个候选 id 不对，换下一个
                 logger.warning(f"[强制加群] 查询成员失败 chat={t} uid={uid}: {err}")
-                had_fail = True
-                fail_err = err or "query_failed"
-                break
-            joined = ok
+                return label, raw, None, (err or "query_failed")
             if raw not in _FJ_RESOLVE:
                 _FJ_RESOLVE[raw] = t
-            break
+            return label, raw, ok, ""
+        return label, raw, None, ""
+
+    # 两个强制群/频道并行查询：串行时每次首检要等 N 个 getChatMember 往返（实测 ~0.8s）
+    if len(chats) > 1:
+        _futs = [_FJ_POOL.submit(_probe_one, label, raw) for label, raw in chats]
+        _results = [f.result() for f in _futs]
+    else:
+        _results = [_probe_one(*chats[0])]
+    missing = []
+    had_fail = False
+    fail_err = ""
+    for label, raw, joined, _ferr in _results:
         if joined is None:
-            if not had_fail:
-                had_fail, fail_err = True, "query_failed"
+            had_fail = True
+            if not fail_err:
+                fail_err = _ferr or "query_failed"
             continue
         if joined is not True:
             missing.append((label, raw))
