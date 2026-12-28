@@ -13998,3 +13998,19 @@ class BlockingRouteTest(unittest.TestCase):
 
         retries = media_api.session.get_adapter("http://x").max_retries
         self.assertEqual(retries.read, 0)
+
+
+class TaskGroupsBuildTest(unittest.TestCase):
+    """任务中心 _build_task_groups：分类标题翻译表名写错（cat_trans）会让
+    /api/tasks 与 /api/tasks/overview 整个抛 NameError → 任务中心白屏。"""
+
+    def test_build_task_groups_translates_category(self):
+        from app.routers import tasks as T
+
+        with mock.patch.object(T, "query_db", return_value=[]):
+            groups, flat = T._build_task_groups([
+                {"Id": "1", "Name": "Scan Media Library", "Category": "Library"},
+            ])
+        self.assertEqual(len(groups), 1)
+        self.assertEqual(groups[0]["title"], "媒体库扫描")
+        self.assertEqual(len(flat), 1)

@@ -296,7 +296,7 @@ def _build_task_groups(tasks):
             groups[cat] = []
         groups[cat].append(t)
         flat.append(t)
-    result = [{"title": cat_trans.get(k, k), "tasks": v} for k, v in groups.items()]
+    result = [{"title": CAT_TRANS.get(k, k), "tasks": v} for k, v in groups.items()]
     return result, flat
 
 
