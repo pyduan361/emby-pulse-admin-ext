@@ -22,12 +22,16 @@ import json
 import sys
 import time
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 CONFIG = "/opt/ep-ext-new/config/config.json"
 ACTIVE_MIN = 10          # 非播放中的会话，只留最近 10 分钟活跃的
 LEARN_TTL = 3600         # actor→用户 的学习结果保留 1 小时（够一整部片）
 SKEW_SEC = 900           # 日志时间与快照时间差超过 15 分钟就不做映射
+# 分钟戳一律按北京时间写。采集器跑在宿主机 cron 里，宿主机 TZ 常常是 UTC，
+# 直接用 fromtimestamp() 会写出 UTC 分钟，而 req_min 来自 Emby 日志是本地时间，
+# 两边差 8 小时 → 面板里「按同分钟在线会话反查账号」永远对不上。
+CST = timezone(timedelta(hours=8))
 
 LOCAL_IPS = {"103.236.99.177"}
 
@@ -136,7 +140,7 @@ def build(sessions, now=None):
             continue                     # 787 个会话里绝大多数是僵尸
         ip = s.get("RemoteEndPoint") or ""
         rows.append({
-            "m": datetime.fromtimestamp(now).strftime("%Y-%m-%d %H:%M"),
+            "m": datetime.fromtimestamp(now, CST).strftime("%Y-%m-%d %H:%M"),
             "sid": s.get("Id") or "",
             "uid": uid,
             "un": s.get("UserName") or "",

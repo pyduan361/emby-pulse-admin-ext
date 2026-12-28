@@ -1425,6 +1425,12 @@ def api_live_sessions(which: int = 1):
     w = 2 if int(which or 1) == 2 else 1
     key = _LIVE_KEY if w == 1 else "%s:%d" % (_LIVE_KEY, w)
     data = _swr(key, lambda: _build_live_sessions(w), ttl=_LIVE_TTL, stale=_LIVE_STALE)
+    # 顺手记一下当天并发峰值（首页 NOW PLAYING 卡片用）
+    try:
+        from app.services import home_summary
+        home_summary.note_live_peak(w, len(data))
+    except Exception:
+        pass
     return {"status": "success", "data": data, "count": len(data), "which": w}
 
 
@@ -2142,12 +2148,49 @@ def _req2_init():
                     conn.execute(idx)
                 except Exception:
                     pass
+            _snap_fix_tz(conn)
             conn.commit()
         finally:
             conn.close()
         _REQ2_READY = True
     except Exception as e:
         logger.warning("[负载排查] 建表失败: %s | %s", type(e).__name__, str(e)[:120])
+
+
+def _snap_fix_tz(conn):
+    """修历史 UTC 分钟：旧采集器在 UTC 宿主机上写的是 UTC 分钟。
+
+    session_snap.minute 必须与 req_min.minute 同口径（北京时间），
+    否则「按同分钟在线会话反查账号」永远命中不了——榜单上那些
+    IP 指纹就只剩「无法归因」。采集器已改为北京时间，这里把整表
+    平移一次，判据是两者最新分钟差 4 小时以上（正常只差几秒）。
+    """
+    try:
+        ma = (conn.execute("SELECT MAX(minute) FROM session_snap").fetchone() or [""])[0] or ""
+        mb = (conn.execute("SELECT MAX(minute) FROM req_min").fetchone() or [""])[0] or ""
+        if len(str(ma)) < 16 or len(str(mb)) < 16:
+            return
+        da = datetime.datetime.strptime(str(ma)[:16], "%Y-%m-%d %H:%M")
+        db_ = datetime.datetime.strptime(str(mb)[:16], "%Y-%m-%d %H:%M")
+    except Exception:
+        return
+    if (db_ - da).total_seconds() < 4 * 3600:
+        return
+    try:
+        conn.execute(
+            "INSERT OR REPLACE INTO session_snap(minute,session_id,user_id,username,"
+            "device_id,remote_ip,client,app_ver,item_id,item_name,series_name,"
+            "play_method,bitrate,width,height,paused,pos_sec) "
+            "SELECT strftime('%Y-%m-%d %H:%M', minute, '+8 hours'), session_id, "
+            "user_id, username, device_id, remote_ip, client, app_ver, item_id, "
+            "item_name, series_name, play_method, bitrate, width, height, paused, "
+            "pos_sec FROM session_snap WHERE minute <= ?", (str(ma)[:16],))
+        conn.execute("DELETE FROM session_snap WHERE minute <= ?", (str(ma)[:16],))
+        conn.commit()
+        logger.info("[负载排查] 迁移：会话快照分钟整体 +8h（对齐北京时间）")
+    except Exception as e:
+        logger.warning("[负载排查] 会话快照时区修复失败: %s | %s",
+                       type(e).__name__, str(e)[:120])
 
 
 def _req2_conn():
@@ -2516,6 +2559,38 @@ def api_load_triage(request: Request,
             return next(iter(inter)), hit, len(minutes)
         return "", hit, len(minutes)
 
+    def _accept_session(who, hit, tot):
+        """会话推断的可信线：唯一命中才行。
+
+        以前要求「一半以上活跃分钟都对上会话」，但会话快照只覆盖最近一段时间
+        （实测常只有 1 小时），窗口一拉到 3/6/24 小时就永远达不到覆盖率，
+        于是所有反代/IP 指纹都变成「无法归因」。现在改成：命中分钟数够多
+        （≥5 分钟）且每次都只有同一个账号在线，就认这条推断，并在说明里
+        写清覆盖率，让人知道依据有多少。
+        """
+        if not who or not hit:
+            return False
+        if hit >= 5:
+            return True
+        return bool(tot and hit * 2 >= tot)
+
+    def _cand_by_session(minutes, ua, ver, limit=6):
+        """同款播放器在同一分钟里在线的账号候选（按命中分钟数排序）。
+
+        一个出口多人共用时（实测最大的出口挂了上千台设备），无法唯一确定是谁；
+        但「这个时段到底有谁在用这款播放器」本身就能帮管理员对上号，所以列出来。
+        """
+        cl = (ua or "").strip().lower().split("-")[0]
+        if not cl or cl in ("未知", "—", "?"):
+            return []
+        pool = sess_at.get((cl, (ver or "").strip())) or sess_at_any.get(cl) or {}
+        cnt: Dict[str, int] = {}
+        for m in minutes:
+            for nm0 in (pool.get(m) or ()):
+                cnt[nm0] = cnt.get(nm0, 0) + 1
+        return [{"name": n, "min": c}
+                for n, c in sorted(cnt.items(), key=lambda kv: (-kv[1], kv[0]))[:limit]]
+
     # ---- 分钟时间轴 ----
     labels = []
     for i in _RANGE(total_min):
@@ -2624,6 +2699,7 @@ def api_load_triage(request: Request,
     for act, d in A.items():
         kind = d["kind"]
         name, dev, note = "", "", ""
+        cand: List[Dict[str, Any]] = []
         # conf：A = 日志/设备表直接证明；B = 由会话或设备历史推断；空 = 没认出来
         conf = ""
         # Emby 对 ImageService/ItemService 等只记源 IP 不记 UA（实测约 6.6%
@@ -2661,9 +2737,8 @@ def api_load_triage(request: Request,
             else:
                 who, hit, tot = _infer_by_session(per_min_all.get(act) or {},
                                                   d["ua"], d["ver"])
-                # 覆盖率兜底：只在「一半以上活跃分钟都能对上会话」时认人。
-                # 否则可能拿别的时段、换过播放器的人来顶替这条。
-                if who and tot and hit * 2 >= tot:
+                # 唯一命中且命中分钟够多才认；否则可能拿别的时段的人来顶替这条。
+                if _accept_session(who, hit, tot):
                     name, conf = who, "B"
                     note = ("反代改写了真实 IP，按播放器+版本归并；"
                             "该播放器在 %d/%d 个活跃分钟里只有此账号在线，据此推断"
@@ -2680,15 +2755,32 @@ def api_load_triage(request: Request,
         elif kind == "ip":
             # IP 指纹本身认不出人；如果设备历史的 IpAddress 唯一命中某个账号，
             # 就把它当「推断归属」显示出来，并明确标注来源，避免当成事实。
+            # 没命中时按「同分钟 + 同款播放器在线会话」反查：命中唯一就填账号，
+            # 命中多人就列出候选（出口是多人共用的，硬猜一个只会冤枉人）。
             name = d["un"] or ""
             if name:
                 conf = "A" if isrc == "uid" else "B"
                 note = ("该 IP 在设备历史里只出现过这个账号，据此推断"
                         if isrc == "iph" else "账号名由采集器就地回填")
             else:
-                name = _short_actor(act)[:8]
-                note = ("日志未记 UA 与 UserId，该 IP 在设备历史/在线会话里也"
-                        "对应不到唯一账号，无法归因")
+                mins = per_min_all.get(act) or {}
+                who, hit, tot = _infer_by_session(mins, d["ua"], d["ver"])
+                if _accept_session(who, hit, tot):
+                    name, conf = who, "B"
+                    note = ("出口 IP 多人共用，日志没带 UserId；但同款播放器 %s 在 "
+                            "%d/%d 个活跃分钟里只有此账号在线，据此推断"
+                            % (d["ua"] or "—", hit, tot))
+                else:
+                    name = _short_actor(act)[:8]
+                    cand = _cand_by_session(mins, d["ua"], d["ver"])
+                    if cand:
+                        note = ("出口 IP 多人共用，同款播放器（%s）此时段在线的账号有 %d 个：%s"
+                                " —— 无法唯一确定是谁" %
+                                (d["ua"] or "—", len(cand),
+                                 "、".join(x["name"] for x in cand[:4])))
+                    else:
+                        note = ("日志未记 UA 与 UserId，该 IP 在设备历史/在线会话里也"
+                                "对应不到唯一账号，无法归因")
         ver_shown = d["ver"]
         if ua_shown == "—":
             uid_try = _short_actor(act) if kind == "user" else \
@@ -2707,7 +2799,7 @@ def api_load_triage(request: Request,
         amin = len(per_min_all.get(act) or {})
         suspects.append({
             "actor": act, "kind": kind, "name": name, "isrc": isrc, "conf": conf,
-            "note": note, "un": d["un"],
+            "note": note, "un": d["un"], "cand": cand,
             "ua": ua_shown, "ver": ver_shown,
             "device": dev, "reqs": d["reqs"],
             "amin": amin,
@@ -2719,6 +2811,10 @@ def api_load_triage(request: Request,
             "err_real": max(0, d["err"] - d["err_cover"] - d["err_up"]),
             "err_up": d["err_up"],
             "peak": d["peak"], "peak_at": d["peak_at"],
+            # 时间线：点开这一行就能看到「什么时候在请求」，不用再去翻日志
+            "top_mins": [{"m": k, "n": v} for k, v in
+                         sorted((per_min_all.get(act) or {}).items(),
+                                key=lambda kv: (-kv[1], kv[0]))[:8]],
             "classes": sorted(d["cls"].items(), key=lambda x: -x[1])[:5],
         })
     # 系统流量不进嫌疑榜（它没有「谁」可追），但要单独列出。
@@ -2743,6 +2839,7 @@ def api_load_triage(request: Request,
         "name": s["name"] or s["ua"] or s["actor"], "kind": s["kind"],
         "actor": s["actor"], "ua": s["ua"], "ver": s["ver"],
         "conf": s["conf"], "note": s["note"],
+        "cand": s.get("cand") or [],
         "reqs": s["reqs"], "amin": s["amin"], "avg": s["avg"],
         "peak": s["peak"], "peak_at": s["peak_at"],
         "top_cls": (s["classes"][0][0] if s["classes"] else ""),
@@ -3089,11 +3186,40 @@ def api_my_freq(request: Request, range: str = "24h",
 
     # 设备归属：反代改写 IP 后请求会记成 d:<deviceId> 或 i:<指纹>，
     # 只有设备表能证明「这台设备是我的」。全站视图不需要这层归属判断。
+    # 顺手拿一份 uid → 名字，供「账号请求排行」把 u:/d: 落到人名上。
     dev_owner = {}
-    if not view_all:
-        for r in _q("SELECT device_id,user_id FROM dev_map"):
-            if r["device_id"] and r["user_id"]:
-                dev_owner[str(r["device_id"])] = str(r["user_id"])
+    dev_name: Dict[str, str] = {}
+    for r in _q("SELECT device_id,user_id,username FROM dev_map"):
+        if r["device_id"] and r["user_id"]:
+            dev_owner[str(r["device_id"])] = str(r["user_id"])
+        if r["user_id"] and r["username"]:
+            dev_name[str(r["user_id"])] = str(r["username"])
+    try:
+        for k0, v0 in (_member_name_map((_member_src(request) or {}).get("which") or 1) or {}).items():
+            if v0:
+                dev_name.setdefault(str(k0), str(v0))
+    except Exception:
+        pass
+
+    def _who_of(act: str, row_un: str, row_uid: str):
+        """actor → (归并键, 类别, 账号名, uid)。类别：acct 账号 / sys 系统自身 / ip 未归因出口。"""
+        if act.startswith("u:"):
+            uid0 = act[2:]
+            return ("u:" + uid0, "acct", row_un or dev_name.get(uid0, "") or uid0, uid0)
+        if act.startswith("d:"):
+            did0 = act[2:]
+            uid0 = dev_owner.get(did0, "") or row_uid
+            nm = row_un or dev_name.get(uid0, "")
+            return ("d:" + did0, "acct", nm or ("设备 " + did0[:8]), uid0)
+        if act == "s:panel":
+            return ("s:panel", "sys", "系统自身 · 面板查询", "")
+        if act == "s:bot":
+            return ("s:bot", "sys", "系统自身 · 机器人/脚本", "")
+        if act.startswith("s:"):
+            return (act, "sys", "系统自身 · " + act[2:], "")
+        if act.startswith("i:"):
+            return (act, "ip", row_un or "", "")
+        return (act, "other", row_un or "", "")
 
     rows = _q("SELECT minute,actor,ua,ver,cls,cnt,ms_sum,ms_max,slow_cnt,err_cnt,un,uid "
               "FROM req_min WHERE minute >= ? AND minute <= ?", (s_str, e_str))
@@ -3113,6 +3239,9 @@ def api_my_freq(request: Request, range: str = "24h",
     per_min: Dict[str, int] = {}
     per_min_cli: Dict[str, Dict[str, Dict[str, Any]]] = {}
     per_min_cls: Dict[str, Dict[str, int]] = {}
+    # 账号维度：谁在请求（账号 / 设备归属 / 系统自身 / 未归因出口）
+    acc: Dict[str, Dict[str, Any]] = {}
+    acc_min: Dict[str, Dict[str, int]] = {}
 
     for r in rows:
         m = str(r["minute"])[:16]
@@ -3122,7 +3251,9 @@ def api_my_freq(request: Request, range: str = "24h",
         act = str(r["actor"] or "x:none")
         row_un = str(r["un"] or "") if "un" in r.keys() else ""
         row_uid = str(r["uid"] or "") if "uid" in r.keys() else ""
-        if row_uid and eff_uid and row_uid != eff_uid:
+        # 只有「只看我自己」时才按 uid 过滤；管理员全站视图若也按当前登录账号的
+        # uid 过滤，会把所有已经认出账号的行整片丢掉（全站数据凭空少一大块）。
+        if not view_all and row_uid and eff_uid and row_uid != eff_uid:
             continue
         if not view_all and not _actor_owns_user(act, eff_uid, uname, dev_owner, row_un):
             continue
@@ -3163,6 +3294,21 @@ def api_my_freq(request: Request, range: str = "24h",
             cli[k] = d
         d["reqs"] += cnt
 
+        # 账号维度聚合：排行要能直接回答「这些请求是谁发出来的」
+        ak, akind, aname, auid = _who_of(act, row_un, row_uid)
+        ad = acc.get(ak)
+        if not ad:
+            ad = acc[ak] = {"kind": akind, "name": aname, "uid": auid,
+                            "reqs": 0, "ua": "", "ver": "", "cls": {}}
+        if aname and (not ad["name"] or ad["name"] == ak[2:]):
+            ad["name"] = aname
+        ad["reqs"] += cnt
+        if ua and not ad["ua"]:
+            ad["ua"], ad["ver"] = ua, ver
+        ad["cls"][cls] = ad["cls"].get(cls, 0) + cnt
+        am = acc_min.setdefault(ak, {})
+        am[m] = am.get(m, 0) + cnt
+
     # 播放器「单分钟峰值」= 该播放器在某一个自然分钟里的全部请求数：
     # 同分钟同播放器常会拆成多行（进度上报/封面图/条目详情…，以及 u:/d:/i:
     # 多种 actor），必须按分钟累加后再取最大；取单行 cnt 会系统性低估。
@@ -3191,6 +3337,25 @@ def api_my_freq(request: Request, range: str = "24h",
         return [{"name": kk, "cnt": vv}
                 for kk, vv in sorted(pcm.items(), key=lambda kv: -kv[1])]
 
+    # 分钟 → 账号（谁在这一分钟里发的请求）：与播放器明细一起解释峰值时刻
+    min_acc: Dict[str, Dict[str, int]] = {}
+    for _ak0, _mm0 in acc_min.items():
+        for _mk0, _v0 in _mm0.items():
+            _d0 = min_acc.setdefault(_mk0, {})
+            _d0[_ak0] = _d0.get(_ak0, 0) + _v0
+
+    def _minute_accounts(min_key, limit=4):
+        ma = min_acc.get(min_key) or {}
+        out = []
+        for ak0, v0 in sorted(ma.items(), key=lambda kv: -kv[1])[:limit]:
+            ad0 = acc.get(ak0) or {}
+            nm0 = ad0.get("name") or ""
+            if ad0.get("kind") == "ip" and not nm0:
+                nm0 = "未归因出口 · " + (ad0.get("ua") or "未知播放器")
+            out.append({"name": nm0 or ak0, "kind": ad0.get("kind") or "",
+                        "cnt": v0})
+        return out
+
     # TOP10 的占比按「我的总请求数」算，而不是按 TOP10 自身之和
     top_minutes = []
     for x in sorted([{"minute": k, "cnt": v} for k, v in per_min.items()],
@@ -3201,6 +3366,7 @@ def api_my_freq(request: Request, range: str = "24h",
             "cnt": x["cnt"],
             "share": round(x["cnt"] * 100.0 / total, 1) if total else 0.0,
             "players": _minute_players(mk),
+            "accounts": _minute_accounts(mk),
             "classes": _minute_classes(mk),
         })
 
@@ -3231,7 +3397,9 @@ def api_my_freq(request: Request, range: str = "24h",
         act = str(r["actor"] or "x:none")
         row_un = str(r["un"] or "") if "un" in r.keys() else ""
         row_uid = str(r["uid"] or "") if "uid" in r.keys() else ""
-        if row_uid and eff_uid and row_uid != eff_uid:
+        # 只有「只看我自己」时才按 uid 过滤；管理员全站视图若也按当前登录账号的
+        # uid 过滤，会把所有已经认出账号的行整片丢掉（全站数据凭空少一大块）。
+        if not view_all and row_uid and eff_uid and row_uid != eff_uid:
             continue
         if not view_all and not _actor_owns_user(act, eff_uid, uname, dev_owner, row_un):
             continue
@@ -3239,6 +3407,11 @@ def api_my_freq(request: Request, range: str = "24h",
         ms = int(r["ms"] or 0)
         cls = str(r["cls"] or "")
         note = ""
+        _ak, _akind, _aname, _auid = _who_of(act, row_un, row_uid)
+        if _akind == "ip" and not _aname:
+            _aname = "未归因出口 · " + (str(r["ua"] or "") or "未知播放器")
+        elif _akind == "acct" and not _aname:
+            _aname = str(r["un"] or "") or _ak[2:]
         if code in (502, 503, 504) and ms < 1000:
             note = "服务重启（非用户问题）" if view_all else "服务重启，与你无关"
         elif cls == "封面图" and ms < 1000:
@@ -3249,11 +3422,43 @@ def api_my_freq(request: Request, range: str = "24h",
             "ts": str(r["ts"] or ""), "cls": cls, "ms": ms, "code": code,
             "path": str(r["path"] or ""), "iid": str(r["iid"] or ""),
             "ua": str(r["ua"] or ""), "ver": str(r["ver"] or ""),
+            "actor": act, "kind": _akind, "name": _aname,
             "note": note,
             "noise": bool(note.startswith(("服务重启", "条目缺封面"))),
         })
         if len(my_evt) >= 30:
             break
+
+    # ---- 账号请求排行 ----
+    # 「这些请求是谁发出来的」：面板/机器人算系统自身，u:/d: 落到账号，
+    # 多人共用的出口填不出人时单独成一行（「未归因出口 · SenPlayer 6.4.99」），
+    # 不能因为认不出人就把这类请求从榜上抹掉。
+    accounts = []
+    for ak, ad in acc.items():
+        mm = acc_min.get(ak) or {}
+        amins = len(mm)
+        if not amins:
+            continue
+        pk = max(mm, key=lambda kk: mm[kk])
+        nm = ad["name"]
+        if ad["kind"] == "ip" and not nm:
+            nm = "未归因出口 · " + (ad["ua"] or "未知播放器")
+        elif ad["kind"] == "acct" and (not nm or nm == ak[2:]):
+            nm = nm or ak[2:]
+        elif ad["kind"] == "other" and not nm:
+            nm = ak
+        accounts.append({
+            "key": ak, "kind": ad["kind"], "name": nm, "uid": ad["uid"],
+            "reqs": ad["reqs"],
+            "share": round(ad["reqs"] * 100.0 / total, 1) if total else 0.0,
+            "amin": amins,
+            "avg": round(ad["reqs"] * 1.0 / amins, 1) if amins else 0.0,
+            "peak": mm.get(pk, 0), "peak_at": pk,
+            "ua": ad["ua"], "ver": ad["ver"],
+            "top_cls": (max(ad["cls"].items(), key=lambda kv: kv[1])[0]
+                        if ad["cls"] else ""),
+        })
+    accounts.sort(key=lambda x: (-x["reqs"], x["name"]))
 
     data = {
         "scope": view_scope,
@@ -3279,6 +3484,7 @@ def api_my_freq(request: Request, range: str = "24h",
                             "share": round(v * 100.0 / total, 1) if total else 0.0}
                            for k, v in cls_cnt.items()], key=lambda x: -x["reqs"])[:10],
         "top_minutes": top_minutes,
+        "accounts": accounts[:20],
         "events": my_evt,
         "note": ("统计的是播放器对 Emby 发起的 HTTP 请求，不是播放次数；"
                  "每分钟一次进度上报也会计入，所以看播放时出现几十次/分是正常的。"),

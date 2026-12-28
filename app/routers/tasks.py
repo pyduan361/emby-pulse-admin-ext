@@ -2,6 +2,7 @@ import sqlite3
 import requests
 import asyncio
 import datetime
+import time
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
 from app.core.config import cfg
@@ -249,43 +250,224 @@ async def translate_task(data: TranslationModel, request: Request):
 # ==========================================
 # 3. 核心 API：获取并应用混合翻译
 # ==========================================
+CAT_TRANS = {
+    "Library": "媒体库扫描", "Application": "系统与应用",
+    "Maintenance": "日常维护", "Live TV": "电视直播",
+    "Sync": "状态同步", "Plugins": "插件自动化"
+}
+
+
+def _iso_local(v):
+    """Emby 的 UTC 时间串 → 北京时间 'YYYY-MM-DD HH:MM:SS'（解析失败原样返回）。"""
+    s = str(v or "").strip()
+    if not s:
+        return ""
+    try:
+        raw = s[:-1] if s.endswith("Z") else s
+        if "." in raw:
+            head, frac = raw.split(".", 1)
+            frac = "".join(ch for ch in frac if ch.isdigit())[:6].ljust(6, "0")
+            raw = head + "." + frac
+        dt = datetime.datetime.fromisoformat(raw)
+        if dt.tzinfo is not None:
+            dt = dt.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+        if s.endswith("Z") or s.endswith("+00:00"):
+            dt = dt + datetime.timedelta(hours=8)
+        return dt.strftime("%Y-%m-%d %H:%M:%S")
+    except Exception:
+        return s
+
+
+def _build_task_groups(tasks):
+    """把 /ScheduledTasks 原始列表翻成中文分组 + 扁平列表。"""
+    custom_trans_rows = query_db("SELECT original_name, translated_name FROM task_translations")
+    custom_dict = {r['original_name']: r['translated_name'] for r in custom_trans_rows} if custom_trans_rows else {}
+    groups = {}
+    flat = []
+    for t in tasks:
+        cat = t.get('Category', '未分类')
+        orig_name = t.get('Name', '')
+        t['OriginalName'] = orig_name
+        if orig_name in custom_dict:
+            t['Name'] = custom_dict[orig_name]
+        elif orig_name in COMMON_TASK_DICT:
+            t['Name'] = COMMON_TASK_DICT[orig_name]
+        if cat not in groups:
+            groups[cat] = []
+        groups[cat].append(t)
+        flat.append(t)
+    result = [{"title": cat_trans.get(k, k), "tasks": v} for k, v in groups.items()]
+    return result, flat
+
+
+def _record_emby_runs(flat):
+    """把各计划任务最近一次执行结果幂等写入 task_runs（任务中心最近任务/失败明细）。"""
+    try:
+        from app.services import task_runs
+        for t in flat or []:
+            r = t.get('LastExecutionResult') or {}
+            end = r.get('EndTimeUtc')
+            if not end:
+                continue
+            st = r.get('Status') or ''
+            task_runs.record(
+                "emby:" + str(t.get('Id') or ''),
+                str(t.get('Name') or t.get('OriginalName') or '计划任务'),
+                st,
+                started_at=_iso_local(r.get('StartTimeUtc') or ''),
+                finished_at=_iso_local(end),
+                detail=str(t.get('Description') or '')[:80],
+                extra={"emby_id": str(t.get('Id') or ''), "category": t.get('Category') or ''},
+            )
+    except Exception:
+        pass
+
+
+def _fmt_epoch(ts):
+    try:
+        return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(float(ts or 0)))
+    except Exception:
+        return ""
+
+
+def _fmt_rel_time(s):
+    """'YYYY-MM-DD HH:MM:SS' → 今天 14:02 / 昨天 03:30 / 12-25 18:00。"""
+    try:
+        dt = datetime.datetime.strptime(str(s or "")[:19], "%Y-%m-%d %H:%M:%S")
+    except Exception:
+        return str(s or "")[11:16]
+    now = datetime.datetime.now()
+    hm = dt.strftime("%H:%M")
+    if dt.date() == now.date():
+        return "今天 " + hm
+    if dt.date() == (now.date() - datetime.timedelta(days=1)):
+        return "昨天 " + hm
+    return dt.strftime("%m-%d %H:%M")
+
+
 @router.get("/api/tasks")
 async def get_tasks(request: Request):
     if not request.session.get("user"): return {"status": "error"}
-    
     try:
         res = media_api.get("/ScheduledTasks", timeout=5)
         tasks = res.json()
-        
-        custom_trans_rows = query_db("SELECT original_name, translated_name FROM task_translations")
-        custom_dict = {r['original_name']: r['translated_name'] for r in custom_trans_rows} if custom_trans_rows else {}
-        
-        groups = {}
-        for t in tasks:
-            cat = t.get('Category', '未分类')
-            orig_name = t.get('Name', '')
-            
-            t['OriginalName'] = orig_name 
-            
-            if orig_name in custom_dict: t['Name'] = custom_dict[orig_name]
-            elif orig_name in COMMON_TASK_DICT: t['Name'] = COMMON_TASK_DICT[orig_name]
-                
-            if cat not in groups: groups[cat] = []
-            groups[cat].append(t)
-            
-        result = [{"title": k, "tasks": v} for k, v in groups.items()]
-        
-        cat_trans = {
-            "Library": "媒体库扫描", "Application": "系统与应用",
-            "Maintenance": "日常维护", "Live TV": "电视直播",
-            "Sync": "状态同步", "Plugins": "插件自动化"
-        }
-        for r in result:
-            if r["title"] in cat_trans: r["title"] = cat_trans[r["title"]]
-            
+        result, flat = _build_task_groups(tasks)
+        _record_emby_runs(flat)
         return {"status": "success", "data": result}
     except Exception as e:
         return {"status": "error", "message": str(e)}
+
+
+@router.get("/api/tasks/overview")
+async def tasks_overview(request: Request):
+    """任务中心首屏：计划任务分组 + 运行中（Emby 任务 / 批量任务）+ 失败明细 + 最近任务。"""
+    if not request.session.get("user"):
+        return {"status": "error"}
+    try:
+        from app.services import task_runs
+        groups, flat = [], []
+        emby_err = ""
+        try:
+            res = media_api.get("/ScheduledTasks", timeout=5)
+            if res is not None and getattr(res, "status_code", 0) == 200:
+                groups, flat = _build_task_groups(res.json())
+                _record_emby_runs(flat)
+            else:
+                emby_err = "Emby 未返回任务列表"
+        except Exception as _e:
+            emby_err = "Emby 未返回任务列表"
+
+        running = []
+        for t in flat:
+            if t.get('State') == 'Running':
+                last = t.get('LastExecutionResult') or {}
+                started = _iso_local(last.get('StartTimeUtc') or '')
+                elapsed = 0
+                try:
+                    if started:
+                        _sd = datetime.datetime.strptime(started[:19], "%Y-%m-%d %H:%M:%S")
+                        elapsed = max(0, int((datetime.datetime.now() - _sd).total_seconds()))
+                except Exception:
+                    elapsed = 0
+                running.append({
+                    "kind": "emby", "id": str(t.get('Id') or ''), "name": str(t.get('Name') or '计划任务'),
+                    "desc": str(t.get('Description') or '正在后台运行中'),
+                    "pct": round(max(0.0, min(100.0, float(t.get('CurrentProgressPercentage') or 0))), 1),
+                    "category": str(t.get('Category') or ''), "started": started, "elapsed": elapsed,
+                })
+
+        try:
+            from app.routers import users as _ur
+            with _ur._BATCH_JOBS_LOCK:
+                bruns = [dict(j) for j in _ur._BATCH_JOBS.values() if j.get('state') == 'running']
+            for j in bruns:
+                total = int(j.get('total') or 0)
+                done = int(j.get('done') or 0)
+                elapsed = max(1.0, time.time() - float(j.get('started_at') or time.time()))
+                rate = done / elapsed
+                eta = int(round((total - done) / rate)) if rate > 0 and total > done else 0
+                running.append({
+                    "kind": "batch", "id": str(j.get("id") or ""), "name": j.get("title") or "批量任务",
+                    "scope": j.get("scope") or "",
+                    "desc": "正在逐个账号写入权限，请勿关闭页面",
+                    "pct": round(done * 100.0 / total, 1) if total else 0,
+                    "done": done, "total": total,
+                    "ok": int(j.get("ok") or 0), "failed": int(j.get("failed") or 0),
+                    "rate": round(rate, 1), "eta": eta,
+                    "started": _fmt_epoch(j.get("started_at")), "elapsed": int(elapsed),
+                })
+        except Exception:
+            pass
+
+        rows = task_runs.recent(limit=16)
+        failures = []
+        seen_jobs = set()
+        for row in rows:
+            if str(row.get('status') or '') not in ('Failed', 'Aborted', 'Cancelled'):
+                continue
+            ex = row.get('extra_obj') or {}
+            fis = ex.get('fail_items') if isinstance(ex, dict) else None
+            if str(row.get('task_id') or '').startswith('batch:') and fis:
+                if row.get('task_id') in seen_jobs:
+                    continue
+                seen_jobs.add(row.get('task_id'))
+                for fi in fis:
+                    failures.append({
+                        "kind": "batch", "job_id": str(row.get('task_id') or '').replace('batch:', ''),
+                        "task_id": row.get('task_id'), "short": str(fi.get('name') or fi.get('uid') or ''),
+                        "name": str(row.get('name') or '批量任务'),
+                        "reason": str(fi.get('reason') or '写入失败'),
+                        "at": str(row.get('finished_at') or '')[11:16],
+                        "payload": (ex.get('payload') or {}), "uid": str(fi.get('uid') or ''),
+                    })
+            elif str(row.get('task_id') or '').startswith('emby:'):
+                emby_id = (ex.get('emby_id') if isinstance(ex, dict) else '') or str(row.get('task_id') or '')[5:]
+                failures.append({
+                    "kind": "emby", "emby_id": emby_id, "task_id": row.get('task_id'),
+                    "short": str(row.get('name') or '计划任务'), "name": str(row.get('name') or '计划任务'),
+                    "reason": str(row.get('detail') or '任务执行失败，请查看 Emby 日志'),
+                    "at": str(row.get('finished_at') or '')[11:16],
+                })
+            if len(failures) >= 8:
+                break
+
+        recent = [{
+            "task_id": r.get('task_id'), "name": r.get('name') or '',
+            "status": r.get('status') or '', "status_label": task_runs.status_label(r.get('status')),
+            "detail": str(r.get('detail') or '')[:60],
+            "finished_at": r.get('finished_at') or '',
+            "time": _fmt_rel_time(r.get('finished_at')),
+        } for r in rows[:6]]
+
+        return {"status": "success", "data": {
+            "groups": groups, "running": running, "failures": failures[:8], "recent": recent,
+            "updated_at": datetime.datetime.now().strftime("%H:%M"),
+            "counts": {"running": len(running), "failed": len(failures)},
+            "emby_error": emby_err,
+        }}
+    except Exception as e:
+        return {"status": "error", "message": str(e)[:160]}
+
 
 @router.post("/api/tasks/{task_id}/start")
 async def start_task(task_id: str, request: Request):

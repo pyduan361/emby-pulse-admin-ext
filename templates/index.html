@@ -3,231 +3,350 @@
 
 {% block head %}
 <style>
-    /* 页头：刷新按钮固定到右上角空区，时间范围单列占一行，窄屏不再把刷新挤成孤行 */
-    .p-head-index { position: relative; }
-    .p-head-index .p-head-main { flex: 1 1 auto; min-width: 0; padding-right: 46px; }
-    .p-head-index .p-head-refresh { position: absolute; top: 15px; right: 15px; z-index: 2; }
-    .p-head-index #range-seg { flex-basis: 100%; width: 100%; margin-top: 2px; }
-    /* 顶栏的来源切换：宽度按内容自适应，不再占满整行（移动端避免右侧大片留白） */
-    .p-head-index #source-seg { flex-basis: auto; width: auto; align-self: flex-start; margin-top: 6px; margin-right: 46px; flex-shrink: 0; }
-    .p-head-index #source-seg .p-seg-item { gap: 6px; }
-    .p-head-index #source-seg .p-src-dot {
-        width: 6px; height: 6px; border-radius: 999px; background: currentColor; opacity: .5; flex-shrink: 0;
+    /* 页头：沿用旧钩子类，但版式交给 jasmine_preview.css 的 .pv-head */
+    .pv .p-page-head.p-head-index { padding: 0 !important; margin: 0 !important; align-items: flex-end; flex-wrap: nowrap; }
+    .pv .p-head-index .p-head-refresh { position: static; }
+    @media (max-width: 767px) {
+        .pv .p-page-head.p-head-index { align-items: flex-start; flex-wrap: wrap; }
     }
-    .p-head-index #source-seg .p-seg-item.active .p-src-dot { opacity: 1; }
-    @media (max-width: 640px) {
-        .p-head-index { padding: 16px 14px 16px !important; }
-        .p-head-index .p-head-refresh { top: 13px; right: 13px; }
-        .p-head-index #range-seg { margin-top: 8px; }
-        .p-head-index #source-seg { margin-top: 8px; }
-    }
-    @media (min-width: 1366px) {
-        .p-head-index { flex-wrap: nowrap; }
-        .p-head-index .p-head-main { padding-right: 0; }
-        .p-head-index #source-seg { flex-basis: auto; width: auto; margin-top: 0; margin-right: 0; order: 2; align-self: center; }
-        .p-head-index #range-seg { flex-basis: auto; width: auto; margin-top: 0; order: 3; flex-shrink: 0; }
-        .p-head-index .p-head-refresh { position: static; order: 4; }
-    }
-    /* 媒体库储量卡片：不显示总数，只显示明细一行（电影 X 部 · 剧集 Y 部 · 共 Z 集） */
-    .p-lib-detail {
-        margin-top: 10px; font-size: 15px; line-height: 1.7; font-weight: 600;
-        color: var(--p-muted, #6b7280); font-variant-numeric: tabular-nums;
-    }
-    .p-lib-detail b { color: var(--p-text, #111827); font-size: 20px; font-weight: 800; }
-    .p-src-tag {
-        display: inline-flex; align-items: center; gap: 4px; margin-left: 6px;
-        padding: 1px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 800;
-        background: var(--p-brand-soft, rgba(20,102,61,.1)); color: var(--j-ink);
-        vertical-align: middle;
-    }
+    .pv-detail { margin-top: 8px; }
+    .pv-detail-sec { margin-top: 22px; }
+    .pv-detail .p-grid { margin-bottom: 14px; }
 </style>
 {% endblock %}
 
 {% block content %}
-<div class="p-page">
+<div class="pv" id="dashboard-page">
 
-    <!-- ============ 页头：标题 + 来源切换 + 时间范围 ============ -->
-    <div class="p-page-head p-head-index">
-        <div class="p-head-main">
-            <h1 class="p-page-title">
-                <i class="fa-solid fa-chart-line text-brand-500 text-[20px]"></i> 仪表盘
-            </h1>
-            <p class="p-page-desc">全站播放与媒体库概览 · <span id="range-label">近 7 天</span><span id="source-desc"></span></p>
-        </div>
-        <div class="p-seg" id="source-seg">
-            <button class="p-seg-item active" data-src="1">
-                <span class="p-src-dot"></span>常规
-            </button>
-            <button class="p-seg-item" data-src="2" id="source-btn-2">
-                <span class="p-src-dot"></span>追新
-            </button>
-        </div>
-        <button onclick="loadAll(true)" class="p-btn p-btn-ghost p-btn-icon p-head-refresh" title="刷新数据">
-            <i class="fa-solid fa-rotate" id="refresh-icon"></i>
-        </button>
-        <div class="p-seg" id="range-seg">
-            <button class="p-seg-item" data-range="24h">24 小时</button>
-            <button class="p-seg-item active" data-range="7d">近 7 天</button>
-            <button class="p-seg-item" data-range="30d">近 30 天</button>
-            <button class="p-seg-item" data-range="90d">近 90 天</button>
-            <button class="p-seg-item" data-range="custom">自定义</button>
-        </div>
-    </div>
-
-    <!-- 自定义区间 -->
-    <div id="custom-range" class="p-card p-card-pad mb-4 hidden">
-        <div class="flex items-end gap-3 flex-wrap">
-            <div>
-                <label class="block text-[12px] font-semibold p-muted mb-1.5">开始时间</label>
-                <input type="datetime-local" id="custom-start" class="px-3 py-2 rounded-lg border border-gray-200 dark:border-white/10 bg-transparent text-[13px]">
+    <!-- ============ 页头：问候 + 来源切换 + 操作 ============ -->
+    <div class="p-page-head p-head-index pv-head">
+        <div class="pv-head-t">
+            <div class="pv-eyebrow"><span class="pv-dot"></span>DASHBOARD · <span id="today-label">—</span></div>
+            <h1 class="pv-title" id="greet-title">你好</h1>
+            <div class="pv-sub">
+                <span id="hero-status">正在加载实时数据…</span><span id="source-desc"></span>
             </div>
-            <div>
-                <label class="block text-[12px] font-semibold p-muted mb-1.5">结束时间</label>
-                <input type="datetime-local" id="custom-end" class="px-3 py-2 rounded-lg border border-gray-200 dark:border-white/10 bg-transparent text-[13px]">
+        </div>
+        <div class="pv-head-r">
+            <div class="pv-seg" id="source-seg">
+                <button type="button" class="pv-seg-item active" data-src="1" aria-pressed="true"><i class="sd"></i>常规</button>
+                <button type="button" class="pv-seg-item" data-src="2" id="source-btn-2" aria-pressed="false"><i class="sd"></i>追新</button>
             </div>
-            <button onclick="applyCustomRange()" class="p-btn p-btn-primary">应用</button>
-            <span class="text-[12px] p-muted self-center">区间超过 48 小时按天聚合，否则按小时</span>
+            <button type="button" class="pv-btn line sm" onclick="exportDaily()"><i class="fa-solid fa-arrow-down"></i>导出日报</button>
+            <button type="button" class="pv-btn ink sm p-head-refresh" onclick="refreshAll(this)">
+                <i class="fa-solid fa-rotate" id="refresh-icon"></i>刷新数据
+            </button>
         </div>
     </div>
 
-    <!-- ============ KPI ============ -->
-    <div class="p-grid p-grid-4 mb-4">
-        <div class="p-kpi">
-            <div class="p-kpi-label"><i class="fa-solid fa-play"></i> 播放次数</div>
-            <div class="p-kpi-value"><span id="kpi-plays" class="p-num">—</span></div>
-            <div class="p-kpi-foot"><span id="d-plays"></span><span>环比上一周期</span></div>
+    <!-- ============ 桌面首屏：NOW PLAYING + MEDIA LIBRARY ============ -->
+    <div class="pv-hero-grid pv-d-only">
+        <section class="pv-card dotgrid pv-hero-a">
+            <div class="pv-wm" aria-hidden="true"></div>
+            <svg class="pv-spark" viewBox="0 0 360 150" fill="none" preserveAspectRatio="none" aria-hidden="true">
+                <defs>
+                    <linearGradient id="pv-g1" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0" stop-color="#A57C46" stop-opacity=".26"/>
+                        <stop offset="1" stop-color="#A57C46" stop-opacity="0"/>
+                    </linearGradient>
+                </defs>
+                <path d="M0 118 C 22 112, 34 86, 54 88 S 88 112, 110 104 138 58 162 62 196 96 218 82 244 34 270 42 300 74 326 58 350 30 360 36 L360 150 L0 150 Z" fill="url(#pv-g1)"/>
+                <path d="M0 118 C 22 112, 34 86, 54 88 S 88 112, 110 104 138 58 162 62 196 96 218 82 244 34 270 42 300 74 326 58 350 30 360 36" stroke="#A57C46" stroke-width="1.8" stroke-linecap="round" opacity=".85"/>
+                <circle cx="270" cy="42" r="4" fill="#FCFAF4" stroke="#A57C46" stroke-width="2"/>
+            </svg>
+            <div class="pv-eyebrow"><span class="pv-dot"></span>NOW PLAYING · <span id="live-source">常规</span></div>
+            <div class="pv-hero-row">
+                <span class="pv-hero-num" data-home="live-count">—</span>
+                <span class="pv-hero-unit">路正在播放</span>
+                <span class="pv-tag ok" id="live-delta-tag"><i class="pv-dot ok"></i>较昨日 —</span>
+            </div>
+            <div class="pv-hero-foot">
+                <a class="pv-btn ink sm" href="/playreport">播放报表<i class="fa-solid fa-arrow-right"></i></a>
+                <a class="pv-btn line sm" href="/history"><i class="fa-solid fa-eye"></i>实时监视</a>
+                <span class="pv-peak">今日峰值 <b data-home="live-peak">—</b> 路<span id="live-peak-at"></span></span>
+            </div>
+        </section>
+
+        <section class="pv-card pv-hero-b">
+            <div class="pv-hero-b-head">
+                <div class="pv-eyebrow mut"><span class="pv-dot" style="background:var(--j-ink-5)"></span>MEDIA LIBRARY</div>
+                <div class="flex items-center gap-1.5">
+                    <span class="pv-tag soft" id="lib-source-tag">常规</span>
+                    <span class="pv-tag soft" id="lib-instances-tag">— 个实例</span>
+                </div>
+            </div>
+            <div class="pv-lib-rows">
+                <div class="pv-lib-row"><span class="pv-lib-name">电影</span><span class="pv-lib-num"><span data-home="lib-movie">—</span><small>部</small></span></div>
+                <div class="pv-lib-row"><span class="pv-lib-name">剧集</span><span class="pv-lib-num"><span data-home="lib-series">—</span><small>部</small></span></div>
+                <div class="pv-lib-row"><span class="pv-lib-name">总集数</span><span class="pv-lib-num gold"><span data-home="lib-episode">—</span><small>集</small></span></div>
+            </div>
+            <div class="pv-hero-b-foot">
+                <i class="pv-dot ok"></i><span id="lib-fresh">今日新增入库 — 部</span>
+            </div>
+            <!-- 兼容旧脚本/回归断言：明细文本仍由 renderLibrary 维护 -->
+            <div id="lib-detail" class="hidden" aria-hidden="true"></div>
+        </section>
+    </div>
+
+    <!-- ============ 手机首屏：问候 + NOW PLAYING + 双指标 ============ -->
+    <div class="pv-m-only">
+        <div class="pv-m-greet">
+            <div class="pv-eyebrow"><span class="pv-dot"></span>DASHBOARD · <span data-home="today-label">—</span></div>
+            <h1 data-home="greet">你好</h1>
+            <p data-home="hero-status">正在加载实时数据…</p>
         </div>
-        <div class="p-kpi">
-            <div class="p-kpi-label"><i class="fa-solid fa-users"></i> 活跃用户</div>
-            <div class="p-kpi-value"><span id="kpi-users" class="p-num">—</span></div>
-            <div class="p-kpi-foot"><span id="d-users"></span><span>环比上一周期</span></div>
+
+        <section class="pv-card dotgrid pv-m-hero">
+            <div class="pv-wm" aria-hidden="true"></div>
+            <div class="pv-eyebrow"><span class="pv-dot"></span>NOW PLAYING · <span data-home="source-name">常规</span></div>
+            <div class="pv-m-row">
+                <span class="pv-m-big" data-home="live-count">—</span>
+                <span class="pv-m-unit">路正在播放</span>
+                <span class="pv-tag ok" id="m-live-delta-tag"><i class="pv-dot ok"></i>较昨日 —</span>
+            </div>
+            <div class="pv-m-foot"><i class="fa-solid fa-play"></i>今日峰值 <b data-home="live-peak">—</b> 路<span id="m-live-peak-at"></span></div>
+            <svg class="pv-spark" viewBox="0 0 180 100" fill="none" preserveAspectRatio="none" aria-hidden="true">
+                <defs>
+                    <linearGradient id="pv-mg" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0" stop-color="#A57C46" stop-opacity=".28"/>
+                        <stop offset="1" stop-color="#A57C46" stop-opacity="0"/>
+                    </linearGradient>
+                </defs>
+                <path d="M0 78 C 12 74, 20 52, 34 55 S 56 76, 72 68 92 34 110 40 132 64 148 52 166 22 180 28 L180 100 L0 100 Z" fill="url(#pv-mg)"/>
+                <path d="M0 78 C 12 74, 20 52, 34 55 S 56 76, 72 68 92 34 110 40 132 64 148 52 166 22 180 28" stroke="#A57C46" stroke-width="1.8" stroke-linecap="round" opacity=".9"/>
+                <circle cx="148" cy="52" r="3.6" fill="#FCFAF4" stroke="#A57C46" stroke-width="2"/>
+            </svg>
+        </section>
+
+        <div class="pv-duo">
+            <div class="pv-card">
+                <div class="k">24h 活跃</div>
+                <div class="v pv-num"><span data-home="active-24h">—</span><small>人</small></div>
+                <div class="d"><span class="up" data-home="active-delta">—</span> 较昨日</div>
+            </div>
+            <div class="pv-card">
+                <div class="k">待处理工单</div>
+                <div class="v pv-num"><span data-home="tickets-pending">—</span><small>单</small></div>
+                <div class="d"><span class="bad" data-home="tickets-overdue">— 项加急</span>· 最早 <span data-home="tickets-earliest">—</span>h</div>
+            </div>
         </div>
-        <div class="p-kpi">
-            <div class="p-kpi-label"><i class="fa-solid fa-clock"></i> 观看时长</div>
-            <div class="p-kpi-value"><span id="kpi-dur" class="p-num">—</span><span class="p-kpi-unit" id="kpi-dur-unit">小时</span></div>
-            <div class="p-kpi-foot"><span id="d-dur"></span><span>环比上一周期</span></div>
+
+        <div class="pv-sec-head">
+            <h2>运营速览</h2>
+            <a href="/users_manage">全部 3 个模块<i class="fa-solid fa-chevron-right" style="font-size:10px"></i></a>
         </div>
-        <div class="p-kpi">
-            <div class="p-kpi-label"><i class="fa-solid fa-user-clock"></i> 人均观看</div>
-            <div class="p-kpi-value"><span id="kpi-avg" class="p-num">—</span><span class="p-kpi-unit">分钟</span></div>
-            <div class="p-kpi-foot"><span id="d-avg"></span><span>环比上一周期</span></div>
+
+        <a class="pv-card pv-fcard amber-line" href="/users_manage">
+            <span class="pv-fc-ic amber"><i class="fa-solid fa-users"></i></span>
+            <div class="pv-fc-body">
+                <div class="pv-fc-t">用户管理<span class="room" data-home="source-room">常规厅</span></div>
+                <div class="pv-fc-d"><span data-home="users-total">—</span> 人 · 7 天内到期 <span data-home="users-expiring">—</span> · 风控 <span data-home="users-risk">—</span></div>
+            </div>
+            <span class="pv-btn ink sm pv-fc-btn">进入<i class="fa-solid fa-arrow-right"></i></span>
+        </a>
+
+        <a class="pv-card pv-fcard" href="/tasks" id="ops-task-card">
+            <span class="pv-fc-ic ink"><i class="fa-solid fa-bolt"></i></span>
+            <div class="pv-fc-body">
+                <div class="pv-fc-t">任务中心<span class="pv-tag amber xs" id="ops-task-tag"><i class="pv-dot"></i>空闲</span></div>
+                <div class="pv-fc-bar">
+                    <div class="pv-bar amber"><i id="ops-task-bar" style="width:0%"></i></div>
+                    <span id="ops-task-nums">— / —</span>
+                </div>
+            </div>
+            <span class="pv-btn line sm pv-fc-btn">查看</span>
+        </a>
+
+        <a class="pv-card pv-fcard" href="/requests_admin">
+            <span class="pv-fc-ic paper"><i class="fa-solid fa-comment-dots"></i></span>
+            <div class="pv-fc-body">
+                <div class="pv-fc-t">工单大厅<span class="pv-tag danger xs" id="ops-ticket-tag" style="display:none"><i class="pv-dot"></i><span id="ops-ticket-tag-txt">—</span></span></div>
+                <div class="pv-fc-d"><span data-home="tickets-pending">—</span> 单待处理 · 最早 <span data-home="tickets-earliest">—</span> 小时前</div>
+            </div>
+            <span class="pv-btn amber sm pv-fc-btn">去处理</span>
+        </a>
+    </div>
+
+    <!-- ============ 桌面 KPI 四卡 ============ -->
+    <div class="pv-kpis pv-d-only">
+        <div class="pv-card pv-kpi">
+            <div class="pv-kpi-top"><span class="pv-kpi-label">在库用户</span><span class="pv-kpi-ic"><i class="fa-solid fa-users"></i></span></div>
+            <div class="pv-kpi-val"><span data-home="users-total">—</span><small>人</small></div>
+            <div class="pv-kpi-foot"><span class="up" data-home="users-new">+0</span> 今日新增 · 已绑定 <span data-home="users-bound">—</span></div>
+        </div>
+        <div class="pv-card pv-kpi">
+            <div class="pv-kpi-top"><span class="pv-kpi-label">24h 活跃</span><span class="pv-kpi-ic"><i class="fa-solid fa-play"></i></span></div>
+            <div class="pv-kpi-val"><span data-home="active-24h">—</span><small>人</small></div>
+            <div class="pv-kpi-foot">活跃率 <span data-home="active-rate">—</span>% · <span class="up" data-home="active-delta">—</span> 较昨日</div>
+        </div>
+        <div class="pv-card pv-kpi">
+            <div class="pv-kpi-top"><span class="pv-kpi-label">待处理工单</span><span class="pv-kpi-ic"><i class="fa-solid fa-comment-dots"></i></span></div>
+            <div class="pv-kpi-val"><span data-home="tickets-pending">—</span><small>单</small></div>
+            <div class="pv-kpi-foot"><span class="bad" data-home="tickets-overdue">— 项加急</span> · 最早 <span data-home="tickets-earliest">—</span> 小时前</div>
+        </div>
+        <div class="pv-card pv-kpi">
+            <div class="pv-kpi-top"><span class="pv-kpi-label">茉莉币余额</span><span class="pv-kpi-ic"><i class="fa-solid fa-wallet"></i></span></div>
+            <div class="pv-kpi-val"><span data-home="coins-balance">—</span></div>
+            <div class="pv-kpi-foot">今日发放 <span data-home="coins-issued">—</span> · 核销 <span data-home="coins-used">—</span></div>
         </div>
     </div>
 
-    <!-- ============ 趋势 + 正在播放 ============ -->
-    <div class="p-grid p-grid-12 mb-4">
-        <div class="p-card p-col-8">
+    <!-- ============ 桌面底部两栏：近 7 日播放 + 最近动态 ============ -->
+    <div class="pv-bottom-grid pv-d-only">
+        <section class="pv-card pv-panel">
+            <div class="pv-panel-head">
+                <div>
+                    <div class="pv-panel-title">近 7 日播放</div>
+                    <div class="pv-panel-sub"><span id="bars-room">常规厅</span> · 按开始播放次数统计</div>
+                </div>
+                <div class="pv-mini-seg" id="home-days-seg">
+                    <button type="button" data-days="7" class="on">7 日</button>
+                    <button type="button" data-days="30">30 日</button>
+                </div>
+            </div>
+            <div class="pv-bars" id="home-bars"></div>
+            <div class="pv-blabels" id="home-bar-labels"></div>
+        </section>
+
+        <section class="pv-card pv-panel">
+            <div class="pv-panel-head">
+                <div>
+                    <div class="pv-panel-title">最近动态</div>
+                    <div class="pv-panel-sub">管理员操作与系统自动任务</div>
+                </div>
+                <a class="pv-panel-more" href="/history">全部<i class="fa-solid fa-chevron-right"></i></a>
+            </div>
+            <div class="pv-feed" id="home-feed"></div>
+        </section>
+    </div>
+
+    <!-- ============ 数据详情（原分析模块保留在下方） ============ -->
+    <div class="pv-detail pv-d-only" id="pv-detail">
+        <div class="pv-sec-head" style="margin-left:0;margin-right:0">
+            <h2>数据详情</h2>
+            <div class="flex items-center gap-2 flex-wrap">
+                <div class="pv-seg" id="range-seg">
+                    <button type="button" class="pv-seg-item" data-range="24h">24 小时</button>
+                    <button type="button" class="pv-seg-item active" data-range="7d">近 7 天</button>
+                    <button type="button" class="pv-seg-item" data-range="30d">近 30 天</button>
+                    <button type="button" class="pv-seg-item" data-range="90d">近 90 天</button>
+                    <button type="button" class="pv-seg-item" data-range="custom">自定义</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 自定义区间 -->
+        <div id="custom-range" class="pv-card hidden" style="padding:14px 18px;margin-bottom:14px">
+            <div class="flex items-end gap-3 flex-wrap">
+                <div>
+                    <label class="block text-[12px] font-semibold p-muted mb-1.5">开始时间</label>
+                    <input type="datetime-local" id="custom-start" class="px-3 py-2 rounded-lg border border-gray-200 dark:border-white/10 bg-transparent text-[13px]">
+                </div>
+                <div>
+                    <label class="block text-[12px] font-semibold p-muted mb-1.5">结束时间</label>
+                    <input type="datetime-local" id="custom-end" class="px-3 py-2 rounded-lg border border-gray-200 dark:border-white/10 bg-transparent text-[13px]">
+                </div>
+                <button type="button" onclick="applyCustomRange()" class="pv-btn ink sm">应用</button>
+                <span class="text-[12px] p-muted self-center">区间超过 48 小时按天聚合，否则按小时</span>
+            </div>
+        </div>
+
+        <!-- 趋势 + 正在播放 -->
+        <div class="p-grid p-grid-12 mb-4">
+            <div class="p-card p-col-8">
+                <div class="p-card-head">
+                    <div>
+                        <div class="p-card-title"><i class="fa-solid fa-chart-area"></i> 播放趋势</div>
+                        <div class="p-card-sub" id="trend-sub">按天聚合</div>
+                    </div>
+                    <div class="p-seg" id="trend-metric">
+                        <button type="button" class="p-seg-item active" data-metric="plays">播放次数</button>
+                        <button type="button" class="p-seg-item" data-metric="users">活跃用户</button>
+                        <button type="button" class="p-seg-item" data-metric="hours">观看时长</button>
+                    </div>
+                </div>
+                <div class="p-card-body">
+                    <div class="relative w-full p-trend-canvas" style="height: 280px;">
+                        <canvas id="trendChart"></canvas>
+                    </div>
+                </div>
+            </div>
+
+            <div class="p-card p-col-4 flex flex-col">
+                <div class="p-card-head">
+                    <div>
+                        <div class="p-card-title"><i class="fa-solid fa-satellite-dish"></i> 正在播放</div>
+                        <div class="p-card-sub">当前来源 <b class="text-brand-500" id="live-source-detail">常规</b></div>
+                    </div>
+                    <span class="p-badge brand" id="live-badge">—</span>
+                </div>
+                <div class="p-card-body flex-1 overflow-y-auto p-scroll-x" style="max-height: 340px;" id="live-list">
+                    <div class="p-empty"><i class="fa-solid fa-satellite"></i><span>加载中…</span></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 24 小时热力 -->
+        <div class="p-card mb-4">
             <div class="p-card-head">
                 <div>
-                    <div class="p-card-title"><i class="fa-solid fa-chart-area"></i> 播放趋势</div>
-                    <div class="p-card-sub" id="trend-sub">按天聚合</div>
-                </div>
-                <div class="p-seg" id="trend-metric">
-                    <button class="p-seg-item active" data-metric="plays">播放次数</button>
-                    <button class="p-seg-item" data-metric="users">活跃用户</button>
-                    <button class="p-seg-item" data-metric="hours">观看时长</button>
+                    <div class="p-card-title"><i class="fa-solid fa-fire"></i> 24 小时活跃分布</div>
+                    <div class="p-card-sub">按开始播放次数统计 · 峰值在 <b id="peak-hour" class="text-brand-500">—</b> 点</div>
                 </div>
             </div>
             <div class="p-card-body">
-                <div class="relative w-full p-trend-canvas" style="height: 300px;">
-                    <canvas id="trendChart"></canvas>
-                </div>
+                <div class="p-heat" id="heat-bars"></div>
+                <div class="p-heat-axis" id="heat-axis"></div>
             </div>
         </div>
 
-        <div class="p-card p-col-4 flex flex-col">
+        <!-- 分布图表组 -->
+        <div class="p-grid p-grid-12 mb-4">
+            <div class="p-card p-col-4">
+                <div class="p-card-head"><div class="p-card-title"><i class="fa-solid fa-mobile-screen"></i> 客户端分布</div></div>
+                <div class="p-card-body"><div class="p-bar-list" id="dist-clients"></div></div>
+            </div>
+            <div class="p-card p-col-4">
+                <div class="p-card-head"><div class="p-card-title"><i class="fa-solid fa-gauge-high"></i> 播放方式</div></div>
+                <div class="p-card-body"><div class="p-bar-list" id="dist-methods"></div></div>
+            </div>
+            <div class="p-card p-col-4">
+                <div class="p-card-head">
+                    <div>
+                        <div class="p-card-title"><i class="fa-solid fa-tv"></i> 设备分布</div>
+                        <div class="p-card-sub">按系统归类 · 电视端单列</div>
+                    </div>
+                </div>
+                <div class="p-card-body"><div class="p-bar-list" id="dist-devices"></div></div>
+            </div>
+        </div>
+
+        <!-- 热门内容 -->
+        <div class="p-card mb-4">
             <div class="p-card-head">
                 <div>
-                    <div class="p-card-title"><i class="fa-solid fa-satellite-dish"></i> 正在播放</div>
-                    <div class="p-card-sub">当前来源 <b id="live-source" class="text-brand-500">常规</b></div>
+                    <div class="p-card-title"><i class="fa-solid fa-ranking-star"></i> 热门内容</div>
+                    <div class="p-card-sub">每部作品只占一格 · 同剧多季 / 多版本已合并</div>
                 </div>
-                <span class="p-badge brand" id="live-badge">—</span>
+                <div class="p-seg" id="top-cat">
+                    <button type="button" class="p-seg-item active" data-cat="all">全部</button>
+                    <button type="button" class="p-seg-item" data-cat="Movie">电影</button>
+                    <button type="button" class="p-seg-item" data-cat="Episode">剧集</button>
+                </div>
             </div>
-            <div class="p-card-body flex-1 overflow-y-auto p-scroll-x" style="max-height: 380px;" id="live-list">
-                <div class="p-empty"><i class="fa-solid fa-satellite"></i><span>加载中…</span></div>
-            </div>
-        </div>
-    </div>
-
-    <!-- ============ 24 小时热力 ============ -->
-    <div class="p-card mb-4">
-        <div class="p-card-head">
-            <div>
-                <div class="p-card-title"><i class="fa-solid fa-fire"></i> 24 小时活跃分布</div>
-                <div class="p-card-sub">按开始播放次数统计 · 峰值在 <b id="peak-hour" class="text-brand-500">—</b> 点</div>
-            </div>
-        </div>
-        <div class="p-card-body">
-            <div class="p-heat" id="heat-bars"></div>
-            <div class="p-heat-axis" id="heat-axis"></div>
-        </div>
-    </div>
-
-    <!-- ============ 分布图表组 ============ -->
-    <div class="p-grid p-grid-12 mb-4">
-        <div class="p-card p-col-4">
-            <div class="p-card-head">
-                <div class="p-card-title"><i class="fa-solid fa-mobile-screen"></i> 客户端分布</div>
-            </div>
-            <div class="p-card-body"><div class="p-bar-list" id="dist-clients"></div></div>
+            <div class="p-card-body"><div class="p-poster-grid" id="top-grid"></div></div>
         </div>
 
-        <div class="p-card p-col-4">
-            <div class="p-card-head">
-                <div class="p-card-title"><i class="fa-solid fa-gauge-high"></i> 播放方式</div>
-            </div>
-            <div class="p-card-body"><div class="p-bar-list" id="dist-methods"></div></div>
-        </div>
-
-        <div class="p-card p-col-4">
+        <!-- 最近入库 -->
+        <div class="p-card">
             <div class="p-card-head">
                 <div>
-                    <div class="p-card-title"><i class="fa-solid fa-tv"></i> 设备分布</div>
-                    <div class="p-card-sub">按系统归类 · 电视端单列</div>
+                    <div class="p-card-title"><i class="fa-solid fa-box-archive"></i> 最近入库</div>
+                    <div class="p-card-sub">同一部剧合并为一张 · 按最新入库排序</div>
                 </div>
+                <a href="/history" class="p-btn p-btn-ghost p-btn-sm">播放历史 <i class="fa-solid fa-arrow-right text-[11px]"></i></a>
             </div>
-            <div class="p-card-body"><div class="p-bar-list" id="dist-devices"></div></div>
-        </div>
-    </div>
-
-    <!-- ============ 热门内容 ============ -->
-    <div class="p-card mb-4">
-        <div class="p-card-head">
-            <div>
-                <div class="p-card-title"><i class="fa-solid fa-ranking-star"></i> 热门内容</div>
-                <div class="p-card-sub">每部作品只占一格 · 同剧多季 / 多版本已合并</div>
-            </div>
-            <div class="p-seg" id="top-cat">
-                <button class="p-seg-item active" data-cat="all">全部</button>
-                <button class="p-seg-item" data-cat="Movie">电影</button>
-                <button class="p-seg-item" data-cat="Episode">剧集</button>
-            </div>
-        </div>
-        <div class="p-card-body">
-            <div class="p-poster-grid" id="top-grid"></div>
-        </div>
-    </div>
-
-    <!-- ============ 媒体库储量（跟随顶栏选择的来源，只显示明细） ============ -->
-    <div class="p-card p-lib-strip mb-4">
-        <div class="p-kpi-label">
-            <i class="fa-solid fa-database"></i> 媒体库储量
-            <span class="p-src-tag" id="lib-source-tag">常规</span>
-        </div>
-        <div class="p-lib-detail" id="lib-detail">电影 — 部 · 剧集 — 部 · 共 — 集</div>
-    </div>
-
-    <!-- ============ 最近入库 ============ -->
-    <div class="p-card">
-        <div class="p-card-head">
-            <div>
-                <div class="p-card-title"><i class="fa-solid fa-box-archive"></i> 最近入库</div>
-                <div class="p-card-sub">同一部剧合并为一张 · 按最新入库排序</div>
-            </div>
-            <a href="/history" class="p-btn p-btn-ghost p-btn-sm">播放历史 <i class="fa-solid fa-arrow-right text-[11px]"></i></a>
-        </div>
-        <div class="p-card-body">
-            <div class="p-poster-grid" id="latest-grid"></div>
+            <div class="p-card-body"><div class="p-poster-grid" id="latest-grid"></div></div>
         </div>
     </div>
 
@@ -237,13 +356,12 @@
 {% block scripts %}
 <script>
 /* ============================================================
-   仪表盘 v2
-   数据源：/api/stats/overview | distribution | heatmap | top_content
-          | live_sessions | /api/stats/latest | /api/stats/dashboard
-   多 Emby：顶栏「来源」切换 STATE.which（1/2），媒体库储量 / 正在播放 /
-          最近入库都按所选来源取数；播放统计来自播放记录库，不受此切换影响。
+   仪表盘（预览版首屏 + 下方数据详情）
+   首屏：/api/stats/home（一次拿全：在播 / 片库 / 四指标 / 近 N 日柱 / 动态 / 批量任务）
+   详情：/api/stats/overview | distribution | heatmap | top_content | live_sessions | latest
+   多 Emby：顶栏「来源」切换 STATE.which（1/2）
    ============================================================ */
-const STATE = { range: '7d', start: '', end: '', metric: 'plays', cat: 'all', which: 1 };
+const STATE = { range: '7d', start: '', end: '', metric: 'plays', cat: 'all', which: 1, days: 7 };
 const COLORS = ['#46624F','#5E7F6C','#b97a1a','#2563a8','#8fbf6f','#c0392b','#f59e0b','#55625a'];
 let trendChart = null;
 let SOURCES = [{ which: 1, name: '常规' }];
@@ -277,6 +395,16 @@ function qs(extra) {
     if (extra) Object.entries(extra).forEach(([k, v]) => v != null && p.set(k, v));
     return p.toString();
 }
+/* ---------- 网格容量估算（热门/最近入库 按可视宽度取条数） ---------- */
+const POSTER_MIN = 132, POSTER_GAP = 16;
+function gridCols(el) {
+    const w = (el && el.clientWidth) || window.innerWidth || 1200;
+    return Math.max(2, Math.floor((w + POSTER_GAP) / (POSTER_MIN + POSTER_GAP)));
+}
+function gridLimit(el) {
+    const cols = gridCols(el);
+    return cols * 2;   /* 两行 */
+}
 async function getJSON(url) {
     try {
         const r = await fetch(url);
@@ -285,35 +413,226 @@ async function getJSON(url) {
     } catch (e) { console.warn('[仪表盘]', url, e.message); return null; }
 }
 
-/* 海报网格铺满整行：按容器宽度算列数，取「两行」正好填满，避免最后一行空半截 */
-const POSTER_MIN = 132, POSTER_GAP = 16;
-function gridCols(el) {
-    if (!el) return 6;
-    const w = el.clientWidth || el.offsetWidth || 900;
-    return Math.max(2, Math.floor((w + POSTER_GAP) / (POSTER_MIN + POSTER_GAP)));
+/* ---------- 预览首屏渲染 ---------- */
+function _setText(sel, v) {
+    document.querySelectorAll('[data-home="' + sel + '"]').forEach(el => { el.textContent = v; });
 }
-function gridLimit(el) {
-    const cols = gridCols(el);
-    // 手机上列数少，多铺一行才不至于一屏只剩四张
-    return cols * (cols <= 3 ? 3 : 2);
+function _pad2(n) { return String(n).padStart(2, '0'); }
+
+function renderHome(d) {
+    if (!d) return;
+    const live = d.live || {};
+    const lib = d.library || {};
+    const us = d.users || {};
+    const tk = d.tickets || {};
+    const co = d.coins || {};
+    const name = d.source_name || libSourceName(STATE.which);
+
+    // 问候与日期
+    const now = new Date();
+    const wd = ['周日','周一','周二','周三','周四','周五','周六'][now.getDay()];
+    const dateTxt = (now.getMonth() + 1) + '月' + now.getDate() + '日 ' + wd;
+    _setText('today-label', dateTxt);
+    const h = now.getHours();
+    const greet = (h < 5 ? '夜深了' : (h < 11 ? '早上好' : (h < 13 ? '中午好' : (h < 18 ? '下午好' : '晚上好')))) + '，{{ (user.name if user and user.name else "茉莉") }}';
+    _setText('greet', greet);
+    const el = document.getElementById('greet-title');
+    if (el) el.textContent = greet;
+
+    // 实时
+    _setText('live-count', fmtInt(live.count || 0));
+    _setText('live-peak', fmtInt(live.peak || 0));
+    const at = live.peak_at ? (' · ' + live.peak_at) : '';
+    const pat = document.getElementById('live-peak-at'); if (pat) pat.textContent = at;
+    const mpat = document.getElementById('m-live-peak-at'); if (mpat) mpat.textContent = at;
+    const delta = Number(live.plays_delta || 0);
+    const dTxt = '较昨日 ' + (delta >= 0 ? '+' : '') + fmtInt(delta);
+    const dt = document.getElementById('live-delta-tag');
+    if (dt) { dt.className = 'pv-tag ' + (delta < 0 ? 'danger' : 'ok'); dt.innerHTML = '<i class="pv-dot"></i>' + esc(dTxt); }
+    const mdt = document.getElementById('m-live-delta-tag');
+    if (mdt) { mdt.className = 'pv-tag ' + (delta < 0 ? 'danger' : 'ok') + ' sm2'; mdt.innerHTML = '<i class="pv-dot"></i>' + esc((delta >= 0 ? '+' : '') + fmtInt(delta)); }
+
+    // 片库
+    _setText('lib-movie', fmtInt(lib.movie || 0));
+    _setText('lib-series', fmtInt(lib.series || 0));
+    _setText('lib-episode', fmtInt(lib.episode || 0));
+    const inst = document.getElementById('lib-instances-tag');
+    if (inst) inst.textContent = (d.instances || lib.instances || 1) + ' 个实例';
+    const fresh = document.getElementById('lib-fresh');
+    if (fresh) {
+        fresh.textContent = lib.fresh_ok === false
+            ? '入库时间待同步'
+            : ('今日新增入库 ' + fmtInt(lib.new_today || 0) + ' 部' + (lib.latest_at ? ' · 最近入库 ' + lib.latest_at : ''));
+    }
+    const tag = document.getElementById('lib-source-tag');
+    if (tag) tag.textContent = name;
+
+    // 用户在库 / 绑定 / 活跃
+    _setText('users-total', fmtInt(us.total || 0));
+    _setText('users-bound', fmtInt(us.bound || 0));
+    _setText('users-new', '+' + fmtInt(us.new_today || 0));
+    _setText('users-expiring', fmtInt(us.expiring_7d || 0));
+    _setText('users-risk', fmtInt(d.risk || 0));
+    _setText('active-24h', fmtInt(us.active_24h || 0));
+    _setText('active-rate', (us.active_rate == null ? '—' : us.active_rate));
+    const ad = Number(us.active_delta || 0);
+    _setText('active-delta', (ad >= 0 ? '+' : '') + fmtInt(ad));
+
+    // 工单
+    _setText('tickets-pending', fmtInt(tk.pending || 0));
+    _setText('tickets-overdue', fmtInt(tk.overdue || 0) + ' 项加急');
+    _setText('tickets-earliest', fmtInt(tk.earliest_hours || 0));
+
+    // 茉莉币
+    _setText('coins-balance', fmtInt(co.balance || 0));
+    _setText('coins-issued', fmtInt(co.issued_today || 0));
+    _setText('coins-used', fmtInt(co.used_today || 0));
+
+    // 头部状态行
+    const status = name + '厅运行平稳 · ' + fmtInt(live.count || 0) + ' 路正在播放 · 数据更新于 ' + (d.updated_at || '');
+    _setText('hero-status', status);
+    _setText('source-name', name + '厅');
+    _setText('source-room', name + '厅');
+    const roomEl = document.getElementById('bars-room');
+    if (roomEl) roomEl.textContent = name + '厅';
+
+    // 批量任务（手机运营卡）
+    const bt = d.batch;
+    const btTag = document.getElementById('ops-task-tag');
+    const bb = document.getElementById('ops-task-bar');
+    const bn = document.getElementById('ops-task-nums');
+    if (bt) {
+        const pct = Math.max(0, Math.min(100, Number(bt.pct || 0)));
+        if (btTag) {
+            btTag.className = 'pv-tag xs ' + (bt.running ? 'amber' : 'soft');
+            btTag.innerHTML = '<i class="pv-dot"></i>' + (bt.running ? '运行中' : (bt.status || '已完成'));
+        }
+        if (bb) bb.style.width = pct + '%';
+        if (bn) bn.textContent = fmtInt(bt.done || 0) + ' / ' + fmtInt(bt.total || 0);
+    } else {
+        if (btTag) { btTag.className = 'pv-tag xs soft'; btTag.innerHTML = '<i class="pv-dot"></i>空闲'; }
+        if (bb) bb.style.width = '0%';
+        if (bn) bn.textContent = '暂无批量任务';
+    }
+
+    // 工单加急胶囊
+    const tt = document.getElementById('ops-ticket-tag');
+    if (tt) {
+        if ((tk.overdue || 0) > 0) {
+            tt.style.display = 'inline-flex';
+            tt.querySelector('#ops-ticket-tag-txt').textContent = fmtInt(tk.overdue) + ' 加急';
+        } else {
+            tt.style.display = 'none';
+        }
+    }
+
+    renderHomeBars(d.bars || []);
+    renderHomeFeed(d.activity || []);
 }
 
-/* ---------- KPI ---------- */
+function renderHomeBars(bars) {
+    const box = document.getElementById('home-bars');
+    const lab = document.getElementById('home-bar-labels');
+    if (!box) return;
+    if (!bars.length) { box.innerHTML = '<div class="pv-empty">暂无播放记录</div>'; if (lab) lab.innerHTML = ''; return; }
+    const max = Math.max(1, ...bars.map(b => Number(b.plays || 0)));
+    const many = bars.length > 10;
+    box.innerHTML = bars.map(b => {
+        const h = Math.max(6, Math.round((Number(b.plays || 0) / max) * 112));
+        return `<div class="pv-bcol${b.today ? ' today' : ''}">
+            <span class="pv-bval">${many ? '' : fmtInt(b.plays || 0)}</span>
+            <div class="pv-bbar" style="height:${h}px" title="${esc(b.date || '')} · ${fmtInt(b.plays || 0)} 次"></div>
+        </div>`;
+    }).join('');
+    if (lab) {
+        lab.innerHTML = bars.map(b => {
+            const isToday = !!b.today;
+            const txt = isToday ? '今天' : (many ? String(b.date || '').slice(3) : (b.label || ''));
+            return `<span${isToday ? ' class="today"' : ''}>${esc(txt)}</span>`;
+        }).join('');
+    }
+}
+
+function renderHomeFeed(items) {
+    const box = document.getElementById('home-feed');
+    if (!box) return;
+    if (!items || !items.length) {
+        box.innerHTML = '<div class="pv-empty"><i class="fa-solid fa-wave-square"></i><span>最近没有动态</span></div>';
+        return;
+    }
+    const ICON = { play: 'fa-play', bubble: 'fa-comment-dots', bolt: 'fa-bolt', user: 'fa-user' };
+    box.innerHTML = items.slice(0, 6).map(it => {
+        const tone = ['amber','ok','info','ink'].includes(it.tone) ? it.tone : 'ink';
+        const main = it.main ? `<b>${esc(it.main)}</b>` : '';
+        return `<div class="pv-feed-item">
+            <span class="pv-f-ic ${tone}"><i class="fa-solid ${ICON[it.icon] || 'fa-circle'}"></i></span>
+            <div class="pv-f-txt">${main} ${esc(it.rest || '')}</div>
+            <span class="pv-f-time">${esc(it.time || '')}</span>
+        </div>`;
+    }).join('');
+}
+
+async function loadHome(manual) {
+    const url = '/api/stats/home?which=' + STATE.which + '&days=' + STATE.days;
+    const j = await getJSON(url);
+    if (j && j.status === 'success' && j.data) renderHome(j.data);
+}
+
+function refreshAll(btn) {
+    const icon = document.getElementById('refresh-icon');
+    if (icon) icon.classList.add('fa-spin');
+    Promise.all([loadHome(true), loadAll(true), loadLibrary(), loadLive(), loadLatest()])
+        .finally(() => setTimeout(() => { if (icon) icon.classList.remove('fa-spin'); }, 450));
+}
+
+function exportDaily() {
+    const rows = [];
+    const push = (sel, label) => {
+        let v = '';
+        document.querySelectorAll('[data-home="' + sel + '"]').forEach(el => { if (!v) v = el.textContent.trim(); });
+        rows.push([label, v]);
+    };
+    push('today-label', '日期');
+    rows.push(['数据来源', libSourceName(STATE.which) + '厅']);
+    push('live-count', '正在播放');
+    push('live-peak', '今日并发峰值');
+    push('lib-movie', '电影（部）');
+    push('lib-series', '剧集（部）');
+    push('lib-episode', '总集数（集）');
+    push('users-total', '在库用户');
+    push('users-new', '今日新增用户');
+    push('users-bound', '已绑定用户');
+    push('active-24h', '24h 活跃');
+    push('active-rate', '活跃率（%）');
+    push('tickets-pending', '待处理工单');
+    push('tickets-overdue', '超 24h 工单');
+    push('coins-balance', '茉莉币余额');
+    push('coins-issued', '今日发放');
+    push('coins-used', '今日核销');
+    const csv = '\ufeff' + rows.map(r => r.map(c => '"' + String(c).replace(/"/g, '""') + '"').join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'dashboard-' + new Date().toISOString().slice(0, 10) + '.csv';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    if (window.showGlobalToast) showGlobalToast('已导出今日日报', 'success');
+}
+
+/* ---------- 旧 KPI（下方详情区仍用） ---------- */
 function renderKpis(d) {
     if (!d) return;
-    document.getElementById('kpi-plays').textContent = fmtInt(d.current.plays);
-    document.getElementById('kpi-users').textContent = fmtInt(d.current.users);
+    const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+    set('kpi-plays', fmtInt(d.current.plays));
+    set('kpi-users', fmtInt(d.current.users));
     const dur = fmtDur(d.current.duration);
-    document.getElementById('kpi-dur').textContent = dur.v;
-    document.getElementById('kpi-dur-unit').textContent = dur.u;
-    document.getElementById('kpi-avg').textContent = d.avg_minutes_per_user || '—';
-    document.getElementById('d-plays').innerHTML = deltaHtml(d.delta.plays);
-    document.getElementById('d-users').innerHTML = deltaHtml(d.delta.users);
-    document.getElementById('d-dur').innerHTML   = deltaHtml(d.delta.duration);
-    document.getElementById('d-avg').innerHTML   = deltaHtml(d.delta.avg);
-    document.getElementById('range-label').textContent = d.label;
-    document.getElementById('trend-sub').textContent =
-        (d.bucket === 'hour' ? '按小时聚合' : '按天聚合') + ' · ' + d.label
+    set('kpi-dur', dur.v); set('kpi-dur-unit', dur.u);
+    set('kpi-avg', d.avg_minutes_per_user || '—');
+    const dh = (id, v) => { const el = document.getElementById(id); if (el) el.innerHTML = deltaHtml(v); };
+    dh('d-plays', d.delta.plays); dh('d-users', d.delta.users); dh('d-dur', d.delta.duration); dh('d-avg', d.delta.avg);
+    set('range-label', d.label);
+    const ts = document.getElementById('trend-sub');
+    if (ts) ts.textContent = (d.bucket === 'hour' ? '按小时聚合' : '按天聚合') + ' · ' + d.label
         + ' · 来源 ' + libSourceName(STATE.which)
         + (STATE.which === 2 && !d.current.plays ? '（暂无播放记录）' : '');
     renderTrend(d);
@@ -332,7 +651,6 @@ function renderTrend(d) {
     const isDark = document.documentElement.classList.contains('dark');
     const grid = isDark ? 'rgba(255,255,255,.07)' : 'rgba(120,112,92,.14)';
     const tick = isDark ? '#A29D8D' : '#69726A';
-    // 线色跟随夜茉莉主题变量（浅色叶青 / 深色浅叶），切主题时重绘
     const _cs = getComputedStyle(document.documentElement);
     const line = (_cs.getPropertyValue('--j-leaf') || '').trim() || '#5E7F6C';
 
@@ -410,10 +728,10 @@ function renderHeat(d) {
         return `<div class="p-heat-cell${peak}" style="height:${pct}%;opacity:${op}"
                      title="${h.hour}:00 — ${fmtInt(h.plays)} 次播放 / ${fmtInt(h.users)} 人"></div>`;
     }).join('');
-    // 窄屏刻度每 4 小时一格，宽屏每 3 小时一格，避免手机端数字挤在一起
     const _step = window.innerWidth <= 767 ? 4 : 3;
     axis.innerHTML = d.hours.map(h => `<span>${h.hour % _step === 0 ? h.hour : ''}</span>`).join('');
-    document.getElementById('peak-hour').textContent = d.peak_hour;
+    const ph = document.getElementById('peak-hour');
+    if (ph) ph.textContent = d.peak_hour;
 }
 
 /* ---------- 热门内容 ---------- */
@@ -481,12 +799,10 @@ function renderLatest(items) {
 function renderLive(d) {
     const el = document.getElementById('live-list');
     const badge = document.getElementById('live-badge');
-    const cnt = document.getElementById('live-count');
-    const src = document.getElementById('live-source');
+    const src = document.getElementById('live-source-detail');
     if (src) src.textContent = libSourceName(STATE.which);
     if (!el) return;
     const list = (d && d.data) || [];
-    if (cnt) cnt.textContent = list.length;
     if (badge) badge.textContent = list.length ? `${list.length} 路在线` : '空闲';
     if (!list.length) {
         el.innerHTML = '<div class="p-empty"><i class="fa-solid fa-satellite"></i><span>当前无人观看</span></div>';
@@ -535,6 +851,10 @@ function renderLibrary(lib, which) {
             det.innerHTML = `电影 <b>${fmtInt(movie)}</b> 部 · 剧集 <b>${fmtInt(series)}</b> 部 · 共 <b>${fmtInt(episode)}</b> 集`;
         }
     }
+    // 首屏 MEDIA LIBRARY 卡同步一份
+    _setText('lib-movie', fmtInt(movie));
+    _setText('lib-series', fmtInt(series));
+    _setText('lib-episode', fmtInt(episode));
 }
 
 async function loadLibrary() {
@@ -595,7 +915,7 @@ async function loadSources() {
 }
 
 function syncSourceUI() {
-    document.querySelectorAll('#source-seg .p-seg-item').forEach(b => {
+    document.querySelectorAll('#source-seg .pv-seg-item').forEach(b => {
         const on = Number(b.dataset.src) === Number(STATE.which);
         b.classList.toggle('active', on);
         b.setAttribute('aria-pressed', on ? 'true' : 'false');
@@ -605,6 +925,8 @@ function syncSourceUI() {
         desc.innerHTML = ' · <span class="font-semibold" style="opacity:.92">数据来源 '
             + esc(libSourceName(STATE.which)) + '</span>';
     }
+    const lv = document.getElementById('live-source');
+    if (lv) lv.textContent = libSourceName(STATE.which);
 }
 
 function setSource(which, reload) {
@@ -615,6 +937,7 @@ function setSource(which, reload) {
         loadLibrary();
         loadLive();
         loadLatest();
+        loadHome(false);
     }
 }
 
@@ -629,10 +952,10 @@ function applyCustomRange() {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-    // 来源（常规 / 追新）切换：媒体库储量、正在播放、最近入库同步切
+    // 来源（常规 / 追新）切换
     const srcSeg = document.getElementById('source-seg');
     if (srcSeg) srcSeg.addEventListener('click', ev => {
-        const btn = ev.target.closest('.p-seg-item');
+        const btn = ev.target.closest('.pv-seg-item');
         if (!btn || btn.classList.contains('hidden')) return;
         const w = Number(btn.dataset.src);
         if (w === STATE.which) return;
@@ -642,11 +965,24 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
-    // 时间范围切换
-    document.getElementById('range-seg').addEventListener('click', ev => {
-        const btn = ev.target.closest('.p-seg-item');
+    // 近 N 日切换（7 / 30）
+    const daysSeg = document.getElementById('home-days-seg');
+    if (daysSeg) daysSeg.addEventListener('click', ev => {
+        const btn = ev.target.closest('button');
         if (!btn) return;
-        document.querySelectorAll('#range-seg .p-seg-item').forEach(b => b.classList.remove('active'));
+        STATE.days = Number(btn.dataset.days) === 30 ? 30 : 7;
+        daysSeg.querySelectorAll('button').forEach(b => b.classList.toggle('on', b === btn));
+        const titleEl = document.querySelector('.pv-panel-title');
+        if (titleEl) titleEl.textContent = STATE.days === 30 ? '近 30 日播放' : '近 7 日播放';
+        loadHome(false);
+    });
+
+    // 时间范围切换（详情区）
+    const rangeSeg = document.getElementById('range-seg');
+    if (rangeSeg) rangeSeg.addEventListener('click', ev => {
+        const btn = ev.target.closest('.pv-seg-item');
+        if (!btn) return;
+        rangeSeg.querySelectorAll('.pv-seg-item').forEach(b => b.classList.remove('active'));
         btn.classList.add('active');
         STATE.range = btn.dataset.range;
         document.getElementById('custom-range').classList.toggle('hidden', STATE.range !== 'custom');
@@ -654,20 +990,22 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     // 趋势指标切换
-    document.getElementById('trend-metric').addEventListener('click', ev => {
+    const tm = document.getElementById('trend-metric');
+    if (tm) tm.addEventListener('click', ev => {
         const btn = ev.target.closest('.p-seg-item');
         if (!btn) return;
-        document.querySelectorAll('#trend-metric .p-seg-item').forEach(b => b.classList.remove('active'));
+        tm.querySelectorAll('.p-seg-item').forEach(b => b.classList.remove('active'));
         btn.classList.add('active');
         STATE.metric = btn.dataset.metric;
         loadAll(false);
     });
 
     // 热门内容分类
-    document.getElementById('top-cat').addEventListener('click', async ev => {
+    const tc = document.getElementById('top-cat');
+    if (tc) tc.addEventListener('click', async ev => {
         const btn = ev.target.closest('.p-seg-item');
         if (!btn) return;
-        document.querySelectorAll('#top-cat .p-seg-item').forEach(b => b.classList.remove('active'));
+        tc.querySelectorAll('.p-seg-item').forEach(b => b.classList.remove('active'));
         btn.classList.add('active');
         STATE.cat = btn.dataset.cat;
         const top = await getJSON('/api/stats/top_content?' + qs({ limit: gridLimit(document.getElementById('top-grid')), category: STATE.cat }));
@@ -678,19 +1016,18 @@ document.addEventListener('DOMContentLoaded', () => {
     const now = new Date();
     const weekAgo = new Date(now.getTime() - 7 * 86400000);
     const toLocal = d => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-    document.getElementById('custom-start').value = toLocal(weekAgo);
-    document.getElementById('custom-end').value = toLocal(now);
+    const cs = document.getElementById('custom-start'); if (cs) cs.value = toLocal(weekAgo);
+    const ce = document.getElementById('custom-end'); if (ce) ce.value = toLocal(now);
 
+    loadHome(false);
     loadSources().then(() => {
         loadLibrary();
-        // 首屏先出 KPI/趋势，正在播放与最近入库稍后补位，避免同时抢占连接
         setTimeout(() => { if (!document.hidden) { loadLive(); loadLatest(); } }, 300);
     });
     loadAll(false);
-    setInterval(() => { if (!document.hidden) loadLive(); }, 30000);   // 实时会话 30s 轮询
-    setInterval(() => { if (!document.hidden) { loadAll(false); loadLibrary(); } }, 120000);  // 统计 2 分钟刷新
+    setInterval(() => { if (!document.hidden) { loadLive(); loadHome(false); } }, 30000);
+    setInterval(() => { if (!document.hidden) { loadAll(false); loadLibrary(); } }, 120000);
 
-    // 窗口尺寸变化后重排列数，保证海报墙还是整行铺满
     let rzTimer = null;
     window.addEventListener('resize', () => {
         clearTimeout(rzTimer);
@@ -698,7 +1035,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 });
 
-// 主题切换后重画图表（颜色要跟着变）
+// 主题切换后重画图表
 window.addEventListener('theme-changed', () => loadAll(false));
 </script>
 {% endblock %}

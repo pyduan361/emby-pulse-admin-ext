@@ -1880,19 +1880,17 @@ class MyFreqUiApiTest(unittest.TestCase):
         self.assertIn("注册时间", tpl)
         self.assertIn("sortOpt === 'created_desc'", tpl)
         self.assertIn("CreatedAt", tpl)
-        self.assertIn('<th class="px-2 py-2.5 text-center whitespace-nowrap">用户信息</th>', tpl)
-        self.assertIn('<th class="px-2.5 py-2.5 text-center whitespace-nowrap">求片</th>', tpl)
-        self.assertIn('<th class="px-2.5 py-2.5 text-center whitespace-nowrap">操作管理</th>', tpl)
-        self.assertNotIn('<th class="px-4 py-2.5 text-right whitespace-nowrap">操作管理</th>', tpl)
-        self.assertIn('justify-center gap-2', tpl)
-        self.assertIn('<td class="px-2.5 py-3 text-center text-[12px] whitespace-nowrap">', tpl)
-        self.assertIn('<td class="px-2.5 py-3 text-center whitespace-nowrap">', tpl)
-        # 操作管理列用紧凑按钮组，避免最右侧「注销」溢出页面
-        self.assertIn('<div class="inline-flex items-center gap-1">', tpl)
-        # 主用户表表头/单元格已统一收紧内边距（弹窗里的其它表格不受影响）
-        self.assertNotIn('<th class="px-4 py-2.5 text-center whitespace-nowrap">所在 Emby</th>', tpl)
-        self.assertNotIn('<th class="px-4 py-2.5 text-center whitespace-nowrap">操作管理</th>', tpl)
-        self.assertNotIn('<td class="px-4 py-3 text-center whitespace-nowrap">\n                    <input type="checkbox"', tpl)
+        # 预览版用户列表：四列（用户 / 会员到期 / 30 日播放 / 状态）+ 行尾「编辑权限」胶囊
+        for k in ("pv-uhead", "pv-urow", "pv-u-pill", "pv-u-check", "pv-u-exp", "pv-u-plays", "pv-u-st",
+                  'id="user-list-body-desktop"', "编辑权限"):
+            self.assertIn(k, tpl, k)
+        self.assertIn(">用户</span>", tpl)
+        self.assertIn(">会员到期</span>", tpl)
+        self.assertIn(">30 日播放</span>", tpl)
+        self.assertIn(">状态</span>", tpl)
+        # 旧宽表头（11 列）已随预览版重排移除
+        self.assertNotIn('>内容排行</th>', tpl)
+        self.assertNotIn('<th class="px-2.5 py-2.5 text-center whitespace-nowrap">操作管理</th>', tpl)
 
 class StatsPushRetryTest(unittest.TestCase):
     """榜单定时推送：发送成功才记「已推」，失败在窗口内重试；无频道时返回失败。"""
@@ -5102,7 +5100,7 @@ class PageDesignConsistencyTest(unittest.TestCase):
             self.assertIn(name, heads)
         # 已有专属绿色头图的页面保持原样，不叠加两块头图
         self.assertNotIn('class="p-head ', self._read(TEMPLATES_DIR, "requests_admin.html"))
-        for name, key in (("index.html", 'class="p-page-head p-head-index"'),
+        for name, key in (("index.html", 'class="p-page-head p-head-index pv-head"'),
                           ("reqfreq.html", 'class="p-page-head p-head-rf"'),
                           ("loadtriage.html", 'class="lt-head"'),
                           ("playreport.html", "pr-hero pr-hero-admin"),
@@ -5173,7 +5171,7 @@ class PageDesignConsistencyTest(unittest.TestCase):
                 ("requests_admin.html", ".rq-prog-top { display: flex; align-items: center;")):
             self.assertIn(key, self._read(TEMPLATES_DIR, name), name)
         # 长横条索引页头共用同一页头类（居中由公共样式统一生效）
-        for name, key in (("index.html", 'class="p-page-head p-head-index"'),
+        for name, key in (("index.html", 'class="p-page-head p-head-index pv-head"'),
                           ("reqfreq.html", 'class="p-page-head p-head-rf"'),
                           ("loadtriage.html", 'class="lt-head"')):
             self.assertIn(key, self._read(TEMPLATES_DIR, name), name)
@@ -5403,10 +5401,10 @@ class MemberTopbarUnitsAndDarkBackTest(unittest.TestCase):
         self.assertIn(".p-head button[class*=\"px-3\"], .p-head button[class*=\"px-4\"]", users)
         # 仪表盘：刷新按钮挪到页头右上角，时间范围单列占行
         idx = self._read(TEMPLATES_DIR, "index.html")
-        self.assertIn('class="p-page-head p-head-index"', idx)
+        self.assertIn('class="p-page-head p-head-index pv-head"', idx)
         self.assertIn("p-head-refresh", idx)
-        self.assertIn(".p-head-index .p-head-refresh { position: absolute; top: 15px; right: 15px; z-index: 2; }", idx)
-        self.assertIn(".p-head-index #range-seg { flex-basis: 100%; width: 100%; margin-top: 2px; }", idx)
+        self.assertIn(".pv .p-head-index .p-head-refresh { position: static; }", idx)
+        self.assertIn('class="pv-seg" id="range-seg"', idx)
         # 请求频率页头同样把刷新挪到右上角
         rf = self._read(TEMPLATES_DIR, "reqfreq.html")
         self.assertIn('class="p-page-head p-head-rf"', rf)
@@ -5448,7 +5446,7 @@ class AdminTopbarOnlyOnDataPagesTest(unittest.TestCase):
         layout = self._read()
         # 仅仪表盘保留顶栏
         self.assertIn(
-            "{% set _topbar_keep = {'dashboard': 1} %}",
+            "{% set _topbar_keep = {'dashboard': 1, 'users': 1, 'tasks': 1} %}",
             layout,
         )
         self.assertIn("{% if is_admin and not _topbar_keep.get(active_page) %} no-topbar{% endif %}", layout)
@@ -7804,7 +7802,9 @@ class EmbyCountsAndMobileCreatedTest(unittest.TestCase):
         self.assertNotIn("function libCountHtml(", tpl)
         self.assertNotIn("function libCountChip(", tpl)
         self.assertNotIn("window.EMBY_COUNTS", tpl)
-        self.assertIn('colspan="11"', tpl)
+        # 预览版列表为 div 行（不再用 11 列表格），空态由 pv-empty 承载
+        self.assertIn('id="user-list-body-desktop"', tpl)
+        self.assertIn('class="pv-empty"', tpl)
 
     def test_mobile_card_shows_created_at(self):
         tpl = open("templates/users.html", encoding="utf-8").read()
@@ -13401,22 +13401,24 @@ class JasmineV3LayoutTest(unittest.TestCase):
 
     def test_dashboard_modules_reordered(self):
         idx = self._read("templates", "index.html")
-        marks = ["<!-- ============ KPI ============ -->",
-                 "<!-- ============ 趋势 + 正在播放 ============ -->",
-                 "<!-- ============ 24 小时热力 ============ -->",
-                 "<!-- ============ 分布图表组 ============ -->",
-                 "<!-- ============ 热门内容 ============ -->",
-                 "<!-- ============ 媒体库储量",
-                 "<!-- ============ 最近入库 ============ -->"]
+        # 预览版首屏：页头 → 在播 + 片库（hero-grid）→ 四指标（kpis）→ 近 7 日播放 + 最近动态（bottom-grid）→ 数据详情
+        marks = ['class="pv-hero-grid', 'class="pv-kpis', 'class="pv-bottom-grid', 'id="pv-detail"']
         pos = [idx.find(m) for m in marks]
         self.assertTrue(all(p > 0 for p in pos), pos)
-        self.assertEqual(pos, sorted(pos), "仪表盘模块顺序应为 KPI → 趋势 → 热力 → 分布 → 热门 → 储量 → 最近入库")
-        # 媒体库储量改为横条卡，趋势画布加统一类，热力峰值柱/手机刻度
-        self.assertIn('class="p-card p-lib-strip mb-4"', idx)
+        self.assertEqual(pos, sorted(pos), "仪表盘应为首屏（在播/片库 → 四指标 → 柱图/动态）→ 数据详情")
+        # 数据详情内顺序：趋势 + 正在播放 → 24 小时热力 → 分布 → 热门 → 最近入库
+        tail = idx[pos[-1]:]
+        sub = ['id="trendChart"', 'id="heat-bars"', 'id="dist-clients"', 'id="top-grid"', 'id="latest-grid"']
+        spos = [tail.find(m) for m in sub]
+        self.assertTrue(all(p > 0 for p in spos), spos)
+        self.assertEqual(spos, sorted(spos), "数据详情顺序应为 趋势 → 热力 → 分布 → 热门 → 最近入库")
         self.assertIn("p-trend-canvas", idx)
         self.assertIn("' is-peak'", idx)
         self.assertIn("getPropertyValue('--j-leaf')", idx)
         self.assertIn("const _step = window.innerWidth <= 767 ? 4 : 3;", idx)
+        # 预览版版式层已挂载
+        layout = self._read("templates", "layout.html")
+        self.assertIn("jasmine_preview.css", layout)
 
     def test_tasks_running_card_first(self):
         tpl = self._read("templates", "tasks.html")
@@ -13623,3 +13625,174 @@ class GlassFloatingDockTest(unittest.TestCase):
         css = self._read("static", "css", "mobile-dock.css")
         self.assertIn("calc(112px + env(safe-area-inset-bottom, 0px))", css)
         self.assertIn("font-size: 11px;\n    font-weight: 600;\n    letter-spacing: .02em;", css)
+
+
+class ReqAttributionPanelsTest(unittest.TestCase):
+    """「这是哪个用户的请求」：指纹归因、请求频率页的账号/明细面板、金色字对比度。"""
+
+    def _read(self, *parts):
+        with open(os.path.join(*parts), encoding="utf-8") as f:
+            return f.read()
+
+    def test_collector_snapshot_minute_uses_beijing_time(self):
+        """会话快照分钟必须和 req_min 同口径（北京时间），否则归因永远对不上。"""
+        code = self._read(APP_ROOT, "tools", "_session_snap.py")
+        self.assertIn("CST = timezone(timedelta(hours=8))", code)
+        self.assertIn('datetime.fromtimestamp(now, CST).strftime("%Y-%m-%d %H:%M")', code)
+        self.assertNotIn('"m": datetime.fromtimestamp(now).strftime', code)
+
+    def test_analytics_repairs_legacy_utc_snapshot_minutes(self):
+        """旧版采集器写的 UTC 分钟要能自愈，否则榜单上的 IP 指纹全成「无法归因」。"""
+        code = self._read(APP_ROOT, "app", "routers", "analytics.py")
+        self.assertIn("def _snap_fix_tz(conn):", code)
+        self.assertIn("_snap_fix_tz(conn)", code)
+        self.assertIn("strftime('%Y-%m-%d %H:%M', minute, '+8 hours')", code)
+        self.assertIn("def _accept_session(who, hit, tot):", code)
+        self.assertIn("def _cand_by_session(minutes, ua, ver, limit=6):", code)
+        self.assertIn('"cand": cand', code)
+        self.assertIn('"top_mins": [{"m": k, "n": v}', code)
+
+    def test_triage_infers_ip_actor_account_or_lists_candidates(self):
+        from app.routers import analytics as A
+        st = A.datetime.datetime.now().replace(second=0, microsecond=0) - A.datetime.timedelta(minutes=5)
+        ed = st + A.datetime.timedelta(minutes=1)
+        m0 = st.strftime("%Y-%m-%d %H:%M")
+        m1 = (st + A.datetime.timedelta(minutes=1)).strftime("%Y-%m-%d %H:%M")
+        base = {"ms_sum": 0, "ms_max": 0, "slow_cnt": 0, "err_cnt": 0, "un": "",
+                "isrc": "", "uid": ""}
+        req_rows = [
+            dict(base, minute=m0, actor="i:deadbeef1234", ua="SenPlayer",
+                 ver="6.4.99", cls="进度上报", cnt=20, ms_sum=400, ms_max=40),
+            dict(base, minute=m1, actor="i:deadbeef1234", ua="SenPlayer",
+                 ver="6.4.99", cls="拉流", cnt=5, ms_sum=100, ms_max=60),
+        ]
+
+        def snap(user):
+            return [{"minute": m0, "session_id": "s1", "user_id": "u-" + user,
+                     "username": user, "device_id": "d1", "remote_ip": "",
+                     "client": "SenPlayer", "app_ver": "6.4.99", "item_id": "",
+                     "item_name": "", "series_name": "", "play_method": "",
+                     "bitrate": 0, "width": 0, "height": 0, "paused": 0,
+                     "pos_sec": 0},
+                    {"minute": m1, "session_id": "s1", "user_id": "u-" + user,
+                     "username": user, "device_id": "d1", "remote_ip": "",
+                     "client": "SenPlayer", "app_ver": "6.4.99", "item_id": "",
+                     "item_name": "", "series_name": "", "play_method": "",
+                     "bitrate": 0, "width": 0, "height": 0, "paused": 0,
+                     "pos_sec": 0}]
+
+        def run(snaps):
+            def fake_q(sql, args=()):
+                s = " ".join(sql.split())
+                if "FROM req_min" in s:
+                    return req_rows
+                if "FROM session_snap" in s:
+                    return snaps
+                return []
+            with mock.patch.object(A, "_viewer", return_value=(True, "u0", "admin")), \
+                    mock.patch.object(A, "_cache_get", return_value=None), \
+                    mock.patch.object(A, "_cache_set", return_value=None), \
+                    mock.patch.object(A, "_req2_window", return_value=(st, ed, None)), \
+                    mock.patch.object(A, "_req2_init", return_value=None), \
+                    mock.patch.object(A, "query_db", side_effect=fake_q):
+                res = A.api_load_triage(None, range="1h")
+            self.assertEqual(res.get("status"), "success")
+            return (res.get("data") or {}).get("suspects") or []
+
+        one = run(snap("bob"))
+        self.assertTrue(one)
+        s0 = one[0]
+        self.assertEqual(s0.get("kind"), "ip")
+        self.assertEqual(s0.get("name"), "bob")
+        self.assertEqual(s0.get("conf"), "B")
+        self.assertIn("据此推断", s0.get("note") or "")
+        self.assertEqual((s0.get("top_mins") or [{}])[0].get("m"), m0)
+        self.assertEqual((s0.get("top_mins") or [{}])[0].get("n"), 20)
+
+        both = run(snap("bob") + snap("carol"))
+        s1 = both[0]
+        names = {c.get("name") for c in (s1.get("cand") or [])}
+        self.assertEqual(names, {"bob", "carol"})
+        self.assertIn("无法唯一确定", s1.get("note") or "")
+        self.assertNotEqual(s1.get("conf"), "B")
+
+    def test_reqfreq_page_restores_account_and_event_panels(self):
+        tpl = self._read(TEMPLATES_DIR, "reqfreq.html")
+        for k in ("账号请求排行", 'id="acc-body"', "最近异常请求", 'id="evt-body"',
+                  "function renderAccounts(", "function renderEvts(",
+                  "renderAccounts(d.accounts)", "renderEvts(d.events)",
+                  "x.accounts", "谁 · 什么播放器", "未归因", "系统",
+                  "lbl-acc"):
+            self.assertIn(k, tpl)
+        # 表头与数值同列同边（居中），不能再是表头左对齐、数字右对齐
+        self.assertIn(".rf-page .p-table th, .rf-page .p-table td { text-align: center; }", tpl)
+        self.assertIn(".rf-page .p-table th.rf-left", tpl)
+        self.assertNotIn(".rf-num { text-align: right;", tpl)
+
+    def test_myfreq_api_returns_accounts_and_event_owner(self):
+        from app.routers import analytics as A
+        st = A.datetime.datetime.now() - A.datetime.timedelta(hours=24)
+        ed = st + A.datetime.timedelta(minutes=2)
+        m0 = st.strftime("%Y-%m-%d %H:%M")
+        base = {"ms_sum": 0, "ms_max": 0, "slow_cnt": 0, "err_cnt": 0, "un": "",
+                "isrc": "", "uid": ""}
+        rows = [
+            dict(base, actor="s:panel", minute=m0, ua="python-requests", ver="2.32.3",
+                 cls="面板查询", cnt=40),
+            dict(base, actor="s:bot", minute=m0, ua="python-requests", ver="2.32.3",
+                 cls="条目详情", cnt=10),
+            dict(base, actor="u:u1", minute=m0, ua="SenPlayer", ver="6.4.99",
+                 cls="进度上报", cnt=7, un="alice", uid="u1"),
+            dict(base, actor="i:deadbeef", minute=m0, ua="SenPlayer", ver="6.4.99",
+                 cls="拉流", cnt=3),
+        ]
+        evts = [{"ts": st.strftime("%Y-%m-%d %H:%M:%S"), "minute": m0,
+                 "actor": "u:u1", "ua": "SenPlayer", "ver": "6.4.99", "un": "alice",
+                 "isrc": "", "cls": "拉流", "path": "GET /emby/Items/1/PlaybackInfo",
+                 "iid": "1", "ms": 12000, "code": 200, "uid": "u1"}]
+
+        def fake_q(sql, args=()):
+            s = " ".join(sql.split())
+            if "FROM req_min" in s:
+                return rows
+            if "FROM req_evt" in s:
+                return evts
+            return []
+
+        with mock.patch.object(A, "_viewer", return_value=(True, "u0", "admin")), \
+                mock.patch.object(A, "_cache_get", return_value=None), \
+                mock.patch.object(A, "_cache_set", return_value=None), \
+                mock.patch.object(A, "_req2_window", return_value=(st, ed, None)), \
+                mock.patch.object(A, "_req2_init", return_value=None), \
+                mock.patch.object(A, "query_db", side_effect=fake_q):
+            res = A.api_my_freq(None, range="24h", scope="all")
+        d = res.get("data") or {}
+        acc = {a.get("name"): a for a in (d.get("accounts") or [])}
+        self.assertEqual(acc.get("系统自身 · 面板查询", {}).get("reqs"), 40)
+        self.assertEqual(acc.get("系统自身 · 机器人/脚本", {}).get("reqs"), 10)
+        self.assertEqual(acc.get("alice", {}).get("reqs"), 7)
+        self.assertEqual(acc.get("alice", {}).get("kind"), "acct")
+        # 未归因出口不能消失，否则「python-requests 几百次」会被悄悄藏掉
+        self.assertIn("未归因出口 · SenPlayer", acc)
+        self.assertEqual(acc.get("未归因出口 · SenPlayer", {}).get("kind"), "ip")
+        ev = (d.get("events") or [])[0]
+        self.assertEqual(ev.get("name"), "alice")
+        self.assertEqual(ev.get("kind"), "acct")
+        tm = (d.get("top_minutes") or [])[0]
+        self.assertTrue(tm.get("accounts"))
+
+    def test_loadtriage_row_click_expands_time_and_candidates(self):
+        tpl = self._read(TEMPLATES_DIR, "loadtriage.html")
+        for k in ("function detailRow(s)", "lt-row-detail", "lt-dt",
+                  "top_mins", "候选账号", "s.cand", "ST.sel = (ST.sel === tr.dataset.actor)",
+                  "展开明细"):
+            self.assertIn(k, tpl)
+        self.assertIn(".lt-row { cursor: pointer; }", tpl)
+
+    def test_gold_pill_text_uses_dark_safe_token(self):
+        css = self._read(APP_ROOT, "static", "css", "jasmine.css")
+        self.assertIn("--j-gold-ink: #5F3F14;", css)
+        self.assertIn("--j-gold-ink: #2A2013;", css)
+        me = self._read(TEMPLATES_DIR, "me.html")
+        self.assertIn("--gold-ink: var(--j-gold-ink);", me)
+        self.assertNotIn("html.dark", me)

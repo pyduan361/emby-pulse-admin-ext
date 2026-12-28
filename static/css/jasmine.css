@@ -33,6 +33,10 @@
     /* 花蕊金 */
     --j-amber: #A9824B;
     --j-amber-deep: #88622F;
+    /* 金色底（等级/签到/解锁按钮）上的字色：浅色用深棕金，深色必须换成墨色——
+       深色下 --j-amber-deep 自己变成了浅金，压在金底上几乎看不见。
+       浅色取 #5F3F14：在 #eeb84a 最深的金底上对比度也有 5.2，原先 #88622F 只有 3.0 */
+    --j-gold-ink: #5F3F14;
     --j-amber-soft: #F4EAD5;
     --j-amber-line: #DFCBA5;
 
@@ -157,6 +161,7 @@ html.dark {
     --j-line-strong: #3D4638;
     --j-amber: #C9A36A;
     --j-amber-deep: #DFBE8E;
+    --j-gold-ink: #2A2013;
     --j-amber-soft: rgba(201, 163, 106, .16);
     --j-amber-line: rgba(201, 163, 106, .34);
     --j-leaf: #8FAE99;

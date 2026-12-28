@@ -281,9 +281,11 @@ window.epCopy = function (text, onOk, onFail) {
     <!-- 夜茉莉 V3 布局层：分区顺序 / 层级 / 对齐与留白（在主题层之后覆盖） -->
     <link rel="stylesheet" href="/static/css/layout_v3.css?v={{ asset_v('css/layout_v3.css') }}">
     <link rel="stylesheet" href="/static/css/pager.css?v={{ asset_v('css/pager.css') }}">
+    <!-- 预览版式层：仪表盘 / 任务中心 / 用户管理 三页按 design_preview 还原 -->
+    <link rel="stylesheet" href="/static/css/jasmine_preview.css?v={{ asset_v('css/jasmine_preview.css') }}">
 </head>
 
-{% set _topbar_keep = {'dashboard': 1} %}
+{% set _topbar_keep = {'dashboard': 1, 'users': 1, 'tasks': 1} %}
 <body class="has-mobile-dock{% if not is_admin %} is-member{% endif %}{% if is_admin and not _topbar_keep.get(active_page) %} no-topbar{% endif %} text-gray-900 dark:text-gray-100 min-h-screen flex overflow-hidden transition-colors duration-300">
 
     <aside class="p-side hidden md:flex">

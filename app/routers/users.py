@@ -2,7 +2,7 @@ from fastapi import APIRouter, Request, Response, UploadFile, File, Form
 from pydantic import BaseModel
 from typing import Optional, List
 from app.core.config import cfg
-from app.core.database import query_db, DB_PATH, add_sys_notification
+from app.core.database import query_db, DB_PATH, add_sys_notification, playback_source
 import os
 from app.core.media_adapter import media_api
 from app.core.users_cache import get_users, get_users2, invalidate as invalidate_users
@@ -1797,6 +1797,35 @@ def api_manage_user_delete(user_id: str, request: Request):
         return {"status": "success"}
     return {"status": "error"}
 
+@router.get("/api/manage/users/plays30")
+def api_manage_users_plays30(request: Request, which: int = 1):
+    """用户管理列表的「30 日播放」列：按台返回 {UserId: 播放次数}（120s 缓存）。"""
+    if not request.session.get("user"):
+        return {"status": "error"}
+    w = 2 if int(which or 1) == 2 else 1
+
+    def _work():
+        out = {}
+        try:
+            with playback_source(w):
+                rows = query_db(
+                    "SELECT UserId AS u, COUNT(*) AS c FROM PlaybackActivity "
+                    "WHERE DateCreated >= date('now', 'localtime', '-30 days') GROUP BY UserId"
+                ) or []
+            for r in rows:
+                out[str(r["u"])] = int(r["c"] or 0)
+        except Exception:
+            pass
+        return out
+
+    try:
+        from app.routers import stats as _S
+        data = _S._stats_cached(("plays30", w), 120, _work)
+        return {"status": "success", "data": data or {}, "which": w}
+    except Exception as e:
+        return {"status": "error", "message": str(e)[:120], "data": {}}
+
+
 @router.get("/api/manage/users/batch_progress")
 def api_manage_users_batch_progress(job_id: str, request: Request):
     """批量任务进度：前端按 job_id 轮询，不再靠一个长连接死等。"""
@@ -1862,8 +1891,22 @@ def api_manage_users_batch(data: BatchActionModelLocal, request: Request):
                             "message": "已有批量任务在执行（%d/%d），请等它跑完" % (j.get("done", 0), j.get("total", 0)),
                             "job_id": j.get("id")}
             jid = uuid.uuid4().hex[:12]
+            # 任务中心运行卡要显示「批量套用「模板名」 → 常规厅 N 位用户」，这里把标题/参数一起存下
+            _tpl_name = ""
+            if data.action == "apply_template" and data.value:
+                try:
+                    _tpl_name = _fetch_name_for_uid(data.value) or ""
+                except Exception:
+                    _tpl_name = ""
+            _scope_lbl = {1: "常规厅", 2: "追新厅"}.get(int(data.which) if data.which in (1, 2) else 0, "")
+            _title = ("批量套用「%s」" % (_tpl_name or "模板")) if data.action == "apply_template" else "批量任务"
             job = {"id": jid, "action": data.action, "total": len(data.user_ids),
                    "done": 0, "ok": 0, "failed": 0, "state": "running",
+                   "title": _title, "scope": _scope_lbl,
+                   "payload": {"action": data.action, "value": data.value or "",
+                               "copy_library": bool(data.copy_library), "copy_policy": bool(data.copy_policy),
+                               "copy_parental": bool(data.copy_parental),
+                               "which": data.which, "category": data.category or data.scope or ""},
                    "message": "", "started_at": time.time(), "finished_at": None}
             _BATCH_JOBS[jid] = job
         threading.Thread(target=_run_batch_job, args=(jid, data), daemon=True, name="batch-template").start()
@@ -1874,7 +1917,7 @@ def api_manage_users_batch(data: BatchActionModelLocal, request: Request):
 
 def _run_batch_job(job_id, data):
     job = _BATCH_JOBS.get(job_id)
-    prog = {"done": 0, "ok": 0, "failed": 0}
+    prog = {"done": 0, "ok": 0, "failed": 0, "fail_items": []}
     try:
         res = _run_batch_sync(data, prog)
         with _BATCH_JOBS_LOCK:
@@ -1892,6 +1935,55 @@ def _run_batch_job(job_id, data):
         with _BATCH_JOBS_LOCK:
             if job is not None:
                 job["finished_at"] = time.time()
+        # 写入任务流水（任务中心「最近任务 / 失败明细」用）
+        try:
+            if job is not None:
+                from app.services import task_runs as _tr
+                _st_ts = float(job.get("started_at") or time.time())
+                _fn_ts = float(job.get("finished_at") or time.time())
+                _fmt = lambda t: time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t))
+                _fis = []
+                for _it in (job.get("fail_items") or [])[:20]:
+                    _uid = str(_it.get("uid") if isinstance(_it, dict) else _it)
+                    _nm = ""
+                    try:
+                        _nm = _user_name_cached(_uid)
+                    except Exception:
+                        _nm = ""
+                    _fis.append({"uid": _uid, "name": _nm or _uid,
+                                 "reason": "Emby 无响应或账号不存在"})
+                _extra = {"payload": job.get("payload") or {}, "total": int(job.get("total") or 0),
+                          "ok": int(job.get("ok") or 0), "failed": int(job.get("failed") or 0),
+                          "fail_items": _fis, "scope": job.get("scope") or ""}
+                _tr.record(
+                    "batch:" + str(job_id), job.get("title") or "批量任务",
+                    "Completed" if job.get("state") == "done" else "Failed",
+                    started_at=_fmt(_st_ts), finished_at=_fmt(_fn_ts),
+                    detail=job.get("message") or "",
+                    extra=_extra,
+                )
+        except Exception:
+            pass
+
+
+def _user_name_cached(uid):
+    """从用户缓存里查名字（不额外请求 Emby）；查不到返回空串。"""
+    uid = str(uid or "")
+    if not uid:
+        return ""
+    try:
+        from app.core import users_cache as _uc
+        for _getter in (_uc.get_users, _uc.get_users2):
+            try:
+                _lst, _err = _getter(nonblock=True)
+            except Exception:
+                _lst = None
+            for _u in (_lst or []):
+                if str(_u.get("Id") or "") == uid:
+                    return str(_u.get("Name") or "")
+    except Exception:
+        pass
+    return ""
 
 
 def _run_batch_sync(data: BatchActionModelLocal, progress=None):
@@ -2089,6 +2181,11 @@ def _run_batch_sync(data: BatchActionModelLocal, progress=None):
                     ok_n += 1
                 else:
                     fail_n += 1
+                    if progress is not None:
+                        try:
+                            progress.setdefault("fail_items", []).append({"uid": str(uid)})
+                        except Exception:
+                            pass
                 if progress is not None:
                     progress["done"] = int(progress.get("done", 0)) + 1
                     progress["ok"] = ok_n

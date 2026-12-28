@@ -863,3 +863,13 @@ def _api_monthly_stats_inner(user_id: Optional[str]):
             for r in results: data[r['Month']] = int(r['Duration'] or 0)
         return {"status": "success", "data": data}
     except: return {"status": "error", "data": {}}
+
+@router.get("/api/stats/home")
+def api_home_summary(which: int = 1, days: int = 7):
+    """仪表盘预览版首屏：一次返回实时/片库/指标/近 N 日播放/动态/运营速览。"""
+    try:
+        from app.services import home_summary
+        data = home_summary.build(which, days)
+        return {"status": "success", "data": data}
+    except Exception as e:
+        return {"status": "error", "message": str(e)[:160], "data": {}}

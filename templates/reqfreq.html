@@ -20,13 +20,32 @@
 .rf-ov td:last-child { font-weight: 600; font-variant-numeric: tabular-nums; }
 .rf-ov .p-badge { margin-left: 6px; font-size: 10.5px; }
 .rf-pm th.rf-rank, .rf-pm td.rf-rank { width: 54px; color: var(--p-text-3); }
-.rf-num { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+.rf-num { text-align: center; font-weight: 600; font-variant-numeric: tabular-nums; }
 .rf-pm tr.rf-top1 td { background: var(--p-brand-soft); }
 .rf-pm tr.rf-top1 td.rf-num { color: var(--p-brand); }
 
 .rf-page .p-table td, .rf-page .p-table th { white-space: nowrap; }
 .rf-ua td.rf-ua-name { white-space: normal; max-width: 320px; }
 .rf-empty { padding: 18px 12px; text-align: center; color: var(--p-text-3); font-size: 12.5px; }
+
+/* 列对齐（与会员端「我的频率」一致）：表头与数值列居中，名称/时间等文字列左对齐。
+   .p-table th 默认 text-align:left 且特异性高于 .rf-num，之前表头左对齐、数字右对齐，
+   同一列上下错开半个列宽，看着像整列没居中。 */
+.rf-page .p-table th, .rf-page .p-table td { text-align: center; }
+.rf-page .p-table th.rf-left, .rf-page .p-table td.rf-left,
+.rf-page .p-table td.rf-ua-name, .rf-page .p-table td.rf-who,
+.rf-page .p-table td.rf-time { text-align: left; }
+.rf-ov th:first-child, .rf-ov td:first-child { text-align: left; }
+.rf-who, .rf-page .p-table td.rf-who { white-space: normal; min-width: 150px; }
+.rf-ua-cell, .rf-page .p-table td.rf-ua-cell { white-space: normal; min-width: 110px; }
+.rf-sub { display: block; font-size: 11px; color: var(--p-text-3); margin-top: 2px; line-height: 1.5; }
+.rf-sub-inline { color: var(--p-text-3); font-size: 11px; margin-left: 6px; }
+.rf-tag { display: inline-block; padding: 0 5px; border-radius: 5px; font-size: 10px;
+          font-weight: 700; line-height: 1.7; vertical-align: 1px; }
+.rf-tag.is-sys { background: var(--j-warn-soft, rgba(169,118,45,.14)); color: var(--j-warn, #A9762D); }
+.rf-tag.is-ip { background: var(--p-surface-3); color: var(--p-text-2); }
+.rf-tag.is-acct { background: rgba(20,102,61,.12); color: var(--j-leaf-deep, #3F5D4B); }
+.rf-time { color: var(--p-text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 .rf-bar-row { display: flex; align-items: center; gap: 10px; padding: 7px 0; }
 .rf-bar-name { width: 76px; flex: 0 0 auto; font-size: 12.5px; color: var(--p-text-2); }
@@ -102,13 +121,16 @@
         <div class="p-card">
             <div class="p-card-head">
                 <div class="p-card-title"><i class="fa-solid fa-ranking-star"></i> 峰值 TOP 10</div>
-                <div class="p-card-sub">按分钟统计</div>
+                <div class="p-card-sub">按分钟统计 · 这一分钟是谁、什么播放器</div>
             </div>
             <div class="p-card-body" style="padding:0">
                 <table class="p-table rf-pm">
-                    <thead><tr><th class="rf-rank">排名</th><th>时间</th><th class="rf-num">次/分</th></tr></thead>
+                    <thead><tr>
+                        <th class="rf-rank">排名</th><th class="rf-left">时间</th>
+                        <th class="rf-num">次/分</th><th class="rf-left">谁 · 什么播放器</th>
+                    </tr></thead>
                     <tbody id="pm-body">
-                        <tr><td colspan="3" class="rf-empty">加载中…</td></tr>
+                        <tr><td colspan="4" class="rf-empty">加载中…</td></tr>
                     </tbody>
                 </table>
             </div>
@@ -139,7 +161,7 @@
                 <div class="p-table-wrap" style="max-height:420px;overflow:auto">
                     <table class="p-table rf-ua">
                         <thead><tr>
-                            <th>播放器</th><th class="rf-num">请求</th>
+                            <th class="rf-left">播放器</th><th class="rf-num">请求</th>
                             <th class="rf-num">占比</th><th class="rf-num">峰值次/分</th>
                         </tr></thead>
                         <tbody id="ua-body">
@@ -156,6 +178,52 @@
             </div>
             <div class="p-card-body" id="cls-list">
                 <div class="rf-empty">加载中…</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ============ 是谁的请求 + 逐条异常 ============ -->
+    <div class="rf-grid2">
+        <div class="p-card">
+            <div class="p-card-head">
+                <div class="p-card-title"><i class="fa-solid fa-user-group"></i> <span id="lbl-acc">账号请求排行</span></div>
+                <div class="p-card-sub">这些请求是谁发出来的</div>
+            </div>
+            <div class="p-card-body" style="padding:0">
+                <div class="p-table-wrap" style="max-height:420px;overflow:auto">
+                    <table class="p-table rf-acc">
+                        <thead><tr>
+                            <th class="rf-left">账号 / 来源</th>
+                            <th class="rf-num">请求</th>
+                            <th class="rf-num">占比</th>
+                            <th class="rf-num">峰值次/分</th>
+                        </tr></thead>
+                        <tbody id="acc-body">
+                            <tr><td colspan="4" class="rf-empty">加载中…</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+        <div class="p-card">
+            <div class="p-card-head">
+                <div class="p-card-title"><i class="fa-solid fa-triangle-exclamation"></i> 最近异常请求</div>
+                <div class="p-card-sub">5xx 与 &gt;3s · 什么时候 / 谁 / 什么播放器</div>
+            </div>
+            <div class="p-card-body" style="padding:0">
+                <div class="p-table-wrap" style="max-height:420px;overflow:auto">
+                    <table class="p-table rf-evt">
+                        <thead><tr>
+                            <th class="rf-left">时间</th><th class="rf-left">谁</th>
+                            <th class="rf-left">播放器 · 版本</th>
+                            <th class="rf-num">耗时</th>
+                            <th class="rf-num">状态</th>
+                        </tr></thead>
+                        <tbody id="evt-body">
+                            <tr><td colspan="5" class="rf-empty">加载中…</td></tr>
+                        </tbody>
+                    </table>
+                </div>
             </div>
         </div>
     </div>
@@ -201,6 +269,8 @@
         $('scope-label').textContent = all ? '全站' : '我的请求';
         $('lbl-ua').textContent = all ? '播放器请求排行' : '我的播放器';
         $('lbl-cls').textContent = all ? '请求类型分布' : '我的请求类型';
+        const accLbl = $('lbl-acc');
+        if (accLbl) accLbl.textContent = all ? '账号请求排行' : '我的请求来源';
         const note = $('rf-note-text');
         if (note) {
             note.innerHTML = all
@@ -230,15 +300,77 @@
     function renderPeak(top) {
         const rows = top || [];
         if (!rows.length) {
-            $('pm-body').innerHTML = '<tr><td colspan="3" class="rf-empty">区间内没有请求</td></tr>';
+            $('pm-body').innerHTML = '<tr><td colspan="4" class="rf-empty">区间内没有请求</td></tr>';
             return;
         }
-        $('pm-body').innerHTML = rows.map((x, i) =>
-            '<tr' + (i === 0 ? ' class="rf-top1"' : '') + '>' +
+        $('pm-body').innerHTML = rows.map((x, i) => {
+            // 峰值时刻的「谁 · 什么播放器」：没有这一列，看榜单只知道几点高，
+            // 不知道是谁、用什么播放器打上去的。
+            const pl = (x.players || []).slice(0, 3).map(p =>
+                esc(p.ua) + (p.ver ? ' ' + esc(p.ver) : '') + ' ×' + fmtInt(p.cnt)).join(' · ');
+            const ac = (x.accounts || []).slice(0, 2).map(a =>
+                esc(a.name) + ' ×' + fmtInt(a.cnt)).join(' · ');
+            const cs = (x.classes || []).slice(0, 3).map(c =>
+                esc(c.name) + ' ' + fmtInt(c.cnt)).join(' · ');
+            const extra = (pl || ac || cs)
+                ? (pl ? '<div>' + pl + '</div>' : '') +
+                  (ac ? '<div class="rf-sub">谁：' + ac + '</div>' : '') +
+                  (cs ? '<div class="rf-sub">' + cs + '</div>' : '')
+                : '—';
+            return '<tr' + (i === 0 ? ' class="rf-top1"' : '') + '>' +
                 '<td class="rf-rank">' + (i + 1) + '</td>' +
                 '<td>' + esc(x.minute ? shortTime(x.minute) : (x.t || '')) + '</td>' +
                 '<td class="rf-num">' + (x.cnt != null ? x.cnt : x.c) + '</td>' +
-            '</tr>').join('');
+                '<td class="rf-who" style="white-space:normal">' + extra + '</td>' +
+            '</tr>';
+        }).join('');
+    }
+
+    // 账号 / 来源：系统自身（面板、机器人）单列标签，未归因出口也要上榜，
+    // 否则「python-requests 619 次」这种最大的来源会被悄悄藏掉。
+    function renderAccounts(list) {
+        const rows = list || [];
+        if (!rows.length) {
+            $('acc-body').innerHTML = '<tr><td colspan="4" class="rf-empty">暂无数据</td></tr>';
+            return;
+        }
+        const TAG = { sys: ['系统', 'is-sys'], ip: ['未归因', 'is-ip'], acct: ['账号', 'is-acct'] };
+        $('acc-body').innerHTML = rows.map(a => {
+            const t = TAG[a.kind] || ['', ''];
+            const sub = (a.kind === 'acct' && a.ua)
+                ? '<span class="rf-sub-inline">' + esc(a.ua) + (a.ver ? ' ' + esc(a.ver) : '') + '</span>'
+                : '';
+            return '<tr><td class="rf-ua-name">' +
+                (t[0] ? '<span class="rf-tag ' + t[1] + '">' + t[0] + '</span> ' : '') +
+                '<strong>' + esc(a.name || '—') + '</strong>' + sub +
+                '<div class="rf-sub">主请求：' + esc(a.top_cls || '—') +
+                    ' · ' + fmtInt(a.amin) + ' 个活跃分钟</div></td>' +
+                '<td class="rf-num">' + fmtInt(a.reqs) + '</td>' +
+                '<td class="rf-num">' + a.share + '%</td>' +
+                '<td class="rf-num">' + fmtInt(a.peak) +
+                    (a.peak_at ? '<span class="rf-sub">' + esc(shortTime(a.peak_at)) + '</span>' : '') + '</td></tr>';
+        }).join('');
+    }
+
+    // 逐条异常：时间 / 谁 / 什么播放器 / 多久 / 什么状态
+    function renderEvts(list) {
+        const rows = list || [];
+        if (!rows.length) {
+            $('evt-body').innerHTML = '<tr><td colspan="5" class="rf-empty">区间内没有异常请求</td></tr>';
+            return;
+        }
+        $('evt-body').innerHTML = rows.map(e => {
+            const msC = e.ms >= 10000 ? '#dc2626' : (e.ms >= 3000 ? '#d97706' : 'inherit');
+            const stC = e.code >= 500 ? '#dc2626' : (e.code >= 400 ? '#d97706' : 'var(--p-text-3)');
+            return '<tr' + (e.noise ? ' style="opacity:.82"' : '') + '>' +
+                '<td class="rf-time">' + esc((e.ts || '').slice(5, 16)) + '</td>' +
+                '<td class="rf-who" title="' + esc(e.note || '') + '">' + esc(e.name || e.actor || '—') +
+                    (e.cls ? '<div class="rf-sub">' + esc(e.cls) + '</div>' : '') + '</td>' +
+                '<td class="rf-ua-cell rf-left">' + esc(e.ua || '—') +
+                    (e.ver ? '<span class="rf-sub-inline">' + esc(e.ver) + '</span>' : '') + '</td>' +
+                '<td class="rf-num" style="color:' + msC + '">' + fmtInt(e.ms) + ' ms</td>' +
+                '<td class="rf-num" style="color:' + stC + '">' + e.code + '</td></tr>';
+        }).join('');
     }
 
     function renderUas(list) {
@@ -365,11 +497,15 @@
             renderPeak(d.top_minutes);
             renderUas(d.clients);
             renderCls(d.classes);
+            renderAccounts(d.accounts);
+            renderEvts(d.events);
             renderChart(d);
         } catch (e) {
             console.error(e);
             $('ua-body').innerHTML = '<tr><td colspan="4" class="rf-empty">加载失败：' + esc(e.message) + '</td></tr>';
             $('cls-list').innerHTML = '<div class="rf-empty">加载失败</div>';
+            $('acc-body').innerHTML = '<tr><td colspan="4" class="rf-empty">加载失败：' + esc(e.message) + '</td></tr>';
+            $('evt-body').innerHTML = '<tr><td colspan="5" class="rf-empty">加载失败</td></tr>';
         } finally {
             btn.disabled = false;
         }

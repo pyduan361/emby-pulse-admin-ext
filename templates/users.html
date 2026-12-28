@@ -74,51 +74,53 @@
 {% endblock %}
 
 {% block content %}
-<div class="w-full max-w-7xl mx-auto px-4 sm:px-6 md:px-8 pt-5 pb-40 space-y-6 md:space-y-8">
+<div class="pv w-full max-w-7xl mx-auto users-page">
 
-    <div class="p-head flex flex-col md:flex-row md:items-center justify-between gap-4 w-full">
-        <div class="flex items-center gap-4 shrink-0">
-            <div class="w-12 h-12 rounded-[14px] bg-gradient-to-br from-brand-500 to-brand-600 text-white flex items-center justify-center text-xl shadow-lg shadow-brand-500/30 shrink-0">
-                <i class="fa-solid fa-users"></i>
-            </div>
-            <div>
-                <h2 class="text-xl md:text-[22px] font-bold tracking-tight text-gray-900 dark:text-white">用户管理</h2>
-                <div class="text-[12px] text-gray-500 dark:text-gray-400 mt-1 font-medium flex items-center gap-1.5">
-                    <i class="fa-solid fa-sliders opacity-70"></i> <span>统筹全站账号与权限生命周期</span>
-                </div>
+    <div class="p-head flex flex-col md:flex-row md:items-center justify-between gap-4 w-full pv-head users-head">
+        <div class="pv-head-t">
+            <div class="pv-eyebrow"><span class="pv-dot"></span>USERS · <span id="users-cat-label">常规厅</span></div>
+            <h1 class="pv-title">用户管理</h1>
+            <div class="pv-sub" id="users-sub">
+                <span>共 <b id="users-count-all">0</b> 人</span>
+                <span class="sep">·</span>
+                <span>已绑定 <b id="users-count-bound">0</b></span>
+                <span class="sep">·</span>
+                <span>未绑定 <b id="users-count-unbound">0</b></span>
+                <span class="sep">·</span>
+                <span>数据读取于 <b id="users-sync-at">—</b></span>
             </div>
         </div>
 
-        <div class="flex gap-2 flex-wrap items-center">
-            <button onclick="syncFromEmby(this)" class="md:flex-none flex items-center justify-center gap-2 whitespace-nowrap bg-brand-50 hover:bg-brand-100 dark:bg-brand-500/10 dark:hover:bg-brand-500/20 text-brand-600 dark:text-brand-400 px-3 py-2 rounded-xl transition-colors shadow-sm font-semibold text-[13px] border border-brand-200/50 dark:border-brand-500/20">
+        <div class="pv-head-r users-head-r">
+            <button onclick="syncFromEmby(this)" class="pv-btn line sm" title="从 Emby 拉取最新账号列表">
                 <i class="fa-solid fa-cloud-arrow-down"></i>
                 <span>从 Emby 导入</span>
             </button>
-            <button onclick="syncTgProfiles(this)" class="md:flex-none flex items-center justify-center gap-2 whitespace-nowrap bg-brand-50 hover:bg-brand-100 dark:bg-brand-500/10 dark:hover:bg-brand-500/20 text-brand-600 dark:text-brand-400 px-3 py-2 rounded-xl transition-colors shadow-sm font-semibold text-[13px] border border-brand-200/50 dark:border-brand-500/20" title="给已绑定但很久没和 bot 说话的用户补拉 @用户名">
+            <button onclick="syncTgProfiles(this)" class="pv-btn line sm" title="给已绑定但很久没和 bot 说话的用户补拉 @用户名">
                 <i class="fa-brands fa-telegram"></i>
                 <span>同步 TG 资料</span>
             </button>
-            <button onclick="exportUsersCsv()" class="md:flex-none flex items-center justify-center gap-2 whitespace-nowrap bg-brand-50 hover:bg-brand-100 dark:bg-brand-500/10 dark:hover:bg-brand-500/20 text-brand-600 dark:text-brand-400 px-3 py-2 rounded-xl transition-colors shadow-sm font-semibold text-[13px] border border-brand-200/50 dark:border-brand-500/20">
+            <button onclick="exportUsersCsv()" class="pv-btn line sm">
                 <i class="fa-solid fa-file-arrow-down"></i>
                 <span>导出 CSV</span>
             </button>
-            <button onclick="checkDownloadDrift(this)" class="md:flex-none flex items-center justify-center gap-2 whitespace-nowrap bg-amber-50 hover:bg-amber-100 dark:bg-amber-500/10 dark:hover:bg-amber-500/20 text-amber-600 dark:text-amber-400 px-3 py-2 rounded-xl transition-colors shadow-sm font-semibold text-[13px] border border-amber-200/50 dark:border-amber-500/20" title="检查常规 / 追新上同名账号的「禁止下载」是否一致，并把不一致的按常规修正">
+            <button onclick="checkDownloadDrift(this)" class="pv-btn amber sm" title="检查常规 / 追新上同名账号的「禁止下载」是否一致，并把不一致的按常规修正">
                 <i class="fa-solid fa-shield-halved"></i>
                 <span>禁下载体检</span>
             </button>
             <div class="flex gap-2 items-center flex-wrap">
-                <button onclick="openInviteManageModal()" class="md:flex-none flex items-center justify-center gap-2 whitespace-nowrap bg-gray-100 hover:bg-gray-200 dark:bg-apple-hoverDark dark:hover:bg-apple-activeDark text-gray-700 dark:text-gray-200 px-3 py-2 rounded-xl transition-colors shadow-sm font-semibold text-[13px]">
+                <button onclick="openInviteManageModal()" class="pv-btn line sm">
                     <i class="fa-solid fa-list-check"></i>
                     <span>邀请管理</span>
                 </button>
-                <button onclick="openInviteModal()" class="md:flex-none flex items-center justify-center gap-2 whitespace-nowrap bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-500/10 dark:hover:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 px-3 py-2 rounded-xl transition-colors shadow-sm font-semibold text-[13px] border border-emerald-200/50 dark:border-emerald-500/20">
+                <button onclick="openInviteModal()" class="pv-btn line sm">
                     <i class="fa-solid fa-link"></i>
                     <span>生成邀请</span>
                 </button>
             </div>
-            <button onclick="openNewUserModal()" class="w-full md:w-auto flex items-center justify-center gap-2 bg-brand-500 hover:bg-brand-600 text-white px-4 py-2 rounded-xl transition-colors shadow-md shadow-brand-500/20 font-bold text-[13px] active:scale-95">
+            <button onclick="openNewUserModal()" class="pv-btn ink sm">
                 <i class="fa-solid fa-user-plus"></i>
-                <span>创建用户</span>
+                <span>新建用户</span>
             </button>
         </div>
     </div>
@@ -132,24 +134,24 @@
         <span id="category-hint" class="text-[11.5px] text-gray-500 dark:text-gray-400 font-medium">仅显示所选类别的 Emby 用户；批量操作只作用于当前类别</span>
     </div>
 
-    <div class="flex flex-wrap items-center gap-2 mt-1" id="filter-chips">
-        <button data-chip="all"      onclick="setFilter('all')"      class="filter-chip px-3.5 py-1.5 rounded-full text-[12px] font-bold bg-white dark:bg-apple-cardDark border border-gray-200 dark:border-white/10 text-gray-600 dark:text-gray-300 transition-all">全部 <span class="opacity-60" id="chip-n-all">0</span></button>
-        <button data-chip="bound"    onclick="setFilter('bound')"    class="filter-chip px-3.5 py-1.5 rounded-full text-[12px] font-bold bg-white dark:bg-apple-cardDark border border-gray-200 dark:border-white/10 text-gray-600 dark:text-gray-300 transition-all">🔗 已绑定 TG <span class="opacity-60" id="chip-n-bound">0</span></button>
-        <button data-chip="unbound"  onclick="setFilter('unbound')"  class="filter-chip px-3.5 py-1.5 rounded-full text-[12px] font-bold bg-white dark:bg-apple-cardDark border border-gray-200 dark:border-white/10 text-gray-600 dark:text-gray-300 transition-all">🔓 未绑定 <span class="opacity-60" id="chip-n-unbound">0</span></button>
-        <button data-chip="valid"    onclick="setFilter('valid')"    class="filter-chip px-3.5 py-1.5 rounded-full text-[12px] font-bold bg-white dark:bg-apple-cardDark border border-gray-200 dark:border-white/10 text-gray-600 dark:text-gray-300 transition-all">✅ 会员有效 <span class="opacity-60" id="chip-n-valid">0</span></button>
-        <button data-chip="expiring" onclick="setFilter('expiring')" class="filter-chip px-3.5 py-1.5 rounded-full text-[12px] font-bold bg-white dark:bg-apple-cardDark border border-gray-200 dark:border-white/10 text-gray-600 dark:text-gray-300 transition-all">⏰ 7天内到期 <span class="opacity-60" id="chip-n-expiring">0</span></button>
-        <button data-chip="expired"  onclick="setFilter('expired')"  class="filter-chip px-3.5 py-1.5 rounded-full text-[12px] font-bold bg-white dark:bg-apple-cardDark border border-gray-200 dark:border-white/10 text-gray-600 dark:text-gray-300 transition-all">⛔ 已过期 <span class="opacity-60" id="chip-n-expired">0</span></button>
-        <button data-chip="disabled" onclick="setFilter('disabled')" class="filter-chip px-3.5 py-1.5 rounded-full text-[12px] font-bold bg-white dark:bg-apple-cardDark border border-gray-200 dark:border-white/10 text-gray-600 dark:text-gray-300 transition-all">🚫 已禁用 <span class="opacity-60" id="chip-n-disabled">0</span></button>
-        <button data-chip="vip"      onclick="setFilter('vip')"      class="filter-chip px-3.5 py-1.5 rounded-full text-[12px] font-bold bg-white dark:bg-apple-cardDark border border-gray-200 dark:border-white/10 text-gray-600 dark:text-gray-300 transition-all">👑 VIP <span class="opacity-60" id="chip-n-vip">0</span></button>
-        <button data-chip="admin"    onclick="setFilter('admin')"    class="filter-chip px-3.5 py-1.5 rounded-full text-[12px] font-bold bg-white dark:bg-apple-cardDark border border-gray-200 dark:border-white/10 text-gray-600 dark:text-gray-300 transition-all">🛡️ 管理员 <span class="opacity-60" id="chip-n-admin">0</span></button>
+    <div class="pv-chips users-chips" id="filter-chips">
+        <button data-chip="all"      onclick="setFilter('all')"      class="filter-chip">全部 <b id="chip-n-all">0</b></button>
+        <button data-chip="bound"    onclick="setFilter('bound')"    class="filter-chip">已绑定 <b id="chip-n-bound">0</b></button>
+        <button data-chip="unbound"  onclick="setFilter('unbound')"  class="filter-chip">未绑定 <b id="chip-n-unbound">0</b></button>
+        <button data-chip="valid"    onclick="setFilter('valid')"    class="filter-chip">会员有效 <b id="chip-n-valid">0</b></button>
+        <button data-chip="expiring" onclick="setFilter('expiring')" class="filter-chip">7 天内到期 <b id="chip-n-expiring">0</b></button>
+        <button data-chip="expired"  onclick="setFilter('expired')"  class="filter-chip">已过期 <b id="chip-n-expired">0</b></button>
+        <button data-chip="disabled" onclick="setFilter('disabled')" class="filter-chip">已禁用 <b id="chip-n-disabled">0</b></button>
+        <button data-chip="vip"      onclick="setFilter('vip')"      class="filter-chip">VIP <b id="chip-n-vip">0</b></button>
+        <button data-chip="admin"    onclick="setFilter('admin')"    class="filter-chip">管理员 <b id="chip-n-admin">0</b></button>
     </div>
 
-    <div class="flex flex-col md:flex-row gap-3 mt-2">
-        <div class="relative flex-1">
-            <i class="fa-solid fa-search absolute left-4 top-3.5 text-gray-400"></i>
-            <input type="text" id="search-input" name="search_prevent_autofill" autocomplete="off" oninput="scheduleRenderUsers()" placeholder="搜索用户名 / 备注 / TG 名 / TG ID..." class="w-full bg-white dark:bg-apple-cardDark border border-gray-200/80 dark:border-white/10 rounded-xl pl-11 pr-4 py-3 focus:ring-2 focus:ring-brand-500 outline-none text-[13px] font-medium dark:text-white transition-all shadow-sm">
-        </div>
-        <select id="sort-select" onchange="renderUsers()" class="bg-white dark:bg-apple-cardDark border border-gray-200/80 dark:border-white/10 rounded-xl px-4 py-3 text-[13px] font-medium text-gray-700 dark:text-gray-200 focus:ring-2 focus:ring-brand-500 outline-none cursor-pointer shadow-sm min-w-[220px]">
+    <div class="pv-users-tools users-tools">
+        <label class="pv-search" for="search-input">
+            <i class="fa-solid fa-magnifying-glass"></i>
+            <input type="text" id="search-input" name="search_prevent_autofill" autocomplete="off" oninput="scheduleRenderUsers()" placeholder="搜索用户名 / 备注 / TG 名 / TG ID...">
+        </label>
+        <select id="sort-select" onchange="renderUsers()" class="pv-select">
             <option value="default">排序: 智能推荐 (管理员>VIP>备注)</option>
             <option value="name">排序: 按名称 A-Z</option>
             <option value="login">排序: 最近登录时间</option>
@@ -199,37 +201,25 @@
     </div>
 </div>
 
-    <div class="hidden md:block apple-card p-0 overflow-hidden mt-4">
-        <div class="overflow-x-auto mac-scrollbar">
-            <table class="w-full text-left text-[13px] text-gray-600 dark:text-gray-300">
-                <thead class="bg-gray-50/50 dark:bg-black/10 text-gray-500 dark:text-gray-400 font-bold border-b border-gray-100 dark:border-white/5 uppercase tracking-wider text-[11px]">
-                    <tr>
-                        <th class="px-2.5 py-2.5 w-10 text-center whitespace-nowrap">
-                            <input type="checkbox" id="selectAll-desktop" onchange="toggleSelectAll(this)" class="w-4 h-4 rounded text-brand-500 focus:ring-brand-500 cursor-pointer">
-                        </th>
-                        <th class="px-2 py-2.5 text-center whitespace-nowrap">用户信息</th>
-                        <th class="px-2.5 py-2.5 text-center whitespace-nowrap">所在 Emby</th>
-                        <th class="px-2.5 py-2.5 text-center whitespace-nowrap">TG 绑定</th>
-                        <th class="px-2.5 py-2.5 text-center whitespace-nowrap">求片</th>
-                        <th class="px-2.5 py-2.5 text-center whitespace-nowrap">播放策略</th>
-                        <th class="px-2.5 py-2.5 text-center whitespace-nowrap">并发限制</th>
-                        <th class="px-2.5 py-2.5 text-center whitespace-nowrap">账号状态</th>
-                        <th class="px-2.5 py-2.5 text-center whitespace-nowrap">有效期至</th>
-                        <th class="px-2.5 py-2.5 text-center whitespace-nowrap">最后登录</th>
-                        <th class="px-2.5 py-2.5 text-center whitespace-nowrap">操作管理</th>
-                    </tr>
-                </thead>
-                <tbody class="divide-y divide-gray-50 dark:divide-white/5" id="user-list-body-desktop">
-                </tbody>
-            </table>
+    <div class="pv-card pv-list-card pv-ulist pv-d-only" id="users-list-desktop">
+        <div class="pv-uhead">
+            <span class="pv-uhead-u"><input type="checkbox" id="selectAll-desktop" onchange="toggleSelectAll(this)" class="pv-u-check"><span>用户</span></span>
+            <span>会员到期</span>
+            <span>30 日播放</span>
+            <span>状态</span>
+            <span></span>
         </div>
+        <div id="user-list-body-desktop"></div>
     </div>
 
-    <div class="md:hidden flex items-center gap-2 mt-4 mb-2 px-2">
-        <input type="checkbox" id="selectAll-mobile" onchange="toggleSelectAll(this)" class="w-4 h-4 rounded text-brand-500 focus:ring-brand-500 cursor-pointer">
-        <span class="text-[13px] font-bold text-gray-700 dark:text-gray-300">全选当前列表</span>
+    <div class="md:hidden flex justify-between items-center mb-3 px-2 pv-mselect">
+        <label class="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" id="selectAll-mobile" onchange="toggleSelectAll(this)" class="pv-u-check">
+            <span class="text-[13px] font-bold text-gray-700 dark:text-gray-300">全选当前列表</span>
+        </label>
+        <span id="m-users-total" class="text-[11.5px] text-gray-500 dark:text-gray-400"></span>
     </div>
-    <div class="grid grid-cols-1 gap-3 md:hidden" id="user-list-body-mobile">
+    <div class="pv-card pv-mlist pv-m-only" id="user-list-body-mobile">
     </div>
 </div>
 
@@ -494,6 +484,10 @@
                             <input type="date" id="edit-expire" class="ed-input">
                         </div>
                     </div>
+                    <div class="ed-hint" style="margin-top:10px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+                        <span>注销会删除该账号在所在 Emby 上的记录，不可恢复。</span>
+                        <button type="button" onclick="deleteUser(document.getElementById('edit-userid').value)" class="pv-tag danger" style="cursor:pointer;height:28px;padding:0 12px">注销账号</button>
+                    </div>
                 </div>
             </div>
 
@@ -739,6 +733,9 @@ let categoryTouched = false;
 const CATEGORY_LABELS = { common: '通用', regular: '常规', fresh: '追新' };
 let invitesList = [];
 let selectedInvites = new Set();
+// 30 日播放次数（按台），列表「30 日播放」列；未取到时该列显示 —
+let PLAYS30 = { which: 0, data: {} };
+let USERS_SYNC_AT = '';
 
 let currentApplyTemplate = null;
 // 编辑弹窗打开时的原始 Emby 归属（用来判断本次哪台是新勾上的，未勾选时需要密码）
@@ -884,6 +881,24 @@ async function loadLibraries() {
     } catch (err) {}
 }
 
+function _playsWhich() { return currentCategory === 'fresh' ? 2 : 1; }
+
+async function loadPlays30() {
+    const w = _playsWhich();
+    try {
+        const r = await fetch('/api/manage/users/plays30?which=' + w);
+        const j = await r.json();
+        if (j && j.status === 'success') PLAYS30 = { which: w, data: j.data || {} };
+    } catch (e) { /* 列显示 — */ }
+}
+
+function _usersSyncStamp() {
+    const d = new Date();
+    USERS_SYNC_AT = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    const el = document.getElementById('users-sync-at');
+    if (el) el.textContent = USERS_SYNC_AT;
+}
+
 async function loadUsers() {
     try {
         const response = await fetch('/api/manage/users');
@@ -915,6 +930,8 @@ async function loadUsers() {
                 u.DiffDays = diffDays;
             });
             // 确保页面加载时应用默认下拉框排序
+            _usersSyncStamp();
+            await loadPlays30();
             const sortSelect = document.getElementById('sort-select');
             if (sortSelect && sortSelect.value === 'default') {
                 renderUsers();
@@ -966,6 +983,7 @@ function setCategory(cat) {
     syncCategoryTabs();
     renderUsers();
     updateStickyBar();
+    loadPlays30().then(() => renderUsers());
 }
 
 function syncCategoryTabs() {
@@ -974,9 +992,7 @@ function syncCategoryTabs() {
         if (!b) return;
         const on = currentCategory === cat;
         b.setAttribute('aria-selected', on ? 'true' : 'false');
-        b.className = 'category-tab px-4 py-1.5 rounded-lg text-[12px] font-bold transition-all '
-            + (on ? 'bg-brand-500 text-white shadow-md shadow-brand-500/20'
-                  : 'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-white/10');
+        b.className = 'category-tab px-4 py-1.5 text-[12px] font-bold transition-all' + (on ? ' is-on' : '');
     });
     const hint = document.getElementById('category-hint');
     if (hint) {
@@ -996,6 +1012,11 @@ function syncCategoryTabs() {
         const b = document.getElementById('cat-btn-' + cat);
         if (b) b.title = _catTitles[cat];
     });
+    const lbl = document.getElementById('users-cat-label');
+    if (lbl) {
+        lbl.textContent = currentCategory === 'fresh' ? '追新厅'
+            : (currentCategory === 'common' ? '通用（常规 + 追新）' : '常规厅');
+    }
 }
 
 function scheduleRenderUsers() {
@@ -1016,10 +1037,7 @@ function setFilter(filter) {
 function syncChips() {
     document.querySelectorAll('#filter-chips .filter-chip').forEach(b => {
         const on = b.dataset.chip === currentFilter;
-        b.style.borderColor = on ? '#46624F' : '';
-        b.style.color = on ? '#46624F' : '';
-        b.style.background = on ? 'rgba(20,102,61,0.10)' : '';
-        b.style.fontWeight = on ? '800' : '';
+        b.classList.toggle('is-active', on);
     });
 }
 
@@ -1030,6 +1048,17 @@ function escHtml(v) {
 // 千分位
 // 各台 Emby 的资源量统计改到仪表盘展示（顶栏可切「常规 / 追新」），
 // 用户列表不再逐行渲染这一列，避免同一信息两处重复。
+
+// 所在 Emby 状态徽标（常规 / 追新 / 两台都有），供弹窗与外部面板复用
+function embyStatusBadge(u) {
+    const in1 = !!u.InEmby1, in2 = !!u.InEmby2;
+    let label = u.EmbyStatus || '未加入 Emby';
+    let cls = 'soft';
+    if (in1 && in2) { label = '两台都有'; cls = 'leaf'; }
+    else if (in1) { label = '仅常规'; cls = 'soft'; }
+    else if (in2) { label = '仅追新'; cls = 'amber'; }
+    return `<span class="pv-tag ${cls} xs" title="${escHtml(label)}"><i class="fa-solid fa-layer-group" style="font-size:9px"></i>${escHtml(label)}</span>`;
+}
 
 function renderUsers() {
     const desktopBody = document.getElementById('user-list-body-desktop');
@@ -1120,148 +1149,106 @@ function renderUsers() {
     }
 
     const mobileView = window.matchMedia('(max-width: 767px)').matches;
+    const _pw = _playsWhich();
+    const _hasPlays = Number(PLAYS30.which) === _pw;
+    const _pmap = _hasPlays ? (PLAYS30.data || {}) : {};
+
+    // 头像底色按用户名哈希取一套暖色，和预览稿的多色头像一致
+    const _avatarTone = (name) => {
+        let h = 0; const s = String(name || '');
+        for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 5;
+        return ['c-amber', 'c-sage', 'c-clay', 'c-sky', 'c-plum'][h];
+    };
+    const _statusOf = (u) => {
+        if (u.StatusCat === 'disabled') return { cls: 'bad', dot: 'danger', txt: '已禁用' };
+        if (u.StatusCat === 'expired') return { cls: 'bad', dot: 'danger', txt: '已过期' };
+        if (u.StatusCat === 'expiring') {
+            const d = Math.max(0, Math.ceil(Number(u.DiffDays || 0)));
+            return { cls: 'warn', dot: 'amber', txt: d + ' 天后到期' };
+        }
+        if (!u.ExpireDate && !u.LastLoginDate) return { cls: 'mut', dot: '', txt: '未激活' };
+        return { cls: 'ok', dot: 'ok', txt: '有效' };
+    };
+
     let desktopHtml = "";
     let mobileHtml = "";
 
-    // 多 Emby：所在 Emby 状态徽标（仅常规 / 仅追新 / 两台都有）
-    function embyStatusBadge(u) {
-        const in1 = !!u.InEmby1, in2 = !!u.InEmby2;
-        let label = u.EmbyStatus || '未加入 Emby';
-        let title = label;
-        let cls = 'bg-gray-100 text-gray-500 dark:bg-white/5 dark:text-gray-400';
-        if (in1 && in2) { label = '两台都有'; cls = 'bg-brand-50 text-brand-600 dark:bg-brand-500/15 dark:text-brand-300'; }
-        else if (in1) { label = '仅常规'; cls = 'bg-teal-50 text-teal-600 dark:bg-teal-500/15 dark:text-teal-300'; }
-        else if (in2) { label = '仅追新'; cls = 'bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-300'; }
-        return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold whitespace-nowrap ${cls}" title="${escHtml(title)}"><i class="fa-solid fa-layer-group text-[9px]"></i>${escHtml(label)}</span>`;
-    }
-
     filtered.forEach(u => {
+        const st = _statusOf(u);
         const avatarField = String(u.PrimaryImageTag || '');
         const avatarInitial = String(u.Name || '?').slice(0, 1);
         const avatarUrl = "/api/user/image/" + u.Id + "?v=" + encodeURIComponent(avatarField);
-        const avatarTag = `<div class="relative w-10 h-10 shrink-0 rounded-full overflow-hidden flex items-center justify-center bg-brand-50 dark:bg-apple-hoverDark text-brand-500 font-bold uppercase text-[15px] shadow-sm border border-gray-100 dark:border-white/5">`
-            + `<span class="absolute inset-0 flex items-center justify-center">${avatarInitial}</span>`
-            + (avatarField ? `<img src="${avatarUrl}" loading="lazy" class="relative z-1 w-full h-full object-cover" onerror="this.style.display='none'">` : '')
-            + `</div>`;
-
-        let badge = "";
-        if (u.StatusCat === 'disabled') badge = '<span class="px-2 py-1 rounded bg-red-50 text-red-500 dark:bg-red-500/10 dark:text-red-400 text-[11px] font-bold">已禁用</span>';
-        else if (u.StatusCat === 'expired') badge = '<span class="px-2 py-1 rounded bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400 text-[11px] font-bold">已过期</span>';
-        else if (u.StatusCat === 'expiring') badge = '<span class="px-2 py-1 rounded bg-amber-50 text-amber-500 dark:bg-amber-500/10 dark:text-amber-400 text-[11px] font-bold">将到期</span>';
-        else badge = '<span class="px-2 py-1 rounded bg-green-50 text-green-600 dark:bg-green-500/10 dark:text-green-400 text-[11px] font-bold">活跃</span>';
-
+        const avatarTag = `<span class="pv-u-avatar ${_avatarTone(u.Name)}">`
+            + `<span>${escHtml(avatarInitial)}</span>`
+            + (avatarField ? `<img src="${avatarUrl}" loading="lazy" alt="" onerror="this.style.display='none'">` : '')
+            + `</span>`;
         const isChecked = selectedUsers.has(u.Id) ? 'checked' : '';
-        const vipBadge = u.IsVIP ? '<span class="text-[9px] font-bold bg-brand-100 text-brand-800 dark:bg-brand-500/20 dark:text-brand-400 px-1.5 py-0.5 rounded ml-1"><i class="fa-solid fa-crown mr-0.5"></i>VIP</span>' : '';
+        const boundTag = u.TgChatId
+            ? '<span class="pv-tag ok xs">已绑定</span>'
+            : '<span class="pv-tag xs">未绑定</span>';
+        const vipTag = u.IsVIP ? '<span class="pv-tag amber xs"><i class="fa-solid fa-crown" style="font-size:9px"></i>VIP</span>' : '';
+        const adminTag = u.IsAdmin ? '<span class="pv-tag leaf xs">ADMIN</span>' : '';
         const remarkVal = u.remark || u.Remark || "";
-        const remarkHtml = remarkVal ? `<span class="text-[12px] font-normal text-gray-400 dark:text-gray-500 ml-1.5 truncate max-w-[120px] inline-block align-bottom" title="${remarkVal}">(${remarkVal})</span>` : '';
+        const remarkTag = remarkVal ? `<span class="pv-tag soft xs" title="${escHtml(remarkVal)}">${escHtml(remarkVal)}</span>` : '';
+        const handle = u.TgUsername ? ('@' + u.TgUsername)
+            : (u.TgChatId ? (u.TgFirstName || (u.TgSyncedAt ? '未设用户名' : '已绑定 TG')) : '未绑定 TG');
+        const expTxt = u.ExpireDate || (u.LastLoginDate ? '永久有效' : '—');
+        const expMut = !u.ExpireDate && !u.LastLoginDate;
+        const _pid = _pw === 2 ? (u.Emby2Id || u.Id) : (u.Emby1Id || u.Id);
+        const _pv = _hasPlays ? _pmap[String(_pid)] : null;
+        const playsTxt = (_pv == null) ? '—' : (_pv + ' 次');
+        const playsMut = (_pv == null || Number(_pv) === 0);
 
         // 求片额度：-1 不限
         const reqQuota = (u.ReqQuota === undefined || u.ReqQuota === null) ? -1 : Number(u.ReqQuota);
-        const quotaHtml = reqQuota < 0
-            ? '<span class="inline-flex items-center" title="求片额度不限" aria-label="求片额度不限"><i class="fa-solid fa-infinity text-[12px]" style="color:var(--j-amber)"></i></span>'
-            : (reqQuota === 0
-                ? '<span class="text-[10px] text-rose-500 font-bold">额度 0 · 已用完</span>'
-                : `<span class="text-[10px] text-gray-400">额度剩 <b class="text-gray-600 dark:text-gray-300">${reqQuota}</b> 次</span>`);
-
-        // 🔥 新增并发计算逻辑
-        let concurrentText = "";
+        // 并发（手机卡片元信息）
         let concurrentTextMob = "";
-        if (u.IsVIP) {
-            concurrentText = '<span class="text-brand-500 font-bold"><i class="fa-solid fa-infinity text-[10px] mr-1"></i> 无限</span>';
-            concurrentTextMob = '<span class="text-brand-500 font-bold">无限</span>';
-        } else if (u.MaxConcurrent !== null && u.MaxConcurrent !== undefined && u.MaxConcurrent !== "") {
-            concurrentText = `<span class="text-brand-500 font-bold">${u.MaxConcurrent} 台</span>`;
-            concurrentTextMob = `<span class="text-brand-500 font-bold">${u.MaxConcurrent}台</span>`;
-        } else {
-            concurrentText = '<span class="text-gray-400 font-medium">未配置</span>';
-            concurrentTextMob = '<span class="text-gray-400 font-medium">未配置</span>';
-        }
+        if (u.IsVIP) concurrentTextMob = '<span class="text-brand-500 font-bold">无限</span>';
+        else if (u.MaxConcurrent !== null && u.MaxConcurrent !== undefined && u.MaxConcurrent !== "") concurrentTextMob = `<span class="text-brand-500 font-bold">${u.MaxConcurrent}台</span>`;
+        else concurrentTextMob = '<span class="text-gray-400 font-medium">未配置</span>';
 
         if (!mobileView) desktopHtml += `
-            <tr class="hover:bg-gray-50/50 dark:hover:bg-white/5 transition-all border-b border-gray-50 dark:border-white/5">
-                <td class="px-2.5 py-3 text-center whitespace-nowrap">
-                    <input type="checkbox" value="${u.Id}" onchange="toggleSelectUser('${u.Id}', this.checked)" class="user-checkbox w-4 h-4 rounded text-brand-500 cursor-pointer" ${isChecked}>
-                </td>
-                <td class="px-2 py-3 text-center whitespace-nowrap">
-                    <div class="flex items-center justify-center gap-2">
-                        ${avatarTag}
-                        <div>
-                            <div class="font-bold text-gray-900 dark:text-white text-[14px] flex items-center">${u.Name} ${vipBadge} ${remarkHtml}</div>
-                            ${u.IsAdmin ? '<span class="text-[9px] font-bold bg-yellow-100 text-yellow-800 dark:bg-yellow-500/20 dark:text-yellow-400 px-1.5 py-0.5 rounded mt-0.5 block w-fit">ADMIN</span>' : ''}
-                            ${u.CreatedAt ? `<div class="text-[10px] text-gray-400 font-mono mt-0.5">注册 ${String(u.CreatedAt).slice(0,10)}</div>` : ''}
-                        </div>
-                    </div>
-                </td>
-                <td class="px-2.5 py-3 text-center text-[12px] whitespace-nowrap">${embyStatusBadge(u)}</td>
-                <td class="px-2.5 py-3 text-center text-[12px] whitespace-nowrap">
-                    ${u.TgChatId
-                        ? `<span class="inline-flex flex-col leading-tight gap-0.5" title="${u.TgSyncedAt ? '资料同步于 ' + escHtml(u.TgSyncedAt) : '尚未同步 TG 资料'}">
-                               ${u.TgUsername
-                                   ? `<span class="text-brand-600 dark:text-brand-400 font-bold">@${escHtml(u.TgUsername)}</span>`
-                                   : (u.TgSyncedAt
-                                       ? `<span class="text-gray-600 dark:text-gray-300 font-bold">${escHtml(u.TgFirstName || '未设用户名')}</span>`
-                                       : `<span class="text-amber-600 dark:text-amber-400 font-bold">${u.TgFirstName ? escHtml(u.TgFirstName) : '已绑定·未同步'}</span>`)}
-                               <span class="text-[10px] text-gray-400 font-mono">${escHtml(u.TgChatId)}</span>
-                           </span>`
-                        : '<span class="text-gray-300 dark:text-gray-600">未绑定</span>'}
-                </td>
-                <td class="px-2.5 py-3 text-center text-[12px] whitespace-nowrap">
-                    ${u.RequestCount > 0
-                        ? `<span class="font-bold text-gray-600 dark:text-gray-300">${u.RequestCount}</span><span class="text-gray-400 text-[11px]"> 条</span>`
-                        : '<span class="text-gray-300 dark:text-gray-600">—</span>'}
-                    <div class="mt-0.5">${quotaHtml}</div>
-                </td>
-                <td class="px-2.5 py-3 text-center text-[12px] whitespace-nowrap">
-                    ${u.EnableVideoTranscoding
-                        ? '<span class="px-2 py-0.5 rounded bg-brand-50 dark:bg-brand-500/10 text-brand-600 dark:text-brand-400 text-[11px] font-bold">转码开</span>'
-                        : '<span class="px-2 py-0.5 rounded bg-gray-100 dark:bg-white/5 text-gray-500 dark:text-gray-400 text-[11px] font-bold">仅直连</span>'}
-                    ${u.EnableDownloading ? '' : '<span class="ml-1 px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-500/10 text-amber-600 dark:text-amber-400 text-[10px] font-bold">禁下载</span>'}
-                </td>
-                <td class="px-2.5 py-3 text-center text-[12px] whitespace-nowrap">${concurrentText}</td>
-                <td class="px-2.5 py-3 text-center whitespace-nowrap">${badge}</td>
-                <td class="px-2.5 py-3 text-center text-[12px] font-mono font-medium text-gray-500 whitespace-nowrap">${u.ExpireDate || '永久有效'}</td>
-                <td class="px-2.5 py-3 text-center text-[12px] text-gray-500 whitespace-nowrap">${u.LastLoginDate ? new Date(u.LastLoginDate).toLocaleDateString() : '从未'}</td>
-                <td class="px-2.5 py-3 text-center whitespace-nowrap">
-                    <div class="inline-flex items-center gap-1">
-                        <button onclick="openEditUserModal('${u.Id}')" class="text-[12px] text-brand-500 font-bold transition-all px-2.5 py-1 bg-brand-50 dark:bg-brand-500/10 rounded-lg hover:bg-brand-100 whitespace-nowrap">配置</button>
-                        <button onclick="toggleUserDisabled('${u.Id}', ${u.IsDisabled ? 'true' : 'false'})" class="text-[12px] font-medium opacity-70 hover:opacity-100 transition-all px-1.5 py-1 ${u.IsDisabled ? 'text-green-600' : 'text-amber-600'} whitespace-nowrap">${u.IsDisabled ? '启用' : '禁用'}</button>
-                        <button onclick="deleteUser('${u.Id}')" class="text-[12px] text-red-500 font-medium opacity-60 hover:opacity-100 transition-all px-1.5 py-1 whitespace-nowrap">注销</button>
-                    </div>
-                </td>
-            </tr>`;
-
-        if (mobileView) mobileHtml += `
-            <div class="apple-card u-mobile-card p-4 !rounded-2xl flex items-start gap-3 shadow-sm border border-gray-100 dark:border-white/5">
-                <input type="checkbox" value="${u.Id}" onchange="toggleSelectUser('${u.Id}', this.checked)" class="user-checkbox mt-1.5 w-4 h-4 rounded text-brand-500 shrink-0" ${isChecked}>
-                <div class="flex-1 min-w-0">
-                    <div class="flex justify-between items-center mb-3 gap-2">
-                        <div class="flex items-center gap-3 min-w-0 flex-1">
-                            ${avatarTag}
-                            <div class="min-w-0 flex-1">
-                                <div class="font-bold text-gray-900 dark:text-white text-[15px] flex items-center gap-1 min-w-0 max-w-full overflow-hidden">${u.Name} ${vipBadge} ${remarkHtml}</div>
-                                <div class="mt-1 flex items-center gap-1.5 flex-wrap">${embyStatusBadge(u)}</div>
-                                ${u.CreatedAt ? `<div class="text-[10px] text-gray-400 font-mono mt-1">注册 ${String(u.CreatedAt).slice(0,10)}</div>` : ''}
-                                ${u.TgChatId ? `<div class="text-[10px] mt-1 flex items-center gap-1 flex-wrap">
-                                    <i class="fa-brands fa-telegram text-brand-500"></i>
-                                    <span class="min-w-0 break-all ${u.TgUsername ? 'text-brand-600 dark:text-brand-400' : (u.TgSyncedAt ? 'text-gray-600 dark:text-gray-300' : 'text-amber-600 dark:text-amber-400')} font-bold">${u.TgUsername ? '@' + escHtml(u.TgUsername) : escHtml(u.TgFirstName || (u.TgSyncedAt ? '未设用户名' : '已绑定·未同步'))}</span>
-                                    <span class="text-gray-400 font-mono">${escHtml(u.TgChatId)}</span>
-                                </div>` : ''}
-                                <div class="u-mobile-meta text-[10px] text-gray-500 dark:text-gray-400 font-mono mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
-                                    <span class="whitespace-nowrap">到期: ${u.ExpireDate||'永久'}</span>
-                                    <span class="whitespace-nowrap">并发: ${concurrentTextMob}</span>
-                                    <span class="whitespace-nowrap inline-flex items-center gap-1">求片额度: ${reqQuota < 0 ? '<i class="fa-solid fa-infinity text-[11px]" style="color:var(--j-amber)" title="求片额度不限" aria-label="求片额度不限"></i>' : reqQuota + ' 次'}</span>
-                                </div>
-                            </div>
-                        </div>
-                        <span class="shrink-0">${badge}</span>
-                    </div>
-                    <div class="grid grid-cols-2 gap-3 mt-3 pt-3 border-t border-gray-100 dark:border-white/5">
-                        <button onclick="openEditUserModal('${u.Id}')" class="w-full py-2 text-[12px] font-bold bg-gray-100 dark:bg-apple-hoverDark text-gray-700 dark:text-gray-200 rounded-xl active:scale-95 transition-all">配置</button>
-                        <button onclick="deleteUser('${u.Id}')" class="w-full py-2 text-[12px] font-bold bg-red-50 dark:bg-red-500/10 text-red-500 rounded-xl active:scale-95 transition-all">注销</button>
+            <div class="pv-urow${selectedUsers.has(u.Id) ? ' is-active' : ''}" onclick="openEditUserModal('${u.Id}')">
+                <div class="pv-u-user">
+                    <input type="checkbox" class="pv-u-check user-checkbox" value="${u.Id}" ${isChecked} onclick="event.stopPropagation()" onchange="toggleSelectUser('${u.Id}', this.checked)">
+                    ${avatarTag}
+                    <div class="min-w-0">
+                        <div class="pv-u-name">${escHtml(u.Name)} ${boundTag} ${vipTag} ${adminTag}</div>
+                        <div class="pv-u-sub"><span>${escHtml(handle)}</span><span class="sep">·</span><span class="mono">ID ${escHtml(u.Id)}</span>${remarkTag}</div>
                     </div>
                 </div>
+                <span class="pv-u-exp${expMut ? ' mut' : ''}">${expTxt}</span>
+                <span class="pv-u-plays${playsMut ? ' mut' : ''}">${playsTxt}</span>
+                <span class="pv-u-st ${st.cls}"><i class="pv-dot ${st.dot}"></i>${st.txt}</span>
+                <span class="pv-u-act"><span class="pv-u-pill">编辑权限</span></span>
+            </div>`;
+
+        if (mobileView) mobileHtml += `
+            <div class="pv-mrow" onclick="openEditUserModal('${u.Id}')">
+                <input type="checkbox" class="pv-u-check user-checkbox" value="${u.Id}" ${isChecked} onclick="event.stopPropagation()" onchange="toggleSelectUser('${u.Id}', this.checked)">
+                ${avatarTag}
+                <div class="min-w-0 flex-1">
+                    <div class="nm">${escHtml(u.Name)} ${boundTag} ${vipTag}</div>
+                    <div class="hd"><span>${escHtml(handle)}</span><span class="sep">·</span><span>${expTxt}</span></div>
+                    <div class="u-mobile-meta text-[10px] text-gray-500 dark:text-gray-400 font-mono mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
+                        <span class="whitespace-nowrap">到期: ${u.ExpireDate || '永久'}</span>
+                        <span class="whitespace-nowrap">并发: ${concurrentTextMob}</span>
+                        <span class="whitespace-nowrap inline-flex items-center gap-1">求片额度: ${reqQuota < 0 ? '<i class="fa-solid fa-infinity text-[11px]" style="color:var(--j-amber)" title="求片额度不限" aria-label="求片额度不限"></i>' : reqQuota + ' 次'}</span>
+                        ${u.CreatedAt ? `<span class="whitespace-nowrap">注册 ${String(u.CreatedAt).slice(0,10)}</span>` : ''}
+                    </div>
+                </div>
+                <span class="pv-u-st ${st.cls}"><i class="pv-dot ${st.dot}"></i>${st.txt}</span>
             </div>`;
     });
+
+    // 页头计数：当前类别总数 / 已绑定 / 未绑定 + 数据读取时间
+    setN('users-count-all', catUsers.length);
+    setN('users-count-bound', nBound);
+    setN('users-count-unbound', catUsers.length - nBound);
+    const _atEl = document.getElementById('users-sync-at');
+    if (_atEl) _atEl.textContent = USERS_SYNC_AT || '—';
+    const _mtEl = document.getElementById('m-users-total');
+    if (_mtEl) _mtEl.textContent = '显示 ' + filtered.length + ' / ' + catUsers.length + ' 人';
 
     // 只渲染当前视口可见的列表：另一套（桌面表格 / 移动卡片）在隐藏状态下仍会占用大量 DOM 节点，
     // 手机端用户量大时会明显拖慢滚动；跨断点（如旋屏）时由下方 matchMedia 监听重新渲染。
@@ -1276,9 +1263,9 @@ function renderUsers() {
         : '无符合条件的用户';
     if (mobileView) {
         desktopBody.innerHTML = '';
-        mobileBody.innerHTML = mobileHtml || '<div class="text-center py-8 text-gray-400 text-[13px] px-6 leading-relaxed">' + escHtml(emptyText) + '</div>';
+        mobileBody.innerHTML = mobileHtml || '<div class="pv-empty"><i class="fa-regular fa-user"></i><span>' + escHtml(emptyText) + '</span></div>';
     } else {
-        desktopBody.innerHTML = desktopHtml || '<tr><td colspan="11" class="text-center py-8 text-gray-400 text-[13px] px-6 leading-relaxed">' + escHtml(emptyText) + '</td></tr>';
+        desktopBody.innerHTML = desktopHtml || '<div class="pv-empty"><i class="fa-regular fa-user"></i><span>' + escHtml(emptyText) + '</span></div>';
         mobileBody.innerHTML = '';
     }
 

@@ -3,7 +3,7 @@
 
 {% block head %}
 <style>
-    /* 任务中心：计划任务卡片 / 开关（夜茉莉纸感见 layout_v3.css 的 tv3-* 段） */
+    /* 任务中心：预览版首屏（运行卡 / 失败明细 / 最近任务）+ 下方计划任务分组（沿用 tv3-* 样式） */
     .mac-scrollbar::-webkit-scrollbar { width: 5px; height: 5px; }
     .mac-scrollbar::-webkit-scrollbar-track { background: transparent; }
     .mac-scrollbar::-webkit-scrollbar-thumb { background-color: rgba(120, 112, 92, 0.34); border-radius: 10px; }
@@ -21,15 +21,16 @@
 {% endblock %}
 
 {% block content %}
-<div class="w-full max-w-7xl mx-auto px-4 sm:px-6 md:px-8 pt-5 pb-32 space-y-4 md:space-y-6">
+<div class="pv max-w-7xl" id="tasks-page">
 
-    <div class="p-head tv3-head flex flex-col md:flex-row md:items-center justify-between gap-4 w-full relative z-30">
-        <div class="tv3-head-main">
-            <h2 class="tv3-title">任务中心</h2>
-            <div class="tv3-sub"><i class="fa-solid fa-server" style="opacity:.7"></i><span>管理 Emby 计划任务与后台作业</span></div>
+    <div class="p-head pv-head tv3-head">
+        <div class="pv-head-t tv3-head-main">
+            <div class="pv-eyebrow"><span class="pv-dot"></span>TASKS · 任务中心</div>
+            <h1 class="pv-title tv3-title">任务中心</h1>
+            <div class="pv-sub tv3-sub" id="tasks-sub">后台作业与批量任务 · 正在同步…</div>
         </div>
 
-        <div class="tv3-tools">
+        <div class="pv-head-r tv3-tools">
             <div class="tv3-notify" title="开启/关闭全局任务状态推送">
                 <span>任务通知</span>
                 <label class="ep-switch m-0">
@@ -39,10 +40,9 @@
             </div>
 
             <div class="relative" id="running-tasks-dropdown-container">
-                <button onclick="toggleRunningDropdown()" id="running-tasks-btn" class="tv3-runbtn hidden">
+                <button type="button" onclick="toggleRunningDropdown()" id="running-tasks-btn" class="tv3-runbtn hidden">
                     <span class="tv3-beat"></span>
                     <span id="running-tasks-count">0 项运行中</span>
-                    <span id="running-tasks-count-mobile" class="hidden">0</span>
                     <i class="fa-solid fa-chevron-down" id="running-tasks-icon"></i>
                 </button>
 
@@ -51,34 +51,71 @@
                         <h3 class="text-[13px] font-bold flex items-center gap-2"><i class="fa-solid fa-gear fa-spin text-brand-500"></i> 当前执行中</h3>
                         <div class="flex items-center gap-2">
                             <span class="text-[10px] px-2 py-0.5 rounded-md font-mono font-bold" id="panel-count-badge">0</span>
-                            <button onclick="closeRunningDropdown()" class="md:hidden w-6 h-6 rounded-full bg-gray-200/50 dark:bg-white/10 text-gray-500 flex justify-center items-center hover:text-red-500 transition-colors"><i class="fa-solid fa-xmark text-[10px]"></i></button>
+                            <button type="button" onclick="closeRunningDropdown()" class="md:hidden w-6 h-6 rounded-full bg-gray-200/50 dark:bg-white/10 text-gray-500 flex justify-center items-center hover:text-red-500 transition-colors"><i class="fa-solid fa-xmark text-[10px]"></i></button>
                         </div>
                     </div>
                     <div class="max-h-[50vh] overflow-y-auto mac-scrollbar p-3 space-y-2" id="running-tasks-list"></div>
                 </div>
             </div>
 
-            <button onclick="loadTasks(true)" class="tv3-refresh">
+            <button type="button" onclick="loadTasks(true)" class="pv-btn line sm tv3-refresh">
                 <i class="fa-solid fa-rotate" id="refresh-icon"></i> <span>刷新状态</span>
             </button>
+            <a href="/users_manage" class="pv-btn ink sm tv3-newbtn"><i class="fa-solid fa-plus"></i> 新建任务</a>
         </div>
     </div>
 
-    <!-- 当前执行中：置顶展示，运行卡带进度与强制终止 -->
+    <!-- 桌面：运行卡（批量任务 / Emby 计划任务，置顶） -->
     <div id="running-now" class="hidden"></div>
 
-    <div id="task-container" class="relative z-10">
-        <div class="text-center py-40" id="loading-indicator">
-            <i class="fa-solid fa-circle-notch fa-spin text-brand-500 text-4xl mb-4"></i>
+    <!-- 桌面：失败明细 + 最近任务 -->
+    <div class="pv-two pv-d-only" id="pv-tasks-two">
+        <section class="pv-card pv-panel2" id="pv-fail-panel">
+            <div class="pv-panel-h">
+                <div>
+                    <div class="pv-panel-title">失败明细 <span class="cnt" id="pv-fail-count">0 项</span></div>
+                    <div class="pv-panel-sub" id="pv-fail-sub">只读展示 · 不影响其他用户</div>
+                </div>
+                <button type="button" class="pv-btn amber sm" id="pv-retry-all" onclick="retryAllFailures()"><i class="fa-solid fa-rotate"></i> 全部重试</button>
+            </div>
+            <div id="pv-fail-list"></div>
+            <div class="pv-fail-note">
+                <i class="fa-solid fa-circle-info"></i>
+                <span>重试只重写该用户对应实例的权限，基于服务器最新策略合并，不会覆盖期间的其他修改。</span>
+            </div>
+        </section>
+
+        <section class="pv-card pv-panel2" id="pv-recent-panel">
+            <div class="pv-panel-h">
+                <div>
+                    <div class="pv-panel-title">最近任务</div>
+                    <div class="pv-panel-sub">按开始时间排序 · 保留 30 天</div>
+                </div>
+                <span class="pv-panel-more">全部<i class="fa-solid fa-chevron-right"></i></span>
+            </div>
+            <div id="pv-recent-list"></div>
+        </section>
+    </div>
+
+    <!-- 手机：运行卡 / 失败明细 / 最近任务 -->
+    <div class="pv-m-only" id="pv-tasks-mobile"></div>
+
+    <!-- 计划任务分组（Emby 计划任务，沿用 tv3-cards） -->
+    <div class="pv-task-groups" id="task-container">
+        <div class="text-center py-16" id="loading-indicator">
+            <i class="fa-solid fa-circle-notch fa-spin text-brand-500 text-3xl mb-3"></i>
             <p class="text-gray-400 text-[11px] font-bold tracking-widest uppercase animate-pulse">正在同步服务器任务矩阵...</p>
         </div>
     </div>
 
 </div>
+{% endblock %}
 
+{% block scripts %}
 <script>
     let pollInterval = null;
     let isDropdownOpen = false;
+    let OVERVIEW = { running: [], failures: [], recent: [], groups: [], counts: { running: 0, failed: 0 } };
 
     document.addEventListener('click', (e) => {
         const btn = document.getElementById('running-tasks-btn');
@@ -98,7 +135,7 @@
         setTimeout(() => {
             panel.classList.remove('scale-95', 'opacity-0');
             panel.classList.add('scale-100', 'opacity-100');
-            if(icon) icon.classList.add('-rotate-180');
+            if (icon) icon.classList.add('-rotate-180');
         }, 10);
     }
 
@@ -108,8 +145,8 @@
         const icon = document.getElementById('running-tasks-icon');
         panel.classList.remove('scale-100', 'opacity-100');
         panel.classList.add('scale-95', 'opacity-0');
-        if(icon) icon.classList.remove('-rotate-180');
-        setTimeout(() => { if(!isDropdownOpen) panel.classList.add('hidden'); }, 300);
+        if (icon) icon.classList.remove('-rotate-180');
+        setTimeout(() => { if (!isDropdownOpen) panel.classList.add('hidden'); }, 300);
     }
 
     async function init() {
@@ -122,10 +159,10 @@
         try {
             const res = await fetch('/api/tasks/config');
             const json = await res.json();
-            if(json.status === 'success') {
+            if (json.status === 'success') {
                 document.getElementById('task-notify-switch').checked = json.enable_notify;
             }
-        } catch(e) {}
+        } catch (e) {}
     }
 
     // 切换通知开关配置
@@ -137,64 +174,16 @@
                 body: JSON.stringify({enable_notify: val})
             });
             const json = await res.json();
-            if(json.status !== 'success') {
+            if (json.status !== 'success') {
                 alert('设置失败');
                 document.getElementById('task-notify-switch').checked = !val;
             }
-        } catch(e) {
+        } catch (e) {
             document.getElementById('task-notify-switch').checked = !val;
         }
     }
 
-    async function loadTasks(isManualRefresh = false) {
-        const container = document.getElementById('task-container');
-        if (isManualRefresh) {
-            const icon = document.getElementById('refresh-icon');
-            if(icon) icon.classList.add('fa-spin');
-        }
-
-        try {
-            const res = await fetch('/api/tasks');
-            const json = await res.json();
-
-            if(json.status === 'success') {
-                const data = json.data || [];
-                renderGroupedTasks(data);
-
-                let runningTasks = [];
-                data.forEach(group => {
-                    if(group.tasks) {
-                        group.tasks.forEach(t => { if (t.State === 'Running') runningTasks.push(Object.assign({_group: group.title}, t)); });
-                    }
-                });
-                renderRunningNow(runningTasks);
-                updateRunningTasksUI(runningTasks);
-
-                if (runningTasks.length > 0 && !pollInterval) {
-                    pollInterval = setInterval(() => loadTasks(false), 2000);
-                } else if (runningTasks.length === 0 && pollInterval) {
-                    clearInterval(pollInterval);
-                    pollInterval = null;
-                }
-            } else {
-                if(container.innerHTML.includes('fa-circle-notch')) {
-                    container.innerHTML = `<div class="text-center py-40 text-red-500 font-bold text-[13px] tracking-widest"><i class="fa-solid fa-circle-exclamation mr-2 text-xl"></i>获取任务失败: ${json.message || '未知错误'}</div>`;
-                }
-            }
-        } catch(e) {
-            console.error(e);
-            if(container.innerHTML.includes('fa-circle-notch')) {
-                container.innerHTML = `<div class="text-center py-40 text-red-500 font-bold text-[13px] tracking-widest"><i class="fa-solid fa-wifi mr-2 text-xl"></i>网络请求超时，请检查后端服务</div>`;
-            }
-        } finally {
-            if (isManualRefresh) {
-                const icon = document.getElementById('refresh-icon');
-                if(icon) setTimeout(() => icon.classList.remove('fa-spin'), 500);
-            }
-        }
-    }
-
-    /* ---------- V3 任务卡：辅助函数 ---------- */
+    /* ---------- 工具 ---------- */
     function _tv3Esc(v) {
         return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     }
@@ -237,83 +226,337 @@
         if (/数据库|索引|database/.test(s)) return 'fa-database';
         return 'fa-gear';
     }
-
-    /* 置顶「当前执行中」运行卡：进度条 + 百分比 + 上次执行 + 强制终止 */
-    function renderRunningNow(tasks) {
-        const box = document.getElementById('running-now');
-        if (!box) return;
-        if (!tasks || !tasks.length) { box.classList.add('hidden'); box.innerHTML = ''; return; }
-        box.classList.remove('hidden');
-        box.innerHTML = `<section class="tv3-sec tv3-sec-run">
-            <div class="tv3-sec-head"><h2 class="tv3-sec-title">当前执行中</h2><span class="tv3-count">${tasks.length}</span></div>
-            ${tasks.map(t => {
-                const p = Math.max(0, Math.min(100, Number(t.CurrentProgressPercentage || 0)));
-                return `<article class="tv3-run-card">
-                    <div class="tv3-run-top">
-                        <div class="tv3-name-row">
-                            <span class="tv3-ico"><i class="fa-solid ${_tv3Icon(t, t._group)}"></i></span>
-                            <span class="tv3-name" title="${_tv3Esc(t.Name)}">${_tv3Esc(t.Name)}</span>
-                            <button class="tv3-pen" onclick="renameTask('${_tv3Quote(t.OriginalName)}', '${_tv3Quote(t.Name)}')" title="设置中文别名"><i class="fa-solid fa-pen"></i></button>
-                        </div>
-                        <span class="tv3-pill run">运转中</span>
-                    </div>
-                    <div class="tv3-run-mid">
-                        <div class="tv3-track"><i style="width:${p}%"></i></div>
-                        <span class="tv3-pct">${p.toFixed(1)}%</span>
-                    </div>
-                    <p class="tv3-desc">${_tv3Esc(t.Description || '正在后台运行中')}</p>
-                    <div class="tv3-run-foot">
-                        <span class="tv3-last"><i class="fa-regular fa-clock"></i>上次执行 · ${_tv3FmtLast(t)}</span>
-                        <button class="tv3-stop" onclick="stopTask('${t.Id}')"><i class="fa-solid fa-stop"></i>强制终止</button>
-                    </div>
-                </article>`;
-            }).join('')}
-        </section>`;
+    function _fmtDur(sec) {
+        sec = Math.max(0, Math.round(Number(sec) || 0));
+        if (sec < 60) return sec + ' 秒';
+        const m = Math.floor(sec / 60), s = sec % 60;
+        if (m < 60) return m + ' 分' + (s ? ' ' + s + ' 秒' : '');
+        return Math.floor(m / 60) + ' 小时 ' + (m % 60) + ' 分';
+    }
+    function _avatarTone(i) {
+        const tones = ['amber', 'sage', 'clay', 'sky', 'plum', ''];
+        return tones[i % tones.length];
     }
 
+    /* ---------- 运行卡（桌面） ---------- */
+    function renderRunningNow(running) {
+        const box = document.getElementById('running-now');
+        if (!box) return;
+        if (!running || !running.length) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+        box.classList.remove('hidden');
+        box.innerHTML = running.map((r, idx) => {
+            if (r.kind === 'batch') {
+                const pct = Math.max(0, Math.min(100, Number(r.pct || 0)));
+                return `<section class="pv-card dotgrid pv-run-card tv3-run-card">
+                    <div class="pv-run-main">
+                        <div class="pv-eyebrow"><span class="pv-dot"></span>RUNNING · 批量任务</div>
+                        <div class="pv-run-title">${_tv3Esc(r.name || '批量任务')}${r.scope ? `<span>→ ${_tv3Esc(r.scope)} ${Number(r.total || 0)} 位用户</span>` : ''}</div>
+                        <div class="pv-bar amber"><i style="width:${pct}%"></i></div>
+                        <div class="pv-run-nums">
+                            <span class="big">${Number(r.done || 0)}</span>
+                            <span class="of">/ ${Number(r.total || 0)} 已完成</span>
+                            <span class="pct">${pct.toFixed(1)}%</span>
+                        </div>
+                        <div class="pv-run-meta pv-m-only" style="display:none">
+                            <span>成功 <b>${Number(r.ok || 0)}</b></span>·<span class="bad">失败 <b>${Number(r.failed || 0)}</b></span>
+                            <span>· 剩余约 <b>${Number(r.eta || 0)}</b> 秒</span>
+                        </div>
+                        <div class="pv-run-actions">
+                            <button type="button" class="pv-btn line sm" disabled title="批量任务暂不支持中途暂停"><i class="fa-solid fa-pause"></i>暂停</button>
+                            ${Number(r.failed || 0) > 0
+                                ? `<button type="button" class="pv-btn ink sm" onclick="scrollToFailures()"><i class="fa-solid fa-triangle-exclamation"></i>查看 ${Number(r.failed || 0)} 项失败</button>`
+                                : `<span class="pv-tag leaf"><i class="pv-dot"></i>暂无失败</span>`}
+                        </div>
+                    </div>
+                    <div class="pv-run-stats">
+                        <div class="pv-rs"><span class="k">成功</span><span class="v">${Number(r.ok || 0)}<small>人</small></span></div>
+                        <div class="pv-rs"><span class="k">失败</span><span class="v bad">${Number(r.failed || 0)}<small>人</small></span></div>
+                        <div class="pv-rs"><span class="k">处理速率</span><span class="v">${Number(r.rate || 0).toFixed(1)}<small>人/秒</small></span></div>
+                        <div class="pv-rs"><span class="k">预计剩余</span><span class="v">${Number(r.eta || 0)}<small>秒</small></span></div>
+                    </div>
+                </section>`;
+            }
+            const p = Math.max(0, Math.min(100, Number(r.pct || 0)));
+            return `<section class="pv-card dotgrid pv-run-card tv3-run-card">
+                <div class="pv-run-main">
+                    <div class="pv-eyebrow"><span class="pv-dot"></span>RUNNING · 计划任务</div>
+                    <div class="pv-run-title">${_tv3Esc(r.name || '计划任务')}</div>
+                    <div class="pv-bar amber" style="margin-top:18px"><i style="width:${p}%"></i></div>
+                    <div class="pv-run-nums">
+                        <span class="big">${p.toFixed(0)}%</span>
+                        <span class="of">已完成 · 已运行 ${_fmtDur(r.elapsed || 0)}</span>
+                        <span class="pct">${_tv3Esc(r.category || '任务')}</span>
+                    </div>
+                    <div class="pv-run-actions">
+                        <button type="button" class="pv-btn line sm tv3-stop" onclick="stopTask('${_tv3Esc(r.id)}')"><i class="fa-solid fa-stop"></i>强制终止</button>
+                        <span class="pv-tag leaf tv3-pill run"><i class="pv-dot"></i>运转中</span>
+                    </div>
+                </div>
+                <div class="pv-run-stats">
+                    <div class="pv-rs"><span class="k">当前进度</span><span class="v">${p.toFixed(1)}<small>%</small></span></div>
+                    <div class="pv-rs"><span class="k">已运行</span><span class="v" style="font-size:20px">${_fmtDur(r.elapsed || 0)}</span></div>
+                    <div class="pv-rs"><span class="k">开始时间</span><span class="v" style="font-size:17px">${_tv3Esc(String(r.started || '').slice(11, 16) || '—')}</span></div>
+                    <div class="pv-rs"><span class="k">类型</span><span class="v" style="font-size:17px">${_tv3Esc(r.category || '计划任务')}</span></div>
+                </div>
+            </section>`;
+        }).join('');
+    }
+
+    /* ---------- 失败明细 ---------- */
+    function renderFailures(failures) {
+        const list = document.getElementById('pv-fail-list');
+        const cnt = document.getElementById('pv-fail-count');
+        const sub = document.getElementById('pv-fail-sub');
+        if (cnt) cnt.textContent = (failures ? failures.length : 0) + ' 项';
+        if (sub) sub.textContent = (failures && failures.length) ? '只读展示 · 可逐项重试' : '当前没有失败记录';
+        const retryBtn = document.getElementById('pv-retry-all');
+        if (retryBtn) retryBtn.disabled = !(failures && failures.length);
+        if (!list) return;
+        if (!failures || !failures.length) {
+            list.innerHTML = '<div class="pv-empty"><i class="fa-solid fa-circle-check"></i><span>没有需要处理的失败记录</span></div>';
+            return;
+        }
+        list.innerHTML = failures.map((f, i) => {
+            const nm = f.short || '未知用户';
+            const subline = f.kind === 'batch'
+                ? `<span class="pv-tag xs soft">批量任务</span>`
+                : `<span class="pv-tag xs soft">计划任务</span>`;
+            const action = f.kind === 'batch'
+                ? `<button type="button" class="pv-btn line xs" onclick="retryBatchFailure(${i})">重试</button>`
+                : `<button type="button" class="pv-btn line xs" onclick="startTask('${_tv3Esc(f.emby_id || '')}')">重试</button>`;
+            return `<div class="pv-frow">
+                <span class="pv-ava sm ${_avatarTone(i)}">${_tv3Esc(String(nm).slice(0, 1))}</span>
+                <div class="grow" style="min-width:0">
+                    <div class="nm">${_tv3Esc(nm)} ${subline}</div>
+                    <div class="rs"><i class="fa-solid fa-triangle-exclamation"></i>${_tv3Esc(f.reason || '写入失败')}</div>
+                </div>
+                <span class="tm">${_tv3Esc(f.at || '')}</span>
+                ${action}
+            </div>`;
+        }).join('');
+    }
+
+    /* ---------- 最近任务 ---------- */
+    function renderRecent(recent) {
+        const list = document.getElementById('pv-recent-list');
+        if (!list) return;
+        if (!recent || !recent.length) {
+            list.innerHTML = '<div class="pv-empty"><i class="fa-solid fa-clock-rotate-left"></i><span>暂无任务记录</span></div>';
+            return;
+        }
+        list.innerHTML = recent.map(r => {
+            const st = r.status || '';
+            const tone = st === 'Completed' ? 'ok' : (st === 'Failed' ? 'bad' : (st === 'Running' ? 'amber' : 'ink'));
+            const icon = /批量|套用|batch/.test(r.task_id || '') || /批量/.test(r.name || '') ? 'fa-layer-group'
+                : (/体检|策略|shield/.test(r.name || '') ? 'fa-shield-halved'
+                    : (/导出|export/.test(r.name || '') ? 'fa-file-arrow-down'
+                        : (/清理|cache|log/.test(r.name || '') ? 'fa-broom' : 'fa-bolt')));
+            return `<div class="pv-rrow">
+                <span class="pv-r-ic ${tone}"><i class="fa-solid ${icon}"></i></span>
+                <div style="min-width:0">
+                    <div class="pv-r-t">${_tv3Esc(r.name || '任务')}</div>
+                    <div class="pv-r-s">${_tv3Esc(r.status_label || st || '')}${r.detail ? ' · ' + _tv3Esc(r.detail) : ''}</div>
+                </div>
+                <span class="pv-r-time">${_tv3Esc(r.time || '')}</span>
+            </div>`;
+        }).join('');
+    }
+
+    /* ---------- 手机端首屏 ---------- */
+    function renderMobile(running, failures, recent) {
+        const box = document.getElementById('pv-tasks-mobile');
+        if (!box) return;
+        let html = '';
+        const run = (running || [])[0];
+        if (run) {
+            if (run.kind === 'batch') {
+                const pct = Math.max(0, Math.min(100, Number(run.pct || 0)));
+                html += `<section class="pv-card dotgrid pv-mt-run">
+                    <div class="pv-eyebrow"><span class="pv-dot"></span>RUNNING · 批量任务</div>
+                    <div class="mt-title">${_tv3Esc(run.name || '批量任务')}${run.scope ? `<span>→ ${_tv3Esc(run.scope)} ${Number(run.total || 0)} 人</span>` : ''}</div>
+                    <div class="mt-nums"><span class="big">${Number(run.done || 0)}</span><span class="of">/ ${Number(run.total || 0)} 已完成</span><span class="pct">${pct.toFixed(1)}%</span></div>
+                    <div class="pv-bar amber"><i style="width:${pct}%"></i></div>
+                    <div class="mt-meta">
+                        <span>成功 <b>${Number(run.ok || 0)}</b></span><span>·</span>
+                        <span class="bad">失败 <b>${Number(run.failed || 0)}</b></span><span>·</span>
+                        <span>剩余约 <b>${Number(run.eta || 0)}</b> 秒</span>
+                    </div>
+                    <div class="mt-actions">
+                        <button type="button" class="pv-btn line" disabled><i class="fa-solid fa-pause"></i>暂停</button>
+                        <button type="button" class="pv-btn ink" onclick="scrollToFailures()"><i class="fa-solid fa-triangle-exclamation"></i>查看 ${Number(run.failed || 0)} 项失败</button>
+                    </div>
+                </section>`;
+            } else {
+                const p = Math.max(0, Math.min(100, Number(run.pct || 0)));
+                html += `<section class="pv-card dotgrid pv-mt-run">
+                    <div class="pv-eyebrow"><span class="pv-dot"></span>RUNNING · 计划任务</div>
+                    <div class="mt-title">${_tv3Esc(run.name || '计划任务')}</div>
+                    <div class="mt-nums"><span class="big">${p.toFixed(0)}%</span><span class="of">已完成 · 已运行 ${_fmtDur(run.elapsed || 0)}</span></div>
+                    <div class="pv-bar amber"><i style="width:${p}%"></i></div>
+                    <div class="mt-actions">
+                        <button type="button" class="pv-btn line" onclick="stopTask('${_tv3Esc(run.id)}')"><i class="fa-solid fa-stop"></i>强制终止</button>
+                    </div>
+                </section>`;
+            }
+        }
+
+        html += `<div class="pv-sec-head">
+            <h2>失败明细 <span class="cnt">${(failures || []).length} 项</span></h2>
+            <span class="more" onclick="retryAllFailures()">全部重试<i class="fa-solid fa-rotate" style="font-size:10px"></i></span>
+        </div>
+        <section class="pv-card pv-list-card">`;
+        if (!failures || !failures.length) {
+            html += '<div class="pv-empty"><i class="fa-solid fa-circle-check"></i><span>没有失败记录</span></div>';
+        } else {
+            html += failures.map((f, i) => {
+                const nm = f.short || '未知用户';
+                const act = f.kind === 'batch'
+                    ? `<button type="button" class="pv-btn line xs" onclick="retryBatchFailure(${i})">重试</button>`
+                    : `<button type="button" class="pv-btn line xs" onclick="startTask('${_tv3Esc(f.emby_id || '')}')">重试</button>`;
+                return `<div class="frow-u">
+                    <span class="pv-ava sm ${_avatarTone(i)}">${_tv3Esc(String(nm).slice(0, 1))}</span>
+                    <div class="grow" style="min-width:0">
+                        <div class="nm">${_tv3Esc(nm)}</div>
+                        <div class="rs"><i class="fa-solid fa-triangle-exclamation"></i>${_tv3Esc(f.reason || '写入失败')}</div>
+                    </div>
+                    ${act}
+                </div>`;
+            }).join('');
+        }
+        html += `</section>`;
+
+        html += `<div class="pv-sec-head"><h2>最近任务</h2><span class="more">全部<i class="fa-solid fa-chevron-right" style="font-size:10px"></i></span></div>
+        <section class="pv-card pv-list-card">`;
+        if (!recent || !recent.length) {
+            html += '<div class="pv-empty"><span>暂无任务记录</span></div>';
+        } else {
+            html += recent.slice(0, 5).map(r => {
+                const st = r.status || '';
+                const tone = st === 'Completed' ? 'ok' : (st === 'Failed' ? 'bad' : 'ink');
+                return `<div class="frow-u">
+                    <span class="pv-r-ic ${tone}"><i class="fa-solid ${st === 'Completed' ? 'fa-circle-check' : (st === 'Failed' ? 'fa-triangle-exclamation' : 'fa-bolt')}"></i></span>
+                    <div style="min-width:0">
+                        <div class="pv-r-t">${_tv3Esc(r.name || '任务')}</div>
+                        <div class="pv-r-s">${_tv3Esc(r.status_label || st || '')}${r.detail ? ' · ' + _tv3Esc(r.detail) : ''}</div>
+                    </div>
+                    <span class="pv-r-time">${_tv3Esc(r.time || '')}</span>
+                </div>`;
+            }).join('');
+        }
+        html += `</section>`;
+        box.innerHTML = html;
+    }
+
+    function scrollToFailures() {
+        const el = document.getElementById('pv-fail-panel') || document.getElementById('pv-fail-list');
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    /* ---------- 失败重试 ---------- */
+    async function retryBatchFailure(idx) {
+        const f = (OVERVIEW.failures || [])[idx];
+        if (!f) return;
+        const p = f.payload || {};
+        await retryBatchUids([f.uid], p, f.job_id);
+    }
+    async function retryAllFailures() {
+        const list = OVERVIEW.failures || [];
+        if (!list.length) return;
+        const batch = list.filter(f => f.kind === 'batch');
+        const emby = list.filter(f => f.kind === 'emby');
+        if (batch.length) {
+            const p = batch[0].payload || {};
+            await retryBatchUids(batch.map(f => f.uid), p, batch[0].job_id);
+        }
+        for (const f of emby) {
+            try { await fetch(`/api/tasks/${f.emby_id}/start`, { method: 'POST' }); } catch (e) {}
+        }
+        if (window.showGlobalToast) showGlobalToast('已提交重试', 'success');
+        setTimeout(() => loadTasks(), 600);
+    }
+    async function retryBatchUids(uids, payload, jobId) {
+        const clean = (uids || []).filter(Boolean);
+        if (!clean.length) return;
+        try {
+            const res = await fetch('/api/manage/users/batch', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    action: payload.action || 'apply_template',
+                    value: payload.value || '',
+                    copy_library: payload.copy_library !== false,
+                    copy_policy: payload.copy_policy !== false,
+                    copy_parental: payload.copy_parental !== false,
+                    user_ids: clean,
+                    which: payload.which,
+                    category: payload.category || '',
+                    scope: payload.category || ''
+                })
+            });
+            const json = await res.json();
+            if (json.status !== 'success') {
+                alert(json.message || '重试失败');
+                return;
+            }
+            if (window.showGlobalToast) showGlobalToast('已提交重试', 'success');
+            loadTasks();
+            startJobPoll(json.job_id);
+        } catch (e) {
+            alert('网络错误');
+        }
+    }
+    function startJobPoll(jobId) {
+        if (!jobId) return;
+        if (pollInterval) return;
+        pollInterval = setInterval(() => {
+            if (document.hidden) return;
+            fetch('/api/manage/users/batch_progress?job_id=' + encodeURIComponent(jobId))
+                .then(r => r.json())
+                .then(j => { if (j.status !== 'success' || (j.data && j.data.state !== 'running')) { clearInterval(pollInterval); pollInterval = null; loadTasks(); } })
+                .catch(() => { clearInterval(pollInterval); pollInterval = null; });
+        }, 1500);
+    }
+
+    /* ---------- 运行下拉 ---------- */
     function updateRunningTasksUI(tasks) {
         const btn = document.getElementById('running-tasks-btn');
         const countText = document.getElementById('running-tasks-count');
         const badge = document.getElementById('panel-count-badge');
         const list = document.getElementById('running-tasks-list');
-
-        if (tasks.length > 0) {
+        if (!btn) return;
+        if (tasks && tasks.length > 0) {
             btn.classList.remove('hidden'); btn.classList.add('flex');
-            if(countText) countText.textContent = `${tasks.length} 项运行中`;
-            if(badge) badge.textContent = tasks.length;
-
-            let html = '';
-            tasks.forEach(t => {
-                const progress = Math.max(0, Math.min(100, Number(t.CurrentProgressPercentage || 0)));
-                html += `
-                <div class="rounded-xl p-3.5 border relative overflow-hidden flex flex-col gap-2 shadow-sm">
+            if (countText) countText.textContent = `${tasks.length} 项运行中`;
+            if (badge) badge.textContent = tasks.length;
+            list.innerHTML = tasks.map(t => {
+                const progress = Math.max(0, Math.min(100, Number(t.pct || 0)));
+                return `<div class="rounded-xl p-3.5 border relative overflow-hidden flex flex-col gap-2 shadow-sm">
                     <div class="absolute bottom-0 left-0 h-1 bg-gradient-to-r from-brand-400 to-brand-600 transition-all duration-1000 ease-linear" style="width: ${progress}%"></div>
                     <div class="flex justify-between items-start">
-                        <div class="font-bold text-[13px] truncate flex-1 pr-3" title="${_tv3Esc(t.Name)}">${_tv3Esc(t.Name)}</div>
-                        <button onclick="stopTask('${t.Id}')" class="text-red-500 hover:text-red-600 bg-red-50 hover:bg-red-100 dark:bg-red-500/10 px-2 py-1 rounded-md transition-colors shrink-0 flex items-center gap-1 active:scale-95 border border-red-100 dark:border-red-500/20">
-                            <i class="fa-solid fa-stop text-[10px]"></i> <span class="text-[10px] font-bold">强止</span>
-                        </button>
+                        <div class="font-bold text-[13px] truncate flex-1 pr-3">${_tv3Esc(t.name || '任务')}</div>
+                        ${t.kind === 'emby'
+                            ? `<button type="button" onclick="stopTask('${t.Id}')" class="text-red-500 hover:text-red-600 bg-red-50 hover:bg-red-100 dark:bg-red-500/10 px-2 py-1 rounded-md transition-colors shrink-0 flex items-center gap-1 active:scale-95 border border-red-100 dark:border-red-500/20"><i class="fa-solid fa-stop text-[10px]"></i> <span class="text-[10px] font-bold">强止</span></button>`
+                            : `<span class="text-[10px] font-bold text-amber-600">批量任务</span>`}
                     </div>
                     <div class="flex justify-between items-end">
-                        <div class="text-[11px] text-gray-500 dark:text-gray-400 line-clamp-1 flex-1 pr-2 leading-relaxed" title="${_tv3Esc(t.Description || '')}">${_tv3Esc(t.Description || '正在后台运转中...')}</div>
+                        <div class="text-[11px] text-gray-500 dark:text-gray-400 line-clamp-1 flex-1 pr-2 leading-relaxed">${_tv3Esc(t.desc || '正在后台运转中...')}</div>
                         <div class="text-brand-600 dark:text-brand-400 font-mono text-[12px] font-black shrink-0 tabular-nums">${progress.toFixed(1)}%</div>
                     </div>
                 </div>`;
-            });
-            list.innerHTML = html;
+            }).join('');
         } else {
             btn.classList.add('hidden'); btn.classList.remove('flex');
             if (isDropdownOpen) closeRunningDropdown();
         }
     }
 
+    /* ---------- 计划任务分组卡片 ---------- */
     function renderGroupedTasks(groups) {
         const container = document.getElementById('task-container');
-        if(!groups || groups.length === 0) {
-            container.innerHTML = '<div class="text-center text-gray-400 py-32 font-bold text-[13px] tracking-widest"><i class="fa-solid fa-ghost mr-2 opacity-50"></i>暂无任务数据</div>';
+        if (!groups || groups.length === 0) {
+            container.innerHTML = '<div class="pv-card pv-empty-card"><i class="fa-solid fa-ghost"></i>暂无任务数据</div>';
             return;
         }
-
         let html = '';
         groups.forEach(group => {
             html += `<section class="tv3-sec">
@@ -322,7 +565,6 @@
                     <span class="tv3-count">${group.tasks.length}</span>
                 </div>
                 <div class="tv3-cards">`;
-
             group.tasks.forEach(t => {
                 const isRunning = t.State === 'Running';
                 const progress = Math.max(0, Math.min(100, Number(t.CurrentProgressPercentage || 0)));
@@ -330,15 +572,15 @@
                 const pillCls = st[0];
                 const pillTxt = isRunning ? ('运转中 ' + progress.toFixed(1) + '%') : st[1];
                 const act = isRunning
-                    ? `<button class="tv3-stop" onclick="stopTask('${t.Id}')"><i class="fa-solid fa-stop"></i>强制终止</button>`
-                    : `<button class="tv3-go" onclick="startTask('${t.Id}')"><i class="fa-solid fa-play"></i>立即执行</button>`;
+                    ? `<button type="button" class="tv3-stop" onclick="stopTask('${t.Id}')"><i class="fa-solid fa-stop"></i>强制终止</button>`
+                    : `<button type="button" class="tv3-go" onclick="startTask('${t.Id}')"><i class="fa-solid fa-play"></i>立即执行</button>`;
 
                 html += `<article class="tv3-card">
                     <div class="tv3-card-head">
                         <div class="tv3-card-name">
                             <span class="tv3-ico"><i class="fa-solid ${_tv3Icon(t, group.title)}"></i></span>
                             <b title="${_tv3Esc(t.Name)}">${_tv3Esc(t.Name)}</b>
-                            <button class="tv3-pen" onclick="renameTask('${_tv3Quote(t.OriginalName)}', '${_tv3Quote(t.Name)}')" title="设置中文别名"><i class="fa-solid fa-pen"></i></button>
+                            <button type="button" class="tv3-pen" onclick="renameTask('${_tv3Quote(t.OriginalName)}', '${_tv3Quote(t.Name)}')" title="设置中文别名"><i class="fa-solid fa-pen"></i></button>
                         </div>
                         <span class="tv3-pill ${pillCls}">${pillTxt}</span>
                     </div>
@@ -349,18 +591,68 @@
                     </div>
                 </article>`;
             });
-
             html += `</div></section>`;
         });
-
         container.innerHTML = html;
+    }
+
+    /* ---------- 拉取总览 ---------- */
+    async function loadTasks(isManualRefresh = false) {
+        if (isManualRefresh) {
+            const icon = document.getElementById('refresh-icon');
+            if (icon) icon.classList.add('fa-spin');
+        }
+        try {
+            const res = await fetch('/api/tasks/overview');
+            const json = await res.json();
+            if (json.status === 'success') {
+                const d = json.data || {};
+                OVERVIEW = d;
+                const running = (d.running || []).map(r => r.kind === 'emby' ? Object.assign({ Id: r.id }, r) : r);
+                renderRunningNow(running);
+                updateRunningTasksUI(running);
+                renderFailures(d.failures || []);
+                renderRecent(d.recent || []);
+                renderMobile(running, d.failures || [], d.recent || []);
+                renderGroupedTasks(d.groups || []);
+
+                const cnt = d.counts || {};
+                const sub = document.getElementById('tasks-sub');
+                if (sub) {
+                    const queued = 0;
+                    sub.textContent = '后台作业与批量任务 · ' + (cnt.running || 0) + ' 项运行中 · ' + queued + ' 项排队'
+                        + (d.updated_at ? ' · ' + d.updated_at + ' 更新' : '')
+                        + (d.emby_error ? ' · ' + d.emby_error : '');
+                }
+                const taskTag = document.getElementById('ops-task-tag');
+                if (running.length > 0 && !pollInterval) {
+                    pollInterval = setInterval(() => { if (!document.hidden) loadTasks(false); }, 2500);
+                } else if (running.length === 0 && pollInterval) {
+                    clearInterval(pollInterval); pollInterval = null;
+                }
+            } else {
+                const c = document.getElementById('task-container');
+                if (c && c.innerHTML.includes('fa-circle-notch')) {
+                    c.innerHTML = `<div class="pv-card pv-empty-card"><i class="fa-solid fa-circle-exclamation"></i>获取任务失败：${_tv3Esc(json.message || '未知错误')}</div>`;
+                }
+            }
+        } catch (e) {
+            console.error(e);
+            const c = document.getElementById('task-container');
+            if (c && c.innerHTML.includes('fa-circle-notch')) {
+                c.innerHTML = '<div class="pv-card pv-empty-card"><i class="fa-solid fa-wifi"></i>网络请求超时，请检查后端服务</div>';
+            }
+        } finally {
+            if (isManualRefresh) {
+                const icon = document.getElementById('refresh-icon');
+                if (icon) setTimeout(() => icon.classList.remove('fa-spin'), 500);
+            }
+        }
     }
 
     async function renameTask(originalName, currentName) {
         const newName = prompt(`给任务 "${originalName}" 设置易读的中文别名：\n(如果留空并保存，将恢复为系统默认英文名)`, currentName === originalName ? '' : currentName);
-
         if (newName === null) return;
-
         try {
             const res = await fetch('/api/tasks/translate', {
                 method: 'POST',
@@ -368,33 +660,28 @@
                 body: JSON.stringify({ original_name: originalName, translated_name: newName.trim() })
             });
             const json = await res.json();
-            if(json.status === 'success') {
-                loadTasks();
-            } else {
-                alert(json.message);
-            }
-        } catch(e) {
-            alert('网络请求失败');
-        }
+            if (json.status === 'success') loadTasks();
+            else alert(json.message);
+        } catch (e) { alert('网络请求失败'); }
     }
 
     async function startTask(id) {
         try {
-            const res = await fetch(`/api/tasks/${id}/start`, {method: 'POST'});
+            const res = await fetch(`/api/tasks/${id}/start`, { method: 'POST' });
             const json = await res.json();
-            if(json.status === 'success') loadTasks();
+            if (json.status === 'success') loadTasks();
             else alert(json.message);
-        } catch(e) { alert('网络错误'); }
+        } catch (e) { alert('网络错误'); }
     }
 
     async function stopTask(id) {
-        if(!confirm('⚠️ 警告：强制终止运行中的任务可能导致数据未完全同步。确定要中断吗？')) return;
+        if (!confirm('⚠️ 警告：强制终止运行中的任务可能导致数据未完全同步。确定要中断吗？')) return;
         try {
-            const res = await fetch(`/api/tasks/${id}/stop`, {method: 'POST'});
+            const res = await fetch(`/api/tasks/${id}/stop`, { method: 'POST' });
             const json = await res.json();
-            if(json.status === 'success') loadTasks();
+            if (json.status === 'success') loadTasks();
             else alert(json.message);
-        } catch(e) { alert('网络错误'); }
+        } catch (e) { alert('网络错误'); }
     }
 
     document.addEventListener('DOMContentLoaded', init);

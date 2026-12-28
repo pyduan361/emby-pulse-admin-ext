@@ -81,8 +81,24 @@
 .lt-ua .lt-sub { display: inline; margin-left: 4px; }
 .lt-sub { display: block; color: var(--p-text-3); font-size: 11px; margin-top: 1px; line-height: 1.45; }
 .lt-who { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.lt-row { cursor: pointer; }
 .lt-row.sel td { background: var(--p-brand-soft) !important; }
 .lt-empty { padding: 18px 12px; text-align: center; color: var(--p-text-3); font-size: 12.5px; }
+
+/* 选中一行后展开的明细：什么时候在请求 / 什么类型 / 候选账号。
+   之前点行只有高亮，什么也看不到；「什么时候、谁的、什么播放器」只能靠猜。 */
+.lt-row-detail td { background: var(--p-surface-2) !important; white-space: normal !important;
+                    padding: 10px 14px 12px 48px !important; }
+.lt-dt { display: flex; flex-direction: column; gap: 5px; }
+.lt-dt-line { display: flex; align-items: flex-start; gap: 8px; flex-wrap: wrap;
+              font-size: 12px; line-height: 1.7; color: var(--p-text-2); }
+.lt-dt-k { flex: 0 0 auto; width: 56px; color: var(--p-text-3); font-size: 11.5px; padding-top: 2px; }
+.lt-chip { display: inline-block; padding: 1px 8px; margin: 1px 4px 1px 0; border-radius: 999px;
+           background: var(--p-surface-3); color: var(--p-text-2); font-size: 11.5px;
+           font-variant-numeric: tabular-nums; white-space: nowrap; }
+.lt-chip b { font-weight: 700; color: var(--p-text-1); }
+.lt-dt-note { color: var(--p-text-3); }
+.lt-dt-mut { color: var(--p-text-3); }
 
 /* ---- 徽标 ---- */
 .lt-badge { display: inline-block; padding: 0 6px; border-radius: 999px; font-size: 10px;
@@ -256,7 +272,7 @@
         <div class="lt-sec-hd">
             <div class="lt-sec-t"><span class="idx">03</span> 嫌疑榜</div>
             <div class="lt-ctrl">
-                <span class="lt-sec-s">「次/分」按有请求的分钟算，比总量更能看出谁在密集轮询</span>
+                <span class="lt-sec-s">「次/分」按有请求的分钟算，比总量更能看出谁在密集轮询 · 点任意一行展开明细</span>
                 <div class="p-seg" id="sort-seg">
                     <button class="p-seg-item active" data-sort="reqs">按请求数</button>
                     <button class="p-seg-item" data-sort="avg">按频率</button>
@@ -536,6 +552,31 @@
             ' 个有请求的分钟">' + avg + '</span>';
     }
 
+    // 选中行展开的明细：时间线 + 请求类型 + 候选账号
+    function detailRow(s) {
+        const mins = s.top_mins || [];
+        const cls = s.classes || [];
+        const cand = s.cand || [];
+        const chips = arr => arr.map(x => '<span class="lt-chip">' + x + '</span>').join('');
+        let h = '<div class="lt-dt">';
+        h += '<div class="lt-dt-line"><span class="lt-dt-k">时间</span>' +
+            (mins.length
+                ? chips(mins.map(x => '<b>' + esc(String(x.m || '').slice(5)) + '</b> ' + fmt(x.n) + ' 次'))
+                : '—') + '</div>';
+        h += '<div class="lt-dt-line"><span class="lt-dt-k">类型</span>' +
+            (cls.length ? chips(cls.map(x => esc(x[0]) + ' ' + fmt(x[1]))) : '—') + '</div>';
+        if (s.kind === 'ip' || s.kind === 'ip_local') {
+            h += '<div class="lt-dt-line"><span class="lt-dt-k">候选账号</span>' +
+                (cand.length
+                    ? chips(cand.map(x => esc(x.name) + '（' + x.min + ' 分钟）'))
+                    : '<span class="lt-dt-mut">此时段没有同款播放器的在线会话，认不出人</span>') + '</div>';
+        }
+        h += '<div class="lt-dt-line lt-dt-note"><span class="lt-dt-k">依据</span>' +
+            esc(s.note || '—') + '</div>';
+        h += '</div>';
+        return '<tr class="lt-row-detail"><td colspan="11">' + h + '</td></tr>';
+    }
+
     function renderBody() {
         const d = ST.data || {};
         let list = (d.suspects || []).slice();
@@ -571,10 +612,13 @@
                 '<td class="lt-num-weak">' + fmt(s.ms_max) + ' ms</td>' +
                 '<td class="lt-num">' + (s.slow ? '<span style="color:#dc2626">' + s.slow + '</span>' : '0') + '</td>' +
                 '<td class="lt-num">' + errCell(s) + '</td>' +
-            '</tr>').join('');
+            '</tr>' + (ST.sel === s.actor ? detailRow(s) : '')).join('');
 
         document.querySelectorAll('#lt-body .lt-row').forEach(tr => {
-            tr.onclick = () => { ST.sel = tr.dataset.actor; renderBody(); };
+            tr.onclick = () => {
+                ST.sel = (ST.sel === tr.dataset.actor) ? null : tr.dataset.actor;
+                renderBody();
+            };
         });
 
         if (list.length > LIMIT) {
