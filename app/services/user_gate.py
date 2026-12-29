@@ -476,7 +476,7 @@ def enforce(bot, cid, platform="tg", force=False, cmd="") -> bool:
             logger.info(
                 f"[强制加群] 门禁发现用户退群，已处置 cid={cid} uid={pres.get('uid')} "
                 f"banned={pres.get('banned')} deleted={pres.get('deleted')}")
-            _notify_admins_leave(bot, cid, pres, source="gate_leave")
+            _notify_group_leave(bot, cid, pres, source="gate_leave")
             _send_blocked_card(bot, cid, platform, username=pres.get("username") or "",
                                purged=pres, missing=res.get("missing"))
         except Exception as e:
@@ -624,7 +624,7 @@ def _sweep_once(bot=None, limit: int = 60):
                                                purged=pres, missing=res.get("missing"))
                         except Exception as e:
                             logger.warning(f"[门禁] 退群提示发送失败 cid={cid}: {e}")
-                        _notify_admins_leave(bot, cid, pres, source="sweep_leave")
+                        _notify_group_leave(bot, cid, pres, source="sweep_leave")
                 except Exception as e:
                     logger.warning(f"[门禁] 巡检退群处置失败 cid={cid}: {e}")
                 continue
@@ -747,20 +747,59 @@ def _remove_binding_rows(cid, b) -> None:
         pass
 
 
-_LEAVE_SOURCE_LABEL = {
-    "chat_member": "群成员实时事件",
-    "bind_check": "绑定后校验未加入",
-    "gate_leave": "门禁校验未加入",
-    "sweep_leave": "后台巡检兜底",
-}
+def _tg_username_of(cid, hint="", b=None) -> str:
+    """取该 TG 用户的公开 @用户名（用于群内退群通知），找不到返回空串。
+
+    优先级：事件携带的 username → tg_bindings.tg_username → 绑定记录内的 tg_username。
+    """
+    u = str(hint or "").strip().lstrip("@")
+    if u:
+        return u
+    try:
+        from app.core.database import query_db
+        r = query_db("SELECT tg_username FROM tg_bindings WHERE chat_id = ?",
+                     (str(cid or "").strip(),), one=True)
+        u = str((dict(r).get("tg_username") if r else "") or "").strip().lstrip("@")
+        if u:
+            return u
+    except Exception:
+        pass
+    try:
+        if isinstance(b, dict):
+            u = str(b.get("tg_username") or "").strip().lstrip("@")
+            if u:
+                return u
+    except Exception:
+        pass
+    return ""
 
 
-def _notify_admins_leave(bot, tg_uid, res=None, source="chat_member",
-                         chat_title="", tg_username="", tg_name="") -> int:
-    """退群联动处置后私聊管理员：告知哪个 TG 用户已退出并删除对应账号。
+def _leave_notice_chat(chat_id="") -> str:
+    """退群通知发到哪里：优先退出的那个群；没有时用指定群组列表里第一个群。"""
+    c = str(chat_id or "").strip()
+    if c.startswith("-"):
+        return c
+    try:
+        from app.services import bot_user as BU
+        chats = [str(cid or "").strip() for _lb, cid in (BU._fj_chat_list() or [])]
+        chats = [x for x in chats if x]
+        for cc in chats:          # 优先负数的群/超级群 ID
+            if cc.startswith("-"):
+                return cc
+        if chats:
+            return chats[0]
+    except Exception:
+        pass
+    return ""
 
-    · 仅当确实发生处置（封禁/删除/解绑）或主动退群事件时通知；
-    · 通知失败只记日志，不影响退群处置结果。
+
+def _notify_group_leave(bot, tg_uid, res=None, chat_id="", source="chat_member",
+                        tg_username="", b=None) -> int:
+    """退群联动后在群内发一条退群通知（不发管理员私聊）。
+
+    隐私要求：通知里**绝不出现 Emby 用户名**。
+    · 找得到 TG @用户名 → 可点击的 @XXX 提及：「用户 @XXX 已退群」；
+    · 找不到 → 不含任何账号信息的通用文案：「有一位用户已退群」。
     """
     if bot is None:
         return 0
@@ -768,47 +807,30 @@ def _notify_admins_leave(bot, tg_uid, res=None, source="chat_member",
         from app.services import bot_user as BU
     except Exception:
         return 0
-    res = dict(res or {}) if isinstance(res, dict) else {}
-    tg = str(tg_uid or "").strip()
-    emby_user = str(res.get("username") or "").strip()
-    uid = str(res.get("uid") or "").strip()
-    banned = bool(res.get("banned"))
-    deleted = bool(res.get("deleted"))
-    errors = [str(x) for x in (res.get("errors") or []) if x]
-    src_label = _LEAVE_SOURCE_LABEL.get(str(source or ""), str(source or "-"))
-
-    lines = ["🚪 <b>用户退群通知</b>", ""]
-    who = f"TG ID：<code>{BU._e(tg)}</code>"
-    if tg_username:
-        who += f"（@{BU._e(str(tg_username).lstrip('@'))}）"
-    lines.append(f"👤 用户 {who}")
-    if tg_name:
-        lines.append(f"🏷 昵称：{BU._e(tg_name)}")
-    if chat_title:
-        lines.append(f"👥 退出群组：<b>{BU._e(chat_title)}</b>")
-    lines.append("")
-    if emby_user or uid:
-        acct = BU._e(emby_user or uid)
-        if emby_user and uid:
-            acct += f"（UID <code>{BU._e(uid)}</code>）"
-        state = "已封禁" if banned else ("封禁失败" if errors else "未封禁")
-        state += " · " + ("已删除" if deleted else ("删除失败" if errors else "未删除"))
-        lines.append(f"🗑 对应账号：<b>{acct}</b>")
-        lines.append(f"📌 处置结果：{state}")
+    target = _leave_notice_chat(chat_id)
+    if not target:
+        logger.info(
+            f"[强制加群] 无可用通知群，跳过退群通知 tg={tg_uid} src={source}")
+        return 0
+    hint = str(tg_username or "").strip()
+    if not hint and isinstance(res, dict):
+        hint = str(res.get("tg_username") or "").strip()
+    uname = _tg_username_of(tg_uid, hint, b)
+    if uname:
+        who = f'<a href="https://t.me/{BU._e(uname)}">@{BU._e(uname)}</a>'
+        text = f"🚪 用户 {who} 已退群"
     else:
-        lines.append("📌 该用户退群时尚未绑定账号，已记录；后续绑定完成时将立即复核。")
-    if errors:
-        lines.append(f"⚠️ 异常：{BU._e('; '.join(errors)[:300])}")
-    if (emby_user or uid) and not (deleted or res.get("purged")):
-        lines.append("⚠️ 自动处置未完全成功，请管理员手动核实并处理该账号。")
-    if res.get("skipped"):
-        lines.append(f"ℹ️ {BU._e(str(res.get('skipped'))[:200])}")
-    lines.append(f"🔎 来源：{BU._e(src_label)}")
-    text = "\n".join(lines)
+        text = "🚪 有一位用户已退群"
+    if isinstance(res, dict) and res.get("deleted"):
+        text += "，其绑定的账号已同步删除。"
+    else:
+        text += "。"
     try:
-        return int(BU._notify_admins(bot, text) or 0)
+        bot.send_message(target, text, platform="tg")
+        return 1
     except Exception as e:
-        logger.warning(f"[强制加群] 退群通知管理员失败 tg={tg}: {e}")
+        logger.warning(
+            f"[强制加群] 退群通知发群失败 chat={target} tg={tg_uid}: {e}")
         return 0
 
 
@@ -830,7 +852,8 @@ def _purge_bound_account(cid, b=None, source="leave", reason="") -> dict:
     uid = str(BU._bget(b, "user_id", "") or "").strip()
     username = str(BU._bget(b, "username", "") or "").strip()
     out = {"uid": uid, "username": username, "banned": False, "deleted": False,
-           "purged": False, "errors": []}
+           "purged": False, "errors": [],
+           "tg_username": str(BU._bget(b, "tg_username", "") or "").strip()}
     if not uid and not username:
         out["errors"].append("missing_account")
         return out
@@ -945,8 +968,8 @@ def on_member_left(bot, tg_uid, chat_id=None, chat_title="", source="chat_member
         f"[强制加群] 已绑定用户退群联动处置 tg={cid} uid={res.get('uid')} "
         f"banned={res.get('banned')} deleted={res.get('deleted')} src={source}")
     # 无论封禁/删除是否成功都要通知管理员：失败时一并附上异常原因，方便手动处理
-    _notify_admins_leave(bot, cid, res, source=source, chat_title=chat_title,
-                         tg_username=tg_username, tg_name=tg_name)
+    _notify_group_leave(bot, cid, res, chat_id=chat_id, source=source,
+                        tg_username=tg_username, b=b)
     return {"action": "purged", "tg": cid, "purged": res}
 
 
@@ -979,7 +1002,7 @@ def on_bind_complete(bot, cid, platform="tg", uid="", username="") -> dict:
         logger.info(
             f"[强制加群] 绑定完成后校验未加入指定群组，已处置 tg={c} uid={res.get('uid')} "
             f"banned={res.get('banned')} deleted={res.get('deleted')}")
-        _notify_admins_leave(bot, c, res, source="bind_check")
+        _notify_group_leave(bot, c, res, source="bind_check")
         return {"checked": True, "state": state, "missing": missing,
                 "purged": True, "result": res}
     if state == "unknown":
