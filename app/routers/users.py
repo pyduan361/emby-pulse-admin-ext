@@ -2565,6 +2565,19 @@ async def api_user_change_password(data: UserPasswordModel, request: Request):
             if not ok_one:
                 pass
         if ok_any:
+            # 改成强密码后必须清掉弱密码宽限标记：否则用户明明已改强密码，到期仍会被自动封禁
+            try:
+                from app.services import weak_pw_guard as _wpg
+                for _u in {str(uid or ""), str(ru.get("EmbyRawId") or "")}:
+                    if _u:
+                        _wpg.clear_weak(_u, "web_panel_password")
+            except Exception:
+                pass
+            try:
+                from app.services import admin_ops as _ao
+                _ao.audit("user_change_password", uname, f"uid={uid} via=web", source="web")
+            except Exception:
+                pass
             return {"status": "success", "message": "密码已修改，下次登录请用新密码"}
         return {"status": "error", "message": f"密码修改失败：{last}"}
     except Exception as e:

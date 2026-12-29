@@ -2571,6 +2571,49 @@ class WeakPwBindingGuardTest(unittest.TestCase):
             AO.reset_password("alice", "Pulse2026!@")
         self.assertEqual(cl.call_count, 1)
 
+    def test_web_panel_change_password_clears_weak_guard(self):
+        # 个人中心自助改密成功后必须清掉弱密码宽限标记，否则强密码也会被到期封禁
+        from app.routers import users as U
+        from app.core import member_scope as MS
+        from app.services import weak_pw_guard as WPG
+        from app.services import admin_ops as AO
+        import asyncio
+
+        class Req:
+            session = {"req_user": {"Id": "canon1", "Name": "alice", "EmbyInstance": 1}}
+            headers = {}
+            client = None
+
+        class Ad:
+            def post(self, path, **kw):
+                r = mock.Mock()
+                r.status_code = 200
+                return r
+
+        with mock.patch.object(U.cfg, "get", side_effect=lambda k, d=None: "http://e1.test" if k == "emby_host" else d), \
+                mock.patch.object(MS, "active", return_value={"which": 1}), \
+                mock.patch.object(U.requests, "post", return_value=mock.Mock(status_code=200)), \
+                mock.patch.object(U, "_member_ids", return_value=[(1, "canon1")]), \
+                mock.patch.object(U, "_adapter", return_value=Ad()), \
+                mock.patch.object(AO, "audit") as aud, \
+                mock.patch.object(WPG, "clear_weak") as cl:
+            out = asyncio.run(U.api_user_change_password(
+                U.UserPasswordModel(old_password="12345678", new_password="Pulse2026!@"), Req()))
+        self.assertEqual(out.get("status"), "success", out)
+        self.assertIn(("canon1", "web_panel_password"), [c[0] for c in cl.call_args_list])
+        self.assertEqual(aud.call_args[0][0], "user_change_password")
+
+        # 旧密码错误时不能清标记
+        with mock.patch.object(U.cfg, "get", side_effect=lambda k, d=None: "http://e1.test" if k == "emby_host" else d), \
+                mock.patch.object(MS, "active", return_value={"which": 1}), \
+                mock.patch.object(U.em, "emby2_configured", return_value=False), \
+                mock.patch.object(U.requests, "post", return_value=mock.Mock(status_code=401)), \
+                mock.patch.object(WPG, "clear_weak") as cl2:
+            out2 = asyncio.run(U.api_user_change_password(
+                U.UserPasswordModel(old_password="wrong-old", new_password="Pulse2026!@"), Req()))
+        self.assertEqual(out2.get("status"), "error")
+        self.assertEqual(cl2.call_count, 0)
+
 
 class UnlimtedQuotaNoCostTest(unittest.TestCase):
     """无限求片额度用户提交求片不消耗茉莉币；非无限用户仍按原规则扣费。"""
@@ -6326,6 +6369,45 @@ class MultiEmbyLoginTest(unittest.TestCase):
         self.assertEqual(ru.get("EmbyInstance"), 2)
         self.assertEqual(ru.get("Id"), "e1_alice", "第二台登录应归一到面板规范主键，权益才查得到")
         self.assertEqual(ru.get("EmbyRawId"), "e2_alice")
+
+    def test_login_on_second_emby_clears_weak_guard_with_canonical_uid(self):
+        # 追新台登录：弱密码记录按常规台规范 Id 存，清标记必须用 canon_uid（并顺带清原始 Id）
+        from app.routers import auth as A
+        from app.schemas.models import LoginModel
+        from app.core import emby_multi as em
+        from app.services import weak_pw_guard as WPG
+        import asyncio
+        self.emby.add(1, "alice", uid="e1_alice")
+        self.emby.add(2, "alice", uid="e2_alice")
+        self.db.conn.execute(
+            "INSERT INTO users_meta (user_id, expire_date, created_at, points, req_quota) "
+            "VALUES ('e1_alice', '2027-01-01', '2026-01-01T10:00:00', 8, -1)")
+        self.db.conn.commit()
+
+        class Req:
+            session = {}
+            headers = {}
+            client = None
+        req = Req()
+        with self._ctx(), \
+                mock.patch.object(em, "query_db", side_effect=self.db.q), \
+                mock.patch.object(A.guard, "is_locked", return_value=(False, 0)), \
+                mock.patch.object(A.guard, "record_success"), \
+                mock.patch.object(A.guard, "record_failure"), \
+                mock.patch.object(WPG, "clear_weak") as cl:
+            em._save_link("alice", emby1_id="e1_alice", emby2_id="e2_alice", primary_id="e1_alice")
+            def _post(url, **kw):
+                if "e1.test" in url:
+                    return _FakeEmby._resp(401, {})
+                return _FakeEmby._resp(200, {"User": {"Id": "e2_alice", "Name": "alice",
+                                                     "Policy": {"IsAdministrator": False}}})
+            with mock.patch.object(A.requests, "post", side_effect=_post):
+                out = asyncio.run(A.api_login(LoginModel(username="alice", password="Pulse2026!"), req))
+        body = _json.loads(out.body.decode("utf-8"))
+        self.assertEqual(body["status"], "success", body)
+        called = [c[0][0] for c in cl.call_args_list]
+        self.assertIn("e1_alice", called, "必须用规范主键清弱密码标记")
+        self.assertIn("e2_alice", called, "原始 Id 也要顺带清掉")
 
     def test_canonical_uid_resolves_by_name_and_raw_id(self):
         from app.core import emby_multi as em

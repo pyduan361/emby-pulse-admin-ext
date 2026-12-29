@@ -420,11 +420,14 @@ async def api_login(data: LoginModel, request: Request):
                     pass
                 guard.record_success(request, data.username)
                 # 登录拿到的是明文密码：若已是强密码，顺手清掉弱密码宽限记录（例如在别处改过了）
+                # 弱密码记录按规范主键（常规台 Id）存，追新台登录的原始 Id 也要一起清，避免漏清
                 try:
                     ok_pw, _why = check_password(data.password, uname)
                     if ok_pw:
                         from app.services import weak_pw_guard as _wpg
-                        _wpg.clear_weak(uid, "web_login_strong")
+                        _wpg.clear_weak(canon_uid or uid, "web_login_strong")
+                        if uid and str(uid) != str(canon_uid):
+                            _wpg.clear_weak(uid, "web_login_strong")
                 except Exception:
                     pass
                 return JSONResponse(content={
