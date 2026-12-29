@@ -3415,11 +3415,12 @@ class NotificationBot:
             return False
         return False
 
-    def send_private(self, chat_id, text, parse_mode="HTML") -> bool:
+    def send_private(self, chat_id, text, parse_mode="HTML", reply_markup=None) -> bool:
         """给单个用户私聊，返回 Telegram 是否真的收下了。
 
         send_message 是为群发设计的，内部把异常全吞了，判断不了成败；
-        追剧提醒要据此决定「记不记已通知」，所以单独走一个能回报结果的出口。
+        追剧提醒 / 退群宽限提醒要据此决定「记不记已通知」，所以单独走一个能回报结果的出口。
+        reply_markup 可选（例如退群提醒里的「加入群组 / 我已加入，验证」按钮）。
         """
         token = cfg.get("tg_bot_token")
         cid = str(chat_id or "").strip()
@@ -3427,10 +3428,13 @@ class NotificationBot:
             return False
         try:
             bot_user._tg_rate_acquire()
+            payload = {"chat_id": cid, "text": text, "parse_mode": parse_mode,
+                       "disable_web_page_preview": True}
+            if reply_markup:
+                payload["reply_markup"] = reply_markup
             r = requests.post(
                 f"https://api.telegram.org/bot{token}/sendMessage",
-                json={"chat_id": cid, "text": text, "parse_mode": parse_mode,
-                      "disable_web_page_preview": True},
+                json=payload,
                 proxies=self._get_proxies(), timeout=12)
             data = r.json() if r.content else {}
             if not data.get("ok"):
@@ -3570,17 +3574,32 @@ class NotificationBot:
         new_st = str(new.get("status") or "").lower()
         left = new_st in ("left", "kicked") or (
             new_st == "restricted" and new.get("is_member") is False)
-        if not left:
-            return None
         was_in = old_st in ("member", "administrator", "creator") or (
             old_st == "restricted" and bool(old.get("is_member")))
-        if not was_in:
+        joined = new_st in ("member", "administrator", "creator") or (
+            new_st == "restricted" and bool(new.get("is_member")))
+        was_out = old_st in ("left", "kicked") or (
+            old_st == "restricted" and not old.get("is_member"))
+        if not left and not (joined and was_out):
             return None
         user = new.get("user") or old.get("user") or upd.get("from") or {}
         if not isinstance(user, dict) or user.get("is_bot"):
             return None
         uid = user.get("id")
         if uid is None:
+            return None
+        if joined and was_out and not left:
+            # 重新加入指定群组/频道：取消退群宽限期内的待删除状态（仅存在待处理记录时生效）
+            try:
+                from app.services import user_gate as _ug
+                return _ug.on_member_joined(
+                    self, str(uid), chat_id=chat_id,
+                    chat_title=str(chat.get("title") or ""), source="chat_member")
+            except Exception as e:
+                logger.warning(
+                    f"[强制加群] 处理重新入群事件失败 uid={uid} chat={chat_id}: {_safe_err(e)}")
+                return None
+        if not left or not was_in:
             return None
         try:
             from app.services import user_gate as _ug
@@ -4931,9 +4950,9 @@ class EmbyPulseOrchestrator:
     def send_message(self, chat_id, text, parse_mode="HTML", reply_markup=None, platform="all", token=None):
         self.notifier.send_message(chat_id, text, parse_mode, reply_markup, platform, token)
 
-    def send_private(self, chat_id, text, parse_mode="HTML") -> bool:
-        """给单个用户私聊并回报成败（追剧提醒要据此决定是否记账）。"""
-        return self.notifier.send_private(chat_id, text, parse_mode)
+    def send_private(self, chat_id, text, parse_mode="HTML", reply_markup=None) -> bool:
+        """给单个用户私聊并回报成败（追剧提醒 / 退群宽限提醒据此决定是否记账）。"""
+        return self.notifier.send_private(chat_id, text, parse_mode, reply_markup)
 
     def send_photo(self, chat_id, photo_io, caption, parse_mode="HTML", reply_markup=None, platform="all", wecom_photo_io=None):
         self.notifier.send_photo(chat_id, photo_io, caption, parse_mode, reply_markup, platform, wecom_photo_io)

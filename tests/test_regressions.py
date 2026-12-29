@@ -13004,7 +13004,7 @@ class UserGateTest(unittest.TestCase):
     def setUp(self):
         from app.core.database import query_db
         from app.services import bot_user as B
-        for sql in ("DELETE FROM user_gate", "DELETE FROM tg_bindings"):
+        for sql in ("DELETE FROM user_gate", "DELETE FROM tg_bindings", "DELETE FROM leave_grace"):
             try:
                 query_db(sql)
             except Exception:
@@ -13181,9 +13181,10 @@ class UserGateTest(unittest.TestCase):
             self.assertFalse(B._require_join(self.bot, "1001", "tg"))
             self.assertFalse(B._require_join(self.bot, "1001", "tg"))
         texts = [c[0][1] for c in self.bot.send_message.call_args_list]
-        self.assertEqual(len(texts), 2)
-        self.assertIn("尚未加入", texts[0])
-        self.assertIn("尚未设置安全码", texts[1])
+        self.assertGreaterEqual(len(texts), 2)
+        self.assertTrue(any("尚未加入" in t or "重新加入" in t for t in texts))
+        self.assertTrue(any("尚未设置安全码" in t for t in texts))
+        self.assertTrue(any("已重新加入指定群组" in t or "账号保留" in t for t in texts))
 
     # ---------- 6. 暂停期间的白名单 / 管理员 / 平台豁免 ----------
     def test_bypass_commands_allowed_while_paused(self):
@@ -13277,11 +13278,14 @@ class UserGateTest(unittest.TestCase):
         self.assertEqual(meta["remark"], "重要备注")
 
 class ForceJoinLeavePurgeTest(unittest.TestCase):
-    """退群联动：已绑定用户退群自动封禁并删除账号 + 解绑 + 提示未加入指定群组；
-    未绑定用户退群暂不处理，绑定完成时再校验并按同样规则处置；已加入用户保持正常。"""
+    """退群联动（3 天宽限期）：已绑定用户退群不立即删号，先私聊提醒 3 天内重新加入；
+    期间重新加入自动取消删除并清理状态；逾期仍未加入才封禁并删除账号；未绑定用户退群
+    暂不处理，绑定完成时仍未加入则同样进入宽限期提醒；重复触发不重复提醒/不延长；
+    提醒或删除失败均可恢复重试；查询失败绝不误删。"""
 
     CHATS = [["茉莉emby", "4362551388"], ["茉莉众筹频道", "4264678058"]]
     LINKS = {"4362551388": "https://t.me/mlhemby", "4264678058": "https://t.me/mlzcpd"}
+    GRACE_SECONDS = 72 * 3600
 
     def setUp(self):
         from app.core.database import query_db
@@ -13289,7 +13293,8 @@ class ForceJoinLeavePurgeTest(unittest.TestCase):
         from app.services import risk_service as RS, admin_ops as AO
         B.ensure_bind_schema()
         G.ensure_schema()
-        for sql in ("DELETE FROM user_gate", "DELETE FROM tg_bindings"):
+        G.ensure_grace_schema()
+        for sql in ("DELETE FROM user_gate", "DELETE FROM tg_bindings", "DELETE FROM leave_grace"):
             try:
                 query_db(sql)
             except Exception:
@@ -13298,23 +13303,32 @@ class ForceJoinLeavePurgeTest(unittest.TestCase):
         self.B = B
         self.G = G
         self.bot = mock.MagicMock()
+        self.bot.send_private.return_value = True
         self.banned = []
         self.deleted = []
+        self.fail_ban = False
+        self.fail_delete = False
         self._binds = {}
+        self._clock = [1700000000.0]
         p1 = mock.patch.object(RS, "ban_user", side_effect=self._fake_ban)
         p2 = mock.patch.object(AO, "delete_user", side_effect=self._fake_del)
         p3 = mock.patch.object(AO, "audit", return_value=None)
         p4 = mock.patch.object(B, "get_binding", side_effect=lambda c: self._binds.get(str(c)))
-        for p in (p1, p2, p3, p4):
+        p5 = mock.patch.object(G, "_now_ts", side_effect=lambda: self._clock[0])
+        for p in (p1, p2, p3, p4, p5):
             p.start()
             self.addCleanup(p.stop)
 
     # ---------- 桩 ----------
     def _fake_ban(self, uid):
+        if self.fail_ban:
+            return False
         self.banned.append(str(uid))
         return True
 
     def _fake_del(self, key):
+        if self.fail_delete:
+            raise Exception("删除失败")
         self.deleted.append(str(key))
         return {"name": str(key)}
 
@@ -13322,7 +13336,7 @@ class ForceJoinLeavePurgeTest(unittest.TestCase):
         vals = {"force_join_enable": enabled, "force_join_chats": self.CHATS,
                 "force_join_links": self.LINKS, "gate_require_safecode": True,
                 "gate_admin_exempt": True, "gate_notice_cooldown": 60,
-                "gate_sweep_interval": 600}
+                "gate_sweep_interval": 600, "gate_leave_grace_hours": 72}
         from app.core.config import cfg as CFG
         return mock.patch.object(CFG, "get", side_effect=lambda k, d=None: vals.get(k, d))
 
@@ -13354,36 +13368,76 @@ class ForceJoinLeavePurgeTest(unittest.TestCase):
             r = query_db("SELECT COUNT(*) c FROM tg_bindings WHERE chat_id = ?", (str(cid),), one=True)
         return int(r["c"] if r else 0)
 
-    # ---------- 已绑定退群：封禁 + 删除 + 解绑 + 提示 ----------
-    def test_bound_user_leave_purges_account_binding_and_prompts(self):
-        from app.services import bot_user as B
-        self._seed_binding("1001", "U1", "alice")
-        with self._cfg(), mock.patch.object(B, "_is_admin", return_value=False), \
-                mock.patch.object(B, "_fj_chat_info", return_value={}):
-            res = self.G.on_member_left(
-                self.bot, "1001", chat_id="-1004362551388", chat_title="茉莉emby")
-        self.assertEqual(res.get("action"), "purged")
-        self.assertEqual(self.banned, ["U1"])
-        self.assertEqual(self.deleted, ["U1"])
-        self.assertEqual(self._binding_count("1001"), 0)
-        dms = [c for c in self.bot.send_message.call_args_list if str(c[0][0]) == "1001"]
-        self.assertTrue(dms, "必须私聊提示退群用户")
-        text = dms[0][0][1]
-        self.assertIn("未加入指定群组", text)
-        self.assertIn("alice", text)
-        self.assertIn("封禁并删除", text)
-        self.assertIn("茉莉emby", text)
-        kb = dms[0][1]["reply_markup"]
-        flat = [b for row in kb["inline_keyboard"] for b in row]
-        self.assertTrue(any(b.get("callback_data") == "u_fj_check" for b in flat))
+    def _grace(self, cid):
+        return self.G._grace_row(str(cid)) or {}
 
-        # 处置后继续使用 Bot：门禁按「未加入指定群组」拦截
+    def _dms(self):
+        return list(self.bot.send_private.call_args_list)
+
+    def _leave(self, cid="1001", chat_id="-1004362551388", title="茉莉emby", info=None, **kw):
+        from app.services import bot_user as B
+        with self._cfg(), mock.patch.object(B, "_is_admin", return_value=False), \
+                mock.patch.object(B, "_fj_chat_info",
+                                  side_effect=info if info else (lambda raw: {})):
+            return self.G.on_member_left(self.bot, cid, chat_id=chat_id, chat_title=title, **kw)
+
+    # ---------- 1. 退群进入宽限期：只提醒不删号 ----------
+    def test_bound_user_leave_starts_grace_and_reminds_without_deleting(self):
+        from app.services import bot_user as B
+        self._seed_binding("1001", "U1", "emby_secret", tg_username=None)
+        info = lambda raw: {"title": "茉莉emby" if str(raw) == "4362551388" else "茉莉众筹频道",
+                            "url": self.LINKS.get(str(raw), "")}
+        res = self._leave("1001", tg_username="alice_tg", info=info)
+        self.assertEqual(res.get("action"), "grace")
+        self.assertEqual(self.banned, [], "退群不得立即封禁")
+        self.assertEqual(self.deleted, [], "退群不得立即删除账号")
+        self.assertEqual(self._binding_count("1001"), 1)
+        g = self._grace("1001")
+        self.assertEqual(g.get("status"), "pending")
+        self.assertAlmostEqual(float(g.get("deadline_ts")), self._clock[0] + self.GRACE_SECONDS, places=2)
+        self.assertGreater(float(g.get("reminded_at") or 0), 0)
+        self.assertEqual(int(g.get("remind_tries")), 1)
+        # 私聊提醒
+        dms = self._dms()
+        self.assertEqual(len(dms), 1, "首次退群应私聊提醒一次")
+        self.assertEqual(str(dms[0][0][0]), "1001")
+        text = dms[0][0][1]
+        self.assertIn("退群提醒", text)
+        self.assertIn("3 天内重新加入", text)
+        self.assertIn("茉莉emby", text)
+        self.assertIn(self.G._fmt_ts(self._clock[0] + self.GRACE_SECONDS), text)
+        self.assertNotIn("emby_secret", text, "提醒不需要暴露 Emby 用户名")
+        kb = dms[0][1].get("reply_markup") or {}
+        flat = [b for row in kb.get("inline_keyboard", []) for b in row]
+        self.assertTrue(any(b.get("callback_data") == "u_fj_check" for b in flat))
+        self.assertTrue(any(b.get("url") == "https://t.me/mlhemby" for b in flat))
+        self.assertTrue(any(b.get("url") == "https://t.me/mlzcpd" for b in flat))
+        # 群内退群通知：只说明已退群，不提前说已删除、不泄露 Emby 用户名
+        self.assertEqual(self.bot.send_message.call_args[0][0], "-1004362551388")
+        gmsg = self.bot.send_message.call_args[0][1]
+        self.assertIn('<a href="https://t.me/alice_tg">@alice_tg</a>', gmsg)
+        self.assertIn("已退群", gmsg)
+        self.assertNotIn("已同步删除", gmsg, "宽限期内不能声称已删除")
+        self.assertNotIn("emby_secret", gmsg)
+
+    def test_gate_still_blocks_during_grace_and_shows_deadline(self):
+        from app.services import bot_user as B
+        self._seed_binding("1001", "U1", "emby_secret")
+        self._leave("1001")
         self.bot.reset_mock()
+        self.bot.send_private.return_value = True
         with self._cfg(), mock.patch.object(B, "_is_admin", return_value=False), \
                 mock.patch.object(B, "_fj_check3", return_value=("not_joined", [("茉莉emby", "4362551388")], "")), \
+                mock.patch.object(B, "_sec_get", return_value={"hash": "x"}), \
                 mock.patch.object(B, "_fj_chat_info", return_value={}):
-            self.assertFalse(B._require_join(self.bot, "1001", "tg", cmd="latest"))
-        self.assertIn("未加入指定群组", self.bot.send_message.call_args[0][1])
+            self.assertFalse(B._require_join(self.bot, "1001", "tg"))
+        # 宽限期内不删号，但也不能继续用 Bot
+        self.assertEqual(self.banned, [])
+        self.assertEqual(self.deleted, [])
+        self.assertEqual(self._binding_count("1001"), 1)
+        texts = [c[0][1] for c in self.bot.send_message.call_args_list]
+        self.assertTrue(texts, "宽限期内操作应被提示")
+        self.assertTrue(any("未加入指定群组" in t or "退群提醒" in t for t in texts))
 
     def test_non_required_chat_leave_is_ignored(self):
         self._seed_binding("1001", "U1", "alice")
@@ -13394,9 +13448,11 @@ class ForceJoinLeavePurgeTest(unittest.TestCase):
         self.assertEqual(self.banned, [])
         self.assertEqual(self.deleted, [])
         self.assertEqual(self._binding_count("1001"), 1)
+        self.assertEqual(self._grace("1001"), {})
         self.bot.send_message.assert_not_called()
+        self.bot.send_private.assert_not_called()
 
-    def test_disabled_or_admin_exempt_does_not_purge(self):
+    def test_disabled_or_admin_exempt_does_not_start_grace_or_delete(self):
         from app.services import bot_user as B
         self._seed_binding("1001", "U1", "alice")
         with self._cfg(enabled=False):
@@ -13406,9 +13462,270 @@ class ForceJoinLeavePurgeTest(unittest.TestCase):
         self.assertEqual(self.banned, [])
         self.assertEqual(self.deleted, [])
         self.assertEqual(self._binding_count("1001"), 1)
+        self.assertEqual(self._grace("1001"), {})
 
-    # ---------- 未绑定退群：不立即处理；绑定完成时校验并处置 ----------
-    def test_unbound_user_leave_not_handled_until_bind_check(self):
+    # ---------- 2. 重新加入：取消删除、清理状态 ----------
+    def test_rejoin_within_grace_cancels_delete_and_clears_state(self):
+        from app.services import bot_user as B
+        self._seed_binding("1001", "U1", "emby_secret")
+        self._leave("1001")
+        self.assertEqual(self._grace("1001").get("status"), "pending")
+        self.bot.reset_mock()
+        self.bot.send_private.return_value = True
+        with self._cfg(), mock.patch.object(B, "_fj_check3", return_value=("joined", [], "")):
+            out = self.G.on_member_joined(self.bot, "1001", chat_id="-1004362551388", chat_title="茉莉emby")
+        self.assertEqual(out.get("action"), "resolved")
+        g = self._grace("1001")
+        self.assertEqual(g.get("status"), "resolved")
+        self.assertEqual(g.get("resolved_reason"), "rejoined")
+        self.assertEqual(self._binding_count("1001"), 1)
+        self.assertEqual(self.banned, [])
+        self.assertEqual(self.deleted, [])
+        dms = self._dms()
+        self.assertEqual(len(dms), 1)
+        self.assertIn("账号保留", dms[0][0][1])
+        # 过了原截止时间也不会再被删，且不再重复处理/通知
+        self._clock[0] += self.GRACE_SECONDS + 3600
+        with self._cfg(), mock.patch.object(B, "_fj_check3", return_value=("not_joined", [("茉莉emby", "4362551388")], "")):
+            stat = self.G._process_grace_once(self.bot)
+        self.assertEqual(stat.get("expired", 0), 0)
+        self.assertEqual(stat.get("checked", 0), 0)
+        self.assertEqual(self.banned, [])
+        self.assertEqual(self.deleted, [])
+        self.assertEqual(self._binding_count("1001"), 1)
+
+    def test_rejoin_detected_by_gate_clears_grace(self):
+        from app.services import bot_user as B
+        self._seed_binding("1001", "U1", "emby_secret")
+        self._leave("1001")
+        self.bot.reset_mock()
+        self.bot.send_private.return_value = True
+        with self._cfg(), mock.patch.object(B, "_is_admin", return_value=False), \
+                mock.patch.object(B, "_fj_check3", return_value=("joined", [], "")), \
+                mock.patch.object(B, "_sec_get", return_value={"hash": "x"}), \
+                mock.patch.object(B, "_fj_chat_info", return_value={}):
+            self.assertTrue(B._require_join(self.bot, "1001", "tg"))
+        g = self._grace("1001")
+        self.assertEqual(g.get("status"), "resolved")
+        self.assertEqual(g.get("resolved_reason"), "rejoined")
+        self.assertEqual(self.banned, [])
+        self.assertEqual(self.deleted, [])
+        self.assertEqual(self._binding_count("1001"), 1)
+
+    def test_join_only_one_of_required_chats_keeps_grace_pending(self):
+        from app.services import bot_user as B
+        self._seed_binding("1001", "U1", "alice")
+        self._leave("1001")
+        deadline0 = self._grace("1001").get("deadline_ts")
+        self.bot.reset_mock()
+        self.bot.send_private.return_value = True
+        with self._cfg(), mock.patch.object(B, "_fj_check3",
+                return_value=("not_joined", [("茉莉众筹频道", "4264678058")], "")):
+            out = self.G.on_member_joined(self.bot, "1001", chat_id="-1004362551388")
+        self.assertEqual(out.get("action"), "still_missing")
+        g = self._grace("1001")
+        self.assertEqual(g.get("status"), "pending")
+        self.assertEqual(g.get("deadline_ts"), deadline0, "重复触发不能延长/重置期限")
+        self.bot.send_private.assert_not_called()
+        self.assertFalse(self.banned)
+        self.assertFalse(self.deleted)
+
+    def test_new_leave_after_resolved_starts_new_grace_episode(self):
+        from app.services import bot_user as B
+        self._seed_binding("1001", "U1", "alice")
+        self._leave("1001")
+        with self._cfg(), mock.patch.object(B, "_fj_check3", return_value=("joined", [], "")):
+            self.G.on_member_joined(self.bot, "1001", chat_id="-1004362551388")
+        self._clock[0] += 5000
+        self.bot.reset_mock()
+        self.bot.send_private.return_value = True
+        res = self._leave("1001")
+        self.assertEqual(res.get("action"), "grace")
+        g = self._grace("1001")
+        self.assertEqual(g.get("status"), "pending")
+        self.assertAlmostEqual(float(g.get("deadline_ts")), self._clock[0] + self.GRACE_SECONDS, places=2)
+        self.assertEqual(len(self._dms()), 1, "新一轮退群应重新提醒")
+        self.assertEqual(self.banned, [])
+        self.assertEqual(self.deleted, [])
+
+    # ---------- 3. 逾期：仍未加入才删号，且只删一次 ----------
+    def test_expiry_still_not_joined_purges_once(self):
+        from app.services import bot_user as B
+        self._seed_binding("1001", "U1", "emby_secret")
+        self._leave("1001")
+        self._clock[0] += self.GRACE_SECONDS + 1
+        self.bot.reset_mock()
+        self.bot.send_private.return_value = True
+        with self._cfg(), mock.patch.object(B, "_fj_chat_info", return_value={}), \
+                mock.patch.object(B, "_fj_check3", return_value=("not_joined", [("茉莉emby", "4362551388")], "")):
+            stat = self.G._process_grace_once(self.bot)
+        self.assertEqual(stat.get("expired"), 1)
+        self.assertEqual(self.banned, ["U1"])
+        self.assertEqual(self.deleted, ["U1"])
+        self.assertEqual(self._binding_count("1001"), 0)
+        g = self._grace("1001")
+        self.assertEqual(g.get("status"), "expired")
+        self.assertEqual(g.get("resolved_reason"), "deadline")
+        dms = self._dms()
+        self.assertEqual(len(dms), 1, "删除后应私聊告知用户")
+        self.assertIn("逾期未重新加入", dms[0][0][1])
+        self.assertNotIn("emby_secret", dms[0][0][1])
+        # 再次巡检不会重复删除/重复通知
+        with self._cfg(), mock.patch.object(B, "_fj_check3", return_value=("not_joined", [("茉莉emby", "4362551388")], "")):
+            stat2 = self.G._process_grace_once(self.bot)
+        self.assertEqual(stat2.get("checked"), 0)
+        self.assertEqual(self.banned, ["U1"])
+        self.assertEqual(self.deleted, ["U1"])
+        self.assertEqual(len(self._dms()), 1)
+
+    def test_expiry_with_rejoined_membership_does_not_delete(self):
+        from app.services import bot_user as B
+        self._seed_binding("1001", "U1", "alice")
+        self._leave("1001")
+        self._clock[0] += self.GRACE_SECONDS + 1
+        with self._cfg(), mock.patch.object(B, "_fj_check3", return_value=("joined", [], "")):
+            stat = self.G._process_grace_once(self.bot)
+        self.assertEqual(stat.get("resolved"), 1)
+        self.assertEqual(stat.get("expired"), 0)
+        self.assertEqual(self.banned, [])
+        self.assertEqual(self.deleted, [])
+        self.assertEqual(self._binding_count("1001"), 1)
+        g = self._grace("1001")
+        self.assertEqual(g.get("status"), "resolved")
+        self.assertEqual(g.get("resolved_reason"), "rejoined")
+
+    def test_expiry_membership_unknown_does_not_delete_and_retries(self):
+        from app.services import bot_user as B
+        self._seed_binding("1001", "U1", "alice")
+        self._leave("1001")
+        self._clock[0] += self.GRACE_SECONDS + 1
+        with self._cfg(), mock.patch.object(B, "_fj_check3", return_value=("unknown", [], "net:Timeout")):
+            stat = self.G._process_grace_once(self.bot)
+        self.assertEqual(stat.get("unknown"), 1)
+        self.assertEqual(stat.get("expired"), 0)
+        self.assertEqual(self.banned, [])
+        self.assertEqual(self.deleted, [])
+        self.assertEqual(self._binding_count("1001"), 1)
+        g = self._grace("1001")
+        self.assertEqual(g.get("status"), "pending")
+        self.assertIn("check:", str(g.get("last_error")))
+        # 网络恢复后确认仍未加入 → 正常补删
+        with self._cfg(), mock.patch.object(B, "_fj_check3", return_value=("not_joined", [("茉莉emby", "4362551388")], "")):
+            stat2 = self.G._process_grace_once(self.bot)
+        self.assertEqual(stat2.get("expired"), 1)
+        self.assertEqual(self.deleted, ["U1"])
+        self.assertEqual(self._binding_count("1001"), 0)
+
+    def test_purge_failure_rolls_back_keeps_binding_and_retries(self):
+        from app.services import bot_user as B
+        self._seed_binding("1001", "U1", "alice")
+        self._leave("1001")
+        self._clock[0] += self.GRACE_SECONDS + 1
+        self.fail_delete = True
+        with self._cfg(), mock.patch.object(B, "_fj_check3", return_value=("not_joined", [("茉莉emby", "4362551388")], "")):
+            stat = self.G._process_grace_once(self.bot)
+        self.assertEqual(stat.get("failed"), 1)
+        self.assertEqual(stat.get("expired"), 0)
+        self.assertEqual(self.deleted, [])
+        self.assertEqual(self._binding_count("1001"), 1, "删除失败必须保留绑定以便重试")
+        g = self._grace("1001")
+        self.assertEqual(g.get("status"), "pending")
+        self.assertIn("删除失败", str(g.get("last_error")))
+        # 下次巡检重试成功
+        self.fail_delete = False
+        with self._cfg(), mock.patch.object(B, "_fj_check3", return_value=("not_joined", [("茉莉emby", "4362551388")], "")):
+            stat2 = self.G._process_grace_once(self.bot)
+        self.assertEqual(stat2.get("expired"), 1)
+        self.assertEqual(self.deleted, ["U1"])
+        self.assertEqual(self._binding_count("1001"), 0)
+        self.assertEqual(self._grace("1001").get("status"), "expired")
+
+    def test_stuck_expiring_record_is_recovered(self):
+        from app.core.database import query_db
+        from app.services import bot_user as B
+        self._seed_binding("1001", "U1", "alice")
+        self._leave("1001")
+        query_db("UPDATE leave_grace SET status = 'expiring', deadline_ts = ? WHERE chat_id = ?",
+                 (self._clock[0] - 10, "1001"))
+        with self._cfg(), mock.patch.object(B, "_fj_check3", return_value=("not_joined", [("茉莉emby", "4362551388")], "")):
+            stat = self.G._process_grace_once(self.bot)
+        self.assertEqual(stat.get("expired"), 1)
+        self.assertEqual(self.deleted, ["U1"])
+        self.assertEqual(self._binding_count("1001"), 0)
+        self.assertEqual(self._grace("1001").get("status"), "expired")
+
+    def test_expiry_with_binding_gone_resolves_without_delete(self):
+        from app.core.database import query_db
+        from app.services import bot_user as B
+        self._seed_binding("1001", "U1", "alice")
+        self._leave("1001")
+        query_db("DELETE FROM tg_bindings WHERE chat_id = ?", ("1001",))
+        self._binds.pop("1001", None)
+        self._clock[0] += self.GRACE_SECONDS + 1
+        with self._cfg(), mock.patch.object(B, "_fj_check3", return_value=("not_joined", [], "")):
+            stat = self.G._process_grace_once(self.bot)
+        self.assertEqual(stat.get("resolved"), 1)
+        self.assertEqual(self.banned, [])
+        self.assertEqual(self.deleted, [])
+        g = self._grace("1001")
+        self.assertEqual(g.get("status"), "resolved")
+        self.assertEqual(g.get("resolved_reason"), "no_binding")
+
+    # ---------- 4. 重复触发 / 提醒失败恢复 ----------
+    def test_duplicate_leave_does_not_reset_deadline_or_resend_reminder(self):
+        self._seed_binding("1001", "U1", "alice")
+        self._leave("1001")
+        g0 = self._grace("1001")
+        self.assertEqual(len(self._dms()), 1)
+        self.assertEqual(self.bot.send_message.call_count, 1)
+        self._clock[0] += 3600
+        res = self._leave("1001")
+        self.assertEqual(res.get("action"), "grace")
+        self.assertEqual(res.get("grace", {}).get("action"), "grace_pending")
+        g1 = self._grace("1001")
+        self.assertEqual(g1.get("deadline_ts"), g0.get("deadline_ts"), "重复触发不得延长截止时间")
+        self.assertEqual(g1.get("reminded_at"), g0.get("reminded_at"))
+        self.assertEqual(len(self._dms()), 1, "重复触发不得重复私聊提醒")
+        self.assertEqual(self.bot.send_message.call_count, 1, "重复触发不得重复群通知")
+        self.assertEqual(self.banned, [])
+        self.assertEqual(self.deleted, [])
+
+    def test_reminder_failure_is_retried_then_recorded_once(self):
+        from app.services import bot_user as B
+        self._seed_binding("1001", "U1", "alice")
+        self.bot.send_private.return_value = False
+        self._leave("1001")
+        g = self._grace("1001")
+        self.assertEqual(g.get("status"), "pending")
+        self.assertAlmostEqual(float(g.get("reminded_at") or 0), 0.0)
+        self.assertEqual(int(g.get("remind_tries")), 1)
+        self.assertEqual(g.get("last_error"), "remind_failed")
+        self.assertEqual(self.banned, [])
+        self.assertEqual(self.deleted, [])
+        self.assertEqual(len(self._dms()), 1)
+        # 仍失败：继续重试且不删号
+        with self._cfg(), mock.patch.object(B, "_fj_check3", return_value=("not_joined", [], "")):
+            stat = self.G._process_grace_once(self.bot)
+        self.assertEqual(stat.get("pending"), 1)
+        self.assertEqual(int(self._grace("1001").get("remind_tries")), 2)
+        self.assertAlmostEqual(float(self._grace("1001").get("reminded_at") or 0), 0.0)
+        # 恢复后补发成功并记账，之后不再重复
+        self.bot.send_private.return_value = True
+        with self._cfg(), mock.patch.object(B, "_fj_check3", return_value=("not_joined", [], "")):
+            stat2 = self.G._process_grace_once(self.bot)
+        self.assertEqual(stat2.get("reminded"), 1)
+        g2 = self._grace("1001")
+        self.assertGreater(float(g2.get("reminded_at") or 0), 0)
+        self.assertEqual(g2.get("last_error"), "")
+        self.assertEqual(int(g2.get("remind_tries")), 3)
+        self.assertEqual(len(self._dms()), 3)
+        with self._cfg(), mock.patch.object(B, "_fj_check3", return_value=("not_joined", [], "")):
+            self.G._process_grace_once(self.bot)
+        self.assertEqual(len(self._dms()), 3, "提醒成功后不得再次发送")
+        self.assertEqual(int(self._grace("1001").get("remind_tries")), 3)
+
+    # ---------- 5. 未绑定退群 → 绑定后校验进宽限 ----------
+    def test_unbound_leave_not_handled_until_bind_then_grace_then_expire(self):
         from app.services import bot_user as B
         with self._cfg():
             res = self.G.on_member_left(
@@ -13416,23 +13733,42 @@ class ForceJoinLeavePurgeTest(unittest.TestCase):
         self.assertEqual(res.get("action"), "unbound_left")
         self.assertEqual(self.banned, [])
         self.assertEqual(self.deleted, [])
+        self.assertEqual(self._grace("1002"), {})
         self.bot.send_message.assert_not_called()
+        self.bot.send_private.assert_not_called()
 
-        # 后续完成绑定：立即校验，仍未加入 → 封禁并删除刚绑定的账号
+        # 后续完成绑定：立即校验，仍未加入 → 进入 3 天宽限期并提醒（不立即删号）
         self._seed_binding("1002", "U2", "bob")
         with self._cfg(), \
                 mock.patch.object(B, "_fj_check3", return_value=("not_joined", [("茉莉emby", "4362551388")], "")), \
                 mock.patch.object(B, "_fj_chat_info", return_value={}):
             out = self.G.on_bind_complete(self.bot, "1002", "tg", uid="U2", username="bob")
-        self.assertTrue(out.get("purged"))
+        self.assertTrue(out.get("grace"))
+        self.assertFalse(out.get("purged"))
+        self.assertEqual(out.get("state"), "not_joined")
+        self.assertEqual(self.banned, [])
+        self.assertEqual(self.deleted, [])
+        self.assertEqual(self._binding_count("1002"), 1)
+        g = self._grace("1002")
+        self.assertEqual(g.get("status"), "pending")
+        self.assertAlmostEqual(float(g.get("deadline_ts")), self._clock[0] + self.GRACE_SECONDS, places=2)
+        dms = self._dms()
+        self.assertEqual(len(dms), 1)
+        self.assertEqual(str(dms[0][0][0]), "1002")
+        self.assertIn("退群提醒", dms[0][0][1])
+        self.assertIn("重新加入", dms[0][0][1])
+        # 绑定校验只提醒用户，不在群里另发退群通知
+        self.bot.send_message.assert_not_called()
+
+        # 绑定 3 天内仍未加入 → 到期删除
+        self._clock[0] += self.GRACE_SECONDS + 1
+        with self._cfg(), mock.patch.object(B, "_fj_chat_info", return_value={}), \
+                mock.patch.object(B, "_fj_check3", return_value=("not_joined", [("茉莉emby", "4362551388")], "")):
+            stat = self.G._process_grace_once(self.bot)
+        self.assertEqual(stat.get("expired"), 1)
         self.assertEqual(self.banned, ["U2"])
         self.assertEqual(self.deleted, ["U2"])
         self.assertEqual(self._binding_count("1002"), 0)
-        dms = [c for c in self.bot.send_message.call_args_list if str(c[0][0]) == "1002"]
-        self.assertTrue(dms)
-        text = dms[0][0][1]
-        self.assertIn("未加入指定群组", text)
-        self.assertIn("bob", text)
 
     def test_bind_when_still_joined_keeps_binding_and_silent(self):
         from app.services import bot_user as B
@@ -13442,12 +13778,14 @@ class ForceJoinLeavePurgeTest(unittest.TestCase):
                 mock.patch.object(B, "_fj_chat_info", return_value={}):
             out = self.G.on_bind_complete(self.bot, "1002", "tg", uid="U2", username="bob")
         self.assertFalse(out.get("purged"))
+        self.assertFalse(out.get("grace"))
         self.assertEqual(self.banned, [])
         self.assertEqual(self.deleted, [])
         self.assertEqual(self._binding_count("1002"), 1)
         self.bot.send_message.assert_not_called()
+        self.bot.send_private.assert_not_called()
 
-    def test_bind_when_membership_unknown_does_not_delete(self):
+    def test_bind_when_membership_unknown_does_not_delete_or_grace(self):
         from app.services import bot_user as B
         self._seed_binding("1002", "U2", "bob")
         with self._cfg(), \
@@ -13455,32 +13793,36 @@ class ForceJoinLeavePurgeTest(unittest.TestCase):
                 mock.patch.object(B, "_fj_chat_info", return_value={}):
             out = self.G.on_bind_complete(self.bot, "1002", "tg", uid="U2", username="bob")
         self.assertFalse(out.get("purged"))
+        self.assertFalse(out.get("grace"))
         self.assertEqual(self.banned, [])
         self.assertEqual(self.deleted, [])
         self.assertEqual(self._binding_count("1002"), 1)
 
-    # ---------- 门禁发现 active→未加入：同样联动处置 ----------
-    def test_gate_transition_active_to_not_joined_purges(self):
+    # ---------- 6. 门禁 / 巡检发现未加入：只进宽限不立即删 ----------
+    def test_gate_transition_active_to_not_joined_starts_grace(self):
         from app.services import bot_user as B
         self._seed_binding("1001", "U1", "alice")
         with self._cfg(), mock.patch.object(B, "_is_admin", return_value=False), \
-                mock.patch.object(B, "_fj_check3", side_effect=[("joined", [], ""), ("not_joined", [("茉莉emby", "4362551388")], "")]), \
+                mock.patch.object(B, "_fj_check3", side_effect=[("joined", [], ""), ("not_joined", [("茉莉emby", "4362551388"), ("茉莉众筹频道", "4264678058")], "")]), \
                 mock.patch.object(B, "_sec_get", return_value={"hash": "x"}), \
                 mock.patch.object(B, "_fj_chat_info", return_value={}):
             self.assertTrue(B._require_join(self.bot, "1001", "tg"))
             self.assertFalse(B._require_join(self.bot, "1001", "tg"))
-        self.assertEqual(self.banned, ["U1"])
-        self.assertEqual(self.deleted, ["U1"])
-        self.assertEqual(self._binding_count("1001"), 0)
-        texts = [c[0][1] for c in self.bot.send_message.call_args_list]
-        self.assertTrue(any("未加入指定群组" in t for t in texts))
+        self.assertEqual(self.banned, [])
+        self.assertEqual(self.deleted, [])
+        self.assertEqual(self._binding_count("1001"), 1)
+        g = self._grace("1001")
+        self.assertEqual(g.get("status"), "pending")
+        dms = self._dms()
+        self.assertEqual(len(dms), 1)
+        self.assertIn("退群提醒", dms[0][0][1])
+        self.assertIn("茉莉emby", dms[0][0][1])
+        self.assertIn("茉莉众筹频道", dms[0][0][1])
 
-    # ---------- 后台巡检发现已绑定但未加入：联动处置 ----------
-    def test_sweep_purges_bound_not_joined_user(self):
+    def test_sweep_bound_not_joined_starts_grace_not_delete(self):
         from app.services import bot_user as B
         from app.core.database import query_db
         self._seed_binding("9001", "U9", "u9")
-        self.G.ensure_schema()
         query_db("INSERT OR REPLACE INTO user_gate (user_id, chat_id, state, pause_reason, "
                  "member_state, created_at, updated_at) VALUES (?,?,?,?,?,?,?)",
                  ("U9", "9001", "active", "none", "joined", "2026-01-01", "2026-01-01"))
@@ -13489,15 +13831,17 @@ class ForceJoinLeavePurgeTest(unittest.TestCase):
                 mock.patch.object(B, "_sec_get", return_value={"hash": "x"}), \
                 mock.patch.object(B, "_fj_chat_info", return_value={}):
             out = self.G._sweep_once(self.bot, limit=20)
-        self.assertGreaterEqual(out.get("purged", 0), 1)
-        self.assertEqual(self.banned, ["U9"])
-        self.assertEqual(self.deleted, ["U9"])
-        self.assertEqual(self._binding_count("9001"), 0)
-        texts = [c[0][1] for c in self.bot.send_message.call_args_list]
-        self.assertTrue(any("未加入指定群组" in t for t in texts))
+        self.assertEqual(out.get("grace_started"), 1)
+        self.assertEqual(out.get("purged"), 0)
+        self.assertEqual(self.banned, [])
+        self.assertEqual(self.deleted, [])
+        self.assertEqual(self._binding_count("9001"), 1)
+        g = self._grace("9001")
+        self.assertEqual(g.get("status"), "pending")
+        self.assertTrue(any("退群提醒" in c[0][1] for c in self._dms()))
 
-    # ---------- chat_member 更新解析 ----------
-    def test_chat_member_update_routes_leave_to_gate(self):
+    # ---------- 7. chat_member 事件解析（退群 / 重新加入） ----------
+    def test_chat_member_update_routes_leave_and_join_to_gate(self):
         from app.services import bot_service as BS
         from app.services import user_gate as G
         b = BS.NotificationBot()
@@ -13505,122 +13849,118 @@ class ForceJoinLeavePurgeTest(unittest.TestCase):
                "old_chat_member": {"status": "member", "user": {"id": 1001}},
                "new_chat_member": {"status": "left", "user": {"id": 1001, "is_bot": False,
                                                               "username": "alice_tg", "first_name": "Alice"}}}
-        with mock.patch.object(G, "on_member_left", return_value={"action": "purged"}) as om:
+        with mock.patch.object(G, "on_member_left", return_value={"action": "grace"}) as om:
             b._handle_chat_member_update(upd)
         om.assert_called_once_with(
             b, "1001", chat_id="-1004362551388", chat_title="茉莉emby", source="chat_member",
             tg_username="alice_tg", tg_name="Alice")
-        # 加入事件 / bot 自身 / 非成员状态不触发
-        with mock.patch.object(G, "on_member_left") as om2:
-            b._handle_chat_member_update({"chat": {"id": -1004362551388},
-                                          "old_chat_member": {"status": "left", "user": {"id": 1001}},
-                                          "new_chat_member": {"status": "member", "user": {"id": 1001}}})
+        join_upd = {"chat": {"id": -1004362551388, "title": "茉莉emby"},
+                    "old_chat_member": {"status": "left", "user": {"id": 1001}},
+                    "new_chat_member": {"status": "member", "user": {"id": 1001, "is_bot": False}}}
+        with mock.patch.object(G, "on_member_joined", return_value={"action": "resolved"}) as oj, \
+                mock.patch.object(G, "on_member_left") as om2:
+            b._handle_chat_member_update(join_upd)
+        oj.assert_called_once_with(
+            b, "1001", chat_id="-1004362551388", chat_title="茉莉emby", source="chat_member")
+        om2.assert_not_called()
+        # bot 自身 / 未变成 left 的更新不触发
+        with mock.patch.object(G, "on_member_left") as om3, \
+                mock.patch.object(G, "on_member_joined") as oj3:
             b._handle_chat_member_update({"chat": {"id": -1004362551388},
                                           "old_chat_member": {"status": "member", "user": {"id": 1, "is_bot": True}},
                                           "new_chat_member": {"status": "left", "user": {"id": 1, "is_bot": True}}})
-        om2.assert_not_called()
+            b._handle_chat_member_update({"chat": {"id": -1004362551388},
+                                          "old_chat_member": {"status": "administrator", "user": {"id": 2}},
+                                          "new_chat_member": {"status": "administrator", "user": {"id": 2}}})
+        om3.assert_not_called()
+        oj3.assert_not_called()
 
-    # ---------- 退群通知：发群内，@tg用户名 可点击，绝不泄露 emby 用户名 ----------
+    # ---------- 8. 群内退群通知：@TG用户名、不泄露 Emby 账号、不提前称已删除 ----------
     def test_leave_posts_group_notice_with_clickable_tg_mention(self):
         from app.services import bot_user as B
         self._seed_binding("49815168", "U9", "emby_secret_user")
-        with self._cfg(), mock.patch.object(B, "_is_admin", return_value=False), \
-                mock.patch.object(B, "_fj_chat_info", return_value={}), \
-                mock.patch.object(B, "_notify_admins") as na:
-            res = self.G.on_member_left(
-                self.bot, "49815168", chat_id="-1004362551388", chat_title="茉莉emby",
-                tg_username="tgsuper", tg_name="Alice")
-        self.assertEqual(res.get("action"), "purged")
+        res = self._leave("49815168", tg_username="tgsuper", tg_name="Alice")
+        self.assertEqual(res.get("action"), "grace")
+        self.assertEqual(self.banned, [])
+        self.assertEqual(self.deleted, [])
+        with mock.patch.object(B, "_notify_admins") as na:
+            self._leave("49815168", tg_username="tgsuper")
         na.assert_not_called()
-        # 通知发到群里（退出的那个群），不是管理员私聊
         self.assertEqual(self.bot.send_message.call_args[0][0], "-1004362551388")
         msg = self.bot.send_message.call_args[0][1]
         self.assertIn('<a href="https://t.me/tgsuper">@tgsuper</a>', msg)
         self.assertIn("已退群", msg)
-        self.assertIn("已同步删除", msg)
+        self.assertNotIn("已同步删除", msg)
         self.assertNotIn("emby_secret_user", msg, "群通知绝不能出现 emby 用户名")
         self.assertNotIn("49815168", msg, "不要把 TG 数字 ID 明文发到群里")
-        # 不能把 emby 用户名塞进任何外发消息
-        for c in self.bot.send_message.call_args_list:
-            if c[0][0] == "-1004362551388":
-                self.assertNotIn("emby_secret_user", c[0][1])
 
     def test_leave_group_notice_uses_bound_tg_username_when_event_has_none(self):
-        from app.services import bot_user as B
         self._seed_binding("49815169", "U10", "emby_secret_user", tg_username="@db_tg_user")
-        with self._cfg(), mock.patch.object(B, "_is_admin", return_value=False), \
-                mock.patch.object(B, "_fj_chat_info", return_value={}):
-            self.G.on_member_left(self.bot, "49815169", chat_id="-1004362551388", chat_title="茉莉emby")
+        self._leave("49815169")
         msg = self.bot.send_message.call_args[0][1]
         self.assertIn('<a href="https://t.me/db_tg_user">@db_tg_user</a>', msg)
         self.assertNotIn("emby_secret_user", msg)
+        self.assertNotIn("已同步删除", msg)
 
     def test_leave_without_tg_username_uses_generic_notice(self):
-        from app.services import bot_user as B
         self._seed_binding("49815170", "U11", "emby_secret_user")
-        with self._cfg(), mock.patch.object(B, "_is_admin", return_value=False), \
-                mock.patch.object(B, "_fj_chat_info", return_value={}):
-            self.G.on_member_left(self.bot, "49815170", chat_id="-1004362551388", chat_title="茉莉emby")
+        self._leave("49815170")
         msg = self.bot.send_message.call_args[0][1]
         self.assertIn("退群", msg)
         self.assertNotIn("@", msg, "拿不到 TG 用户名时不能回退展示任何账号")
         self.assertNotIn("emby_secret_user", msg)
         self.assertNotIn("49815170", msg)
         self.assertNotIn("U11", msg)
+        self.assertNotIn("已同步删除", msg)
 
     def test_unbound_leave_does_not_notify_group(self):
-        from app.services import bot_user as B
-        with self._cfg(), mock.patch.object(B, "_is_admin", return_value=False), \
-                mock.patch.object(B, "_fj_chat_info", return_value={}):
+        with self._cfg():
             res = self.G.on_member_left(
                 self.bot, "2002", chat_id="-1004362551388", chat_title="茉莉emby")
         self.assertEqual(res.get("action"), "unbound_left")
         self.assertEqual(self.bot.send_message.call_count, 0, "未绑定用户退群不做处置，也不发退群通知")
         self.assertEqual(self._binding_count("2002"), 0)
+        self.assertEqual(self._grace("2002"), {})
 
-    def test_bind_check_purge_notifies_group(self):
+    def test_bind_check_not_joined_sends_reminder_without_group_notice_or_leak(self):
         from app.services import bot_user as B
-        self._seed_binding("3003", "U3", "emby_secret_user", tg_username="bob_tg")
+        self._seed_binding("3003", "U3", "emby_secret_user")
         with self._cfg(), mock.patch.object(B, "_fj_chat_info", return_value={}), \
                 mock.patch.object(B, "_fj_check3", return_value=("not_joined", [("茉莉emby", "4362551388")], "")), \
                 mock.patch.object(B, "_notify_admins") as na:
             res = self.G.on_bind_complete(self.bot, "3003", "tg", "U3", "emby_secret_user")
-        self.assertTrue(res.get("purged"))
+        self.assertTrue(res.get("grace"))
+        self.assertFalse(res.get("purged"))
         na.assert_not_called()
-        msg = self.bot.send_message.call_args[0][1]
-        self.assertIn('<a href="https://t.me/bob_tg">@bob_tg</a>', msg)
-        self.assertIn("已退群", msg)
-        self.assertNotIn("emby_secret_user", msg)
-        self.assertEqual(self.bot.send_message.call_args[0][0], "-1004362551388",
-                         "配置里纯数字群ID要补 -100 前缀才能发到群里")
+        self.bot.send_message.assert_not_called()
+        dms = self._dms()
+        self.assertEqual(len(dms), 1)
+        self.assertEqual(str(dms[0][0][0]), "3003")
+        self.assertIn("退群提醒", dms[0][0][1])
+        self.assertNotIn("emby_secret_user", dms[0][0][1])
 
-    def test_purge_failure_posts_generic_notice_without_claiming_deleted(self):
-        from app.services import bot_user as B, risk_service as RS, admin_ops as AO
-        self._seed_binding("4004", "U4", "sakura")
-        with self._cfg(), mock.patch.object(B, "_is_admin", return_value=False), \
-                mock.patch.object(B, "_fj_chat_info", return_value={}), \
-                mock.patch.object(RS, "ban_user", return_value=False), \
-                mock.patch.object(AO, "delete_user", side_effect=Exception("拒绝删除管理员账号")):
-            res = self.G.on_member_left(
-                self.bot, "4004", chat_id="-1004362551388", chat_title="茉莉emby")
-        self.assertFalse(res["purged"].get("purged"))
-        msg = self.bot.send_message.call_args[0][1]
-        self.assertIn("已退群", msg)
-        self.assertNotIn("sakura", msg)
-        self.assertNotIn("已同步删除", msg, "删除失败时不能谎称已删除")
-
-    def test_all_binding_paths_call_post_bind_gate(self):
+    def test_all_binding_paths_call_post_bind_gate_and_grace_blocks_success_msg(self):
         from app.services import bot_user as B
         with open(B.__file__, encoding="utf-8") as _f:
             src = _f.read()
         self.assertGreaterEqual(src.count("if _post_bind_gate(bot, cid, platform"), 8)
-        # 开关关闭时直接放行
         with mock.patch.object(B, "_fj_enabled", return_value=False):
             self.assertFalse(B._post_bind_gate(self.bot, "1002", "tg", "U2", "bob"))
-        # 未加入时返回 True 拦截
         with mock.patch.object(B, "_fj_enabled", return_value=True), \
                 mock.patch.object(self.G, "on_bind_complete", return_value={"purged": True}):
             self.assertTrue(B._post_bind_gate(self.bot, "1002", "tg", "U2", "bob"))
+        with mock.patch.object(B, "_fj_enabled", return_value=True), \
+                mock.patch.object(self.G, "on_bind_complete", return_value={"purged": False, "grace": True}):
+            self.assertTrue(B._post_bind_gate(self.bot, "1002", "tg", "U2", "bob"))
+        with mock.patch.object(B, "_fj_enabled", return_value=True), \
+                mock.patch.object(self.G, "on_bind_complete", return_value={"purged": False, "grace": False}):
+            self.assertFalse(B._post_bind_gate(self.bot, "1002", "tg", "U2", "bob"))
+
+    def test_default_grace_hours_is_72(self):
+        from app.core import config as C
+        self.assertEqual(C.DEFAULT_CONFIG.get("gate_leave_grace_hours"), 72)
+        with mock.patch.object(self.G, "_cfg_num", return_value=72):
+            self.assertEqual(self.G._grace_seconds(), 72 * 3600)
 
 
 class PolicyWriteSafetyTest(unittest.TestCase):

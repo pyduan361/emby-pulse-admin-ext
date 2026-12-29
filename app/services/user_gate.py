@@ -14,7 +14,9 @@
 """
 from __future__ import annotations
 
+import datetime
 import logging
+import sqlite3
 import threading
 import time
 
@@ -25,6 +27,8 @@ logger = logging.getLogger("uvicorn")
 
 _SCHEMA_READY = [False]
 _SCHEMA_LOCK = threading.Lock()
+_GRACE_SCHEMA_READY = [False]
+_GRACE_SCHEMA_LOCK = threading.Lock()
 _LOCK_GUARD = threading.Lock()
 _LOCKS = [None]
 _SWEEP_STARTED = [False]
@@ -389,7 +393,15 @@ def _send_card(bot, cid, platform, res, force=False):
         body.append("加入后点下方「✅ 我已加入，验证」，系统会自动解除暂停并恢复原有权限。")
         if reason == "membership+safecode":
             body += ["", "ℹ️ 另外：你还未设置<b>安全码</b>，加入后还需完成设置才能使用。"]
-        body += ["", "暂停期间不会删除账号、不会重置你的配置与历史记录。"]
+        try:
+            g = _grace_row(cid)
+        except Exception:
+            g = None
+        if g and str(g.get("status") or "") == "pending":
+            body += ["", f"⏳ 你已退群，请在 <b>{_fmt_ts(g.get('deadline_ts'))}</b>（北京时间）前重新加入并验证；"
+                         "逾期仍未加入将封禁并删除你绑定的账号。"]
+        else:
+            body += ["", "暂停期间不会删除账号、不会重置你的配置与历史记录。"]
         rows.append([BU._btn("✅ 我已加入，验证", "u_fj_check")])
         BU._say(bot, cid, "\n".join(body), platform, {"inline_keyboard": rows})
         return
@@ -463,29 +475,30 @@ def enforce(bot, cid, platform="tg", force=False, cmd="") -> bool:
             pass
         return False
 
+    # 成员资格已恢复（joined / 不校验）：若之前处于退群宽限期，立即取消待删除状态
+    if res.get("member_state") in ("joined", "na"):
+        try:
+            _grace_resolve_if_joined(bot, cid, prechecked_joined=True)
+        except Exception as e:
+            logger.warning(f"[强制加群] 取消退群宽限期失败 cid={cid}: {e}")
     if res.get("state") == "active":
         if res.get("prev_state") and res.get("prev_state") != "active":
             _notify_recovered(bot, cid, platform, res)
         return True
 
-    # 已绑定用户从正常状态变为「未加入指定群组」：按退群联动规则封禁并删除绑定账号
-    if (res.get("bound") and res.get("member_state") == "not_joined"
-            and res.get("prev_state") == "active"):
+    # 已绑定但未加入指定群组：进入宽限期（提醒 3 天内重新加入），
+    # 不立即删除账号；重新加入后自动取消，逾期仍未加入由后台巡检封禁并删除。
+    if res.get("bound") and res.get("member_state") == "not_joined":
         try:
-            pres = _purge_bound_account(cid, source="gate_leave", reason="not_joined")
-            logger.info(
-                f"[强制加群] 门禁发现用户退群，已处置 cid={cid} uid={pres.get('uid')} "
-                f"banned={pres.get('banned')} deleted={pres.get('deleted')}")
-            _notify_group_leave(bot, cid, pres, source="gate_leave")
-            _send_blocked_card(bot, cid, platform, username=pres.get("username") or "",
-                               purged=pres, missing=res.get("missing"))
+            gres = _grace_start(bot, cid, source="gate_leave",
+                                missing=res.get("missing"))
         except Exception as e:
-            logger.warning(f"[强制加群] 退群联动处置失败 cid={cid}: {e}")
-            try:
-                _send_blocked_card(bot, cid, platform, missing=res.get("missing"))
-            except Exception:
-                pass
-        return False
+            logger.warning(f"[强制加群] 启动退群宽限期失败 cid={cid}: {e}")
+            gres = {}
+        if gres.get("reminded"):
+            # 首次退群提醒已发出（含群链接与验证按钮），不重复再发暂停卡片
+            return False
+        # 已有待处理宽限记录或提醒发送失败：走下面的卡片（按冷却去重，并展示截止时间）
 
     try:
         _send_card(bot, cid, platform, res)
@@ -593,7 +606,7 @@ def _sweep_once(bot=None, limit: int = 60):
     except Exception as e:
         logger.warning(f"[门禁] 巡检读取待查列表失败: {e}")
         return {"checked": 0, "recovered": 0, "paused": 0}
-    checked = recovered = paused = purged = 0
+    checked = recovered = paused = grace_started = 0
     for r in rows:
         cid = str(r["chat_id"] or "").strip()
         if not cid:
@@ -604,29 +617,27 @@ def _sweep_once(bot=None, limit: int = 60):
         except Exception as e:
             logger.warning(f"[门禁] 巡检评估失败 cid={cid}: {e}")
             continue
+        if res.get("member_state") in ("joined", "na") and res.get("bound"):
+            try:
+                _grace_resolve_if_joined(bot, cid, prechecked_joined=True)
+            except Exception as e:
+                logger.warning(f"[门禁] 巡检取消失败的退群宽限期 cid={cid}: {e}")
         if res.get("state") == "active":
             if res.get("prev_state") not in (None, "", "active"):
                 recovered += 1
                 if bot is not None:
                     _notify_recovered(bot, cid, "tg", res)
         else:
-            # 已绑定且确认未加入指定群组：封禁并删除绑定账号（覆盖离线期间退群/漏事件）
+            # 已绑定且确认未加入指定群组：进入 / 维持 3 天宽限期（不立即删号，逾期才处置）
             if res.get("bound") and res.get("member_state") == "not_joined":
                 try:
-                    pres = _purge_bound_account(cid, source="sweep_leave", reason="not_joined")
-                    purged += 1
-                    logger.info(
-                        f"[门禁] 巡检发现已绑定用户未加入指定群组，已处置 cid={cid} "
-                        f"uid={pres.get('uid')} banned={pres.get('banned')} deleted={pres.get('deleted')}")
-                    if bot is not None:
-                        try:
-                            _send_blocked_card(bot, cid, "tg", username=pres.get("username") or "",
-                                               purged=pres, missing=res.get("missing"))
-                        except Exception as e:
-                            logger.warning(f"[门禁] 退群提示发送失败 cid={cid}: {e}")
-                        _notify_group_leave(bot, cid, pres, source="sweep_leave")
+                    gres = _grace_start(bot, cid, source="sweep_leave",
+                                        missing=res.get("missing"))
+                    if gres.get("action") == "grace_started":
+                        grace_started += 1
+                    paused += 1
                 except Exception as e:
-                    logger.warning(f"[门禁] 巡检退群处置失败 cid={cid}: {e}")
+                    logger.warning(f"[门禁] 巡检退群宽限处理失败 cid={cid}: {e}")
                 continue
             paused += 1
             if res.get("prev_state") == "active":
@@ -637,9 +648,20 @@ def _sweep_once(bot=None, limit: int = 60):
                     except Exception as e:
                         logger.warning(f"[门禁] 巡检提示发送失败 cid={cid}: {e}")
         time.sleep(0.05)
-    if checked:
-        logger.info(f"[门禁] 巡检 {checked} 个已绑定账号：恢复 {recovered}，仍受限 {paused}，退群处置 {purged}")
-    return {"checked": checked, "recovered": recovered, "paused": paused, "purged": purged}
+    try:
+        gstat = _process_grace_once(bot)
+    except Exception as e:
+        logger.warning(f"[门禁] 巡检处理退群宽限到期失败: {e}")
+        gstat = {}
+    expired = int(gstat.get("expired", 0) or 0)
+    if checked or expired:
+        logger.info(
+            f"[门禁] 巡检 {checked} 个已绑定账号：恢复 {recovered}，仍受限 {paused}，"
+            f"新进宽限 {grace_started}，宽限取消 {int(gstat.get('resolved', 0) or 0)}，"
+            f"逾期删除 {expired}，失败待重试 {int(gstat.get('failed', 0) or 0)}")
+    return {"checked": checked, "recovered": recovered, "paused": paused,
+            "grace_started": grace_started, "purged": expired,
+            "grace": dict(gstat or {})}
 
 
 def _sweep_loop(bot):
@@ -669,6 +691,7 @@ def on_bot_start(bot=None):
     """Bot 启动时调用：建表 + 全量登记现有用户（含未绑定）+ 启动巡检。"""
     try:
         ensure_schema()
+        ensure_grace_schema()
         backfill_all()
         start_sweeper(bot)
     except Exception as e:
@@ -887,8 +910,9 @@ def _purge_bound_account(cid, b=None, source="leave", reason="") -> dict:
             logger.warning(
                 f"[强制加群] 删除退群用户账号失败 cid={cid} uid={uid} user={username}: {e}")
 
-    # 3) 解除绑定（已封禁或已删除均不能再让该 TG 继续操作原账号）
-    if out["deleted"] or out["banned"]:
+    # 3) 解除绑定：只有账号确实已删除才解绑；若仅封禁成功但删除失败，
+    #    必须保留绑定关系以便后台下次巡检重试删除（否则会漏删账号）。
+    if out["deleted"]:
         _remove_binding_rows(cid, b)
         out["purged"] = True
 
@@ -933,12 +957,553 @@ def _send_blocked_card(bot, cid, platform="tg", username="", purged=None,
     BU._say(bot, cid, "\n".join(body), platform or "tg", {"inline_keyboard": rows})
 
 
+# ---------------------------------------------------------------- 退群宽限期（3 天重新加入）
+#
+# 需求：退出必须加入的指定群组/频道后不立即删号，先私聊提醒用户 3 天内重新加入；
+#       3 天内加入 → 取消删除、清掉待办状态；逾期仍未加入 → 才封禁并删除绑定账号。
+# 状态机：pending（宽限中，已提醒/待提醒）→ resolved（重新加入/已无绑定/功能关闭，不删）
+#                                    └→ expiring（到期处置中）→ expired（已删除）
+# 失败恢复：提醒发送失败/超时不清 reminded_at，下轮巡检重试；到期校验遇到查询失败不删号；
+#           删除失败回滚为 pending 并保留绑定，下轮重试；expiring 卡死记录可被巡检接管。
+
+def ensure_grace_schema() -> None:
+    if _GRACE_SCHEMA_READY[0]:
+        return
+    with _GRACE_SCHEMA_LOCK:
+        if _GRACE_SCHEMA_READY[0]:
+            return
+        try:
+            query_db(
+                "CREATE TABLE IF NOT EXISTS leave_grace ("
+                " chat_id TEXT PRIMARY KEY, user_id TEXT DEFAULT '', username TEXT DEFAULT '',"
+                " tg_username TEXT DEFAULT '', left_chat_id TEXT DEFAULT '',"
+                " left_chat_title TEXT DEFAULT '', source TEXT DEFAULT '',"
+                " left_at REAL DEFAULT 0, deadline_ts REAL DEFAULT 0,"
+                " reminded_at REAL DEFAULT 0, remind_tries INTEGER DEFAULT 0,"
+                " status TEXT DEFAULT 'pending', resolved_at REAL DEFAULT 0,"
+                " resolved_reason TEXT DEFAULT '', expired_at REAL DEFAULT 0,"
+                " last_error TEXT DEFAULT '', created_at REAL DEFAULT 0,"
+                " updated_at REAL DEFAULT 0)")
+            query_db("CREATE INDEX IF NOT EXISTS idx_leave_grace_due "
+                     "ON leave_grace(status, deadline_ts)")
+        except Exception as e:
+            logger.warning(f"[强制加群] 建退群宽限表失败: {e}")
+            return
+        _GRACE_SCHEMA_READY[0] = True
+
+
+def _now_ts() -> float:
+    return time.time()
+
+
+def _fmt_ts(ts) -> str:
+    try:
+        dt = datetime.datetime.fromtimestamp(
+            float(ts), datetime.timezone(datetime.timedelta(hours=8)))
+        return dt.strftime("%Y-%m-%d %H:%M")
+    except Exception:
+        return "-"
+
+
+def _grace_seconds() -> float:
+    hs = _cfg_num("gate_leave_grace_hours", 72)
+    if hs <= 0:
+        hs = 72.0
+    return float(hs) * 3600.0
+
+
+def _grace_exec(sql: str, args=()) -> int:
+    """执行 leave_grace 写语句并返回影响行数（用于原子状态流转）。失败返回 0。"""
+    ensure_grace_schema()
+    from app.core.database import DB_PATH, DB_WRITE_LOCK
+    conn = None
+    try:
+        conn = sqlite3.connect(DB_PATH, timeout=15)
+        with DB_WRITE_LOCK:
+            cur = conn.execute(sql, args)
+            conn.commit()
+            return int(cur.rowcount or 0)
+    except Exception as e:
+        logger.warning(f"[强制加群] 退群宽限写库失败: {e}")
+        try:
+            if conn is not None and conn.in_transaction:
+                conn.rollback()
+        except Exception:
+            pass
+        return 0
+    finally:
+        try:
+            if conn is not None:
+                conn.close()
+        except Exception:
+            pass
+
+
+def _grace_row(cid):
+    ensure_grace_schema()
+    try:
+        r = query_db("SELECT * FROM leave_grace WHERE chat_id = ?", (str(cid or ""),), one=True)
+        return dict(r) if r else None
+    except Exception:
+        return None
+
+
+def _send_user_notice(bot, cid, text, keyboard=None) -> bool:
+    """给用户私聊并尽量确认是否发送成功。
+
+    优先走 send_private（真实 bot 上是能回报成败的出口）；测试/兼容桩没有布尔返回值时
+    回退到 send_message。任何异常都只记日志返回 False，由调用方决定是否重试。
+    """
+    if bot is None:
+        return False
+    fn = getattr(bot, "send_private", None)
+    if callable(fn):
+        try:
+            try:
+                res = fn(cid, text, reply_markup=keyboard)
+            except TypeError:
+                res = fn(cid, text)
+            if isinstance(res, bool):
+                return res
+        except Exception as e:
+            logger.warning(f"[强制加群] 私聊通知发送异常 cid={cid}: {e}")
+            return False
+    try:
+        bot.send_message(cid, text, platform="tg", reply_markup=keyboard)
+        return True
+    except Exception as e:
+        logger.warning(f"[强制加群] 私聊通知发送异常 cid={cid}: {e}")
+        return False
+
+
+def _grace_reminder_text(row, missing=None):
+    from app.services import bot_user as BU
+    chats = [(str(a), str(b)) for a, b in (missing or []) if a or b]
+    if not chats:
+        try:
+            chats = list(BU._fj_chat_list() or [])
+        except Exception:
+            chats = []
+    lines, rows = _chat_lines(chats)
+    deadline = _fmt_ts(row.get("deadline_ts"))
+    left_title = str(row.get("left_chat_title") or "").strip()
+    body = ["⏳ <b>退群提醒：请在 3 天内重新加入指定群组</b>", ""]
+    if left_title:
+        body.append(f"系统检测到你已退出：<b>{BU._e(left_title)}</b>")
+    else:
+        body.append("系统检测到你已退出必须加入的指定群组/频道。")
+    body += [
+        "",
+        "账号已暂停使用 Bot，但绑定的账号暂时保留。",
+        f"请在 <b>{deadline}</b>（北京时间）前重新加入以下群组/频道：",
+        "",
+    ] + lines + [
+        "",
+        "重新加入后点下方「✅ 我已加入，验证」，系统会自动解除暂停并取消删除。",
+        "⚠️ 逾期仍未加入，将自动封禁并删除你绑定的账号，并解除绑定。",
+    ]
+    rows.append([BU._btn("✅ 我已加入，验证", "u_fj_check")])
+    return "\n".join(body), {"inline_keyboard": rows}
+
+
+def _grace_claim_gate_notice(row) -> None:
+    """提醒发出后记一次门禁提示去重，避免紧接着又发一张内容重复的暂停卡片。"""
+    uid = str((row or {}).get("user_id") or "").strip()
+    if not uid:
+        return
+    try:
+        _claim_notice(uid, "paused:membership", force=True)
+    except Exception:
+        pass
+
+
+def _grace_try_remind(bot, row, missing=None) -> bool:
+    """发送退群宽限提醒（每个宽限周期最多成功发送一次，失败可重试）。"""
+    ensure_grace_schema()
+    if not row:
+        return False
+    cid = str(row.get("chat_id") or "").strip()
+    if not cid or float(row.get("reminded_at") or 0) > 0:
+        return False
+    now = _now_ts()
+    if bot is None:
+        _grace_exec("UPDATE leave_grace SET last_error = ?, updated_at = ? WHERE chat_id = ?",
+                    ("bot_unavailable", now, cid))
+        return False
+    text, kb = _grace_reminder_text(row, missing=missing)
+    ok = _send_user_notice(bot, cid, text, kb)
+    if ok:
+        n = _grace_exec(
+            "UPDATE leave_grace SET reminded_at = ?, remind_tries = COALESCE(remind_tries,0) + 1,"
+            " last_error = '', updated_at = ? WHERE chat_id = ? AND status = 'pending'",
+            (now, now, cid))
+        if n:
+            _grace_claim_gate_notice(row)
+            logger.info(f"[强制加群] 已发送退群宽限提醒 tg={cid} deadline={_fmt_ts(row.get('deadline_ts'))}")
+            return True
+        return False
+    _grace_exec(
+        "UPDATE leave_grace SET remind_tries = COALESCE(remind_tries,0) + 1,"
+        " last_error = ?, updated_at = ? WHERE chat_id = ? AND status = 'pending'",
+        ("remind_failed", now, cid))
+    logger.warning(f"[强制加群] 退群宽限提醒发送失败，稍后巡检重试 tg={cid}")
+    return False
+
+
+def _grace_resolve_raw(cid, reason, bot=None, notify=True) -> bool:
+    """把待处理的宽限记录标记为 resolved（不删除账号），可选私聊通知用户。"""
+    ensure_grace_schema()
+    cid = str(cid or "").strip()
+    if not cid:
+        return False
+    row = _grace_row(cid)
+    if not row or str(row.get("status") or "") not in ("pending", "expiring"):
+        return False
+    now = _now_ts()
+    n = _grace_exec(
+        "UPDATE leave_grace SET status = 'resolved', resolved_at = ?, resolved_reason = ?,"
+        " last_error = '', updated_at = ? WHERE chat_id = ? AND status IN ('pending','expiring')",
+        (now, reason, now, cid))
+    if not n:
+        return False
+    logger.info(f"[强制加群] 退群宽限已取消 tg={cid} reason={reason}")
+    if notify and bot is not None:
+        try:
+            _send_user_notice(
+                bot, cid,
+                "✅ <b>已重新加入指定群组，账号保留</b>\n\n"
+                "系统检测到你已重新加入必须加入的指定群组/频道，原定的退群删除已取消，"
+                "绑定账号保留。\n现在可以继续使用 Bot。")
+        except Exception as e:
+            logger.warning(f"[强制加群] 宽限取消通知发送失败 tg={cid}: {e}")
+    try:
+        from app.services import admin_ops as _ao
+        _ao.audit("gate_leave_cancel",
+                  str(row.get("username") or row.get("user_id") or cid),
+                  f"tg={cid} reason={reason}", source="bot")
+    except Exception:
+        pass
+    return True
+
+
+def _grace_start(bot, cid, chat_id="", chat_title="", source="", missing=None,
+                 b=None, tg_username="") -> dict:
+    """启动（或维持）退群宽限期。
+
+    · 首次退群：写入 pending + deadline=now+72h，并私聊提醒用户；
+    · 重复触发：不重置 deadline、不重复提醒；
+    · 提醒发送失败：记录仍为 pending（reminded_at=0），后续巡检会重试提醒。
+    """
+    ensure_grace_schema()
+    from app.services import bot_user as BU
+    c = str(cid or "").strip()
+    if not c or c.startswith("-") or not _membership_required():
+        return {"action": "disabled"}
+    with _locks().hold(f"grace:{c}"):
+        now = _now_ts()
+        row = _grace_row(c)
+        binding = b if b is not None else BU.get_binding(c)
+        if not binding and not (row and str(row.get("status") or "") in ("pending", "expiring")):
+            return {"action": "unbound"}
+        if row and str(row.get("status") or "") in ("pending", "expiring"):
+            deadline = float(row.get("deadline_ts") or 0)
+            return {"action": "grace_pending", "deadline_ts": deadline,
+                    "reminded": False, "expired_due": bool(deadline and now >= deadline),
+                    "status": str(row.get("status") or "")}
+        uid = str(BU._bget(binding, "user_id", "") or (row.get("user_id") if row else "") or "").strip()
+        uname = str(BU._bget(binding, "username", "") or (row.get("username") if row else "") or "").strip()
+        tgu = str(tg_username or BU._bget(binding, "tg_username", "") or "").strip()
+        if not tgu:
+            tgu = _tg_username_of(c, "", binding)
+        lc = str(chat_id or "").strip()
+        lt = str(chat_title or "").strip()
+        if not lc and missing:
+            try:
+                lc = str((missing[0][1] if missing[0] and len(missing[0]) > 1 else "") or "")
+            except Exception:
+                lc = ""
+        if not lt and missing:
+            try:
+                lt = str(missing[0][0] or "")
+            except Exception:
+                lt = ""
+        deadline = now + _grace_seconds()
+        if row is None:
+            n = _grace_exec(
+                "INSERT OR REPLACE INTO leave_grace (chat_id, user_id, username, tg_username,"
+                " left_chat_id, left_chat_title, source, left_at, deadline_ts, reminded_at,"
+                " remind_tries, status, resolved_at, resolved_reason, expired_at, last_error,"
+                " created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (c, uid, uname, tgu, lc, lt, str(source or ""), now, deadline,
+                 0, 0, "pending", 0, "", 0, "", now, now))
+        else:
+            n = _grace_exec(
+                "UPDATE leave_grace SET user_id = ?, username = ?, tg_username = ?,"
+                " left_chat_id = ?, left_chat_title = ?, source = ?, left_at = ?,"
+                " deadline_ts = ?, reminded_at = 0, remind_tries = 0, status = 'pending',"
+                " resolved_at = 0, resolved_reason = '', expired_at = 0, last_error = '',"
+                " updated_at = ? WHERE chat_id = ?",
+                (uid, uname, tgu, lc, lt, str(source or ""), now, deadline, now, c))
+        if not n:
+            logger.warning(f"[强制加群] 写入退群宽限记录失败 tg={c}")
+            return {"action": "failed"}
+        try:
+            # 退群后立即失效旧的「已加入」缓存，保证门禁/巡检马上看到未加入
+            BU._FJ_CACHE.pop(c, None)
+        except Exception:
+            pass
+        row = _grace_row(c) or {"chat_id": c, "deadline_ts": deadline}
+        reminded = _grace_try_remind(bot, row, missing=missing)
+        logger.info(f"[强制加群] 用户退群进入宽限期 tg={c} uid={uid} "
+                    f"deadline={_fmt_ts(deadline)} reminded={1 if reminded else 0} src={source}")
+        try:
+            from app.services import admin_ops as _ao
+            _ao.audit("gate_leave_grace", uname or uid or c,
+                      f"tg={c} src={source} deadline={_fmt_ts(deadline)}", source="bot")
+        except Exception:
+            pass
+        return {"action": "grace_started", "deadline_ts": deadline,
+                "reminded": bool(reminded), "row": _grace_row(c) or row}
+
+
+def _grace_resolve_if_joined(bot, cid, prechecked_joined=False, reason="rejoined") -> bool:
+    """若该 TG 用户有待处理的退群宽限且当前已重新加入，则取消删除并清理状态。"""
+    ensure_grace_schema()
+    c = str(cid or "").strip()
+    if not c:
+        return False
+    with _locks().hold(f"grace:{c}"):
+        row = _grace_row(c)
+        if not row or str(row.get("status") or "") not in ("pending", "expiring"):
+            return False
+        if not prechecked_joined:
+            try:
+                from app.services import bot_user as BU
+                state, _missing, err = BU._fj_check3(c, force=True)
+            except Exception as e:
+                state, err = "unknown", f"{type(e).__name__}"
+            if state not in ("joined", "na"):
+                if state == "unknown":
+                    _grace_exec("UPDATE leave_grace SET last_error = ?, updated_at = ? "
+                                "WHERE chat_id = ? AND status IN ('pending','expiring')",
+                                (f"check:{err or 'failed'}", _now_ts(), c))
+                return False
+        return _grace_resolve_raw(c, reason=reason, bot=bot, notify=True)
+
+
+def on_member_joined(bot, tg_uid, chat_id=None, chat_title="", source="chat_member") -> dict:
+    """处理用户重新加入指定群组/频道（chat_member 实时事件入口）。"""
+    if not _membership_required():
+        return {"action": "disabled"}
+    if chat_id not in (None, "") and not is_required_chat(chat_id):
+        return {"action": "ignored_chat"}
+    cid = str(tg_uid or "").strip()
+    if not cid or cid.startswith("-"):
+        return {"action": "ignored"}
+    ensure_grace_schema()
+    with _locks().hold(f"grace:{cid}"):
+        row = _grace_row(cid)
+        if not row or str(row.get("status") or "") not in ("pending", "expiring"):
+            return {"action": "no_grace", "tg": cid}
+        try:
+            from app.services import bot_user as BU
+            state, missing, err = BU._fj_check3(cid, force=True)
+        except Exception as e:
+            state, missing, err = "unknown", [], f"{type(e).__name__}"
+        if state in ("joined", "na"):
+            ok = _grace_resolve_raw(cid, reason="rejoined", bot=bot, notify=True)
+            return {"action": "resolved" if ok else "skipped", "tg": cid}
+        if state == "unknown":
+            _grace_exec("UPDATE leave_grace SET last_error = ?, updated_at = ? "
+                        "WHERE chat_id = ? AND status IN ('pending','expiring')",
+                        (f"check:{err or 'failed'}", _now_ts(), cid))
+            return {"action": "unknown", "tg": cid}
+        # 只重新加入了其中一个群/频道，仍缺其他指定群组：保持宽限，不重置期限、不重复提醒
+        return {"action": "still_missing", "tg": cid, "missing": missing}
+
+
+def _grace_expired_text(row, missing=None):
+    from app.services import bot_user as BU
+    chats = [(str(a), str(b)) for a, b in (missing or []) if a or b]
+    if not chats:
+        try:
+            chats = list(BU._fj_chat_list() or [])
+        except Exception:
+            chats = []
+    lines, rows = _chat_lines(chats)
+    left_title = str(row.get("left_chat_title") or "").strip()
+    left_at = _fmt_ts(row.get("left_at"))
+    deadline = _fmt_ts(row.get("deadline_ts"))
+    body = ["⏰ <b>逾期未重新加入，账号已删除</b>", ""]
+    if left_title:
+        body.append(f"你在 {left_at} 退出指定群组 <b>{BU._e(left_title)}</b> 后，"
+                    f"未在 {deadline} 前重新加入。")
+    else:
+        body.append(f"你在退出指定群组/频道后，未在 {deadline} 前重新加入。")
+    body += [
+        "",
+        "系统已按规则自动<b>封禁并删除</b>你绑定的账号，并解除 Telegram 绑定。",
+        "",
+        "如需继续使用，请先重新加入以下群组/频道，再重新注册或绑定账号：",
+        "",
+    ] + lines
+    rows.append([BU._btn("✅ 我已加入，验证", "u_fj_check")])
+    return "\n".join(body), {"inline_keyboard": rows}
+
+
+def _grace_process_one(bot, row, now=None) -> str:
+    """处理单条宽限记录：未到期补发提醒；到期复核成员资格；确认仍未加入才删除账号。"""
+    ensure_grace_schema()
+    from app.services import bot_user as BU
+    now = _now_ts() if now is None else float(now)
+    cid = str((row or {}).get("chat_id") or "").strip()
+    if not cid:
+        return "skipped"
+    with _locks().hold(f"grace:{cid}"):
+        cur = _grace_row(cid)
+        if not cur or str(cur.get("status") or "") not in ("pending", "expiring"):
+            return "skipped"
+        status = str(cur.get("status") or "")
+        deadline = float(cur.get("deadline_ts") or 0)
+        if status == "pending" and now < deadline:
+            if float(cur.get("reminded_at") or 0) <= 0:
+                return "reminded" if _grace_try_remind(bot, cur) else "pending"
+            return "pending"
+        # 到期（或上次处置中断遗留的 expiring）：先实时复核成员资格，绝不误删已重新加入的人
+        b = BU.get_binding(cid)
+        if not b:
+            if status == "expiring":
+                # 上次已删号并解绑、但状态落库没来得及成功：补记为已到期删除
+                _grace_exec(
+                    "UPDATE leave_grace SET status = 'expired', expired_at = ?, resolved_at = ?,"
+                    " resolved_reason = 'deadline_recovered', updated_at = ?"
+                    " WHERE chat_id = ? AND status = 'expiring'",
+                    (now, now, now, cid))
+                logger.info(f"[强制加群] 退群宽限到期账号已删除（状态补记） tg={cid}")
+                return "expired"
+            n = _grace_exec(
+                "UPDATE leave_grace SET status = 'resolved', resolved_at = ?,"
+                " resolved_reason = 'no_binding', updated_at = ?"
+                " WHERE chat_id = ? AND status IN ('pending','expiring')",
+                (now, now, cid))
+            return "resolved" if n else "skipped"
+        if not _membership_required():
+            n = _grace_exec(
+                "UPDATE leave_grace SET status = 'resolved', resolved_at = ?,"
+                " resolved_reason = 'disabled', updated_at = ?"
+                " WHERE chat_id = ? AND status IN ('pending','expiring')",
+                (now, now, cid))
+            return "resolved" if n else "skipped"
+        try:
+            state, missing, err = BU._fj_check3(cid, force=True)
+        except Exception as e:
+            state, missing, err = "unknown", [], f"{type(e).__name__}"
+        if state in ("joined", "na"):
+            ok = _grace_resolve_raw(cid, reason="rejoined", bot=bot, notify=True)
+            return "resolved" if ok else "skipped"
+        if state == "unknown":
+            _grace_exec(
+                "UPDATE leave_grace SET last_error = ?, updated_at = ? "
+                "WHERE chat_id = ? AND status IN ('pending','expiring')",
+                (f"check:{err or 'failed'}", now, cid))
+            if not _grace_reminded(cur):
+                _grace_try_remind(bot, cur)
+            logger.warning(f"[强制加群] 宽限到期复核成员失败，暂不删号稍后重试 tg={cid} err={err}")
+            return "unknown"
+        # 明确仍未加入
+        if status == "pending":
+            claimed = _grace_exec(
+                "UPDATE leave_grace SET status = 'expiring', updated_at = ?"
+                " WHERE chat_id = ? AND status = 'pending' AND deadline_ts <= ?",
+                (now, cid, now))
+            if not claimed:
+                return "skipped"
+            cur = _grace_row(cid) or cur
+        res = _purge_bound_account(cid, b, source="grace_expired",
+                                   reason=f"deadline:{_fmt_ts(deadline)}")
+        if res.get("deleted") or res.get("purged"):
+            errs = "; ".join(str(x) for x in (res.get("errors") or []))[:500]
+            try:
+                y = _grace_row(cid)
+                u = str((y or {}).get("user_id") or cur.get("user_id") or "")
+                nm = str((y or {}).get("username") or cur.get("username") or "")
+            except Exception:
+                u, nm = cur.get("user_id") or "", cur.get("username") or ""
+            _grace_exec(
+                "UPDATE leave_grace SET status = 'expired', expired_at = ?, resolved_at = ?,"
+                " resolved_reason = 'deadline', last_error = ?, updated_at = ?"
+                " WHERE chat_id = ? AND status = 'expiring'",
+                (now, now, errs, now, cid))
+            try:
+                text, kb = _grace_expired_text(cur, missing=missing)
+                _send_user_notice(bot, cid, text, kb)
+            except Exception as e:
+                logger.warning(f"[强制加群] 逾期删除通知发送失败 tg={cid}: {e}")
+            logger.info(f"[强制加群] 宽限期满仍未加入，已封禁并删除账号 tg={cid} "
+                        f"uid={res.get('uid')} banned={res.get('banned')} deleted={res.get('deleted')}")
+            return "expired"
+        errs = "; ".join(str(x) for x in (res.get("errors") or []))[:500] or "purge_failed"
+        _grace_exec(
+            "UPDATE leave_grace SET status = 'pending', last_error = ?, updated_at = ?"
+            " WHERE chat_id = ? AND status = 'expiring'",
+            (errs, now, cid))
+        logger.warning(f"[强制加群] 宽限期满处置失败，已回滚待下轮重试 tg={cid}: {errs}")
+        return "failed"
+
+
+def _grace_reminded(row) -> bool:
+    try:
+        return float((row or {}).get("reminded_at") or 0) > 0
+    except Exception:
+        return False
+
+
+def _process_grace_once(bot=None, limit: int = 200) -> dict:
+    """巡检入口：补发失败提醒 + 处理到期宽限记录。"""
+    ensure_grace_schema()
+    now = _now_ts()
+    stats = {"checked": 0, "expired": 0, "resolved": 0, "pending": 0,
+             "reminded": 0, "failed": 0, "unknown": 0}
+    try:
+        rows = query_db(
+            "SELECT * FROM leave_grace WHERE status = 'expiring' OR ("
+            " status = 'pending' AND (deadline_ts <= ? OR COALESCE(reminded_at, 0) <= 0))"
+            " ORDER BY deadline_ts LIMIT ?", (now, int(limit))) or []
+    except Exception as e:
+        logger.warning(f"[强制加群] 读取退群宽限列表失败: {e}")
+        return stats
+    for r in rows:
+        stats["checked"] += 1
+        try:
+            out = _grace_process_one(bot, dict(r), now=now)
+        except Exception as e:
+            logger.warning(f"[强制加群] 处理退群宽限异常 tg={(dict(r)).get('chat_id')}: {e}")
+            try:
+                _grace_exec("UPDATE leave_grace SET last_error = ?, updated_at = ? "
+                            "WHERE chat_id = ? AND status IN ('pending','expiring')",
+                            (f"process:{type(e).__name__}", now, dict(r).get("chat_id")))
+            except Exception:
+                pass
+            stats["failed"] += 1
+            continue
+        if out in stats:
+            stats[out] += 1
+        time.sleep(0.02)
+    if stats["checked"]:
+        logger.info(f"[强制加群] 退群宽限巡检 {stats['checked']} 条："
+                    f"到期删除 {stats['expired']}，取消 {stats['resolved']}，"
+                    f"补发提醒 {stats['reminded']}，待处理 {stats['pending']}，"
+                    f"失败重试 {stats['failed'] + stats['unknown']}")
+    return stats
+
+
 def on_member_left(bot, tg_uid, chat_id=None, chat_title="", source="chat_member",
                    tg_username="", tg_name="") -> dict:
     """处理用户退出指定群事件（chat_member 实时事件入口）。
 
     · 未绑定：只记录日志，不做处置；等后续绑定时由 on_bind_complete 校验。
-    · 已绑定：封禁并删除绑定账号 + 解绑，并私聊提示「未加入指定群组」。
+    · 已绑定：不立即删号，进入 3 天宽限期并私聊提醒用户重新加入；
+      宽限期内重新加入自动取消，逾期仍未加入才由巡检封禁并删除。
     """
     if not _membership_required():
         return {"action": "disabled"}
@@ -963,32 +1528,36 @@ def on_member_left(bot, tg_uid, chat_id=None, chat_title="", source="chat_member
             f"tg={cid} chat={chat_id or '-'} src={source}")
         return {"action": "unbound_left", "tg": cid}
 
-    missing = []
-    if chat_id not in (None, ""):
-        missing = [(chat_title or str(chat_id), str(chat_id))]
-    res = _purge_bound_account(cid, b, source=source, reason=f"left:{chat_id or '-'}")
-    try:
-        _send_blocked_card(bot, cid, "tg", username=res.get("username") or "",
-                           purged=res, missing=missing)
-    except Exception as e:
-        logger.warning(f"[强制加群] 退群提示发送失败 cid={cid}: {e}")
+    gres = _grace_start(bot, cid, chat_id=chat_id, chat_title=chat_title,
+                        source=source, b=b, tg_username=tg_username)
+    if gres.get("action") == "grace_started":
+        # 群内通知：只说明退群事实，不提前声称已删号，也绝不出现 Emby 用户名
+        res_notify = {
+            "uid": str(BU._bget(b, "user_id", "") or ""),
+            "username": str(BU._bget(b, "username", "") or ""),
+            "tg_username": str(tg_username or BU._bget(b, "tg_username", "") or ""),
+            "deleted": False, "banned": False, "purged": False, "errors": [],
+        }
+        try:
+            _notify_group_leave(bot, cid, res_notify, chat_id=chat_id, source=source,
+                                tg_username=tg_username, b=b)
+        except Exception as e:
+            logger.warning(f"[强制加群] 退群群通知发送失败 cid={cid}: {e}")
     logger.info(
-        f"[强制加群] 已绑定用户退群联动处置 tg={cid} uid={res.get('uid')} "
-        f"banned={res.get('banned')} deleted={res.get('deleted')} src={source}")
-    # 无论封禁/删除是否成功都要通知管理员：失败时一并附上异常原因，方便手动处理
-    _notify_group_leave(bot, cid, res, chat_id=chat_id, source=source,
-                        tg_username=tg_username, b=b)
-    return {"action": "purged", "tg": cid, "purged": res}
+        f"[强制加群] 已绑定用户退群，进入 3 天重新加入宽限期 tg={cid} "
+        f"uid={BU._bget(b, 'user_id', '')} action={gres.get('action')} "
+        f"deadline={_fmt_ts(gres.get('deadline_ts'))} src={source}")
+    return {"action": "grace", "tg": cid, "grace": gres, "purged": False}
 
 
 def on_bind_complete(bot, cid, platform="tg", uid="", username="") -> dict:
-    """绑定完成后立即按强制加群规则校验；未加入则封禁并删除刚绑定的账号。"""
+    """绑定完成后立即按强制加群规则校验；未加入则进入 3 天宽限期并提醒，不立即删号。"""
     if not _membership_required():
-        return {"checked": False, "purged": False, "state": "na"}
+        return {"checked": False, "purged": False, "grace": False, "state": "na"}
     from app.services import bot_user as BU
     c = str(cid or "").strip()
     if not c or c.startswith("-"):
-        return {"checked": False, "purged": False, "state": "na"}
+        return {"checked": False, "purged": False, "grace": False, "state": "na"}
     try:
         state, missing, err = BU._fj_check3(c, force=True)
     except Exception as e:
@@ -1000,20 +1569,21 @@ def on_bind_complete(bot, cid, platform="tg", uid="", username="") -> dict:
             b = None
         if not b:
             b = {"user_id": str(uid or ""), "username": str(username or "")}
-        res = _purge_bound_account(c, b, source="bind_check", reason="not_joined")
-        try:
-            _send_blocked_card(bot, c, platform or "tg",
-                               username=str(username or res.get("username") or ""),
-                               purged=res, missing=missing)
-        except Exception as e:
-            logger.warning(f"[强制加群] 绑定校验提示发送失败 cid={c}: {e}")
+        gres = _grace_start(bot, c, source="bind_check", missing=missing, b=b)
         logger.info(
-            f"[强制加群] 绑定完成后校验未加入指定群组，已处置 tg={c} uid={res.get('uid')} "
-            f"banned={res.get('banned')} deleted={res.get('deleted')}")
-        _notify_group_leave(bot, c, res, source="bind_check")
+            f"[强制加群] 绑定完成后校验未加入指定群组，进入 3 天宽限期 tg={c} "
+            f"uid={uid} action={gres.get('action')} "
+            f"deadline={_fmt_ts(gres.get('deadline_ts'))}")
         return {"checked": True, "state": state, "missing": missing,
-                "purged": True, "result": res}
+                "purged": False, "grace": True, "grace_action": gres.get("action"),
+                "deadline_ts": gres.get("deadline_ts"), "result": gres}
+    if state in ("joined", "na"):
+        try:
+            _grace_resolve_if_joined(bot, c, prechecked_joined=True)
+        except Exception as e:
+            logger.warning(f"[强制加群] 绑定校验取消退群宽限失败 cid={c}: {e}")
     if state == "unknown":
         logger.warning(
             f"[强制加群] 绑定完成后无法确认成员资格，暂不删号（门禁保持受限） cid={c} err={err}")
-    return {"checked": True, "state": state, "missing": missing, "purged": False}
+    return {"checked": True, "state": state, "missing": missing,
+            "purged": False, "grace": False}

@@ -904,8 +904,8 @@ def _save_binding_src(cid, user_id, username, scope) -> None:
 def _post_bind_gate(bot, cid, platform, uid="", username="") -> bool:
     """绑定完成后按「必须加入指定群组」规则立即校验。
 
-    未加入则封禁并删除刚绑定的账号、解除绑定并提示「未加入指定群组」。
-    返回 True 表示已拦截处置（调用方不要再发绑定成功提示）。
+    未加入则进入 3 天宽限期并私聊提醒重新加入（不立即删号）；
+    返回 True 表示已被拦截处置（调用方不要再发绑定成功提示，避免与提醒卡片混淆）。
     """
     try:
         if not _fj_enabled():
@@ -913,7 +913,7 @@ def _post_bind_gate(bot, cid, platform, uid="", username="") -> bool:
         from app.services import user_gate as _ug
         res = _ug.on_bind_complete(bot, cid, platform, uid=str(uid or ""),
                                    username=str(username or ""))
-        return bool(res.get("purged"))
+        return bool(res.get("purged") or res.get("grace"))
     except Exception as e:
         logger.warning(f"[强制加群] 绑定后校验异常 cid={cid}: {e}")
         return False

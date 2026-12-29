@@ -171,6 +171,8 @@ DEFAULT_CONFIG = {
     "gate_admin_exempt": True,
     # 后台巡检间隔（秒）：自动复检已绑定账号的成员资格/安全码，发现已加入/已设好即自动恢复
     "gate_sweep_interval": 600,
+    # 退出指定群组/频道后的「重新加入宽限期」（小时）：期间只提醒不删号，逾期仍未加入才封禁删除
+    "gate_leave_grace_hours": 72,
     # 同一条门禁提示的冷却时间（秒）：重复触发/连点/重试时不重复发同一提示
     "gate_notice_cooldown": 60,
 }
