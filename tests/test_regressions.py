@@ -15040,6 +15040,22 @@ class MobileSwitchPerfFixTest(unittest.TestCase):
         self.assertIn("const firstPlace = !prev;", js)
         self.assertIn("ink.style.transition = firstPlace ? 'none' : '';", js)
 
+    def test_admin_dock_is_server_rendered_and_skips_rewrite(self):
+        html = self._read("templates/layout.html")
+        self.assertIn('data-ep-dock-ssr="admin"', html)
+        self.assertIn('data-ep-dock-keys="dashboard,requests_admin,users,settings"', html)
+        # 底栏前置到 body 开头：解析慢时也先出完整底栏
+        self.assertLess(html.index('id="ep-mobile-dock"'), html.index('<aside class="p-side'))
+        js = self._read("static/js/mobile-dock.js")
+        self.assertIn("container.dataset.epDockKeys === saved.join(',')", js)
+        self.assertIn("container.dataset.epDockKeys = saved.join(',')", js)
+
+    def test_cross_document_view_transition_keeps_dock(self):
+        css = self._read("static/css/mobile-dock.css")
+        self.assertIn("@view-transition { navigation: auto; }", css)
+        self.assertIn("view-transition-name: ep-mobile-dock;", css)
+        self.assertIn("::view-transition-old(root)", css)
+
     def test_member_layout_skips_chart_script(self):
         html = self._read("templates/layout.html")
         self.assertIn("{% if is_admin %}<script src=\"/static/vendor/chart.umd.min.js\" defer></script>{% endif %}", html)

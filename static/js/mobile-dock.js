@@ -96,6 +96,14 @@
         }
         const saved = readNav();
         const cur = currentPath();
+        // 管理端默认四项同样由服务端渲染（data-ep-dock-ssr="admin"）：若 localStorage
+        // 里的自定义导航就是默认顺序，直接沿用 SSR 结果，不重写 innerHTML，避免切页时
+        // 底栏先空一下再被脚本填回来；只有真的自定义过才重新渲染。
+        if (isAdmin() && container.dataset.epDockSsr === 'admin' &&
+            container.querySelector('.ep-dock-item') &&
+            container.dataset.epDockKeys === saved.join(',')) {
+            return;
+        }
         let html = '';
         saved.forEach(function (key) {
             const item = NAV_MAP[key];
@@ -110,6 +118,7 @@
                 '<span class="ep-dock-text">' + item.text + '</span></a>';
         });
         container.innerHTML = '<span class="ep-dock-ink" id="ep-dock-ink"></span>' + html;
+        container.dataset.epDockKeys = saved.join(',');
         if (saved.indexOf('requests_admin') >= 0 && typeof fetchNotifications === 'function') {
             try { fetchNotifications(); } catch (e) {}
         }

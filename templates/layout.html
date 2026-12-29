@@ -321,6 +321,50 @@ window.epCopy = function (text, onOk, onFail) {
 ] %}
 <body class="has-mobile-dock{% if not is_admin %} is-member{% endif %}{% if is_admin and not _topbar_keep.get(active_page) %} no-topbar{% endif %} text-gray-900 dark:text-gray-100 min-h-screen flex overflow-hidden">
 
+    {# 移动底栏：整页跳转时浏览器会先清空旧页面再逐段解析新 HTML，底栏若放在 body 末尾，
+       解析慢/脚本未执行期间会出现「底栏消失」或只剩一颗空胶囊。这里把底栏移到 body 最前面
+       并且管理端也服务端渲染默认四项，首帧就完整显示；自定义导航由 mobile-dock.js 按
+       localStorage 的 ep_mobile_nav 校正（默认配置下与 SSR 完全一致，不再重写）。 #}
+    {% set _dock_items = [
+        {'key': 'me',     'url': '/me',     'icon': 'fa-house-user',   'text': '我的'},
+        {'key': 'reqs',   'url': '/reqs',   'icon': 'fa-clapperboard', 'text': '求片'},
+        {'key': 'myfreq', 'url': '/myfreq', 'icon': 'fa-wave-square',  'text': '频率'},
+        {'key': 'menu',   'url': '/menu',   'icon': 'fa-bars',         'text': '菜单'}
+    ] %}
+    {% set _admin_dock_items = [
+        {'key': 'dashboard',      'url': '/',               'icon': 'fa-chart-line',   'text': '数据'},
+        {'key': 'requests_admin', 'url': '/requests_admin', 'icon': 'fa-clapperboard', 'text': '工单'},
+        {'key': 'users',          'url': '/users_manage',   'icon': 'fa-users-gear',   'text': '用户'},
+        {'key': 'settings',       'url': '/settings',       'icon': 'fa-gear',         'text': '设置'}
+    ] %}
+    <div id="ep-mobile-dock">
+        <div class="ep-dock-inner">
+            {% if is_admin %}
+            {# 管理端默认底栏同样服务端渲染，避免每次切页先出现空胶囊、再等底部脚本注入入口 #}
+            <div id="mobile-dynamic-nav-container" class="ep-dock-items" data-ep-dock-ssr="admin" data-ep-dock-keys="dashboard,requests_admin,users,settings">
+                <span class="ep-dock-ink" id="ep-dock-ink"></span>
+                {% for it in _admin_dock_items %}
+                {% set _act = (_cur_path == it.url) if it.url == '/' else ((_cur_path == it.url) or _cur_path.startswith(it.url + '/')) %}
+                <a class="ep-dock-item{% if _act %} is-active{% endif %}" href="{{ it.url }}" data-dock-key="{{ it.key }}" aria-current="{% if _act %}page{% else %}false{% endif %}"><span class="ep-dock-icon"><i class="fa-solid {{ it.icon }}"></i>{% if it.key == 'requests_admin' %}<span id="notify-badge-mobile" class="ep-dock-badge hidden" aria-hidden="true"></span>{% endif %}</span><span class="ep-dock-text">{{ it.text }}</span></a>
+                {% endfor %}
+            </div>
+            {% else %}
+            {# 会员底栏固定四项，直接服务端渲染：首帧就有底栏和选中态，不再等脚本注入而短暂消失 #}
+            <div id="mobile-dynamic-nav-container" class="ep-dock-items" data-ep-dock-ssr="member">
+                <span class="ep-dock-ink" id="ep-dock-ink"></span>
+                {% for it in _dock_items %}
+                {% set _act = (_cur_path == it.url) or (_cur_path.startswith(it.url + '/')) %}
+                <a class="ep-dock-item{% if _act %} is-active{% endif %}" href="{{ it.url }}" data-dock-key="{{ it.key }}" aria-current="{% if _act %}page{% else %}false{% endif %}"><span class="ep-dock-icon"><i class="fa-solid {{ it.icon }}"></i></span><span class="ep-dock-text">{{ it.text }}</span></a>
+                {% endfor %}
+            </div>
+            {% endif %}
+            <button type="button" id="ep-dock-menu-btn" class="ep-dock-item ep-dock-menu" aria-label="菜单"{% if not is_admin %} style="display:none"{% endif %}>
+                <span class="ep-dock-icon"><i class="fa-solid fa-bars"></i></span>
+                <span class="ep-dock-text">菜单</span>
+            </button>
+        </div>
+    </div>
+
     <aside class="p-side hidden md:flex">
         <div class="p-side-brand">
             <span class="p-brand-mark" aria-hidden="true">
@@ -570,33 +614,6 @@ window.epCopy = function (text, onOk, onFail) {
         <main class="flex-1 pb-24 md:pb-10 relative" data-page="{{ active_page|default('') }}">
             {% block content %}{% endblock %}
         </main>
-    </div>
-
-    {% set _dock_items = [
-        {'key': 'me',     'url': '/me',     'icon': 'fa-house-user',   'text': '我的'},
-        {'key': 'reqs',   'url': '/reqs',   'icon': 'fa-clapperboard', 'text': '求片'},
-        {'key': 'myfreq', 'url': '/myfreq', 'icon': 'fa-wave-square',  'text': '频率'},
-        {'key': 'menu',   'url': '/menu',   'icon': 'fa-bars',         'text': '菜单'}
-    ] %}
-    <div id="ep-mobile-dock">
-        <div class="ep-dock-inner">
-            {% if is_admin %}
-            <div id="mobile-dynamic-nav-container" class="ep-dock-items"></div>
-            {% else %}
-            {# 会员底栏固定四项，直接服务端渲染：首帧就有底栏和选中态，不再等脚本注入而短暂消失 #}
-            <div id="mobile-dynamic-nav-container" class="ep-dock-items" data-ep-dock-ssr="member">
-                <span class="ep-dock-ink" id="ep-dock-ink"></span>
-                {% for it in _dock_items %}
-                {% set _act = (_cur_path == it.url) or (_cur_path.startswith(it.url + '/')) %}
-                <a class="ep-dock-item{% if _act %} is-active{% endif %}" href="{{ it.url }}" data-dock-key="{{ it.key }}" aria-current="{% if _act %}page{% else %}false{% endif %}"><span class="ep-dock-icon"><i class="fa-solid {{ it.icon }}"></i></span><span class="ep-dock-text">{{ it.text }}</span></a>
-                {% endfor %}
-            </div>
-            {% endif %}
-            <button type="button" id="ep-dock-menu-btn" class="ep-dock-item ep-dock-menu" aria-label="菜单"{% if not is_admin %} style="display:none"{% endif %}>
-                <span class="ep-dock-icon"><i class="fa-solid fa-bars"></i></span>
-                <span class="ep-dock-text">菜单</span>
-            </button>
-        </div>
     </div>
 
     <div id="bottom-sheet-overlay" onclick="toggleBottomSheet()" class="fixed inset-0 bg-black/40 z-[60] hidden backdrop-blur-sm transition-opacity opacity-0 md:hidden"></div>
