@@ -212,6 +212,16 @@ async def add_blacklist(data: BlacklistModel):
     if not key:
         return {"status": "error", "message": "无法识别该软件名"}
 
+    # 网页端/后台保护：Emby Web 归一后就是 emby（web 被当平台词剥掉），
+    # 手填「Emby」会把 Emby Web / EmbyPulse 一起扫进黑名单，管理员在网页
+    # 看片会被踢、浏览器设备被持久拒绝。这里直接拒绝，引导走自动规则
+    # （自动规则对网页端豁免）或填具体播放器写法。
+    if CR._key_would_hit_web(key) or CR.is_web_client(name):
+        return {"status": "error",
+                "message": f"「{name}」会连带拦截网页端（Emby Web / 本面板），已拒绝。"
+                           f"如需拦截名字带 Emby 的第三方播放器，请开启「自动拦截 emby 播放器」"
+                           f"（网页端自动豁免），或填写具体播放器写法（如 TVXEmby）。"}
+
     # 手动输入半截词（vid）后直接点「添加拦截」：若只可能对应一款软件，自动补全，
     # 否则三字以内的 key 会把同前缀的一串软件一起扫掉（黑名单 contains 三字即可匹配）。
     if len(key) < 4:
@@ -228,6 +238,9 @@ async def add_blacklist(data: BlacklistModel):
 
     clean = []
     for v in [name] + _variants_for(key):
+        # 网页端写法不并入黑名单变体（历史库里 Emby 曾把 Emby Web 一起收录）
+        if CR.is_web_client(v):
+            continue
         d = display_app(v)
         if d and d not in clean:
             clean.append(d)
@@ -288,7 +301,19 @@ async def delete_blacklist(app_name: str):
         return {"status": "error", "message": f"删除失败：{e}"}
     if not removed:
         return {"status": "error", "message": "该条目已不存在（可能已被删除），已刷新列表", "missing": True}
-    return {"status": "success", "removed": removed, "message": f"已解除拦截 {name}"}
+    # 解除黑名单时把之前因这款客户端落下的「设备级拒绝」一并释放，
+    # 否则只停踢不恢复登录：用户仍被 Emby 策略 403 挡在门外。
+    released = 0
+    try:
+        from app.services import admin_ops as _aops
+        rr = _aops.release_device_deny_for_app(key)
+        released = int(rr.get("released") or 0)
+    except Exception:
+        pass
+    msg = f"已解除拦截 {name}"
+    if released:
+        msg += f"，并恢复 {released} 台此前被设备级拒绝的设备"
+    return {"status": "success", "removed": removed, "released": released, "message": msg}
 
 # ---------------------------------------------------------------------------
 # 管控模式 / 白名单 / 待确认队列 / 共享号检测
@@ -472,6 +497,15 @@ async def resolve_pending(key: str, action: str):
     except ValueError as e:
         return {"status": "error", "message": str(e)}
     msg = f"已放行 {r['name']}" if r["action"] == "allow" else f"已封禁 {r['name']}"
+    if r["action"] == "allow":
+        # 放行时同步释放该客户端此前落下的设备级拒绝
+        try:
+            from app.services import admin_ops as _aops
+            rr = _aops.release_device_deny_for_app(r.get("app_key") or key)
+            if rr.get("released"):
+                msg += f"，并恢复 {rr['released']} 台被拒绝设备"
+        except Exception:
+            pass
     return {"status": "success", **r, "message": msg}
 
 
@@ -864,6 +898,7 @@ def list_device_deny():
             if not ids:
                 continue
             name, which, locked = "", 1, False
+            effective = False
             for w, api in ((1, _m1), (2, _m2)):
                 try:
                     rr = api.get(f"/Users/{uid}", timeout=(2.0, 5.0))
@@ -872,14 +907,20 @@ def list_device_deny():
                         name = j.get("Name") or ""
                         pol = j.get("Policy") or {}
                         which = w
+                        enabled = [str(x) for x in (pol.get("EnabledDevices") or [])]
                         # 白名单空了 = 这个账号所有设备都进不来，不只是被踢那一台
                         locked = (pol.get("EnableAllDevices") is False
-                                  and not (pol.get("EnabledDevices") or []))
+                                  and not enabled)
+                        # 以 Emby 实际策略为准：只有 EnableAllDevices=False 且被拒设备
+                        # 不在 EnabledDevices 里，才算真的封住了
+                        effective = (pol.get("EnableAllDevices") is False
+                                     and any(d not in enabled for d in ids))
                         break
                 except Exception:
                     continue
             out.append({"user_id": uid, "name": name, "devices": ids,
-                        "which": which, "locked_all": locked})
+                        "which": which, "locked_all": locked,
+                        "effective": effective, "stale": not name})
     except Exception as e:
         return {"status": "error", "message": str(e)}
     return {"status": "success", "data": out, "count": len(out)}
@@ -909,7 +950,8 @@ def execute_block():
     慢一点就整批静默失败；现在复用 _fetch_devices 的缓存与 (3.5,12) 超时。
     """
     mode = CR.get_mode()
-    if mode == CR.MODE_BLACKLIST and not CR.blacklist_keys():
+    # 自动规则开着时黑名单表可能为空（emby 系只走自动规则不落库），不能早退
+    if mode == CR.MODE_BLACKLIST and not CR.blacklist_keys() and not CR.auto_emby_enabled():
         return {"status": "success", "message": "当前黑名单为空，无设备被阻断"}
     if mode == CR.MODE_WHITELIST and not CR.whitelist_keys():
         return {"status": "error",

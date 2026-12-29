@@ -368,6 +368,29 @@ def auto_emby_names(names: Iterable[str]) -> List[str]:
     return out
 
 
+def is_web_client(name) -> bool:
+    """原始客户端名是否是网页端 / 本面板后台。
+
+    这类客户端不参与黑名单拦截：canon_app 会把 web 当平台词剥掉，
+    「Emby Web」归一成 emby，与「Emby for Android」撞 key，任何针对
+    emby 的手动/自动黑名单都会把网页端与后台一起扫进去。原先只在
+    自动规则 auto_emby_hit 里豁免，手动加「Emby」就会误拦网页端，
+    所以判定层统一豁免，页面/守护/扫荡任何入口都绕不过去。
+    """
+    s = str(name or "").strip().lower()
+    if not s:
+        return False
+    if "%" in s:
+        try:
+            s = urllib.parse.unquote_plus(s)
+        except Exception:
+            pass
+    # 只豁免 emby 系 / 本面板的网页写法，避免把「Chrome」这类无关名字当网页端
+    if not ("emby" in s or "pulse" in s or "面板" in s):
+        return False
+    return any(w in s for w in _AUTO_EMBY_WEB_HINTS)
+
+
 def decide(name) -> dict:
     """返回 {verdict, reason, key, display}。
 
@@ -380,10 +403,13 @@ def decide(name) -> dict:
         return {"verdict": "allowed", "reason": "empty_name", "key": "", "display": disp}
 
     # 自动规则：名字带 emby 的播放器视同黑名单命中（网页端豁免）。
-    # 名单里没有它时也算命中 —— 不用等下一轮守护把它写进表。
+    # 必须尊重 auto_ban_emby 开关 —— 关掉后只认手动名单，否则页面写
+    # 「已关闭 · 只按手动名单拦截」但实际仍在拦人。
     # 黑名单永远优先于白名单：命中就拦，白名单模式也一样。
-    if auto_emby_hit(name) or key_hit(key, blacklist_keys(), mode="contains"):
-        return {"verdict": "blocked", "reason": "blacklist", "key": key, "display": disp}
+    if not is_web_client(name):
+        if (auto_emby_enabled() and auto_emby_hit(name)) or \
+                key_hit(key, blacklist_keys(), mode="contains"):
+            return {"verdict": "blocked", "reason": "blacklist", "key": key, "display": disp}
 
     # 白名单模式：只放行名单内的，名单外一律拦（归「不在白名单」进待确认队列）
     if get_mode() == MODE_WHITELIST:
@@ -631,6 +657,9 @@ def resolve_pending(key: str, action: str) -> dict:
         _exec("UPDATE client_seen SET verdict = 'allowed' WHERE app_key = ?", (key,))
         return {"action": "allow", "app_key": key, "name": r["app_name"]}
     if action == "block":
+        if _key_would_hit_web(key) or is_web_client(name):
+            raise ValueError("该客户端会连带拦截网页端（Emby Web / 本面板），已拒绝；"
+                             "如需拦截 Emby 系第三方播放器，请开启自动拦截规则（网页端自动豁免）")
         _exec("INSERT OR REPLACE INTO client_blacklist (app_name, app_key, variants) "
               "VALUES (?, ?, ?)", (name, key, json.dumps([display_app(name)], ensure_ascii=False)))
         _exec("UPDATE client_seen SET verdict = 'blocked' WHERE app_key = ?", (key,))

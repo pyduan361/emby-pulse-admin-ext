@@ -1087,6 +1087,23 @@ def _save_banned_device_ids(user_id: str, ids) -> list:
     return uniq
 
 
+def _devapp_key(user_id: str, device_id: str) -> str:
+    """记录被拒设备对应的客户端归一 key，解除黑名单时才知道该放回哪台设备。"""
+    return f"devapp:{user_id}:{device_id}"
+
+
+def _which_of_user(user_id: str) -> int:
+    """该账号在哪台 Emby 上（常规=1 / 追新=2）。"""
+    for w in _instances():
+        try:
+            rr = _api(w).get(f"/Users/{user_id}", timeout=(2.0, 5.0))
+            if rr.status_code == 200:
+                return w
+        except Exception:
+            continue
+    return 1
+
+
 def _deny_allowed_list(user_id: str, denied: list, which: int = 1,
                        keep_extra=(), refresh: bool = False) -> list:
     """算出「除被拒设备外还该放行哪些设备」的 EnabledDevices 列表。
@@ -1113,7 +1130,9 @@ def _deny_allowed_list(user_id: str, denied: list, which: int = 1,
         if not app:
             return False
         try:
-            if _CR.auto_emby_hit(app):
+            if _CR.is_web_client(app):
+                return False
+            if _CR.auto_emby_enabled() and _CR.auto_emby_hit(app):
                 return True
             return _CR.key_hit(_CR.canon_app(app), _bl, mode="contains")
         except Exception:
@@ -1159,7 +1178,8 @@ def _deny_allowed_list(user_id: str, denied: list, which: int = 1,
     return out
 
 
-def apply_device_deny(user_id: str, device_id: str, which: int = 1) -> dict:
+def apply_device_deny(user_id: str, device_id: str, which: int = 1,
+                      app_client: str = "") -> dict:
     """把一台设备写进「拒绝名单」，并只放行该账号其余正常设备。
 
     语义：只关这一台的门，不把整个账号封死。落地形式仍是
@@ -1172,7 +1192,12 @@ def apply_device_deny(user_id: str, device_id: str, which: int = 1) -> dict:
     did = str(device_id or "").strip()
     if not did:
         return {"ok": False, "message": "缺少 DeviceId"}
-    denied = _save_banned_device_ids(user_id, banned_device_ids(user_id) + [did])
+    prev = banned_device_ids(user_id)
+    denied = []
+    for x in list(prev) + [did]:
+        x = str(x or "").strip()
+        if x and x not in denied:
+            denied.append(x)
     holder = {}
 
     def _m(policy):
@@ -1205,7 +1230,18 @@ def apply_device_deny(user_id: str, device_id: str, which: int = 1) -> dict:
         return {"ok": False, "message": "该账号没有其它可放行设备，已跳过持久封禁（仅本轮踢出）",
                 "locked_all": True, "denied": banned_device_ids(user_id)}
     if not ok:
+        # 写 Emby 策略失败时绝不保存 devdeny：以前先记账后写策略，
+        # 失败后页面显示「已拒绝」、Emby 实际没封，后续放行计算也被污染。
         return {"ok": False, "message": f"写入设备白名单失败：{err}"}
+    # 只有策略真的写成功才落库
+    denied = _save_banned_device_ids(user_id, denied)
+    try:
+        from app.core import client_rules as _CR
+        ak = _CR.canon_app(app_client) if app_client else ""
+        if ak:
+            _CR.set_flag(_devapp_key(user_id, did), ak)
+    except Exception:
+        pass
     allowed = holder.get("allowed") or []
     audit("device_deny", user_id,
           f"device={did} allowed={len(allowed)} locked_all={'1' if not allowed else '0'}",
@@ -1216,13 +1252,22 @@ def apply_device_deny(user_id: str, device_id: str, which: int = 1) -> dict:
 
 def release_device_deny(user_id: str, device_id: str = "", which: int = 1) -> dict:
     """解除设备级拒绝。device_id 为空 = 全部解除并恢复「允许所有设备」。"""
+    from app.core import client_rules as CR
     did = str(device_id or "").strip()
-    denied = banned_device_ids(user_id)
+    old = banned_device_ids(user_id)
     if did:
-        denied = [x for x in denied if x != did]
+        released_ids = [x for x in old if x == did]
+        denied = [x for x in old if x != did]
     else:
+        released_ids = list(old)
         denied = []
     _save_banned_device_ids(user_id, denied)
+    # 清掉被拒设备与客户端的映射，避免后续误释放同客户端的其它账号设备
+    for x in released_ids:
+        try:
+            CR.set_flag(_devapp_key(user_id, x), "")
+        except Exception:
+            pass
 
     def _m(policy):
         if not denied:
@@ -1238,6 +1283,67 @@ def release_device_deny(user_id: str, device_id: str = "", which: int = 1) -> di
         return {"ok": False, "message": err}
     audit("device_deny_release", user_id, f"device={did or '*'}", source="manual")
     return {"ok": True, "denied": denied}
+
+
+def release_device_deny_for_app(app_key: str) -> dict:
+    """解除某个客户端（归一 key）造成的所有设备级拒绝。
+
+    背景：命中黑名单时除了踢人，还会把设备写进 Emby 用户策略持久拒绝。
+    解除黑名单只删名单表的话，用户仍然 403 连不上（「解除了还是进不来」）。
+    这里按落拒绝时记下的 devapp 映射找到对应设备，逐台 release 掉。
+
+    兼容旧记录：没有 devapp 映射时回查该账号设备表，按 AppName 归一 key 匹配。
+    """
+    from app.core import client_rules as CR
+    key = (app_key or "").strip()
+    if not key:
+        return {"released": 0, "users": 0}
+    total, users = 0, 0
+    try:
+        rows = query_db("SELECT key, value FROM client_policy WHERE key LIKE 'devdeny:%'")
+    except Exception:
+        rows = []
+    for r in rows or []:
+        uid = str(r.get("key") or "").split("devdeny:", 1)[-1]
+        ids = [x.strip() for x in (str(r.get("value") or "").split(",")) if x.strip()]
+        if not ids:
+            continue
+        hits = []
+        for did in ids:
+            mapped = ""
+            try:
+                mapped = CR.get_flag(_devapp_key(uid, did), "") or ""
+            except Exception:
+                mapped = ""
+            if mapped and (mapped == key or CR.key_hit(mapped, {key}, mode="contains")):
+                hits.append(did)
+        if not hits:
+            # 旧记录没有映射：回设备表按 AppName 找
+            try:
+                w = _which_of_user(uid)
+                for d in _devices_of_user(uid, which=w):
+                    rd = str(d.get("ReportedDeviceId") or d.get("Id") or "").strip()
+                    if rd in ids and rd not in hits:
+                        ak = CR.canon_app(d.get("AppName") or "")
+                        if ak and (ak == key or CR.key_hit(ak, {key}, mode="contains")):
+                            hits.append(rd)
+            except Exception:
+                pass
+        if not hits:
+            continue
+        users += 1
+        try:
+            w = _which_of_user(uid)
+        except Exception:
+            w = int(r.get("which") or 1) if isinstance(r, dict) and r.get("which") else 1
+        for did in hits:
+            try:
+                rr = release_device_deny(uid, did, which=w)
+                if rr.get("ok"):
+                    total += 1
+            except Exception as e:
+                logger.warning(f"[管理] 解除设备级拒绝失败 {uid}/{did}: {e}")
+    return {"released": total, "users": users}
 
 
 def kick_device(s: dict, reason: str = "客户端命中管控规则", which: int = None,
@@ -1286,7 +1392,8 @@ def kick_device(s: dict, reason: str = "客户端命中管控规则", which: int
     #    连带踢传 persist=False：只打断这一轮，不往用户策略里写永久拒绝。
     if uid and did and persist:
         try:
-            r = apply_device_deny(uid, did, which=w)
+            r = apply_device_deny(uid, did, which=w,
+                                  app_client=s.get("Client") or "")
             if r.get("ok"):
                 ok = True
             else:

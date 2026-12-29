@@ -1264,6 +1264,7 @@ async function fetchDeviceDeny() {
                 </div>
                 <div class="mt-1.5">${devs}</div>
                 ${it.locked_all ? '<div class="text-[10px] text-amber-600 dark:text-amber-400 font-bold mt-1"><i class="fa-solid fa-triangle-exclamation mr-1"></i>该账号已整号禁连（找不到可放行的其它设备）</div>' : ''}
+                ${(!it.effective || it.stale) ? '<div class="text-[10px] text-amber-600 dark:text-amber-400 font-bold mt-1"><i class="fa-solid fa-circle-info mr-1"></i>' + (it.stale ? '记录已失效（账号在两台 Emby 中都查不到），可点右侧解除清理' : 'Emby 实际策略未拦住该设备（记录残留），可点右侧解除清理') + '</div>' : ''}
             </li>`;
         }).join('');
     } catch (e) {

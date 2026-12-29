@@ -7282,8 +7282,10 @@ class ClientFullDeviceKickTest(unittest.TestCase):
         for sid in ("s1", "s2", "s3", "s4"):
             self.assertIn(sid, kicked, f"同账号端 {sid} 必须一起踢")
         self.assertNotIn("s5", kicked, "未命中黑名单的其它账号不受影响")
-        self.assertIn("s6", kicked, "无 UserId 的命中会话本身就该踢")
-        self.assertEqual(n, 5)
+        # 2026-12-29 审计修复：Emby Web 强制豁免（归一成 emby 与 Emby for Android 撞 key，
+        # 若不豁免手填/残留 emby 会把网页端一起踢掉）
+        self.assertNotIn("s6", kicked, "网页端 Emby Web 必须豁免")
+        self.assertEqual(n, 4)
         # 命中端记 blacklist，被连带的正常客户端端记 blacklist_cascade
         self.assertIn("blacklist", audited)
         self.assertIn("blacklist_cascade", audited)
@@ -15402,3 +15404,140 @@ class LibraryOrderWiringTest(unittest.TestCase):
         env = Environment(loader=FileSystemLoader(TEMPLATES_DIR))
         for n in ("me_libraries.html", "users.html", "me.html", "layout.html"):
             env.get_template(n)
+
+
+class BlacklistAuditFixesTest(unittest.TestCase):
+    """2026-12-29 黑名单审计修复：
+
+    1) 自动拦截开关关闭后必须真的不再拦 emby 系客户端；
+    2) 网页端（Emby Web / EmbyPulse）在判定层强制豁免，手填「Emby」也不误伤；
+    3) 手填黑名单与待确认封禁拒绝会扫到网页端的 key；
+    4) 扫荡早退条件包含自动规则；
+    5) 设备级拒绝只在策略写入成功后记账，解除黑名单时按映射释放设备。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        from app.core import client_rules as CR
+        from app.services import admin_ops as AO
+        cls.CR = CR
+        cls.AO = AO
+        CR.ensure_schema()
+
+    def setUp(self):
+        CR = self.CR
+        self._auto = CR.auto_emby_enabled()
+        self._mode = CR.get_mode()
+        self._bl = CR._rows("SELECT app_name, app_key, variants, created_at FROM client_blacklist")
+        CR.set_mode(CR.MODE_BLACKLIST)
+        CR.set_auto_emby(True)
+        CR._exec("DELETE FROM client_blacklist")
+        CR._bust()
+
+    def tearDown(self):
+        CR = self.CR
+        CR._exec("DELETE FROM client_blacklist")
+        for r in self._bl:
+            CR._exec("INSERT OR REPLACE INTO client_blacklist "
+                     "(app_name, app_key, variants, created_at) VALUES (?,?,?,?)",
+                     (r["app_name"], r["app_key"], r["variants"], r["created_at"]))
+        for uid in ("zztest-bla-uid", "zztest-bla-rel"):
+            CR._exec("DELETE FROM client_policy WHERE key LIKE ?", (f"devdeny:{uid}",))
+            CR._exec("DELETE FROM client_policy WHERE key LIKE ?", (f"devapp:{uid}:%",))
+        CR.set_auto_emby(self._auto)
+        CR.set_mode(self._mode)
+        CR._bust()
+
+    def test_auto_switch_off_really_stops_blocking(self):
+        CR = self.CR
+        # 名单里有一条无关手动项，模拟「自动关 + 有手动名单」
+        CR._exec("INSERT INTO client_blacklist (app_name, app_key) VALUES (?, ?)",
+                 ("zztestother", "zztestother"))
+        CR.set_auto_emby(False)
+        self.assertTrue(CR.auto_emby_enabled() is False)
+        self.assertEqual(CR.decide("Emby for Android")["verdict"], "allowed")
+        self.assertEqual(CR.decide("TVXEmby")["verdict"], "allowed")
+        self.assertEqual(CR.decide("Themby")["verdict"], "allowed")
+        # 手动名单仍生效
+        self.assertEqual(CR.decide("zztestother Windows")["verdict"], "blocked")
+        # 重新打开开关后恢复拦截
+        CR.set_auto_emby(True)
+        self.assertEqual(CR.decide("Emby for Android")["verdict"], "blocked")
+
+    def test_web_clients_exempt_even_with_manual_emby_row(self):
+        CR = self.CR
+        CR._exec("INSERT INTO client_blacklist (app_name, app_key) VALUES (?, ?)",
+                 ("Emby", "emby"))
+        CR._bust()
+        for w in ("Emby Web", "EmbyPulse", "Emby Web (Chrome)", "Emby Browser"):
+            self.assertEqual(CR.decide(w)["verdict"], "allowed", w)
+        self.assertEqual(CR.decide("TVXEmby")["verdict"], "blocked")
+        self.assertEqual(CR.decide("Emby for Android")["verdict"], "blocked")
+        self.assertTrue(CR.is_web_client("Emby Web"))
+        self.assertFalse(CR.is_web_client("Infuse"))
+        self.assertFalse(CR.is_web_client("Chrome"))
+
+    def test_manual_blacklist_rejects_web_sweeping_key(self):
+        import asyncio
+        from app.routers import clients as C
+        for bad in ("Emby", "Emby Web", "EmbyPulse"):
+            r = asyncio.run(C.add_blacklist(C.BlacklistModel(app_name=bad)))
+            self.assertEqual(r["status"], "error", bad)
+            self.assertIn("网页端", r["message"])
+        # 具体播放器写法不受影响
+        r = asyncio.run(C.add_blacklist(C.BlacklistModel(app_name="TVXEmby")))
+        self.assertEqual(r["status"], "success")
+        self.assertEqual(self.CR.decide("TVXEmby")["verdict"], "blocked")
+
+    def test_resolve_pending_block_rejects_web_key(self):
+        with self.assertRaises(ValueError):
+            self.CR.resolve_pending("embypulse", "block")
+        with self.assertRaises(ValueError):
+            self.CR.resolve_pending("emby", "block")
+
+    def test_execute_block_does_not_early_return_when_auto_on(self):
+        from app.routers import clients as C
+        CR = self.CR
+        CR.set_auto_emby(True)
+        with mock.patch.object(C, "_fetch_devices", return_value=([], None)):
+            r = C.execute_block()
+        self.assertIn("扫荡完成", r["message"])
+        CR.set_auto_emby(False)
+        with mock.patch.object(C, "_fetch_devices", return_value=([], None)):
+            r = C.execute_block()
+        self.assertIn("黑名单为空", r["message"])
+
+    def test_apply_device_deny_only_records_after_policy_success(self):
+        AO, CR = self.AO, self.CR
+        uid = "zztest-bla-uid"
+        with mock.patch.object(AO._pio, "patch", return_value=(False, "boom", None)):
+            r = AO.apply_device_deny(uid, "zztest-did", which=1)
+        self.assertFalse(r.get("ok"))
+        self.assertEqual(AO.banned_device_ids(uid), [])
+        # 成功后写入 devdeny + devapp 映射
+        with mock.patch.object(AO._pio, "patch", return_value=(True, "", None)) as mp, \
+                mock.patch.object(AO, "_deny_allowed_list", return_value=["keep-dev"]):
+            def _run(which, user_id, mutate, timeout=10, api=None):
+                mutate({"EnableAllDevices": True, "EnabledDevices": []})
+                return True, "", None
+            mp.side_effect = _run
+            r = AO.apply_device_deny(uid, "zztest-did", which=1, app_client="Infuse-Library")
+        self.assertTrue(r.get("ok"))
+        self.assertEqual(AO.banned_device_ids(uid), ["zztest-did"])
+        self.assertEqual(CR.get_flag(AO._devapp_key(uid, "zztest-did"), ""), "infuselibrary")
+
+    def test_release_device_deny_for_app_uses_mapping(self):
+        AO, CR = self.AO, self.CR
+        uid = "zztest-bla-rel"
+        CR.set_flag(AO._device_deny_key(uid), "devA,devB")
+        CR.set_flag(AO._devapp_key(uid, "devA"), "infuselibrary")
+        CR.set_flag(AO._devapp_key(uid, "devB"), "vidhub")
+        calls = []
+        with mock.patch.object(AO, "query_db",
+                               return_value=[{"key": AO._device_deny_key(uid), "value": "devA,devB"}]), \
+                mock.patch.object(AO, "_which_of_user", return_value=1), \
+                mock.patch.object(AO, "release_device_deny",
+                                  side_effect=lambda u, d, which=1: calls.append(d) or {"ok": True}):
+            rr = AO.release_device_deny_for_app("infuselibrary")
+        self.assertEqual(calls, ["devA"])
+        self.assertEqual(rr["released"], 1)
