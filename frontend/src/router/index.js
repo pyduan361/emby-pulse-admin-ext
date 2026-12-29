@@ -61,6 +61,30 @@ const routes = [
   { path: '/:pathMatch(.*)*', redirect: '/me' }
 ]
 
+/* 预取：首屏渲染后空闲时按顺序把其余路由分包提前下载好，
+   之后点任何页面都不用再等网络（切换零等待）。 */
+const VIEW_LOADERS = [
+  MeView, MeLibrariesView, MyFreqView, TicketsView, MePwdView, MeCoinsView,
+  MeReqsView, MeFavsView, MeLinesView, ReqsView, RankView, PlayReportView,
+  CalendarView, MenuView, AboutView, DashboardView, UsersView, SettingsView,
+  TicketsAdminView, AnnounceView, CardsView, PointsView, RequestsAdminView, ClientsView
+]
+let prefetching = false
+export function prefetchViews() {
+  if (prefetching) return
+  prefetching = true
+  let i = 0
+  const step = () => {
+    if (i >= VIEW_LOADERS.length) return
+    const load = VIEW_LOADERS[i++]
+    Promise.resolve()
+      .then(() => load())
+      .catch(() => {})
+      .then(() => setTimeout(step, 80))
+  }
+  step()
+}
+
 const router = createRouter({
   history: createWebHistory('/ui/'),
   routes,

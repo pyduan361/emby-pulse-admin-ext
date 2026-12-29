@@ -171,7 +171,7 @@ onMounted(() => {
           <i class="fa-solid fa-infinity" aria-hidden="true" />额度不限
         </span>
         <span class="count">共 {{ rows.length }} 条</span>
-        <a class="go" href="/reqs">去求片 ›</a>
+        <router-link class="go" to="/reqs">去求片 ›</router-link>
       </div>
     </div>
 
@@ -186,7 +186,7 @@ onMounted(() => {
       <template v-if="scope === 'all'">全站还没有求片记录<br>用户提交的求片会出现在这里</template>
       <template v-else>
         还没有求片记录<br>想看的片子库里没有？去提交一个吧
-        <br><a class="state-btn" href="/reqs">去求片</a>
+        <br><router-link class="state-btn" to="/reqs">去求片</router-link>
       </template>
     </div>
     <div v-else-if="!filtered.length" class="state">

@@ -176,7 +176,7 @@
     }
 
     /* ---------- 链接判定 ---------- */
-    var SKIP_PATHS = ['/login', '/logout', '/register', '/myfreq', '/ui'];
+    var SKIP_PATHS = ['/login', '/logout', '/register', '/ui'];
     var SKIP_PREFIX = ['/api/', '/static/', '/ui/'];
     var FILE_RE = /\.(png|jpe?g|gif|webp|svg|ico|bmp|pdf|csv|xlsx?|docx?|zip|rar|7z|tar|gz|mp4|mkv|mp3|json|txt|xml|apk)$/i;
 
@@ -207,11 +207,24 @@
 
     function fetchPage(key) {
         if (inflight[key]) return inflight[key];
-        var p = nativeFetch(key, {
+        // 超时兜底：8 秒还没拿到就主动中止并清掉 inflight，避免这次点击（或被它占住的
+        // 同 key 后续点击）永远等不到结果，界面像「点了没反应」。中止后调用方走整页跳转。
+        var ac = (typeof AbortController === 'function') ? new AbortController() : null;
+        var timeoutId = null;
+        var timedOut = false;
+        if (ac) {
+            timeoutId = nativeSetTimeout(function () {
+                timedOut = true;
+                try { ac.abort(); } catch (e) {}
+            }, 8000);
+        }
+        var init = {
             credentials: 'same-origin',
             cache: 'no-store',
             headers: { 'X-EP-Soft-Nav': '1', 'Accept': 'text/html' }
-        }).then(function (res) {
+        };
+        if (ac) init.signal = ac.signal;
+        var raw = nativeFetch(key, init).then(function (res) {
             if (!res.ok || res.redirected) throw new Error('bad response');
             var ct = res.headers.get('content-type') || '';
             if (ct.indexOf('text/html') < 0) throw new Error('not html');
@@ -220,10 +233,16 @@
             cache[key] = { html: html, ts: Date.now() };
             return html;
         });
-        inflight[key] = p;
-        var clear = function () { delete inflight[key]; };
-        p.then(clear, clear);
-        return p;
+        var finish = function () {
+            if (timeoutId) { nativeClearTimeout(timeoutId); timeoutId = null; }
+            delete inflight[key];
+        };
+        raw.then(finish, finish);
+        var guarded = raw.catch(function (e) { throw (timedOut ? new Error('timeout') : e); });
+        inflight[key] = guarded;
+        // 调用方（navigate / prefetch）都自带 rejection 处理，这里再兜一层避免未处理异常
+        guarded.catch(function () {});
+        return guarded;
     }
 
     function prefetch(key) {
@@ -574,12 +593,22 @@
         schedulePrefetch();
     }
 
+    function safeApply(html, key, opts) {
+        // 解析 / 替换过程中任何异常都退回整页跳转，绝不让一次点击「点了没反应」
+        try {
+            return !!applyHtml(html, key, opts);
+        } catch (e) {
+            if (window.console && console.error) console.error('[soft-nav] apply failed:', e);
+            return false;
+        }
+    }
+
     function navigate(key, opts) {
         opts = opts || {};
         var seq = ++navSeq;
         var c = cache[key];
         if (c && Date.now() - c.ts < TTL) {
-            if (applyHtml(c.html, key, opts)) return;
+            if (safeApply(c.html, key, opts)) return;
             location.href = key;
             return;
         }
@@ -587,7 +616,7 @@
         fetchPage(key).then(function (html) {
             hideProgress();
             if (seq !== navSeq) return;
-            if (!applyHtml(html, key, opts)) location.href = key;
+            if (!safeApply(html, key, opts)) location.href = key;
         }, function () {
             hideProgress();
             if (seq !== navSeq) return;

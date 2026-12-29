@@ -33,7 +33,7 @@ export const memberGroups = [
     items: [
       { key: 'tickets', label: '工单反馈', icon: 'fa-headset', to: '/tickets' },
       { key: 'menu', label: '账号设置', icon: 'fa-sliders', to: '/menu' },
-      { key: 'about', label: '关于与支持', icon: 'fa-circle-info', href: '/about' }
+      { key: 'about', label: '关于与支持', icon: 'fa-circle-info', to: '/about' }
     ]
   }
 ]

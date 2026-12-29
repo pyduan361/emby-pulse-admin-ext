@@ -1,7 +1,7 @@
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import App from './App.vue'
-import router from './router'
+import router, { prefetchViews } from './router'
 import './styles/tokens.css'
 import './styles/base.css'
 
@@ -21,3 +21,15 @@ if (typeof window !== 'undefined') {
 }
 
 app.mount('#app')
+
+// 空闲时预取各页面代码分包：配合页面切换过渡，做到「点了就出」
+function warmup() {
+  if (!window.location.pathname.startsWith('/ui/')) return
+  if ('requestIdleCallback' in window) {
+    window.requestIdleCallback(() => prefetchViews(), { timeout: 3000 })
+  } else {
+    setTimeout(prefetchViews, 1200)
+  }
+}
+if (document.readyState === 'complete') warmup()
+else window.addEventListener('load', warmup, { once: true })

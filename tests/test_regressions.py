@@ -1554,10 +1554,13 @@ class MobileDockVisualTest(unittest.TestCase):
         self.assertNotIn("left: 50%", block)
 
     def test_myfreq_includes_fontawesome_and_bumped_dock_css(self):
+        # 会员频率页并入 layout 后不再自带外壳；图标字体与底栏样式由 layout 统一引入
         tpl = self._read(TEMPLATES_DIR, "myfreq.html")
-        self.assertIn("fa-solid", tpl)               # 页面底栏确实用图标字体
-        self.assertIn("/static/vendor/fa/all.min.css", tpl)
-        self.assertIn("/static/css/mobile-dock.css?v=", tpl)
+        self.assertIn('{% extends "layout.html" %}', tpl)
+        layout = self._read(TEMPLATES_DIR, "layout.html")
+        self.assertIn("fa-solid", layout)
+        self.assertIn("/static/vendor/fa/all.min.css", layout)
+        self.assertIn("/static/css/mobile-dock.css?v=", layout)
 
     def test_layout_includes_fontawesome_and_bumped_dock_css(self):
         tpl = self._read(TEMPLATES_DIR, "layout.html")
@@ -1849,27 +1852,28 @@ class MyFreqUiApiTest(unittest.TestCase):
         self.assertEqual(kpi.get("peak_players"), [])
 
     def test_myfreq_menu_has_bottom_sheet_not_only_custom_modal(self):
-        # /myfreq 是独立页：必须自带 bottom-sheet 与 toggleBottomSheet，
-        # 否则 mobile-dock.js 的 openMenu() 找不到菜单，只能回退打开自定义弹窗。
+        # /myfreq 现继承 layout：抽屉菜单、toggleBottomSheet、底栏菜单按钮都来自 layout，
+        # 会员页不再自带一套独立外壳（避免与软导航/底栏重复）。
         tpl = self._read(TEMPLATES_DIR, "myfreq.html")
-        # 抽屉默认必须隐藏，点菜单才显示；否则会常驻盖住页脚和底栏
-        seg = tpl[tpl.find("#bottom-sheet {"):tpl.find("#bottom-sheet.is-open")]
-        self.assertIn("display: none", seg)
-        self.assertNotIn("translate-y(100%)", seg)
-        self.assertIn("#bottom-sheet.is-open", tpl)
-        self.assertIn("display: flex", tpl)
-        self.assertIn('id="bottom-sheet"', tpl)
-        self.assertIn('id="bottom-sheet-overlay"', tpl)
-        self.assertIn('id="sheet-scroll-content"', tpl)
-        self.assertIn("function toggleBottomSheet()", tpl)
-        self.assertIn("ep-dock-menu-btn", tpl)
-        # 菜单抽屉里保留「自定义底部导航」的注入落点，不丢配置入口
-        self.assertIn("sheet-link", tpl)
+        self.assertIn('{% extends "layout.html" %}', tpl)
+        self.assertNotIn('id="bottom-sheet"', tpl)
+        self.assertNotIn("function toggleBottomSheet()", tpl)
+        layout = self._read(TEMPLATES_DIR, "layout.html")
+        # 抽屉默认必须隐藏（translate-y-full），点菜单才由 toggleBottomSheet 弹出；否则常驻盖住页面和底栏
+        sheet_tag = layout[layout.index('id="bottom-sheet"'):]
+        self.assertIn("translate-y-full", sheet_tag[:sheet_tag.index(">")])
+        self.assertIn('id="bottom-sheet-overlay"', layout)
+        self.assertIn('id="sheet-scroll-content"', layout)
+        self.assertIn("function toggleBottomSheet()", layout)
+        self.assertIn("sheet.classList.remove('translate-y-full')", layout)
+        self.assertIn("ep-dock-menu-btn", layout)
+        # 菜单抽屉保留会员导航渲染（自定义底部导航由 _member_nav 注入），不丢配置入口
+        self.assertIn("_member_nav", layout)
         # 管理员菜单仍渲染（个人中心/请求频率等），会员重复项（求片/我的请求频率）已移除
-        self.assertIn('href="/me"', tpl)
-        self.assertIn('href="/reqfreq"', tpl)
-        self.assertNotIn('href="/reqs"', tpl)
-        self.assertNotIn('href="/myfreq"', tpl)
+        self.assertIn('href="/me"', layout)
+        self.assertIn('href="/reqfreq"', layout)
+        self.assertNotIn('href="/reqs"', layout)
+        self.assertNotIn('href="/myfreq"', layout)
 
 
 
@@ -4801,7 +4805,8 @@ class RequestFrequencyScopeTest(unittest.TestCase):
 
     def test_member_freq_page_keeps_previous_green_card_design_own_only(self):
         tpl = self._read("templates", "myfreq.html")
-        self.assertIn("<title>请求频率 - 茉莉 Emby</title>", tpl)
+        self.assertIn('{% extends "layout.html" %}', tpl)
+        self.assertIn("{% block title %}请求频率 - 茉莉 Emby{% endblock %}", tpl)
         self.assertIn("<h1>请求频率</h1>", tpl)
         for k in ("我的请求总数", "我的播放器", "我的请求类型",
                   "我的峰值分钟 TOP10", "我的异常记录", "每分钟请求量"):
@@ -5429,8 +5434,8 @@ class MemberTopbarUnitsAndDarkBackTest(unittest.TestCase):
         self.assertIn("document.addEventListener('pageshow', applyThemeNow);", layout)
         self.assertIn("localStorage.setItem('theme', val);", layout)
         myfreq = self._read(TEMPLATES_DIR, "myfreq.html")
-        self.assertIn("function applyThemeNow()", myfreq)
-        self.assertIn("document.addEventListener('pageshow', applyThemeNow);", myfreq)
+        # 会员频率页已并入 layout 走软导航，主题重应用由 layout 统一提供
+        self.assertIn('{% extends "layout.html" %}', myfreq)
         menu = self._read(TEMPLATES_DIR, "menu.html")
         self.assertIn("window.addEventListener('pageshow', initDark);", menu)
         self.assertIn("localStorage.setItem('theme', on ? 'dark' : 'light');", menu)
@@ -5487,11 +5492,12 @@ class ThemeSwitchPlacementTest(unittest.TestCase):
         myfreq = self._read(TEMPLATES_DIR, "myfreq.html")
         menu = self._read(TEMPLATES_DIR, "menu.html")
         # 手机端底栏不再出现深色模式入口（入口已移到菜单 → 偏好）
-        for html in (layout, myfreq):
-            self.assertNotIn('id="ep-dock-theme-btn"', html)
-            self.assertNotIn('ep-dock-theme-track', html)
-            self.assertNotIn('ep-dock-theme-knob', html)
-            self.assertIn('id="ep-dock-menu-btn"', html)
+        self.assertNotIn('id="ep-dock-theme-btn"', layout)
+        self.assertNotIn('ep-dock-theme-track', layout)
+        self.assertNotIn('ep-dock-theme-knob', layout)
+        self.assertIn('id="ep-dock-menu-btn"', layout)
+        # 会员频率页继承 layout，底栏/抽屉统一来自 layout
+        self.assertIn('{% extends "layout.html" %}', myfreq)
         # 菜单页保留深色模式开关，并能同步状态
         self.assertIn('id="darkSwitch"', menu)
         self.assertIn('onclick="toggleDark()"', menu)
@@ -11284,10 +11290,11 @@ class Round6BrandProfileDockGifTest(unittest.TestCase):
         layout = self._read(TEMPLATES_DIR, "layout.html")
         myfreq = self._read(TEMPLATES_DIR, "myfreq.html")
         menu = self._read(TEMPLATES_DIR, "menu.html")
-        for html in (layout, myfreq):
-            self.assertNotIn("ep-dock-theme-btn", html)
+        self.assertNotIn("ep-dock-theme-btn", layout)
         self.assertIn('id="ep-dock-menu-btn"', layout)
-        self.assertIn('id="ep-dock-menu-btn"', myfreq)
+        # 会员频率页继承 layout，底栏不再单独出现深色入口
+        self.assertIn('{% extends "layout.html" %}', myfreq)
+        self.assertNotIn('id="ep-dock-menu-btn"', myfreq)
         self.assertIn('id="darkSwitch"', menu)
         self.assertIn("深色模式", menu)
 
@@ -13542,7 +13549,7 @@ class JasminePaperThemeTest(unittest.TestCase):
             self.assertIn("/static/css/%s?v={{ asset_v('css/%s') }}" % (name, name), layout)
         for name in ("mobile-dock.js", "pager.js"):
             self.assertIn("/static/js/%s?v={{ asset_v('js/%s') }}" % (name, name), layout)
-        self.assertIn("asset_v('css/mobile-dock.css')", self._read("templates", "myfreq.html"))
+        self.assertIn('{% extends "layout.html" %}', self._read("templates", "myfreq.html"))
         from app.core.assets import asset_v
         self.assertRegex(asset_v("css/layout_v3.css"), r"^[0-9a-f]{8}$")
         self.assertEqual(asset_v("css/__not_exists__.css"), "1")
@@ -13578,7 +13585,7 @@ class JasminePaperThemeTest(unittest.TestCase):
         self.assertIn(".ep-dock-ink", css)
         self.assertNotIn("translate-x", css)
         self.assertIn("/static/css/mobile-dock.css?v=", self._read("templates", "layout.html"))
-        self.assertIn("/static/css/mobile-dock.css?v=", self._read("templates", "myfreq.html"))
+        self.assertIn('{% extends "layout.html" %}', self._read("templates", "myfreq.html"))
 
     def test_myfreq_uses_paper_palette(self):
         tpl = self._read("templates", "myfreq.html")
@@ -15074,7 +15081,10 @@ class MobileSwitchPerfFixTest(unittest.TestCase):
             "_x_ignoreMutationObserver",                              # 避开 Alpine 观察器重复初始化
             "pageToken",                                              # 旧页脚本队列丢弃
             "guardResponse",                                          # 离页后挂起未完成响应体读取
-            "SKIP_PATHS = ['/login', '/logout', '/register', '/myfreq', '/ui']",
+            "SKIP_PATHS = ['/login', '/logout', '/register', '/ui']",
+            "AbortController",                                        # 请求超时保护
+            "safeApply",                                              # 应用异常不吞点击、回退整页
+
         ):
             self.assertIn(frag, js)
 
@@ -15101,11 +15111,14 @@ class MobileSwitchPerfFixTest(unittest.TestCase):
 
     def test_myfreq_chart_is_deferred_and_dock_server_rendered(self):
         html = self._read("templates/myfreq.html")
-        self.assertIn('/static/vendor/chart.umd.min.js" defer', html)
-        self.assertIn('data-ep-dock-ssr="member"', html)
+        layout = self._read("templates/layout.html")
+        # 会员页不再自带外壳：底栏由 layout 服务端渲染，chart.js 放进页面 scripts 块按序加载（先于取数脚本）
+        self.assertIn('{% extends "layout.html" %}', html)
+        self.assertIn('data-ep-dock-ssr="member"', layout)
+        self.assertIn('/static/vendor/chart.umd.min.js', html)
         self.assertIn("document.addEventListener('DOMContentLoaded', load)", html)
-        self.assertLess(html.index("function applyThemeNow()"),
-                        html.index("/static/css/mobile-dock.css"))
+        self.assertLess(html.index("/static/vendor/chart.umd.min.js"),
+                        html.index("/api/load/myfreq?range="))
 
     def test_service_worker_no_longer_proxies_every_request(self):
         src = self._read("app/routers/views.py")

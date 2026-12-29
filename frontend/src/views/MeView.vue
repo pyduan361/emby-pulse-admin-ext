@@ -657,10 +657,10 @@ onBeforeUnmount(() => {
 
         <!-- 快捷入口 -->
         <section class="quick">
-          <a class="tile" href="/reqs"><span class="tile-ic"><i class="fa-solid fa-film" aria-hidden="true" /></span><span>求片</span></a>
+          <router-link class="tile" to="/reqs"><span class="tile-ic"><i class="fa-solid fa-film" aria-hidden="true" /></span><span>求片</span></router-link>
           <router-link class="tile" to="/me/reqs"><span class="tile-ic"><i class="fa-solid fa-clapperboard" aria-hidden="true" /></span><span>我的求片</span></router-link>
-          <a class="tile" href="/playreport"><span class="tile-ic"><i class="fa-solid fa-circle-play" aria-hidden="true" /></span><span>播放记录</span></a>
-          <a class="tile" href="/me/favs"><span class="tile-ic"><i class="fa-solid fa-heart" aria-hidden="true" /></span><span>收藏</span></a>
+          <router-link class="tile" to="/playreport"><span class="tile-ic"><i class="fa-solid fa-circle-play" aria-hidden="true" /></span><span>播放记录</span></router-link>
+          <router-link class="tile" to="/me/favs"><span class="tile-ic"><i class="fa-solid fa-heart" aria-hidden="true" /></span><span>收藏</span></router-link>
         </section>
 
         <!-- 我的勋章 -->
@@ -786,11 +786,11 @@ onBeforeUnmount(() => {
             <span class="row-main"><span class="row-t">请求频率</span><span class="row-s">什么时候请求最密、哪些请求变慢</span></span>
             <i class="fa-solid fa-chevron-right row-chev" aria-hidden="true" />
           </router-link>
-          <a class="row" href="/me/lines">
+          <router-link class="row" to="/me/lines">
             <span class="row-ic"><i class="fa-solid fa-server" aria-hidden="true" /></span>
             <span class="row-main"><span class="row-t">Emby 线路</span><span class="row-s">内网 / 外网地址查看</span></span>
             <i class="fa-solid fa-chevron-right row-chev" aria-hidden="true" />
-          </a>
+          </router-link>
           <router-link class="row" to="/me/pwd">
             <span class="row-ic"><i class="fa-solid fa-key" aria-hidden="true" /></span>
             <span class="row-main"><span class="row-t">修改密码</span><span class="row-s">换一个更好记的登录密码</span></span>
@@ -801,11 +801,11 @@ onBeforeUnmount(() => {
             <span class="row-main"><span class="row-t">工单反馈</span><span class="row-s">遇到问题提交工单，查看处理进度</span></span>
             <i class="fa-solid fa-chevron-right row-chev" aria-hidden="true" />
           </router-link>
-          <a class="row" href="/menu">
+          <router-link class="row" to="/menu">
             <span class="row-ic"><i class="fa-solid fa-sliders" aria-hidden="true" /></span>
             <span class="row-main"><span class="row-t">账号设置</span><span class="row-s">通知、深色模式与退出登录</span></span>
             <i class="fa-solid fa-chevron-right row-chev" aria-hidden="true" />
-          </a>
+          </router-link>
         </section>
       </div>
     </div>
@@ -828,7 +828,7 @@ onBeforeUnmount(() => {
         </article>
       </div>
       <template #footer>
-        <a class="ep-btn ep-btn--block" href="/menu">通知设置 ›</a>
+        <router-link class="ep-btn ep-btn--block" to="/menu">通知设置 ›</router-link>
       </template>
     </ModalSheet>
 

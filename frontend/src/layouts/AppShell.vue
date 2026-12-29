@@ -114,7 +114,11 @@ watch(() => route.fullPath, () => { menuOpen.value = false })
       </header>
 
       <main class="shell-content">
-        <router-view />
+        <router-view v-slot="{ Component, route: r }">
+          <transition name="ep-page">
+            <component :is="Component" :key="r.path" />
+          </transition>
+        </router-view>
       </main>
     </div>
 

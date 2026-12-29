@@ -355,9 +355,9 @@ onBeforeUnmount(() => {
         <button type="button" class="ep-btn ep-btn--sm" :disabled="busy" @click="refresh">
           <i class="fa-solid fa-rotate-right" aria-hidden="true" /> 刷新
         </button>
-        <a class="ep-btn ep-btn--sm ep-btn--primary" href="/reqs" target="_blank" rel="noopener">
+        <router-link class="ep-btn ep-btn--sm ep-btn--primary" to="/reqs" target="_blank" rel="noopener">
           <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true" /> 前往用户前台
-        </a>
+        </router-link>
       </div>
     </header>
 

@@ -1,74 +1,30 @@
-<!DOCTYPE html>
-<html lang="zh-CN" style="background-color:#F3EEE2">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="color-scheme" content="only light">
-<script>
-// 跟随用户中心一样的主题规则，避免从深色页跳过来突然一片白
-(function () {
-    function storedTheme() {
-        var t = '';
-        try { t = localStorage.getItem('theme') || localStorage.theme || ''; } catch (e) { t = ''; }
-        if (!t) { try { t = localStorage.getItem('ml_dark') === '1' ? 'dark' : ''; } catch (e) {} }
-        return t;
-    }
-    function applyThemeNow() {
-        var t = storedTheme();
-        var isDark = t === 'dark' || (!t && window.matchMedia('(prefers-color-scheme: dark)').matches);
-        if (isDark) {
-            document.documentElement.classList.add('dark');
-        } else {
-            document.documentElement.classList.remove('dark');
-        }
-        // 外链 CSS 还没下载完就先把页面底色刷上，切页不闪白
-        document.documentElement.style.backgroundColor = isDark ? '#12150F' : '#F3EEE2';
-        var mc = document.querySelector('meta[name="theme-color"]');
-        if (mc) mc.setAttribute('content', isDark ? '#12150F' : '#F3EEE2');
-    }
-    applyThemeNow();
-    document.addEventListener('DOMContentLoaded', applyThemeNow);
-    window.addEventListener('pageshow', applyThemeNow);
-    document.addEventListener('pageshow', applyThemeNow);
-    document.addEventListener('visibilitychange', function () { if (!document.hidden) applyThemeNow(); });
-    window.toggleThemeSync = function () {
-        var root = document.documentElement;
-        var on = !root.classList.contains('dark');
-        root.classList.toggle('dark', on);
-        try { localStorage.theme = on ? 'dark' : 'light'; } catch (e) {}
-        try { localStorage.setItem('theme', on ? 'dark' : 'light'); } catch (e) {}
-        try { localStorage.setItem('ml_dark', on ? '1' : '0'); } catch (e) {}
-        try { window.dispatchEvent(new Event('theme-changed')); } catch (e) {}
-    };
-})();
-</script>
-<title>请求频率 - 茉莉 Emby</title>
-<link rel="stylesheet" href="/static/css/mobile-dock.css?v={{ asset_v('css/mobile-dock.css') }}">
-<link rel="stylesheet" href="/static/vendor/fa/all.min.css">
-<meta name="theme-color" content="#F3EEE2">
-<link rel="icon" href="/static/img/favicon-moli.png?v=4" type="image/png">
-<script src="/static/vendor/chart.umd.min.js" defer></script>
+{# 与其它页面统一走 layout.html：接入软导航（不整页刷新）、底栏墨滴动画与主题切换。
+   页面自带的经典独立外壳（顶栏抽屉 / 底栏 / 主题脚本）由 layout 接管，样式作用域收在 .fq-page 内。 #}
+{% extends "layout.html" %}
+{% set active_page = 'myfreq' %}
+
+{% block title %}请求频率 - 茉莉 Emby{% endblock %}
+
+{% block head %}
 <style>
-:root {
+.fq-page {
     --bg: #F3EEE2; --card: #FDFBF4; --text: #1E241F; --text-2: #363E37; --text-3: #69726A;
     --border: #E2DDCD; --soft: #F0EBDD; --brand: #46624F; --brand-soft: rgba(94,127,108,.14);
     --warn: #A9762D; --bad: #AD4A35; --ok: #4A7A62;
     --shadow: 0 1px 0 rgba(255,255,255,.8) inset, 0 12px 32px -22px rgba(40,56,42,.42);
 }
-html.dark {
+html.dark .fq-page {
     --bg: #12150F; --card: #1A1E17; --text: #EDE7D8; --text-2: #D6D0C0; --text-3: #A29D8D;
     --border: #2E362B; --soft: #22271E; --brand: #A9C2AC; --brand-soft: rgba(94,127,108,.22);
     --warn: #D9B06C; --bad: #E08A76; --ok: #7FB397;
     --shadow: 0 1px 0 rgba(255,255,255,.04) inset, 0 14px 34px -22px rgba(0,0,0,.7);
 }
-:root { color-scheme: only light; }
-html.dark { color-scheme: only dark; }
-* { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--text);
+.fq-page, .fq-page * { box-sizing: border-box; }
+.fq-page { color: var(--text);
        font: 14px/1.55 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei",
              "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
        -webkit-font-smoothing: antialiased; }
-a { color: inherit; text-decoration: none; }
+.fq-page a { color: inherit; text-decoration: none; }
 .wrap { max-width: 1120px; margin: 0 auto; padding: 0 16px 56px; }
 
 /* 顶部：左边回用户中心，右边范围切换 */
@@ -89,7 +45,7 @@ a { color: inherit; text-decoration: none; }
     .seg button { padding: 5px 8px; font-size: 11.5px; }
 }
 @media (prefers-reduced-motion: reduce) {
-    *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+    .fq-page *, .fq-page *::before, .fq-page *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
 .back { display: inline-flex; align-items: center; gap: 6px; font-size: 13px;
         color: var(--text-2); padding: 5px 10px 5px 6px; border-radius: 8px; }
@@ -249,8 +205,10 @@ th.num { text-align: center; white-space: normal; }
     .hd h1 { line-height: 1.15; }
 }
 </style>
-</head>
-<body class="has-mobile-dock">
+{% endblock %}
+
+{% block content %}
+<div class="fq-page">
 <div class="top">
     <div class="top-in">
         <a class="back" href="/me">
@@ -363,90 +321,11 @@ th.num { text-align: center; white-space: normal; }
     </div>
 </div>
 
-{% set _dock_items = [
-    {'key': 'me',     'url': '/me',     'icon': 'fa-house-user',   'text': '我的'},
-    {'key': 'reqs',   'url': '/reqs',   'icon': 'fa-clapperboard', 'text': '求片'},
-    {'key': 'myfreq', 'url': '/myfreq', 'icon': 'fa-wave-square',  'text': '频率'},
-    {'key': 'menu',   'url': '/menu',   'icon': 'fa-bars',         'text': '菜单'}
-] %}
-<div id="ep-mobile-dock">
-    <div class="ep-dock-inner">
-        {% if is_admin %}
-        <div id="mobile-dynamic-nav-container" class="ep-dock-items"></div>
-        {% else %}
-        {# 会员底栏固定四项，服务端直接渲染，首帧就有底栏，不再等脚本注入 #}
-        <div id="mobile-dynamic-nav-container" class="ep-dock-items" data-ep-dock-ssr="member">
-            <span class="ep-dock-ink" id="ep-dock-ink"></span>
-            {% for it in _dock_items %}
-            {% set _act = (it.key == 'myfreq') %}
-            <a class="ep-dock-item{% if _act %} is-active{% endif %}" href="{{ it.url }}" data-dock-key="{{ it.key }}" aria-current="{% if _act %}page{% else %}false{% endif %}"><span class="ep-dock-icon"><i class="fa-solid {{ it.icon }}"></i></span><span class="ep-dock-text">{{ it.text }}</span></a>
-            {% endfor %}
-        </div>
-        {% endif %}
-        <button type="button" id="ep-dock-menu-btn" class="ep-dock-item ep-dock-menu" aria-label="菜单"{% if not is_admin %} style="display:none"{% endif %}>
-            <span class="ep-dock-icon"><i class="fa-solid fa-bars"></i></span>
-            <span class="ep-dock-text">菜单</span>
-        </button>
-    </div>
 </div>
+{% endblock %}
 
-<div id="bottom-sheet-overlay" onclick="toggleBottomSheet()"></div>
-<div id="bottom-sheet" class="translate-y-full" aria-label="菜单">
-    <div class="sheet-grip"></div>
-    <div id="sheet-scroll-content">
-        <div class="sheet-list">
-        {% if is_admin %}
-            <a class="sheet-link" href="/me"><i class="fa-solid fa-house-user"></i><span>个人中心</span><i class="fa-solid fa-chevron-right chev"></i></a>
-            <a class="sheet-link" href="/content"><i class="fa-solid fa-film"></i><span>内容排行</span><i class="fa-solid fa-chevron-right chev"></i></a>
-            <a class="sheet-link" href="/details"><i class="fa-solid fa-magnifying-glass-chart"></i><span>数据洞察</span><i class="fa-solid fa-chevron-right chev"></i></a>
-            <a class="sheet-link" href="/insight"><i class="fa-solid fa-chart-pie"></i><span>质量盘点</span><i class="fa-solid fa-chevron-right chev"></i></a>
-            <a class="sheet-link" href="/gaps"><i class="fa-solid fa-puzzle-piece"></i><span>缺集管理</span><i class="fa-solid fa-chevron-right chev"></i></a>
-            <a class="sheet-link" href="/dedupe"><i class="fa-solid fa-clone"></i><span>去重管理</span><i class="fa-solid fa-chevron-right chev"></i></a>
-            <a class="sheet-link" href="/history"><i class="fa-solid fa-clock-rotate-left"></i><span>播放历史</span><i class="fa-solid fa-chevron-right chev"></i></a>
-            <a class="sheet-link" href="/reqfreq"><i class="fa-solid fa-wave-square"></i><span>请求频率</span><i class="fa-solid fa-chevron-right chev"></i></a>
-            <a class="sheet-link" href="/loadtriage"><i class="fa-solid fa-gauge-high"></i><span>负载排查</span><i class="fa-solid fa-chevron-right chev"></i></a>
-            <a class="sheet-link" href="/requests_admin"><i class="fa-solid fa-clapperboard"></i><span>工单大厅</span><i class="fa-solid fa-chevron-right chev"></i></a>
-            <a class="sheet-link" href="/users_manage"><i class="fa-solid fa-users-gear"></i><span>用户管理</span><i class="fa-solid fa-chevron-right chev"></i></a>
-            <a class="sheet-link" href="/points"><i class="fa-solid fa-wallet"></i><span>茉莉币</span><i class="fa-solid fa-chevron-right chev"></i></a>
-            <a class="sheet-link" href="/cards"><i class="fa-solid fa-ticket"></i><span>卡密管理</span><i class="fa-solid fa-chevron-right chev"></i></a>
-            <a class="sheet-link" href="/announce"><i class="fa-solid fa-bullhorn"></i><span>公告中心</span><i class="fa-solid fa-chevron-right chev"></i></a>
-            <a class="sheet-link" href="/risk"><i class="fa-solid fa-shield-halved"></i><span>风险管控</span><i class="fa-solid fa-chevron-right chev"></i></a>
-            <a class="sheet-link" href="/admin_ext"><i class="fa-solid fa-user-shield"></i><span>账号与设备</span><i class="fa-solid fa-chevron-right chev"></i></a>
-            <a class="sheet-link" href="/clients"><i class="fa-solid fa-desktop"></i><span>客户端管控</span><i class="fa-solid fa-chevron-right chev"></i></a>
-            <a class="sheet-link" href="/calendar"><i class="fa-solid fa-calendar-days"></i><span>追剧日历</span><i class="fa-solid fa-chevron-right chev"></i></a>
-            <a class="sheet-link" href="/bot"><i class="fa-solid fa-robot"></i><span>机器人助手</span><i class="fa-solid fa-chevron-right chev"></i></a>
-            <a class="sheet-link" href="/tasks"><i class="fa-solid fa-bolt"></i><span>任务中心</span><i class="fa-solid fa-chevron-right chev"></i></a>
-            <a class="sheet-link" href="/report"><i class="fa-solid fa-wand-magic-sparkles"></i><span>映迹工坊</span><i class="fa-solid fa-chevron-right chev"></i></a>
-            <a class="sheet-link" href="/settings"><i class="fa-solid fa-gear"></i><span>系统设置</span><i class="fa-solid fa-chevron-right chev"></i></a>
-            <a class="sheet-link" href="/about"><i class="fa-solid fa-circle-info"></i><span>关于与支持</span><i class="fa-solid fa-chevron-right chev"></i></a>
-        {% else %}
-            <a class="sheet-link" href="/me"><i class="fa-solid fa-house-user"></i><span>个人中心</span><i class="fa-solid fa-chevron-right chev"></i></a>
-        {% endif %}
-        </div>
-        <div class="sheet-caption">点击下方按钮，可自定义底部导航要显示的入口。</div>
-    </div>
-</div>
-
-<script>
-function toggleBottomSheet() {
-    var sheet = document.getElementById('bottom-sheet');
-    var overlay = document.getElementById('bottom-sheet-overlay');
-    if (!sheet) return;
-    var open = !sheet.classList.contains('is-open');
-    if (open) {
-        overlay.classList.add('is-show');
-        sheet.classList.remove('translate-y-full');
-        sheet.classList.add('is-open');
-    } else {
-        overlay.classList.remove('is-show');
-        sheet.classList.add('translate-y-full');
-        sheet.classList.remove('is-open');
-    }
-}
-const EP_IS_ADMEN = {% if is_admin %}true{% else %}false{% endif %};
-</script>
-<script src="/static/js/mobile-dock.js?v={{ asset_v('js/mobile-dock.js') }}" charset="utf-8"></script>
-
+{% block scripts %}
+<script src="/static/vendor/chart.umd.min.js"></script>
 <script>
 (function () {
     'use strict';
@@ -719,5 +598,4 @@ const EP_IS_ADMEN = {% if is_admin %}true{% else %}false{% endif %};
     });
 })();
 </script>
-</body>
-</html>
+{% endblock %}
