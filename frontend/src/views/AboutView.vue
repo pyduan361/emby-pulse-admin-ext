@@ -7,6 +7,11 @@ const auth = useAuthStore()
 const donateOpen = ref(false)
 const version = computed(() => auth.version || '1.2.0.Dev')
 
+const heroTitle = computed(() => (auth.isAdmin ? 'EmbyPulse 映迹' : '关于与支持'))
+const heroSub = computed(() => (auth.isAdmin
+  ? `Version v${version.value} · 极客级 Emby 态势感知与自动化管控中心`
+  : `茉莉 Emby · EmbyPulse 映迹 v${version.value}`))
+
 const links = [
   { href: 'https://github.com/zeyu8023/emby-pulse', icon: 'fa-brands fa-github', title: 'GitHub 仓库', desc: '给项目点个 Star，关注更新动态' },
   { href: 'https://t.me/Emby_Pulse2', icon: 'fa-solid fa-bullhorn', title: '官方 TG 频道', desc: '获取最新版本资讯与公告' },
@@ -23,7 +28,7 @@ const features = [
 
 <template>
   <div class="about">
-    <PageHero title="关于与支持" :subtitle="`茉莉 Emby · EmbyPulse 映迹 v${version}`" />
+    <PageHero :title="heroTitle" :subtitle="heroSub" />
 
     <section class="ep-card brand">
       <div class="logo"><img :src="'/static/img/logo-moli.gif?v=2'" alt="茉莉 Emby" /></div>

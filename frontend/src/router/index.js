@@ -26,6 +26,19 @@ const CardsView = () => import('../views/CardsView.vue')
 const PointsView = () => import('../views/PointsView.vue')
 const RequestsAdminView = () => import('../views/RequestsAdminView.vue')
 const ClientsView = () => import('../views/ClientsView.vue')
+const ReqFreqView = () => import('../views/ReqFreqView.vue')
+const LoadTriageView = () => import('../views/LoadTriageView.vue')
+const ContentView = () => import('../views/ContentView.vue')
+const DetailsView = () => import('../views/DetailsView.vue')
+const HistoryView = () => import('../views/HistoryView.vue')
+const InsightView = () => import('../views/InsightView.vue')
+const GapsView = () => import('../views/GapsView.vue')
+const DedupeView = () => import('../views/DedupeView.vue')
+const RiskView = () => import('../views/RiskView.vue')
+const AccountDeviceView = () => import('../views/AccountDeviceView.vue')
+const BotView = () => import('../views/BotView.vue')
+const TasksView = () => import('../views/TasksView.vue')
+const ReportView = () => import('../views/ReportView.vue')
 
 const routes = [
   // 登录页保持旧版（/login，Jinja 页面），新版不提供独立登录页，统一跳过去
@@ -41,6 +54,19 @@ const routes = [
   { path: '/points', name: 'points', component: PointsView, meta: { title: '茉莉币', legacy: '/points' } },
   { path: '/requests_admin', name: 'requests-admin', component: RequestsAdminView, meta: { title: '工单大厅', legacy: '/requests_admin' } },
   { path: '/clients', name: 'clients', component: ClientsView, meta: { title: '客户端管控', legacy: '/clients' } },
+  { path: '/reqfreq', name: 'reqfreq', component: ReqFreqView, meta: { title: '请求频率', legacy: '/reqfreq' } },
+  { path: '/loadtriage', name: 'loadtriage', component: LoadTriageView, meta: { title: '负载排查', legacy: '/loadtriage' } },
+  { path: '/content', name: 'content', component: ContentView, meta: { title: '内容排行', legacy: '/content' } },
+  { path: '/details', name: 'details', component: DetailsView, meta: { title: '数据洞察', legacy: '/details' } },
+  { path: '/history', name: 'history', component: HistoryView, meta: { title: '播放历史', legacy: '/history' } },
+  { path: '/insight', name: 'insight', component: InsightView, meta: { title: '质量盘点', legacy: '/insight' } },
+  { path: '/gaps', name: 'gaps', component: GapsView, meta: { title: '缺集管理', legacy: '/gaps' } },
+  { path: '/dedupe', name: 'dedupe', component: DedupeView, meta: { title: '去重管理', legacy: '/dedupe' } },
+  { path: '/risk', name: 'risk', component: RiskView, meta: { title: '风险管控', legacy: '/risk' } },
+  { path: '/admin_ext', name: 'admin-ext', component: AccountDeviceView, meta: { title: '账号与设备', legacy: '/admin_ext' } },
+  { path: '/bot', name: 'bot', component: BotView, meta: { title: '机器人助手', legacy: '/bot' } },
+  { path: '/tasks', name: 'tasks', component: TasksView, meta: { title: '任务中心', legacy: '/tasks' } },
+  { path: '/report', name: 'report', component: ReportView, meta: { title: '映迹工坊', legacy: '/report' } },
   { path: '/me', name: 'me', component: MeView, meta: { title: '个人中心' } },
   { path: '/me/libraries', name: 'me-libraries', component: MeLibrariesView, meta: { title: '媒体库排序' } },
   { path: '/myfreq', name: 'myfreq', component: MyFreqView, meta: { title: '请求频率' } },
@@ -67,7 +93,9 @@ const VIEW_LOADERS = [
   MeView, MeLibrariesView, MyFreqView, TicketsView, MePwdView, MeCoinsView,
   MeReqsView, MeFavsView, MeLinesView, ReqsView, RankView, PlayReportView,
   CalendarView, MenuView, AboutView, DashboardView, UsersView, SettingsView,
-  TicketsAdminView, AnnounceView, CardsView, PointsView, RequestsAdminView, ClientsView
+  TicketsAdminView, AnnounceView, CardsView, PointsView, RequestsAdminView, ClientsView,
+  ReqFreqView, LoadTriageView, ContentView, DetailsView, HistoryView, InsightView, GapsView,
+  DedupeView, RiskView, AccountDeviceView, BotView, TasksView, ReportView
 ]
 let prefetching = false
 export function prefetchViews() {

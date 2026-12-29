@@ -44,20 +44,20 @@ export const adminGroups = [
     items: [
       { key: 'dashboard', label: '仪表盘', icon: 'fa-chart-line', to: '/dashboard' },
       { key: 'playreport', label: '播放报表', icon: 'fa-chart-column', to: '/playreport' },
-      { key: 'reqfreq', label: '请求频率', icon: 'fa-wave-square', href: '/reqfreq' },
-      { key: 'loadtriage', label: '负载排查', icon: 'fa-gauge-high', href: '/loadtriage' },
-      { key: 'content', label: '内容排行', icon: 'fa-film', href: '/content' },
-      { key: 'details', label: '数据洞察', icon: 'fa-magnifying-glass-chart', href: '/details' },
-      { key: 'history', label: '播放历史', icon: 'fa-clock-rotate-left', href: '/history' }
+      { key: 'reqfreq', label: '请求频率', icon: 'fa-wave-square', to: '/reqfreq' },
+      { key: 'loadtriage', label: '负载排查', icon: 'fa-gauge-high', to: '/loadtriage' },
+      { key: 'content', label: '内容排行', icon: 'fa-film', to: '/content' },
+      { key: 'details', label: '数据洞察', icon: 'fa-magnifying-glass-chart', to: '/details' },
+      { key: 'history', label: '播放历史', icon: 'fa-clock-rotate-left', to: '/history' }
     ]
   },
   {
     title: '媒体与内容',
     items: [
-      { key: 'insight', label: '质量盘点', icon: 'fa-chart-pie', href: '/insight' },
-      { key: 'gaps', label: '缺集管理', icon: 'fa-puzzle-piece', href: '/gaps' },
-      { key: 'dedupe', label: '去重管理', icon: 'fa-clone', href: '/dedupe' },
-      { key: 'calendar', label: '追剧日历', icon: 'fa-calendar-days', href: '/calendar' }
+      { key: 'insight', label: '质量盘点', icon: 'fa-chart-pie', to: '/insight' },
+      { key: 'gaps', label: '缺集管理', icon: 'fa-puzzle-piece', to: '/gaps' },
+      { key: 'dedupe', label: '去重管理', icon: 'fa-clone', to: '/dedupe' },
+      { key: 'calendar', label: '追剧日历', icon: 'fa-calendar-days', to: '/calendar' }
     ]
   },
   {
@@ -75,19 +75,19 @@ export const adminGroups = [
   {
     title: '风控与安全',
     items: [
-      { key: 'risk', label: '风险管控', icon: 'fa-shield-halved', href: '/risk' },
-      { key: 'admin_ext', label: '账号与设备', icon: 'fa-user-shield', href: '/admin_ext' },
+      { key: 'risk', label: '风险管控', icon: 'fa-shield-halved', to: '/risk' },
+      { key: 'admin_ext', label: '账号与设备', icon: 'fa-user-shield', to: '/admin_ext' },
       { key: 'clients', label: '客户端管控', icon: 'fa-desktop', to: '/clients' }
     ]
   },
   {
     title: '系统',
     items: [
-      { key: 'bot', label: '机器人助手', icon: 'fa-robot', href: '/bot' },
-      { key: 'tasks', label: '任务中心', icon: 'fa-bolt', href: '/tasks' },
-      { key: 'report', label: '映迹工坊', icon: 'fa-wand-magic-sparkles', href: '/report' },
+      { key: 'bot', label: '机器人助手', icon: 'fa-robot', to: '/bot' },
+      { key: 'tasks', label: '任务中心', icon: 'fa-bolt', to: '/tasks' },
+      { key: 'report', label: '映迹工坊', icon: 'fa-wand-magic-sparkles', to: '/report' },
       { key: 'settings', label: '系统设置', icon: 'fa-gear', to: '/settings' },
-      { key: 'about', label: '关于与支持', icon: 'fa-circle-info', href: '/about' }
+      { key: 'about', label: '关于与支持', icon: 'fa-circle-info', to: '/about' }
     ]
   }
 ]
