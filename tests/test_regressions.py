@@ -13492,11 +13492,13 @@ class ForceJoinLeavePurgeTest(unittest.TestCase):
         b = BS.NotificationBot()
         upd = {"chat": {"id": -1004362551388, "title": "茉莉emby"},
                "old_chat_member": {"status": "member", "user": {"id": 1001}},
-               "new_chat_member": {"status": "left", "user": {"id": 1001, "is_bot": False}}}
+               "new_chat_member": {"status": "left", "user": {"id": 1001, "is_bot": False,
+                                                              "username": "alice_tg", "first_name": "Alice"}}}
         with mock.patch.object(G, "on_member_left", return_value={"action": "purged"}) as om:
             b._handle_chat_member_update(upd)
         om.assert_called_once_with(
-            b, "1001", chat_id="-1004362551388", chat_title="茉莉emby", source="chat_member")
+            b, "1001", chat_id="-1004362551388", chat_title="茉莉emby", source="chat_member",
+            tg_username="alice_tg", tg_name="Alice")
         # 加入事件 / bot 自身 / 非成员状态不触发
         with mock.patch.object(G, "on_member_left") as om2:
             b._handle_chat_member_update({"chat": {"id": -1004362551388},
@@ -13508,6 +13510,52 @@ class ForceJoinLeavePurgeTest(unittest.TestCase):
         om2.assert_not_called()
 
     # ---------- 绑定完成出口均已接入校验 ----------
+    def test_leave_notifies_admin_with_tgid_and_deleted_account(self):
+        from app.services import bot_user as B
+        self._seed_binding("49815168", "U9", "alice")
+        sent = []
+        with self._cfg(), mock.patch.object(B, "_is_admin", return_value=False), \
+                mock.patch.object(B, "_fj_chat_info", return_value={}), \
+                mock.patch.object(B, "_notify_admins", side_effect=lambda b, t, k=None: sent.append(t) or 1):
+            res = self.G.on_member_left(
+                self.bot, "49815168", chat_id="-1004362551388", chat_title="茉莉emby",
+                tg_username="alice_tg", tg_name="Alice")
+        self.assertEqual(res.get("action"), "purged")
+        self.assertEqual(len(sent), 1, "退群处置后必须通知管理员一次")
+        msg = sent[0]
+        self.assertIn("49815168", msg, "通知里必须带用户 TG ID")
+        self.assertIn("@alice_tg", msg)
+        self.assertIn("茉莉emby", msg)
+        self.assertIn("alice", msg, "通知里要说明被删除的 Emby 账号")
+        self.assertIn("已封禁", msg)
+        self.assertIn("已删除", msg)
+
+    def test_unbound_leave_does_not_notify_admin(self):
+        from app.services import bot_user as B
+        sent = []
+        with self._cfg(), mock.patch.object(B, "_is_admin", return_value=False), \
+                mock.patch.object(B, "_fj_chat_info", return_value={}), \
+                mock.patch.object(B, "_notify_admins", side_effect=lambda b, t, k=None: sent.append(t) or 1):
+            res = self.G.on_member_left(
+                self.bot, "2002", chat_id="-1004362551388", chat_title="茉莉emby")
+        self.assertEqual(res.get("action"), "unbound_left")
+        self.assertEqual(sent, [], "未绑定用户退群不做处置，不应打扰管理员")
+        self.assertEqual(self._binding_count("2002"), 0)
+
+    def test_bind_check_purge_notifies_admin(self):
+        from app.services import bot_user as B
+        sent = []
+        with self._cfg(), mock.patch.object(B, "_fj_chat_info", return_value={}), \
+                mock.patch.object(B, "_fj_check3", return_value=("not_joined", [("茉莉emby", "4362551388")], "")), \
+                mock.patch.object(B, "_notify_admins", side_effect=lambda b, t, k=None: sent.append(t) or 1):
+            res = self.G.on_bind_complete(self.bot, "3003", "tg", "U3", "bob")
+        self.assertTrue(res.get("purged"))
+        self.assertEqual(len(sent), 1)
+        self.assertIn("3003", sent[0])
+        self.assertIn("bob", sent[0])
+        self.assertIn("已删除", sent[0])
+        self.assertIn("绑定后校验", sent[0])
+
     def test_all_binding_paths_call_post_bind_gate(self):
         from app.services import bot_user as B
         with open(B.__file__, encoding="utf-8") as _f:

@@ -3586,7 +3586,9 @@ class NotificationBot:
             from app.services import user_gate as _ug
             return _ug.on_member_left(
                 self, str(uid), chat_id=chat_id,
-                chat_title=str(chat.get("title") or ""), source="chat_member")
+                chat_title=str(chat.get("title") or ""), source="chat_member",
+                tg_username=str(user.get("username") or ""),
+                tg_name=str(user.get("first_name") or user.get("last_name") or "").strip())
         except Exception as e:
             logger.warning(
                 f"[强制加群] 处理退群事件失败 uid={uid} chat={chat_id}: {_safe_err(e)}")
