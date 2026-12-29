@@ -38,6 +38,9 @@
             document.addEventListener('visibilitychange', function () { if (!document.hidden) applyThemeNow(); });
         })();
     </script>
+    <!-- 站内软导航：拦截站内链接，只替换 main / 页面级 head / block scripts，
+         外壳与底栏不重载（消除切页空白与底栏闪烁，命中预取时切换无网络等待） -->
+    <script src="/static/js/soft-nav.js?v={{ asset_v('js/soft-nav.js') }}"></script>
     <link rel="apple-touch-icon" href="/apple-touch-icon.png">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -279,7 +282,7 @@ window.epCopy = function (text, onOk, onFail) {
         body.no-topbar .p-topbar { display: none !important; }
 
     </style>
-    {% block head %}{% endblock %}
+    <!--ep-head-begin-->{% block head %}{% endblock %}<!--ep-head-end-->
     <!-- Tailwind 3.4.16 构建期预编译产物（源：tools/tailwind，替代原 451KB Play CDN 运行时 JIT）。
          仍保持最后加载：与原 CDN 运行时注入到 head 末尾的层叠顺序一致，工具类优先级不变。 -->
     <link rel="stylesheet" href="/static/css/tailwind.build.css?v={{ asset_v('css/tailwind.build.css') }}">
@@ -611,9 +614,11 @@ window.epCopy = function (text, onOk, onFail) {
             </div>
         </header>
 
+        <script>window.__epCore = false;</script>
         <main class="flex-1 pb-24 md:pb-10 relative" data-page="{{ active_page|default('') }}">
             {% block content %}{% endblock %}
         </main>
+        <script>window.__epCore = true;</script>
     </div>
 
     <div id="bottom-sheet-overlay" onclick="toggleBottomSheet()" class="fixed inset-0 bg-black/40 z-[60] hidden backdrop-blur-sm transition-opacity opacity-0 md:hidden"></div>
@@ -807,7 +812,9 @@ window.epCopy = function (text, onOk, onFail) {
         </div>
     </div>
 
-    {% block scripts %}{% endblock %}
+    <script>window.__epCore = false;</script>
+    <!--ep-scripts-begin-->{% block scripts %}{% endblock %}<!--ep-scripts-end-->
+    <script>window.__epCore = true;</script>
 
     <script>
         /* 退出登录后的回退保护：浏览器从缓存/bfcache 恢复旧页面时，

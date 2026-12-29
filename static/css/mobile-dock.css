@@ -472,23 +472,3 @@ html.dark .ep-dock-settings-btn {
     color: #D6D0C0;
 }
 .ep-dock-settings-btn:active { transform: scale(.98); }
-
-/* ==========================================================================
-   跨文档视图过渡（View Transitions，Chromium 126+）
-   --------------------------------------------------------------------------
-   老年份页面是整页跳转：浏览器先清空旧页再逐段绘制新页，手机弱网/解析稍慢时
-   中间会露出 0.3~0.6s 的空白纸底，看起来就是「爆闪」。开启跨文档视图过渡后，
-   旧页快照会保留到新页绘制完成，再做一次很短的交叉淡入；底栏单独命名，切页时
-   保持连续不消失。不支持该特性的浏览器会直接忽略本段，行为与原来完全一致。
-   ========================================================================== */
-@view-transition { navigation: auto; }
-::view-transition-old(root),
-::view-transition-new(root) { animation-duration: .16s; animation-timing-function: ease-out; }
-@media (max-width: 767px) {
-    #ep-mobile-dock { view-transition-name: ep-mobile-dock; }
-}
-@media (prefers-reduced-motion: reduce) {
-    ::view-transition-old(root),
-    ::view-transition-new(root) { animation: none; }
-    #ep-mobile-dock { view-transition-name: none; }
-}

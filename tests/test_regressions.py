@@ -15050,11 +15050,50 @@ class MobileSwitchPerfFixTest(unittest.TestCase):
         self.assertIn("container.dataset.epDockKeys === saved.join(',')", js)
         self.assertIn("container.dataset.epDockKeys = saved.join(',')", js)
 
-    def test_cross_document_view_transition_keeps_dock(self):
+    def test_view_transition_overlay_removed_for_soft_nav(self):
+        # 跨文档 View Transition 会把旧页与新页叠成两帧半透明残影，改由软导航接管
         css = self._read("static/css/mobile-dock.css")
-        self.assertIn("@view-transition { navigation: auto; }", css)
-        self.assertIn("view-transition-name: ep-mobile-dock;", css)
-        self.assertIn("::view-transition-old(root)", css)
+        self.assertNotIn("@view-transition", css)
+        self.assertNotIn("view-transition-name: ep-mobile-dock", css)
+
+    def test_soft_nav_script_and_layout_markers(self):
+        html = self._read("templates/layout.html")
+        self.assertIn("/static/js/soft-nav.js?v={{ asset_v('js/soft-nav.js') }}", html)
+        for marker in ("<!--ep-head-begin-->", "<!--ep-head-end-->",
+                       "<!--ep-scripts-begin-->", "<!--ep-scripts-end-->"):
+            self.assertIn(marker, html)
+        self.assertIn("<script>window.__epCore = false;</script>", html)
+        self.assertIn("<script>window.__epCore = true;</script>", html)
+        js = self._read("static/js/soft-nav.js")
+        for frag in (
+            "EPSoftNav",                                              # 调试 / 预取入口
+            "window.EPMobileDock.syncActive(url)",                    # 底栏选中态同步（不重建底栏）
+            "location.href = key",                                    # 异常回退整页
+            "Alpine.destroyTree",                                     # 旧 Alpine 树销毁
+            "window.Alpine.initTree(oldMain)",                        # 新内容仅初始化一次
+            "_x_ignoreMutationObserver",                              # 避开 Alpine 观察器重复初始化
+            "pageToken",                                              # 旧页脚本队列丢弃
+            "guardResponse",                                          # 离页后挂起未完成响应体读取
+            "SKIP_PATHS = ['/login', '/logout', '/register', '/myfreq', '/ui']",
+        ):
+            self.assertIn(frag, js)
+
+    def test_page_inline_scripts_wrapped_in_block_scope(self):
+        # 首次整页加载与软导航统一把页面内联脚本包进块作用域，
+        # 避免顶层 const/let 泄漏进全局词法环境，后续页面同名 function 声明报重复声明
+        from app.core.page_script_scope import wrap_page_scripts
+        html = ('<html><head></head><body><main data-page="x"><script>const a = 1;</script>'
+                '<script src="/a.js"></script><script type="application/json">{"a":1}</script></main>'
+                '<!--ep-scripts-begin--><script>let b = 2;</script><!--ep-scripts-end--></body></html>')
+        out = wrap_page_scripts(html)
+        self.assertIn('<script>{\nconst a = 1;\n}</script>', out)
+        self.assertIn('<script src="/a.js"></script>', out)
+        self.assertIn('<script type="application/json">{"a":1}</script>', out)
+        self.assertIn('<script>{\nlet b = 2;\n}</script>', out)
+        plain = '<html><body><script>let c = 3;</script></body></html>'
+        self.assertEqual(wrap_page_scripts(plain), plain)
+        self.assertIn("PageScriptScopeMiddleware", self._read("app/main.py"))
+        self.assertIn("app.add_middleware(PageScriptScopeMiddleware)", self._read("app/main.py"))
 
     def test_member_layout_skips_chart_script(self):
         html = self._read("templates/layout.html")
