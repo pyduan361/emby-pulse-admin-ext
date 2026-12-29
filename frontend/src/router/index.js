@@ -20,6 +20,12 @@ const AboutView = () => import('../views/AboutView.vue')
 const DashboardView = () => import('../views/DashboardView.vue')
 const UsersView = () => import('../views/UsersView.vue')
 const SettingsView = () => import('../views/SettingsView.vue')
+const TicketsAdminView = () => import('../views/TicketsAdminView.vue')
+const AnnounceView = () => import('../views/AnnounceView.vue')
+const CardsView = () => import('../views/CardsView.vue')
+const PointsView = () => import('../views/PointsView.vue')
+const RequestsAdminView = () => import('../views/RequestsAdminView.vue')
+const ClientsView = () => import('../views/ClientsView.vue')
 
 const routes = [
   // 登录页保持旧版（/login，Jinja 页面），新版不提供独立登录页，统一跳过去
@@ -29,6 +35,12 @@ const routes = [
   { path: '/users', name: 'users', component: UsersView, meta: { title: '用户管理', legacy: '/users_manage' } },
   { path: '/users_manage', redirect: '/users' },
   { path: '/settings', name: 'settings', component: SettingsView, meta: { title: '系统设置', legacy: '/settings' } },
+  { path: '/tickets_admin', name: 'tickets-admin', component: TicketsAdminView, meta: { title: '用户工单', legacy: '/tickets_admin' } },
+  { path: '/announce', name: 'announce', component: AnnounceView, meta: { title: '公告中心', legacy: '/announce' } },
+  { path: '/cards', name: 'cards', component: CardsView, meta: { title: '卡密管理', legacy: '/cards' } },
+  { path: '/points', name: 'points', component: PointsView, meta: { title: '茉莉币', legacy: '/points' } },
+  { path: '/requests_admin', name: 'requests-admin', component: RequestsAdminView, meta: { title: '工单大厅', legacy: '/requests_admin' } },
+  { path: '/clients', name: 'clients', component: ClientsView, meta: { title: '客户端管控', legacy: '/clients' } },
   { path: '/me', name: 'me', component: MeView, meta: { title: '个人中心' } },
   { path: '/me/libraries', name: 'me-libraries', component: MeLibrariesView, meta: { title: '媒体库排序' } },
   { path: '/myfreq', name: 'myfreq', component: MyFreqView, meta: { title: '请求频率' } },

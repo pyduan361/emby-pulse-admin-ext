@@ -64,11 +64,11 @@ export const adminGroups = [
     title: '用户与运营',
     items: [
       { key: 'users', label: '用户管理', icon: 'fa-users-gear', to: '/users' },
-      { key: 'requests_admin', label: '工单大厅', icon: 'fa-clapperboard', href: '/requests_admin' },
-      { key: 'tickets_admin', label: '用户工单', icon: 'fa-headset', href: '/tickets_admin' },
-      { key: 'cards', label: '卡密管理', icon: 'fa-ticket', href: '/cards' },
-      { key: 'points', label: '茉莉币', icon: 'fa-wallet', href: '/points' },
-      { key: 'announce', label: '公告中心', icon: 'fa-bullhorn', href: '/announce' },
+      { key: 'requests_admin', label: '工单大厅', icon: 'fa-clapperboard', to: '/requests_admin' },
+      { key: 'tickets_admin', label: '用户工单', icon: 'fa-headset', to: '/tickets_admin' },
+      { key: 'cards', label: '卡密管理', icon: 'fa-ticket', to: '/cards' },
+      { key: 'points', label: '茉莉币', icon: 'fa-wallet', to: '/points' },
+      { key: 'announce', label: '公告中心', icon: 'fa-bullhorn', to: '/announce' },
       { key: 'me', label: '个人中心', icon: 'fa-house-user', to: '/me' }
     ]
   },
@@ -77,7 +77,7 @@ export const adminGroups = [
     items: [
       { key: 'risk', label: '风险管控', icon: 'fa-shield-halved', href: '/risk' },
       { key: 'admin_ext', label: '账号与设备', icon: 'fa-user-shield', href: '/admin_ext' },
-      { key: 'clients', label: '客户端管控', icon: 'fa-desktop', href: '/clients' }
+      { key: 'clients', label: '客户端管控', icon: 'fa-desktop', to: '/clients' }
     ]
   },
   {
@@ -104,7 +104,7 @@ export const memberDock = [
 export const adminDock = [
   { key: 'dashboard', label: '仪表盘', icon: 'fa-chart-line', to: '/dashboard' },
   { key: 'users', label: '用户', icon: 'fa-users-gear', to: '/users' },
-  { key: 'clients', label: '客户端', icon: 'fa-desktop', href: '/clients' },
+  { key: 'clients', label: '客户端', icon: 'fa-desktop', to: '/clients' },
   { key: 'me', label: '我的', icon: 'fa-house-user', to: '/me' }
 ]
 
