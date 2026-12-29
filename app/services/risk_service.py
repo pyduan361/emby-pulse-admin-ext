@@ -13,9 +13,15 @@ logger = logging.getLogger("uvicorn")
 # ==========================================
 # 🗡️ 屠龙刀：强力执法接口
 # ==========================================
-def kick_session(session_id: str, reason: str = "管理员强制中止播放"):
-    host = cfg.get("emby_host", "").rstrip('/')
-    api_key = cfg.get("emby_api_key", "")
+def _server_creds(which: int = 1):
+    """取某台 Emby 的 (host, api_key)；2 = 追新。"""
+    if int(which or 1) == 2:
+        return (cfg.get("emby2_host", "") or "").rstrip('/'), cfg.get("emby2_api_key", "") or ""
+    return (cfg.get("emby_host", "") or "").rstrip('/'), cfg.get("emby_api_key", "") or ""
+
+
+def kick_session(session_id: str, reason: str = "管理员强制中止播放", which: int = 1):
+    host, api_key = _server_creds(which)
     if not host or not api_key: return False
     
     url = f"{host}/emby/Sessions/{session_id}/Playing/Stop"
@@ -31,13 +37,22 @@ def ban_user(user_id: str):
 
     旧实现直接 GET 后整份 POST，与面板/守护线程并发时会互相覆盖；这里统一走
     policy_io，保证只停用账号、不清空其它权限，也不把别人的并发修改盖回去。
+
+    两台合并口径：传入规范主键（或任意一台 raw uid）时，同账号在常规 / 追新
+    两台 Emby 上的账号都要停用，避免只封了一台、另一台照常登录。
     """
     try:
         from app.core import policy_io as _pio
-        ok, err, _p = _pio.set_disabled(1, user_id, True, timeout=5)
-        if not ok:
-            logger.error(f"[风控] 封禁用户失败: {err}")
-        return bool(ok)
+        from app.services import shared_stats as _ss
+        targets = _ss.account_targets(user_id, db_path=DB_PATH) or [(1, str(user_id))]
+        ok_any = False
+        for which, raw in targets:
+            ok, err, _p = _pio.set_disabled(which, raw, True, timeout=5)
+            if ok:
+                ok_any = True
+            else:
+                logger.error(f"[风控] 封禁用户失败({err})")
+        return ok_any
     except Exception as e:
         logger.error(f"[风控] 封禁用户失败: {e}")
         return False
@@ -48,7 +63,15 @@ def log_risk_action(user_id: str, username: str, action: str, reason: str):
         cur = conn.cursor()
         cur.execute("INSERT INTO risk_logs (user_id, username, action, reason) VALUES (?, ?, ?, ?)", (user_id, username, action, reason))
         if action == "ban":
-            cur.execute("UPDATE users_meta SET risk_level = 'banned' WHERE user_id = ?", (user_id,))
+            # 风险等级跟着账号走：同账号另一台的行也一起标记
+            uids = {user_id}
+            try:
+                from app.services import shared_stats as _ss
+                uids.update(raw for _w, raw in _ss.account_targets(user_id, db_path=DB_PATH))
+            except Exception:
+                pass
+            for u in uids:
+                cur.execute("UPDATE users_meta SET risk_level = 'banned' WHERE user_id = ?", (u,))
         conn.commit()
         conn.close()
     except Exception as e:
@@ -140,105 +163,74 @@ def _shared_candidates(minutes: int = 30, min_devs: int = 3,
                        min_minutes: int = 10) -> list:
     """找出「同时播放设备 > min_devs-1 台、连续保持 >= min_minutes 分钟」的账号。
 
-    口径：
+    口径（两台 Emby 合并统计）：
+      · 同一面板账号在两台 Emby 上的原始账号按 emby_user_links 归并到规范主键；
       · 只看正在播放：item_id 非空且 paused=0（暂停、挂着浏览都不算）；
-      · 按 device_id 去重：同一设备残留多条会话只算一路；
+      · 同一分钟的设备数 = 两台全部会话的 device_id 并集，按 device_id 去重：
+        同一设备残留多条会话、或同一设备两台同时在线都只算一路；
       · 同一分钟设备数 >= min_devs 记为一个「超限分钟」；
       · 只有连续的超限分钟数达到 min_minutes 才算共享号（中间断 1 分钟即重新计数，
         避免只是短暂多设备切换被误判）。
     返回按 (连续分钟数, 设备数) 倒序，最多 100 个。
     """
-    minutes = max(1, int(minutes))
-    since = time.strftime("%Y-%m-%d %H:%M",
-                          time.localtime(time.time() - minutes * 60))
-    conn = sqlite3.connect(DB_PATH, timeout=3)
-    try:
-        rows = conn.execute(
-            "SELECT user_id, username, minute, "
-            "COUNT(DISTINCT device_id) AS devs FROM session_snap "
-            "WHERE minute >= ? AND user_id IS NOT NULL AND user_id != '' "
-            "AND username IS NOT NULL AND username != '' "
-            "AND device_id IS NOT NULL AND device_id != '' "
-            "AND item_id IS NOT NULL AND item_id != '' AND paused = 0 "
-            "GROUP BY user_id, username, minute HAVING devs >= ? "
-            "ORDER BY user_id, minute",
-            (since, int(min_devs))).fetchall()
-    finally:
-        conn.close()
-
-    # 按账号聚合成连续区间：分钟连续才累加，断开就从新的一段开始
-    per_user: dict = {}
-    for uid, uname, minute, devs in rows:
-        per_user.setdefault(uid, {"username": uname, "minutes": []})["minutes"].append(
-            (minute, int(devs or 0)))
-
-    out = []
-    need = max(1, int(min_minutes))
-    for uid, info in per_user.items():
-        seq = sorted(info["minutes"])
-        run = []          # 当前连续段 [(minute, devs), ...]
-        best = None       # (连续分钟数, 最大设备数, 起始分钟, 结束分钟)
-        prev = None
-        for minute, devs in seq:
-            contiguous = False
-            if prev is not None:
-                try:
-                    t0 = time.mktime(time.strptime(prev, "%Y-%m-%d %H:%M"))
-                    t1 = time.mktime(time.strptime(minute, "%Y-%m-%d %H:%M"))
-                    contiguous = abs(t1 - t0) <= 61     # 相邻分钟（容 1 分钟抖动）
-                except Exception:
-                    contiguous = False
-            if not contiguous:
-                run = []
-            run.append((minute, devs))
-            prev = minute
-            if len(run) >= need:
-                cur = (len(run), max(d for _m, d in run), run[0][0], run[-1][0])
-                if best is None or (cur[0], cur[1]) > (best[0], best[1]):
-                    best = cur
-        if best:
-            out.append({"user_id": uid, "username": info["username"],
-                        "devs": best[1], "minutes_run": best[0],
-                        "minute": best[3], "first_minute": best[2]})
-    out.sort(key=lambda x: (-x["minutes_run"], -x["devs"]))
+    from app.services import shared_stats as _ss
+    rows = _ss.analyze(minutes=minutes, min_devs=min_devs, min_minutes=min_minutes,
+                       db_path=DB_PATH, limit=100)
+    out = [{
+        "user_id": r["user_id"], "username": r["username"],
+        "devs": r["max_devs"], "minutes_run": r["run_minutes"],
+        "minute": r["last_hot"], "first_minute": r["first_hot"],
+        "servers": r.get("servers", []),
+    } for r in rows]
     return out[:100]
 
 
 def _kick_user_all_sessions(uid: str, reason: str, offline: bool = False) -> int:
     """停掉指定账号当前所有会话（共享号处置用）。
 
-    offline=True 时额外把用户从会话注销（真正踢下线，需重新登录），
-    不改设备授权、不封号——共享号只做断流+下线，可自行重新登录。
+    两台合并口径：同一面板账号在常规 / 追新两台上的账号一起处置——逐台拉
+    /Sessions，按该台对应的 raw UserId 匹配后停播；offline=True 时同时注销
+    会话（真正踢下线，需重新登录），不改设备授权、不封号。
     """
-    host = cfg.get("emby_host", "").rstrip('/')
-    api_key = cfg.get("emby_api_key", "")
-    if not host or not api_key:
-        return 0
-    sessions = []
     try:
-        res = resilient_get(f"{host}/emby/Sessions",
-                            headers={"X-Emby-Token": api_key},
-                            timeout=(3.5, 12), retries=1, key="risk-kick")
-        if res is not None and res.status_code == 200:
-            sessions = res.json() or []
-    except Exception as e:
-        logger.warning(f"[风控] 共享号踢出读取会话失败: {e}")
+        from app.services import shared_stats as _ss
+        targets = _ss.account_targets(uid, db_path=DB_PATH) or [(1, str(uid))]
+    except Exception:
+        targets = [(1, str(uid))]
+    by_which = {}
+    for which, raw in targets:
+        by_which.setdefault(int(which), set()).add(str(raw))
+
     kicked = 0
-    for s in sessions:
-        if s.get("UserId") != uid:
+    for which, uids in sorted(by_which.items()):
+        host, api_key = _server_creds(which)
+        if not host or not api_key:
             continue
-        sid = s.get("Id", "")
-        if kick_session(sid, reason):
-            kicked += 1
-        if offline and sid:
-            # 注销会话 = 踢下线：客户端连接断开，需重新登录
-            try:
-                r = requests.post(f"{host}/emby/Sessions/{sid}/Users/{uid}/Delete",
-                                  headers={"X-Emby-Token": api_key}, timeout=8)
-                if r.status_code in (200, 204):
-                    kicked += 0          # 已计入上面的 kick，这里只做下线
-            except Exception as e:
-                logger.warning(f"[风控] 共享号注销会话失败 {sid}: {e}")
+        sessions = []
+        try:
+            res = resilient_get(f"{host}/emby/Sessions",
+                                headers={"X-Emby-Token": api_key},
+                                timeout=(3.5, 12), retries=1, key=f"risk-kick-{which}")
+            if res is not None and res.status_code == 200:
+                sessions = res.json() or []
+        except Exception as e:
+            logger.warning(f"[风控] 共享号踢出读取会话失败(台{which}): {e}")
+        for s in sessions:
+            suid = str(s.get("UserId") or "")
+            if suid not in uids:
+                continue
+            sid = s.get("Id", "")
+            if kick_session(sid, reason, which=which):
+                kicked += 1
+            if offline and sid:
+                # 注销会话 = 踢下线：客户端连接断开，需重新登录
+                try:
+                    r = requests.post(f"{host}/emby/Sessions/{sid}/Users/{suid}/Delete",
+                                      headers={"X-Emby-Token": api_key}, timeout=8)
+                    if r.status_code in (200, 204):
+                        kicked += 0          # 已计入上面的 kick，这里只做下线
+                except Exception as e:
+                    logger.warning(f"[风控] 共享号注销会话失败(台{which}) {sid}: {e}")
     return kicked
 
 

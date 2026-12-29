@@ -7621,6 +7621,201 @@ class SharedAccountEnforceTest(unittest.TestCase):
         self.assertIn('id="rule-shared-devs"', tpl)
         self.assertIn('id="rule-shared-minutes"', tpl)
         self.assertIn("shared_auto_action: document.getElementById('cfg-shared-action').value", tpl)
+        # 两台合并统计：统计服务、两台上报 srv 列、采集器双实例、风控页面文案
+        ss = self._read("app", "services", "shared_stats.py")
+        self.assertIn("def analyze", ss)
+        self.assertIn("def account_targets", ss)
+        an = self._read("app", "routers", "analytics.py")
+        self.assertIn("ALTER TABLE session_snap ADD COLUMN srv", an)
+        self.assertIn("idx_snap_srv", an)
+        col = self._read("tools", "_session_snap.py")
+        self.assertIn("def load_cfgs", col)
+        self.assertIn('"srv"', col)
+        ctpl = self._read("templates", "clients.html")
+        self.assertIn("两台 Emby 合并统计", ctpl)
+        self.assertIn("srvLabels", ctpl)
+        self.assertIn("常规 + 追新两台 Emby 上合计", tpl)
+
+    def _two_server_db(self, with_links=True):
+        """建一个带 srv 列的最小快照库，返回路径。"""
+        import sqlite3 as _sq
+        path = self._tmp_db()
+        c = _sq.connect(path)
+        c.execute(
+            "CREATE TABLE session_snap(minute TEXT, session_id TEXT, srv TEXT, "
+            "user_id TEXT, username TEXT, device_id TEXT, remote_ip TEXT, "
+            "client TEXT, item_id TEXT, paused INTEGER)")
+        if with_links:
+            c.execute(
+                "CREATE TABLE emby_user_links(name TEXT, name_key TEXT, "
+                "emby1_id TEXT, emby2_id TEXT, primary_id TEXT)")
+        c.commit()
+        c.close()
+        return path
+
+    def _seed_links(self, path, rows):
+        import sqlite3 as _sq
+        c = _sq.connect(path)
+        c.executemany("INSERT INTO emby_user_links VALUES(?,?,?,?,?)", rows)
+        c.commit()
+        c.close()
+
+    def _seed_snap(self, path, uid, uname, srv, minute, devs, client="Infuse",
+                   paused=0, item="i1", ip="1.2.3.4"):
+        import sqlite3 as _sq
+        c = _sq.connect(path)
+        for d in devs:
+            c.execute(
+                "INSERT INTO session_snap VALUES(?,?,?,?,?,?,?,?,?,?)",
+                (minute, "%s-%s-%s-%s" % (srv, uid, minute, d), srv, uid, uname,
+                 d, ip, client, item, paused))
+        c.commit()
+        c.close()
+
+    def test_shared_candidates_merges_two_servers(self):
+        """两台合并：同一面板账号在常规 2 台 + 追新 1 台 = 同时 3 台命中；
+        同一设备两台同时在线只算一台（2 台不命中）。"""
+        from app.services import risk_service as R
+        path = self._two_server_db()
+        try:
+            self._seed_links(path, [
+                ("Hamhub", "hamhub", "e1", "e2", "e1"),
+                ("Dup", "dup", "d1", "d2", "d1"),
+            ])
+            for k in range(11):
+                m = self._minute(k)
+                # Hamhub：常规台 e1 两台设备，追新台 e2 一台设备 -> 合计 3 台
+                self._seed_snap(path, "e1", "Hamhub", "1", m, ["a1", "a2"])
+                self._seed_snap(path, "e2", "Hamhub", "2", m, ["b1"])
+                # Dup：常规台 d1(x1,x2) + 追新台 d2(x2)，x2 同一设备两台都出现 -> 并集 2 台
+                self._seed_snap(path, "d1", "Dup", "1", m, ["x1", "x2"])
+                self._seed_snap(path, "d2", "Dup", "2", m, ["x2"])
+            with mock.patch.object(R, "DB_PATH", path):
+                got = R._shared_candidates(minutes=30, min_devs=3, min_minutes=10)
+            names = [g["username"] for g in got]
+            self.assertEqual(names, ["Hamhub"])
+            self.assertEqual(got[0]["user_id"], "e1")
+            self.assertEqual(got[0]["devs"], 3)
+            self.assertEqual(got[0]["servers"], ["1", "2"])
+            self.assertGreaterEqual(got[0]["minutes_run"], 10)
+        finally:
+            os.unlink(path)
+
+    def test_shared_endpoint_merges_and_labels_servers(self):
+        import asyncio
+        from app.routers import clients as C
+        path = self._two_server_db()
+        try:
+            self._seed_links(path, [("Hamhub", "hamhub", "e1", "e2", "e1")])
+            for k in range(3):
+                m = self._minute(k)
+                self._seed_snap(path, "e1", "Hamhub", "1", m, ["a1", "a2"])
+                self._seed_snap(path, "e2", "Hamhub", "2", m, ["b1"], client="Rex")
+            fake_get = lambda key, default=None: {
+                "emby2_host": "http://w.example", "emby2_api_key": "k",
+                "emby2_label": "追新"}.get(key, default)
+            with mock.patch.object(C, "DB_PATH", path), \
+                    mock.patch.object(C.cfg, "get", side_effect=fake_get):
+                res = asyncio.run(C.shared_accounts(days=1, min_devs=3, limit=30))
+            self.assertEqual(res["status"], "success")
+            self.assertEqual(res["count"], 1)
+            it = res["data"][0]
+            self.assertEqual(it["user_id"], "e1")
+            self.assertEqual(it["max_devs"], 3)
+            self.assertEqual(it["servers"], ["1", "2"])
+            self.assertEqual(res["labels"], {"1": "常规", "2": "追新"})
+            self.assertEqual(it["dev_total"], 3)
+            self.assertTrue(all("*" in x["ip"] for x in it["ips"]))
+            self.assertIn("Infuse", [x["name"] for x in it["clients"]])
+        finally:
+            os.unlink(path)
+
+    def test_account_targets_and_ban_mark_both_servers(self):
+        from app.services import risk_service as R
+        from app.services import shared_stats as SS
+        path = self._two_server_db()
+        try:
+            self._seed_links(path, [
+                ("Hamhub", "hamhub", "e1", "e2", "e1"),
+                ("OnlyTwo", "onlytwo", "", "z2", "z2"),
+            ])
+            self.assertEqual(SS.account_targets("e1", db_path=path),
+                             [(1, "e1"), (2, "e2")])
+            self.assertEqual(SS.account_targets("e2", db_path=path),
+                             [(1, "e1"), (2, "e2")])
+            # 单台账号（仅追新）：只处置追新台，不误伤常规台
+            self.assertEqual(SS.account_targets("z2", db_path=path), [(2, "z2")])
+            calls = []
+
+            def fake_set_disabled(which, uid, disabled, timeout=5):
+                calls.append((int(which), uid, bool(disabled)))
+                return True, "", {}
+            with mock.patch.object(R, "DB_PATH", path), \
+                    mock.patch("app.core.policy_io.set_disabled", side_effect=fake_set_disabled):
+                self.assertTrue(R.ban_user("e1"))
+            self.assertEqual(sorted(calls), [(1, "e1", True), (2, "e2", True)])
+        finally:
+            os.unlink(path)
+
+    def test_kick_all_sessions_covers_both_servers(self):
+        from app.services import risk_service as R
+        def fake_res(url, **kw):
+            res = mock.Mock()
+            res.status_code = 200
+            if "h1" in url:
+                res.json.return_value = [{"Id": "s1", "UserId": "e1"},
+                                         {"Id": "s9", "UserId": "e9"}]
+            else:
+                res.json.return_value = [{"Id": "s2", "UserId": "e2"}]
+            return res
+        kicks, posts = [], []
+        with mock.patch.object(R, "_server_creds",
+                               side_effect=lambda w: ("http://h2", "k2") if int(w) == 2 else ("http://h1", "k1")), \
+                mock.patch.object(R, "resilient_get", side_effect=fake_res), \
+                mock.patch.object(R, "kick_session",
+                                  side_effect=lambda sid, reason, which=1: (kicks.append((sid, int(which))) or True)), \
+                mock.patch.object(R.requests, "post",
+                                  side_effect=lambda url, **kw: (posts.append(url), mock.Mock(status_code=204))[1]), \
+                mock.patch("app.services.shared_stats.account_targets",
+                           return_value=[(1, "e1"), (2, "e2")]):
+            n = R._kick_user_all_sessions("e1", "共享号多设备", offline=True)
+        self.assertEqual(n, 2)
+        self.assertEqual(kicks, [("s1", 1), ("s2", 2)])
+        self.assertTrue(any("h1/emby/Sessions/s1/Users/e1/Delete" in p for p in posts))
+        self.assertTrue(any("h2/emby/Sessions/s2/Users/e2/Delete" in p for p in posts))
+        self.assertFalse(any("/s9/" in p for p in posts))
+
+    def test_session_snap_collects_two_servers_with_tag(self):
+        import importlib.util
+        import json as _json
+        path = os.path.join(APP_ROOT, "tools", "_session_snap.py")
+        spec = importlib.util.spec_from_file_location("_session_snap_t", path)
+        SS = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(SS)
+        fd, cfg_path = tempfile.mkstemp(suffix=".json")
+        os.close(fd)
+        try:
+            with open(cfg_path, "w", encoding="utf-8") as f:
+                _json.dump({"emby_host": "http://h1", "emby_api_key": "k1",
+                            "emby2_host": "http://h2", "emby2_api_key": "k2"}, f)
+            with mock.patch.object(SS, "CONFIG", cfg_path):
+                cfgs = SS.load_cfgs()
+            self.assertEqual(cfgs, [("1", "http://h1", "k1"),
+                                    ("2", "http://h2", "k2")])
+            now = time.time()
+            sess = [{"Id": "s2-1", "UserId": "e2", "UserName": "Hamhub",
+                     "DeviceId": "dev2", "Client": "Rex",
+                     "RemoteEndPoint": "1.2.3.4",
+                     "NowPlayingItem": {"Id": "i2", "Name": "片"},
+                     "PlayState": {"IsPaused": False}}]
+            rows = SS.build(sess, now=now, srv="2")
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["srv"], "2")
+            pub = SS.public(rows)
+            self.assertEqual(pub[0]["srv"], "2")
+            self.assertNotIn("_ip", pub[0])
+        finally:
+            os.unlink(cfg_path)
 
 
 class LibraryNoticeKindAndPosterTest(unittest.TestCase):

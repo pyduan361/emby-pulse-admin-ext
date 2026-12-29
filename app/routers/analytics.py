@@ -2112,8 +2112,11 @@ _REQ2_DDL = (
     "CREATE INDEX IF NOT EXISTS idx_req_min_minute ON req_min(minute)",
     "CREATE INDEX IF NOT EXISTS idx_req_min_actor ON req_min(actor, minute)",
     "CREATE INDEX IF NOT EXISTS idx_req_min_uid ON req_min(uid, minute)",
+    # srv = 会话来自哪台 Emby（'1' 常规 / '2' 追新）；两台合并统计靠它 +
+    # emby_user_links 归并，历史行没有值时默认 '1'（与升级前只采常规台一致）。
     "CREATE TABLE IF NOT EXISTS session_snap ("
-    "minute TEXT NOT NULL, session_id TEXT NOT NULL, user_id TEXT, "
+    "minute TEXT NOT NULL, session_id TEXT NOT NULL, srv TEXT NOT NULL DEFAULT '1', "
+    "user_id TEXT, "
     "username TEXT, device_id TEXT, remote_ip TEXT, client TEXT, app_ver TEXT, "
     "item_id TEXT, item_name TEXT, series_name TEXT, play_method TEXT, "
     "bitrate INTEGER DEFAULT 0, width INTEGER DEFAULT 0, height INTEGER DEFAULT 0, "
@@ -2176,6 +2179,8 @@ def _req2_init():
                 ("req_evt", "un", "ALTER TABLE req_evt ADD COLUMN un TEXT NOT NULL DEFAULT ''"),
                 ("req_evt", "isrc", "ALTER TABLE req_evt ADD COLUMN isrc TEXT NOT NULL DEFAULT ''"),
                 ("req_evt", "uid", "ALTER TABLE req_evt ADD COLUMN uid TEXT NOT NULL DEFAULT ''"),
+                # 两台 Emby 会话快照合并：老行补 srv='1'（升级前只采常规台）
+                ("session_snap", "srv", "ALTER TABLE session_snap ADD COLUMN srv TEXT NOT NULL DEFAULT '1'"),
             ):
                 cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(%s)" % tbl)}
                 if not cols:
@@ -2189,6 +2194,7 @@ def _req2_init():
             for idx in (
                 "CREATE INDEX IF NOT EXISTS idx_req_min_uid ON req_min(uid, minute)",
                 "CREATE INDEX IF NOT EXISTS idx_req_evt_uid ON req_evt(uid, ts)",
+                "CREATE INDEX IF NOT EXISTS idx_snap_srv ON session_snap(srv, minute)",
             ):
                 try:
                     conn.execute(idx)
@@ -2250,11 +2256,14 @@ def _snap_fix_tz(conn):
             return
         boundary = cut
     try:
+        # 老库（或直接调用本函数、还没走补列迁移）可能没有 srv 列，按存在与否拼 SQL
+        has_srv = any(str(r[1]) == "srv" for r in conn.execute("PRAGMA table_info(session_snap)"))
+        srv_col = ",srv" if has_srv else ""
         conn.execute(
-            "INSERT OR REPLACE INTO session_snap(minute,session_id,user_id,username,"
+            "INSERT OR REPLACE INTO session_snap(minute,session_id" + srv_col + ",user_id,username,"
             "device_id,remote_ip,client,app_ver,item_id,item_name,series_name,"
             "play_method,bitrate,width,height,paused,pos_sec) "
-            "SELECT strftime('%Y-%m-%d %H:%M', minute, '+8 hours'), session_id, "
+            "SELECT strftime('%Y-%m-%d %H:%M', minute, '+8 hours'), session_id" + srv_col + ", "
             "user_id, username, device_id, remote_ip, client, app_ver, item_id, "
             "item_name, series_name, play_method, bitrate, width, height, paused, "
             "pos_sec FROM session_snap WHERE minute <= ?", (boundary,))
@@ -2408,8 +2417,9 @@ async def api_reqfreq_session(request: Request):
         sid = str(r.get("sid") or "")[:64]
         if len(m) < 16 or not sid:
             continue
+        srv = str(r.get("srv") or "1").strip()[:2] or "1"
         snap_payload.append((
-            m, sid, str(r.get("uid") or ""), str(r.get("un") or "")[:32],
+            m, sid, srv, str(r.get("uid") or ""), str(r.get("un") or "")[:32],
             str(r.get("did") or "")[:64], str(r.get("iph") or "")[:24],
             str(r.get("cl") or "")[:40], str(r.get("ver") or "")[:20],
             str(r.get("iid") or "")[:40], str(r.get("inm") or "")[:100],
@@ -2432,12 +2442,12 @@ async def api_reqfreq_session(request: Request):
         cur = conn.cursor()
         if snap_payload:
             cur.executemany(
-                "INSERT INTO session_snap(minute,session_id,user_id,username,"
+                "INSERT INTO session_snap(minute,session_id,srv,user_id,username,"
                 "device_id,remote_ip,client,app_ver,item_id,item_name,series_name,"
                 "play_method,bitrate,width,height,paused,pos_sec) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
                 "ON CONFLICT(minute,session_id) DO UPDATE SET "
-                "user_id=excluded.user_id, username=excluded.username, "
+                "srv=excluded.srv, user_id=excluded.user_id, username=excluded.username, "
                 "device_id=excluded.device_id, item_id=excluded.item_id, "
                 "item_name=excluded.item_name, play_method=excluded.play_method, "
                 "bitrate=excluded.bitrate, paused=excluded.paused, "

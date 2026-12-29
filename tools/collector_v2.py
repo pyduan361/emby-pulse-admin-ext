@@ -532,6 +532,9 @@ def post_snap(tok, rows, devs=None):
 def snap_loop(smap, tok, once=False, stop=None):
     """每 SNAP_SEC 秒刷新会话映射并上报；/Devices 每 DEV_SEC 秒刷一次。
 
+    两台 Emby（常规 + 追新）会话都采，每行带台号 srv，供面板按账号合并统计
+    共享号；日志归因索引（smap）只吃常规台会话，避免追新台同名播放器/条目
+    把常规台日志认错人。某一台拉取失败只跳过该台，另一台照常上报。
     失败时保留上一轮的映射不清空：Emby 偶尔超时，宁可让索引多活一分钟，
     也不要把这 60 秒的请求全部退化成 IP 指纹。
     """
@@ -540,16 +543,34 @@ def snap_loop(smap, tok, once=False, stop=None):
     while True:
         pending = []
         try:
-            sessions = SS.fetch()
-            rows = SS.build(sessions)
+            cfgs = SS.load_cfgs()
+            if not cfgs:
+                raise RuntimeError("没有配置完整的 Emby 实例")
             now = time.time()
-            smap.load(rows, now)
-            pub = SS.public(rows)
+            pub = []
+            rows_main = None
+            srv_note = []
+            for srv, host, key in cfgs:
+                try:
+                    sessions = SS.fetch(server=(srv, host, key))
+                    rows = SS.build(sessions, now, srv=srv)
+                    if srv == "1":
+                        rows_main = rows
+                    pub.extend(SS.public(rows))
+                    srv_note.append("台%s:%d" % (srv, len(rows)))
+                except Exception as e:
+                    print("实例 %s 会话拉取失败 %s: %s"
+                          % (srv, type(e).__name__, e), flush=True)
+            if not srv_note:
+                raise RuntimeError("两台 Emby 会话拉取均失败")
+            if rows_main is not None:
+                smap.load(rows_main, now)
 
             if now >= dev_next:
                 try:
                     devs = SS.build_dev(SS.fetch_devices())
-                    smap.load_devices(devs, now)
+                    if rows_main is not None:
+                        smap.load_devices(devs, now)
                     dev_n, dev_next = len(devs), now + DEV_SEC
                     pending = devs          # 设备表随本次会话一起上报，省一次往返
                 except Exception as e:
@@ -560,8 +581,8 @@ def snap_loop(smap, tok, once=False, stop=None):
                     post_snap(tok, pub, pending)
                 except Exception as e:
                     print("快照上报失败 %s" % e, flush=True)
-            print("会话 %d 条(播放中 %d) · 索引 ip=%d client=%d item=%d did=%d 设备历史=%d"
-                  % (len(pub), sum(1 for r in pub if r["iid"]),
+            print("会话 %d 条(播放中 %d, %s) · 索引 ip=%d client=%d item=%d did=%d 设备历史=%d"
+                  % (len(pub), sum(1 for r in pub if r["iid"]), ",".join(srv_note),
                      len(smap.by_ip), len(smap.by_client), len(smap.by_item),
                      len(smap.by_did), dev_n), flush=True)
         except Exception as e:

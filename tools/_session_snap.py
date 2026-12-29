@@ -36,24 +36,54 @@ CST = timezone(timedelta(hours=8))
 LOCAL_IPS = {"103.236.99.177"}
 
 
-def load_cfg():
+def _read_cfg():
     with open(CONFIG, encoding="utf-8") as f:
-        d = json.load(f) or {}
-    return (d.get("emby_host") or "").rstrip("/"), (d.get("emby_api_key") or "")
+        return json.load(f) or {}
 
 
-def fetch(timeout=30):
-    """拉 /Sessions。token 走 Header —— 放进 URL 会被 Emby 写进访问日志。
+def load_cfgs():
+    """所有配置完整的 Emby 实例：[(台号, host, api_key), ...]，常规台在前。
 
-    请求体在会话多的时候能到几 MB，走公网要 30s 以上；开 gzip 后 0.4s 到手。
-    urllib 不会自动解压，得自己处理 Content-Encoding。
+    共享号检测要「两台合并统计」，会话快照必须两台都采、每行带台号 srv；
+    只配了常规台时列表只有一项，行为与升级前一致。
     """
+    d = _read_cfg()
+    out = []
+    for srv, hk, kk in (("1", "emby_host", "emby_api_key"),
+                        ("2", "emby2_host", "emby2_api_key")):
+        host = (d.get(hk) or "").strip().rstrip("/")
+        key = (d.get(kk) or "").strip()
+        if host and key:
+            out.append((srv, host, key))
+    return out
+
+
+def load_cfg():
+    """常规台 (host, api_key)；兼容旧调用。"""
+    cfgs = load_cfgs()
+    if not cfgs:
+        return "", ""
+    return cfgs[0][1], cfgs[0][2]
+
+
+def _pick_server(server=None):
+    if server:
+        srv, host, key = (list(server) + ["", "", ""])[:3]
+        return str(srv or "1"), (host or "").strip().rstrip("/"), (key or "").strip()
+    cfgs = load_cfgs()
+    if not cfgs:
+        return "", "", ""
+    return cfgs[0]
+
+
+def fetch(timeout=30, server=None):
+    """拉某台 Emby 的 /Sessions（server 缺省 = 常规台）。"""
     import gzip as _gz
 
-    host, key = load_cfg()
+    srv, host, key = _pick_server(server)
     if not (host and key):
-        raise RuntimeError("emby_host / emby_api_key 缺失")
-    req = urllib.request.Request(host + "/Sessions", headers={
+        raise RuntimeError("emby_host / emby_api_key 缺失（台 %s）" % (srv or "?"))
+    req = urllib.request.Request(host + "/emby/Sessions", headers={
         "X-Emby-Token": key, "Accept": "application/json",
         "Accept-Encoding": "gzip"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -63,8 +93,8 @@ def fetch(timeout=30):
         return json.loads(raw.decode("utf-8") or "[]")
 
 
-def fetch_devices(timeout=40):
-    """拉 /Devices —— 全站设备历史（实测 2148 台，含 LastUserId/LastUserName）。
+def fetch_devices(timeout=40, server=None):
+    """拉某台 Emby 的 /Devices —— 全站设备历史（实测 2148 台，含 LastUserId/LastUserName）。
 
     这是比「此刻在线」强得多的映射源：设备是持久对象，一个人昨天用的
     设备今天还是他的。会话快照只能认当前在线的人，历史请求永远补不回来，
@@ -72,10 +102,10 @@ def fetch_devices(timeout=40):
     """
     import gzip as _gz
 
-    host, key = load_cfg()
+    srv, host, key = _pick_server(server)
     if not (host and key):
-        raise RuntimeError("emby_host / emby_api_key 缺失")
-    req = urllib.request.Request(host + "/Devices", headers={
+        raise RuntimeError("emby_host / emby_api_key 缺失（台 %s）" % (srv or "?"))
+    req = urllib.request.Request(host + "/emby/Devices", headers={
         "X-Emby-Token": key, "Accept": "application/json",
         "Accept-Encoding": "gzip"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -124,8 +154,8 @@ def _age_min(ts, now):
         return 99999.0
 
 
-def build(sessions, now=None):
-    """挑出值得落库的会话，返回带明文 IP 的中间行（上报前要脱敏）。"""
+def build(sessions, now=None, srv="1"):
+    """挑出值得落库的会话，返回带明文 IP、台号 srv 的中间行（上报前要脱敏）。"""
     now = now or time.time()
     rows = []
     for s in sessions:
@@ -142,6 +172,7 @@ def build(sessions, now=None):
         rows.append({
             "m": datetime.fromtimestamp(now, CST).strftime("%Y-%m-%d %H:%M"),
             "sid": s.get("Id") or "",
+            "srv": str(srv or "1"),
             "uid": uid,
             "un": s.get("UserName") or "",
             "did": s.get("DeviceId") or "",
@@ -384,6 +415,11 @@ def report(sessions, rows, pub, mp):
     A("=== 会话快照 ===")
     A("Emby 返回会话 %d · 落库 %d（播放中或 %d 分钟内活跃）"
       % (len(sessions), len(rows), ACTIVE_MIN))
+    by_srv = {}
+    for r in rows:
+        by_srv[r.get("srv") or "1"] = by_srv.get(r.get("srv") or "1", 0) + 1
+    if by_srv:
+        A("按台落库： " + " · ".join("台%s %d 条" % (k, by_srv[k]) for k in sorted(by_srv)))
     playing = sum(1 for r in rows if r["iid"])
     A("其中正在播放 %d · 在线未播 %d" % (playing, len(rows) - playing))
     A("RemoteEndPoint 为本机: %d / %d"
@@ -412,10 +448,18 @@ def report(sessions, rows, pub, mp):
 
 
 def main():
-    sessions = fetch()
-    rows = build(sessions)
+    cfgs = load_cfgs()
+    if not cfgs:
+        raise SystemExit("没有配置完整的 Emby 实例（emby_host/emby_api_key）")
+    sessions = []
+    rows = []
+    for srv, host, key in cfgs:
+        ss = fetch(server=(srv, host, key))
+        sessions.extend(ss)
+        rows.extend(build(ss, srv=srv))
     pub = public(rows)
-    mp = SessionMap().load(rows)
+    # 请求日志归因只针对常规台，映射索引只吃常规台的会话，避免追新台同名播放器造成歧义
+    mp = SessionMap().load([r for r in rows if r.get("srv") == "1"])
 
     devs = []
     if "--dump" in sys.argv or "--devices" in sys.argv:

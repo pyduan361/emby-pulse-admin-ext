@@ -500,111 +500,54 @@ async def shared_accounts(days: int = 1, min_devs: int = 3, limit: int = 50):
     不再用 IP 判定：手机切 Wi-Fi/蜂窝、家庭宽带 NAT 都会让 IP 数虚高，
     而且「同 IP 多设备」恰恰是同一户人，不算共享。
     """
+    """账号共享画像（常规 + 追新两台 Emby 合并统计）。
+
+    口径：同一面板账号在两台 Emby 上的原始账号按 emby_user_links 归一后合并，
+    只算正在播放的会话（item_id 非空且 paused=0）；同一分钟把两台的 device_id
+    取并集去重（同一设备两台都在线只算一台），设备数 >= min_devs 记一个超限
+    分钟；连续超限分钟数最多的那段就是最长同播时长。默认 min_devs=3（即合计
+    同时在线播放 > 2 台）。
+
+    不再用 IP 判定：手机切 Wi-Fi/蜂窝、家庭宽带 NAT 都会让 IP 数虚高，
+    而且「同 IP 多设备」恰恰是同一户人，不算共享。
+    """
     days = max(1, min(int(days or 1), 7))
     min_devs = max(2, min(int(min_devs or 3), 10))
     limit = max(1, min(int(limit or 50), 200))
-    since = (datetime.datetime.now() - datetime.timedelta(days=days)).strftime("%Y-%m-%d %H:%M")
-
-    # 每个账号每个分钟的同时播放设备数（只看真在播、未暂停，按设备去重）
-    rows = _kv_rows(
-        "SELECT user_id, username, minute, COUNT(DISTINCT device_id) AS devs "
-        "FROM session_snap "
-        "WHERE minute >= ? AND user_id IS NOT NULL AND user_id != '' "
-        "AND username IS NOT NULL AND username != '' "
-        "AND device_id IS NOT NULL AND device_id != '' "
-        "AND item_id IS NOT NULL AND item_id != '' AND paused = 0 "
-        "GROUP BY user_id, username, minute HAVING devs >= ? "
-        "ORDER BY user_id, minute", (since, min_devs))
-    if not rows:
-        return {"status": "success", "data": [], "days": days,
-                "min_devs": min_devs, "count": 0}
-
-    # 按账号聚合：连续超限分钟数（中间断 1 分钟重新计数）
-    per: Dict[str, dict] = {}
-    for r in rows:
-        uid = str(r["user_id"])
-        p = per.setdefault(uid, {"username": r["username"], "seq": []})
-        p["seq"].append((str(r["minute"]), int(r["devs"] or 0)))
-
+    from app.services import shared_stats as _ss
+    rows = _ss.analyze(minutes=days * 1440, min_devs=min_devs, min_minutes=1,
+                       db_path=DB_PATH, limit=limit)
     out = []
-    for uid, p in per.items():
-        seq = sorted(p["seq"])
-        run, best = [], None
-        prev = None
-        for minute, devs in seq:
-            contiguous = False
-            if prev is not None:
-                try:
-                    t0 = time.mktime(time.strptime(prev, "%Y-%m-%d %H:%M"))
-                    t1 = time.mktime(time.strptime(minute, "%Y-%m-%d %H:%M"))
-                    contiguous = abs(t1 - t0) <= 61
-                except Exception:
-                    contiguous = False
-            if not contiguous:
-                run = []
-            run.append((minute, devs))
-            prev = minute
-            cur = (len(run), max(d for _m, d in run), run[0][0], run[-1][0])
-            if best is None or (cur[0], cur[1]) > (best[0], best[1]):
-                best = cur
-        if not best:
-            continue
-        run_min, max_devs, first_min, last_min = best
+    for r in rows:
+        max_devs = int(r.get("max_devs") or 0)
+        run_min = int(r.get("run_minutes") or 0)
         out.append({
-            "user_id": uid,
-            "username": p["username"],
+            "user_id": r["user_id"],
+            "username": r["username"],
             "max_devs": max_devs,
             "run_minutes": run_min,
-            "hot_minutes": len(seq),
-            "first_hot": first_min,
-            "last_hot": last_min,
+            "hot_minutes": int(r.get("hot_minutes") or 0),
+            "first_hot": r.get("first_hot") or "",
+            "last_hot": r.get("last_hot") or "",
+            "servers": r.get("servers") or ["1"],
             "risk": "high" if max_devs >= 5 or run_min >= 60
                     else ("medium" if max_devs >= 3 or run_min >= 20 else "low"),
+            "ip_total": int(r.get("ip_total") or 0),
+            "dev_total": int(r.get("dev_total") or 0),
+            "ips": [{"ip": _mask_ip(x.get("ip")), "n": int(x.get("n") or 0)}
+                    for x in (r.get("ips") or [])],
+            "clients": [{"name": display_app(x.get("key"), True),
+                         "devices": int(x.get("devices") or 0)}
+                        for x in (r.get("clients") or [])],
         })
-    out.sort(key=lambda x: (-x["run_minutes"], -x["max_devs"]))
-    out = out[:limit]
-    if not out:
-        return {"status": "success", "data": [], "days": days,
-                "min_devs": min_devs, "count": 0}
-
-    names = [o["username"] for o in out]
-    ph = ",".join("?" * len(names))
-    ip_rows = _kv_rows(
-        "SELECT username, remote_ip AS ip, COUNT(*) AS n FROM session_snap "
-        "WHERE minute >= ? AND username IN (" + ph + ") "
-        "AND remote_ip IS NOT NULL AND remote_ip != '' "
-        "GROUP BY username, remote_ip ORDER BY username, n DESC", (since, *names))
-    cl_rows = _kv_rows(
-        "SELECT username, client AS c, COUNT(DISTINCT device_id) AS d FROM session_snap "
-        "WHERE minute >= ? AND username IN (" + ph + ") "
-        "AND client IS NOT NULL AND client != '' "
-        "GROUP BY username, client", (since, *names))
-    agg_rows = _kv_rows(
-        "SELECT username, COUNT(DISTINCT remote_ip) AS ip_total, "
-        "COUNT(DISTINCT device_id) AS dev_total FROM session_snap "
-        "WHERE minute >= ? AND username IN (" + ph + ") GROUP BY username",
-        (since, *names))
-
-    ip_map: Dict[str, list] = {}
-    for r in ip_rows:
-        ip_map.setdefault(r["username"], []).append(
-            {"ip": _mask_ip(r["ip"]), "n": int(r["n"] or 0)})
-    cl_map: Dict[str, list] = {}
-    for r in cl_rows:
-        cl_map.setdefault(r["username"], []).append(
-            {"name": display_app(r["c"], True), "devices": int(r["d"] or 0)})
-    agg_map = {r["username"]: (int(r["ip_total"] or 0), int(r["dev_total"] or 0))
-               for r in agg_rows}
-
-    for o in out:
-        u = o["username"]
-        ip_total, dev_total = agg_map.get(u, (0, 0))
-        o["ip_total"] = ip_total
-        o["dev_total"] = dev_total
-        o["ips"] = ip_map.get(u, [])[:8]
-        o["clients"] = sorted(cl_map.get(u, []), key=lambda x: -x["devices"])[:6]
+    labels = {"1": "常规"}
+    try:
+        if cfg.get("emby2_host") and cfg.get("emby2_api_key"):
+            labels["2"] = cfg.get("emby2_label") or "追新"
+    except Exception:
+        pass
     return {"status": "success", "data": out, "days": days,
-            "min_devs": min_devs, "count": len(out)}
+            "min_devs": min_devs, "count": len(out), "labels": labels}
 
 
 def parse_emby_utc(date_str):
