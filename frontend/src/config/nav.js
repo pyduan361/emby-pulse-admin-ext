@@ -42,7 +42,7 @@ export const adminGroups = [
   {
     title: '概览',
     items: [
-      { key: 'dashboard', label: '仪表盘', icon: 'fa-chart-line', href: '/' },
+      { key: 'dashboard', label: '仪表盘', icon: 'fa-chart-line', to: '/dashboard' },
       { key: 'playreport', label: '播放报表', icon: 'fa-chart-column', to: '/playreport' },
       { key: 'reqfreq', label: '请求频率', icon: 'fa-wave-square', href: '/reqfreq' },
       { key: 'loadtriage', label: '负载排查', icon: 'fa-gauge-high', href: '/loadtriage' },
@@ -63,7 +63,7 @@ export const adminGroups = [
   {
     title: '用户与运营',
     items: [
-      { key: 'users', label: '用户管理', icon: 'fa-users-gear', href: '/users_manage' },
+      { key: 'users', label: '用户管理', icon: 'fa-users-gear', to: '/users' },
       { key: 'requests_admin', label: '工单大厅', icon: 'fa-clapperboard', href: '/requests_admin' },
       { key: 'tickets_admin', label: '用户工单', icon: 'fa-headset', href: '/tickets_admin' },
       { key: 'cards', label: '卡密管理', icon: 'fa-ticket', href: '/cards' },
@@ -86,7 +86,7 @@ export const adminGroups = [
       { key: 'bot', label: '机器人助手', icon: 'fa-robot', href: '/bot' },
       { key: 'tasks', label: '任务中心', icon: 'fa-bolt', href: '/tasks' },
       { key: 'report', label: '映迹工坊', icon: 'fa-wand-magic-sparkles', href: '/report' },
-      { key: 'settings', label: '系统设置', icon: 'fa-gear', href: '/settings' },
+      { key: 'settings', label: '系统设置', icon: 'fa-gear', to: '/settings' },
       { key: 'about', label: '关于与支持', icon: 'fa-circle-info', href: '/about' }
     ]
   }
@@ -102,8 +102,8 @@ export const memberDock = [
 
 /** 移动端底栏（管理员） */
 export const adminDock = [
-  { key: 'dashboard', label: '仪表盘', icon: 'fa-chart-line', href: '/' },
-  { key: 'users', label: '用户', icon: 'fa-users-gear', href: '/users_manage' },
+  { key: 'dashboard', label: '仪表盘', icon: 'fa-chart-line', to: '/dashboard' },
+  { key: 'users', label: '用户', icon: 'fa-users-gear', to: '/users' },
   { key: 'clients', label: '客户端', icon: 'fa-desktop', href: '/clients' },
   { key: 'me', label: '我的', icon: 'fa-house-user', to: '/me' }
 ]

@@ -17,11 +17,18 @@ const PlayReportView = () => import('../views/PlayReportView.vue')
 const CalendarView = () => import('../views/CalendarView.vue')
 const MenuView = () => import('../views/MenuView.vue')
 const AboutView = () => import('../views/AboutView.vue')
+const DashboardView = () => import('../views/DashboardView.vue')
+const UsersView = () => import('../views/UsersView.vue')
+const SettingsView = () => import('../views/SettingsView.vue')
 
 const routes = [
   // 登录页保持旧版（/login，Jinja 页面），新版不提供独立登录页，统一跳过去
   { path: '/login', name: 'login-legacy', beforeEnter() { window.location.replace('/login'); return false } },
-  { path: '/', redirect: '/me' },
+  { path: '/', beforeEnter() { const a = useAuthStore(); return a.role === 'admin' ? '/dashboard' : '/me' } },
+  { path: '/dashboard', name: 'dashboard', component: DashboardView, meta: { title: '仪表盘', legacy: '/' } },
+  { path: '/users', name: 'users', component: UsersView, meta: { title: '用户管理', legacy: '/users_manage' } },
+  { path: '/users_manage', redirect: '/users' },
+  { path: '/settings', name: 'settings', component: SettingsView, meta: { title: '系统设置', legacy: '/settings' } },
   { path: '/me', name: 'me', component: MeView, meta: { title: '个人中心' } },
   { path: '/me/libraries', name: 'me-libraries', component: MeLibrariesView, meta: { title: '媒体库排序' } },
   { path: '/myfreq', name: 'myfreq', component: MyFreqView, meta: { title: '请求频率' } },
