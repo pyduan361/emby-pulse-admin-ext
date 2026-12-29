@@ -56,7 +56,8 @@ function setPage(n) {
 
 async function loadSessions() {
   try {
-    const rows = (await api.get('/api/ext/sessions')) || []
+    const res = await api.get('/api/ext/sessions')
+    const rows = (res && res.data) || []
     const playing = (Array.isArray(rows) ? rows : []).filter((s) => s.playing)
     sessions.value = playing
     sessionTip.value = playing.length ? playing.length + ' 路' : ''
@@ -75,8 +76,8 @@ async function loadAll() {
     api.get('/api/ext/users'),
     api.get('/api/ext/clients')
   ])
-  if (ov.status === 'fulfilled' && ov.value) {
-    const o = ov.value
+  if (ov.status === 'fulfilled' && ov.value && ov.value.status === 'success') {
+    const o = ov.value.data || {}
     overview.value = {
       users: o.users,
       playing: o.playing,
@@ -84,21 +85,26 @@ async function loadAll() {
       auto: o.risk_auto_action === 'ban' ? '自动封禁' : o.risk_auto_action === 'kick' ? '自动中断' : '仅告警'
     }
   }
-  if (us.status === 'fulfilled') {
-    users.value = Array.isArray(us.value) ? us.value : []
+  if (us.status === 'fulfilled' && us.value && us.value.status === 'success') {
+    users.value = Array.isArray(us.value.data) ? us.value.data : []
     usersLoading.value = false
   } else {
-    usersError.value = (us.reason && us.reason.message) || '加载账号失败'
+    usersError.value = (us.reason && us.reason.message) || (us.value && us.value.message) || '加载账号失败'
   }
-  if (cl.status === 'fulfilled') clients.value = Array.isArray(cl.value) ? cl.value : []
+  if (cl.status === 'fulfilled' && cl.value && cl.value.status === 'success') clients.value = Array.isArray(cl.value.data) ? cl.value.data : []
   loading.value = false
+}
+
+function ensureOk(res, fallback = '操作失败') {
+  if (res && res.status === 'success') return res
+  throw new Error((res && res.message) || fallback)
 }
 
 async function kick(s) {
   if (!window.confirm(`确定踢出「${s.user}」的当前播放吗？`)) return
   busy.value = 'kick:' + s.id
   try {
-    await api.post('/api/ext/kick', { session_id: s.id })
+    ensureOk(await api.post('/api/ext/kick', { session_id: s.id }))
     ui.toast('已踢出', 'success')
     loadAll()
   } catch (e) {
@@ -109,7 +115,7 @@ async function kick(s) {
 async function togglePlay(u) {
   busy.value = 'play:' + u.name
   try {
-    await api.post('/api/ext/playback', { user: u.name, allowed: !u.playback })
+    ensureOk(await api.post('/api/ext/playback', { user: u.name, allowed: !u.playback }))
     ui.toast(u.playback ? '已关闭播放权限' : '已恢复播放', 'success')
     loadAll()
   } catch (e) {
@@ -120,7 +126,7 @@ async function togglePlay(u) {
 async function toggleBan(u) {
   busy.value = 'ban:' + u.name
   try {
-    await api.post('/api/ext/user/disable', { user: u.name, disabled: !u.disabled })
+    ensureOk(await api.post('/api/ext/user/disable', { user: u.name, disabled: !u.disabled }))
     ui.toast(u.disabled ? '已启用' : '已停用', 'success')
     loadAll()
   } catch (e) {
@@ -135,9 +141,11 @@ async function openDevices(u) {
   devError.value = ''
   devices.value = []
   try {
-    const d = await api.get('/api/ext/devices/' + encodeURIComponent(u.name))
-    devState.value = (d && d.state) || { allow_all: true }
-    devices.value = (d && d.devices) || []
+    const res = await api.get('/api/ext/devices/' + encodeURIComponent(u.name))
+    if (!res || res.status !== 'success') throw new Error((res && res.message) || '设备列表加载失败')
+    const d = res.data || {}
+    devState.value = d.state || { allow_all: true }
+    devices.value = d.devices || []
   } catch (e) {
     devError.value = (e && e.message) || '设备列表加载失败'
   } finally { devLoading.value = false }
@@ -146,11 +154,14 @@ async function openDevices(u) {
 async function toggleDevice(x) {
   devBusy.value = x.id
   try {
-    await api.post(x.allowed ? '/api/ext/device/ban' : '/api/ext/device/allow', { user: devUser.value, device_id: x.id })
+    ensureOk(await api.post(x.allowed ? '/api/ext/device/ban' : '/api/ext/device/allow', { user: devUser.value, device_id: x.id }))
     ui.toast(x.allowed ? '已封禁该设备' : '已放行该设备', 'success')
-    const d = await api.get('/api/ext/devices/' + encodeURIComponent(devUser.value))
-    devState.value = (d && d.state) || devState.value
-    devices.value = (d && d.devices) || []
+    const dres = await api.get('/api/ext/devices/' + encodeURIComponent(devUser.value))
+    if (dres && dres.status === 'success') {
+      const d = dres.data || {}
+      devState.value = d.state || devState.value
+      devices.value = d.devices || []
+    }
     loadAll()
   } catch (e) {
     ui.toast((e && e.message) || '操作失败', 'error')
@@ -160,7 +171,7 @@ async function toggleDevice(x) {
 async function toggleLock(e) {
   const locked = !!e.target.checked
   try {
-    await api.post('/api/ext/device/lock', { user: devUser.value, locked })
+    ensureOk(await api.post('/api/ext/device/lock', { user: devUser.value, locked }))
     ui.toast(locked ? '已开启白名单，当前全部设备不可用' : '已解除设备限制', 'success')
     devState.value = { ...devState.value, allow_all: !locked }
     loadAll()
@@ -175,7 +186,7 @@ async function banClient() {
   if (!v) { ui.toast('请输入客户端名', 'error'); return }
   busy.value = 'cli'
   try {
-    await api.post('/api/ext/clients/ban', { name: v })
+    ensureOk(await api.post('/api/ext/clients/ban', { name: v }))
     clientName.value = ''
     ui.toast('已封禁 ' + v, 'success')
     loadAll()
@@ -186,7 +197,7 @@ async function banClient() {
 
 async function unbanClient(c) {
   try {
-    await api.del('/api/ext/clients/' + encodeURIComponent(c.name))
+    ensureOk(await api.del('/api/ext/clients/' + encodeURIComponent(c.name)))
     ui.toast('已解封', 'success')
     loadAll()
   } catch (e) {
@@ -211,7 +222,8 @@ async function createUser() {
       max_concurrent: parseInt(nu.cap, 10) || null,
       password: nu.pw.trim() || null
     })
-    created.value = r || {}
+    if (!r || r.status !== 'success') throw new Error((r && r.message) || '创建失败')
+    created.value = r.data || {}
     ui.toast('账号已创建', 'success')
     loadAll()
   } catch (e) {

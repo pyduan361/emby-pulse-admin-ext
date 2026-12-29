@@ -289,6 +289,7 @@ onMounted(async () => {
               class="theme-sw"
               :class="{ on: theme.key === t.key }"
               :title="t.name"
+              @click="pickTheme(t)"
             >
               <span class="sw-dot" :style="{ background: t.bg, borderColor: t.hl }" />
               <span>{{ t.name }}</span>

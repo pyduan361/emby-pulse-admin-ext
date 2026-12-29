@@ -228,6 +228,9 @@ def _path_in(path: str, prefixes) -> bool:
 
 # 普通会员可访问路径：个人功能与非敏感只读页面；其接口仍需自行校验身份并按会话隔离数据。
 _MEMBER_PATHS = (
+    # Vue 3 新版界面外壳：/ui/ 下的静态资源与前端路由由 SPA 自己按角色渲染，
+    # 数据仍走 /api/* 白名单，越界接口照样 403。
+    "/ui",
     "/me",
     "/me/favs",
     "/me/reqs",
