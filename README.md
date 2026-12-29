@@ -156,6 +156,25 @@ docker compose -f docker-compose.prod.yml up -d --build
 更细的坑（`/emby-data` 只读问题、API 模式与 SQLite 模式怎么选、反代 WebSocket 配置）
 见 [DEPLOY.md](DEPLOY.md)；本版新增功能清单见 [ADMIN_EXT.md](ADMIN_EXT.md)。
 
+## 🧩 新版前端（Vue 3，`/ui/`）
+
+项目自带一套 Vue 3 + Vite + Vue Router + Pinia 的新版界面，与原有 Jinja 页面并行、共用同一套后端接口与登录态：
+
+- **访问地址**：`http://<host>:<port>/ui/`（旧版侧栏底部「新版界面」可直接进入；旧版页面全部保留，未迁移入口自动整页跳转旧页面，功能不回退）
+- **已迁移页面**：登录、个人中心、媒体库排序、请求频率、工单反馈、修改密码、茉莉币流水、我的求片
+- **响应式**：同一套 DOM 适配三档断点 —— 桌面（≥1024px）展开侧栏、平板（768–1023px）图标侧栏、手机（<768px）顶栏 + 底部导航栏 + 抽屉菜单；弹层在手机为底部抽屉、桌面为居中对话框
+- **主题**：与旧版共用 `--j-*` 设计令牌与 `localStorage` 主题键，深浅色切换两端互通
+- **源码位置**：`frontend/`；后端将 `frontend/dist` 挂载到 `/ui`（带哈希静态资源长缓存、`index.html` 不缓存、前端 history 路由直链刷新回退）
+
+```bash
+cd frontend
+npm install          # 安装依赖（忽略 node_modules 入库）
+npm run dev          # 本地开发：5173 端口，/api 等代理到 127.0.0.1:10307
+npm run build        # 构建到 frontend/dist（Dockerfile 直接 COPY 该产物，无需镜像内装 Node）
+```
+
+后续迁移新页面：在 `frontend/src/views/` 新增视图、在 `frontend/src/router/index.js` 注册路由，并把 `frontend/src/config/nav.js` 中对应条目的 `href` 改为 `to` 即可。
+
 ## ⚙️ 配置说明
 
 以下为部署后建议优先检查的核心配置项：

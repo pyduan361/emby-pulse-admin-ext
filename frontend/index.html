@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="zh-CN" style="background-color:#F3EEE2">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="color-scheme" content="only light">
+  <meta name="theme-color" content="#F3EEE2">
+  <title>茉莉 Emby</title>
+  <link rel="icon" href="/static/img/favicon-moli.png?v=4" type="image/png">
+  <link rel="stylesheet" href="/static/vendor/fa/all.min.css">
+  <script>
+    /* 主题判定必须在样式加载前同步执行：避免深色模式下首帧闪亮色。
+       与旧版共用 localStorage 的 theme / ml_dark 键，两端切换保持一致。 */
+    (function () {
+      function stored() {
+        var t = '';
+        try { t = localStorage.getItem('theme') || localStorage.theme || ''; } catch (e) {}
+        if (!t) { try { t = localStorage.getItem('ml_dark') === '1' ? 'dark' : ''; } catch (e) {} }
+        return t;
+      }
+      var t = stored();
+      var dark = t === 'dark' || (!t && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      if (dark) document.documentElement.classList.add('dark');
+      document.documentElement.style.backgroundColor = dark ? '#12150F' : '#F3EEE2';
+      window.__EP_THEME__ = dark ? 'dark' : 'light';
+    })();
+    /* 手机浏览器地址栏会让 100dvh 偏高：写一份真实可视高度给弹层用 */
+    (function () {
+      function sync() {
+        var vv = window.visualViewport;
+        var h = vv && vv.height ? vv.height : window.innerHeight;
+        document.documentElement.style.setProperty('--ep-vvh', Math.round(h) + 'px');
+      }
+      sync();
+      window.addEventListener('resize', sync, true);
+      window.addEventListener('pageshow', sync);
+      if (window.visualViewport) {
+        window.visualViewport.addEventListener('resize', sync);
+        window.visualViewport.addEventListener('scroll', sync);
+      }
+    })();
+  </script>
+</head>
+<body>
+  <div id="app"></div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
