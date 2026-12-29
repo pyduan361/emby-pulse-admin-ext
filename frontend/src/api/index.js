@@ -99,6 +99,21 @@ export function wearTitle(titleId) {
   return api.post('/api/user/points/title/wear', { title_id: titleId || '' })
 }
 
+/** 茉莉号预校验：{status, code: ok|empty|format|current|taken|pretty, message, ok} */
+export function checkJasmineNo(no) {
+  return api.post('/api/user/points/jasmine/check', { no: String(no || '').trim() })
+}
+
+/** 更换茉莉号（消耗 20 茉莉币） */
+export function changeJasmineNo(no) {
+  return api.post('/api/user/points/jasmine/change', { no: String(no || '').trim() })
+}
+
+/** 领取勋章奖励：{status, already, reward, balance} */
+export function claimMedal(medalId, tier) {
+  return api.post('/api/user/points/medal/claim', { medal_id: medalId, tier: tier || '' })
+}
+
 export function uploadAvatar(file) {
   const fd = new FormData()
   fd.append('file', file)
