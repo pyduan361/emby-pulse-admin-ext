@@ -13556,6 +13556,25 @@ class ForceJoinLeavePurgeTest(unittest.TestCase):
         self.assertIn("已删除", sent[0])
         self.assertIn("绑定后校验", sent[0])
 
+    def test_purge_failure_still_notifies_admin_with_reason(self):
+        from app.services import bot_user as B, risk_service as RS, admin_ops as AO
+        self._seed_binding("4004", "U4", "sakura")
+        sent = []
+        with self._cfg(), mock.patch.object(B, "_is_admin", return_value=False), \
+                mock.patch.object(B, "_fj_chat_info", return_value={}), \
+                mock.patch.object(RS, "ban_user", return_value=False), \
+                mock.patch.object(AO, "delete_user", side_effect=Exception("拒绝删除管理员账号")), \
+                mock.patch.object(B, "_notify_admins", side_effect=lambda b, t, k=None: sent.append(t) or 1):
+            res = self.G.on_member_left(
+                self.bot, "4004", chat_id="-1004362551388", chat_title="茉莉emby")
+        self.assertFalse(res["purged"].get("purged"))
+        self.assertEqual(len(sent), 1, "封禁/删除失败时也必须通知管理员，不能静默")
+        msg = sent[0]
+        self.assertIn("4004", msg)
+        self.assertIn("sakura", msg)
+        self.assertIn("拒绝删除管理员账号", msg)
+        self.assertIn("未完全成功", msg)
+
     def test_all_binding_paths_call_post_bind_gate(self):
         from app.services import bot_user as B
         with open(B.__file__, encoding="utf-8") as _f:
