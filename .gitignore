@@ -15,7 +15,3 @@ data/*
 *.bak_*
 *.bak-*
 *.orig
-
-# 前端（Vue 3）依赖与构建缓存；dist/ 需提交，供后端直接挂载 /ui/
-frontend/node_modules/
-frontend/.vite/

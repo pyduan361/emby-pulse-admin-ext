@@ -7,7 +7,6 @@ import mimetypes
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
-from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.session_middleware import SessionMiddleware
 from app.routers import dedupe
@@ -228,9 +227,6 @@ def _path_in(path: str, prefixes) -> bool:
 
 # 普通会员可访问路径：个人功能与非敏感只读页面；其接口仍需自行校验身份并按会话隔离数据。
 _MEMBER_PATHS = (
-    # Vue 3 新版界面外壳：/ui/ 下的静态资源与前端路由由 SPA 自己按角色渲染，
-    # 数据仍走 /api/* 白名单，越界接口照样 403。
-    "/ui",
     "/me",
     "/me/favs",
     "/me/reqs",
@@ -316,9 +312,6 @@ _PUBLIC_PATHS = (
     "/invite",
     "/register",
     "/static",
-    # Vue 3 新版界面（/ui/ 下的页面与带哈希静态资源）：外壳本身不泄露数据，
-    # 鉴权由前端路由守卫（/api/session）与各接口层负责
-    "/ui",
     "/favicon.ico",
     "/manifest.json",
     "/sw.js",
@@ -422,33 +415,6 @@ class _FontMimeStaticFiles(StaticFiles):
 
 app.mount("/static", _FontMimeStaticFiles(directory="static"), name="static")
 
-
-# ------------------------------------------------------------------------------
-# Vue 3 新版界面（frontend/ 构建产物 dist/），挂载在 /ui/
-# - 带哈希的 assets/ 长缓存；index.html 不缓存，保证发版即时生效
-# - 非资源路径回退到 index.html，支持前端 history 路由直链刷新（/ui/me/libraries）
-# ------------------------------------------------------------------------------
-class _SpaStaticFiles(StaticFiles):
-    async def get_response(self, path, scope):
-        low = path.lower()
-        is_asset = bool(low) and "." in low.rsplit("/", 1)[-1]
-        try:
-            resp = await super().get_response(path, scope)
-        except StarletteHTTPException as exc:
-            if exc.status_code == 404 and not is_asset:
-                resp = await super().get_response("index.html", scope)
-            else:
-                raise
-        if low.startswith("assets/") or low.startswith("assets\\"):
-            resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
-        elif low.endswith((".html", ".htm")):
-            resp.headers["Cache-Control"] = "no-store"
-        return resp
-
-
-_UI_DIST = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "frontend", "dist")
-if os.path.isdir(_UI_DIST):
-    app.mount("/ui", _SpaStaticFiles(directory=_UI_DIST, html=True), name="ui")
 
 # 注册路由
 app.include_router(views.router)

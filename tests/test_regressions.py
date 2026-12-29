@@ -15081,7 +15081,7 @@ class MobileSwitchPerfFixTest(unittest.TestCase):
             "_x_ignoreMutationObserver",                              # 避开 Alpine 观察器重复初始化
             "pageToken",                                              # 旧页脚本队列丢弃
             "guardResponse",                                          # 离页后挂起未完成响应体读取
-            "SKIP_PATHS = ['/login', '/logout', '/register', '/ui']",
+            "SKIP_PATHS = ['/login', '/logout', '/register']",
             "AbortController",                                        # 请求超时保护
             "safeApply",                                              # 应用异常不吞点击、回退整页
 

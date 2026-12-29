@@ -176,8 +176,8 @@
     }
 
     /* ---------- 链接判定 ---------- */
-    var SKIP_PATHS = ['/login', '/logout', '/register', '/ui'];
-    var SKIP_PREFIX = ['/api/', '/static/', '/ui/'];
+    var SKIP_PATHS = ['/login', '/logout', '/register'];
+    var SKIP_PREFIX = ['/api/', '/static/'];
     var FILE_RE = /\.(png|jpe?g|gif|webp|svg|ico|bmp|pdf|csv|xlsx?|docx?|zip|rar|7z|tar|gz|mp4|mkv|mp3|json|txt|xml|apk)$/i;
 
     function internalUrl(raw) {

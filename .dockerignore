@@ -33,7 +33,3 @@ generate_all.sh
 
 # 7. 忽略本地的数据库文件 (防止覆盖容器内的数据)
 *.db
-
-# 8. 前端依赖与源码（镜像只需 frontend/dist 构建产物）
-frontend/node_modules
-frontend/.vite
