@@ -901,6 +901,24 @@ def _save_binding_src(cid, user_id, username, scope) -> None:
                   emby1_id=e1 or None, emby2_id=e2 or None)
 
 
+def _post_bind_gate(bot, cid, platform, uid="", username="") -> bool:
+    """绑定完成后按「必须加入指定群组」规则立即校验。
+
+    未加入则封禁并删除刚绑定的账号、解除绑定并提示「未加入指定群组」。
+    返回 True 表示已拦截处置（调用方不要再发绑定成功提示）。
+    """
+    try:
+        if not _fj_enabled():
+            return False
+        from app.services import user_gate as _ug
+        res = _ug.on_bind_complete(bot, cid, platform, uid=str(uid or ""),
+                                   username=str(username or ""))
+        return bool(res.get("purged"))
+    except Exception as e:
+        logger.warning(f"[强制加群] 绑定后校验异常 cid={cid}: {e}")
+        return False
+
+
 def _drop_binding(cid) -> None:
     conn = sqlite3.connect(DB_PATH, timeout=15)
     conn.execute(f"DELETE FROM {BIND_TABLE} WHERE chat_id = ?", (str(cid),))
@@ -3129,6 +3147,8 @@ def cmd_resetpw(bot, cid, args, platform="tg"):
             _save_binding_src(cid, uid, uname, bind_scope)
         except Exception as e:
             logger.warning(f"[安全码] 自动绑定失败: {e}")
+        if _post_bind_gate(bot, cid, platform, uid, uname):
+            return
 
     msg = (
         f"✅ <b>密码已重置</b>\n\n"
@@ -5864,6 +5884,8 @@ def _flow_bind_safecode(bot, cid, platform, text, extra):
         except ValueError as e:
             return _say(bot, cid, f"❌ 绑定失败：{_e(str(e))}\n请稍后联系管理员。",
                         platform, _start_kb(cid))
+        if _post_bind_gate(bot, cid, platform, uid, username):
+            return
         pw = str(extra.get("password") or "")
         days = extra.get("days") or 30
         if mode == "register":
@@ -5924,6 +5946,8 @@ def _flow_bind_safecode(bot, cid, platform, text, extra):
     except ValueError as e:
         return _say(bot, cid, f"❌ 绑定失败：{_e(str(e))}\n当前绑定关系未变更。",
                     platform, _start_kb(cid))
+    if _post_bind_gate(bot, cid, platform, uid, username):
+        return
     guard_note = ""
     try:
         guard_note = _weak_pw_bind_note(uid, username, cid, str(extra.get("password") or ""))
@@ -6041,6 +6065,8 @@ def cmd_bind(bot, cid, args, platform="tg"):
             _save_binding(cid, uid, real_name, **_save_kw)
         except ValueError as e:
             return _say(bot, cid, f"❌ 绑定失败：{_e(str(e))}\n当前绑定关系未变更。", platform, _start_kb(cid))
+        if _post_bind_gate(bot, cid, platform, uid, real_name):
+            return
         policy = user.get("Policy") or {}
         role = "管理员" if policy.get("IsAdministrator") else "会员"
         guard_note = _weak_pw_bind_note(uid, real_name, cid, password)
@@ -6076,6 +6102,8 @@ def cmd_bind(bot, cid, args, platform="tg"):
             _save_binding(cid, uid, real_name, **_save_kw)
         except ValueError as e:
             return _say(bot, cid, f"❌ {_e(str(e))}\n当前绑定关系未变更。", platform, _start_kb(cid))
+        if _post_bind_gate(bot, cid, platform, uid, real_name):
+            return
         guard_note = _weak_pw_bind_note(uid, real_name, cid, password)
         return _say(
             bot, cid,
@@ -6325,6 +6353,8 @@ def cmd_register(bot, cid, args, platform="tg"):
             head=head,
         )
     _save_binding_src(cid, result, username, _scope)
+    if _post_bind_gate(bot, cid, platform, result, username):
+        return
     _say(
         bot, cid,
         head + "\n\n🔐 安全码：<b>已设置</b>\n已自动为你绑定。\n\n现在可以在 Emby 客户端登录观看了。",
@@ -9610,6 +9640,8 @@ def _flow_create(bot, cid, platform, text):
             head=head,
         )
     _save_binding_src(cid, res, username, _open_scope)
+    if _post_bind_gate(bot, cid, platform, res, username):
+        return
     _say(
         bot, cid,
         head + "\n\n🔐 安全码：<b>已设置</b>\n已自动绑定本 Telegram 号。\n\n现在可以在 Emby 客户端登录了。",
@@ -11661,6 +11693,8 @@ def _flow_gift_reg(bot, cid, platform, text, extra):
             head=head,
         )
     _save_binding_src(cid, res, username, scope)
+    if _post_bind_gate(bot, cid, platform, res, username):
+        return
     _say(
         bot, cid,
         head + "\n\n🔐 安全码：<b>已设置</b>\n已自动为你绑定。\n\n现在可以在 Emby 客户端登录观看了。",

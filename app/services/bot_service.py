@@ -3522,6 +3522,17 @@ class NotificationBot:
                                 self._submit_callback(cq)
                             except Exception as _qe:
                                 logger.warning(f"[Bot轮询] 投递回调失败: {_safe_err(_qe)}")
+                        elif "chat_member" in u:
+                            # 群成员变更（退群/被踢）：实时联动封禁并删除绑定账号。
+                            # 放到独立线程执行，避免 Emby 接口较慢时阻塞轮询影响其他消息。
+                            _cm_upd = u.get("chat_member") or {}
+                            try:
+                                threading.Thread(
+                                    target=self._handle_chat_member_update,
+                                    args=(_cm_upd,), daemon=True, name="chat-member",
+                                ).start()
+                            except Exception as _ce:
+                                logger.warning(f"[Bot轮询] 投递 chat_member 失败: {_safe_err(_ce)}")
                 else:
                     logger.warning(f"[Bot轮询] HTTP {res.status_code} - {str(res.text)[:200]}")
                     time.sleep(5)
@@ -3539,6 +3550,47 @@ class NotificationBot:
                     tgnet.rotate()
                 logger.warning(f"[Bot轮询] 异常 {_safe_err(e)}；{backoff}s 后重试（线路 {tgnet.current()}）")
                 time.sleep(backoff)
+
+    def _handle_chat_member_update(self, upd, self_change=False):
+        """处理 chat_member / my_chat_member 更新：用户在必须加入的群退群时联动处置。
+
+        · 仅当旧状态是群成员、新状态为 left / kicked（或 restricted 且 is_member=假）时触发；
+        · 群 chat_id 必须命中 force_join_chats 配置（兼容 -100 前缀）；
+        · 具体的「未绑定仅记录、已绑定封禁删除」逻辑在 user_gate.on_member_left。
+        """
+        if not isinstance(upd, dict):
+            return None
+        if self_change:
+            return None
+        chat = upd.get("chat") or {}
+        chat_id = str(chat.get("id") or "").strip()
+        old = upd.get("old_chat_member") or {}
+        new = upd.get("new_chat_member") or {}
+        old_st = str(old.get("status") or "").lower()
+        new_st = str(new.get("status") or "").lower()
+        left = new_st in ("left", "kicked") or (
+            new_st == "restricted" and new.get("is_member") is False)
+        if not left:
+            return None
+        was_in = old_st in ("member", "administrator", "creator") or (
+            old_st == "restricted" and bool(old.get("is_member")))
+        if not was_in:
+            return None
+        user = new.get("user") or old.get("user") or upd.get("from") or {}
+        if not isinstance(user, dict) or user.get("is_bot"):
+            return None
+        uid = user.get("id")
+        if uid is None:
+            return None
+        try:
+            from app.services import user_gate as _ug
+            return _ug.on_member_left(
+                self, str(uid), chat_id=chat_id,
+                chat_title=str(chat.get("title") or ""), source="chat_member")
+        except Exception as e:
+            logger.warning(
+                f"[强制加群] 处理退群事件失败 uid={uid} chat={chat_id}: {_safe_err(e)}")
+            return None
 
     def _handle_callback(self, cq):
         logger.info(f"[Bot按钮] cid={((cq.get('message') or {}).get('chat') or {}).get('id')} data={str(cq.get('data') or '')[:40]!r}")

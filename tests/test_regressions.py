@@ -13276,6 +13276,252 @@ class UserGateTest(unittest.TestCase):
         self.assertEqual(meta["expire_date"], "2030-01-01")
         self.assertEqual(meta["remark"], "重要备注")
 
+class ForceJoinLeavePurgeTest(unittest.TestCase):
+    """退群联动：已绑定用户退群自动封禁并删除账号 + 解绑 + 提示未加入指定群组；
+    未绑定用户退群暂不处理，绑定完成时再校验并按同样规则处置；已加入用户保持正常。"""
+
+    CHATS = [["茉莉emby", "4362551388"], ["茉莉众筹频道", "4264678058"]]
+    LINKS = {"4362551388": "https://t.me/mlhemby", "4264678058": "https://t.me/mlzcpd"}
+
+    def setUp(self):
+        from app.core.database import query_db
+        from app.services import bot_user as B, user_gate as G
+        from app.services import risk_service as RS, admin_ops as AO
+        B.ensure_bind_schema()
+        G.ensure_schema()
+        for sql in ("DELETE FROM user_gate", "DELETE FROM tg_bindings"):
+            try:
+                query_db(sql)
+            except Exception:
+                pass
+        B._FJ_CACHE.clear()
+        self.B = B
+        self.G = G
+        self.bot = mock.MagicMock()
+        self.banned = []
+        self.deleted = []
+        self._binds = {}
+        p1 = mock.patch.object(RS, "ban_user", side_effect=self._fake_ban)
+        p2 = mock.patch.object(AO, "delete_user", side_effect=self._fake_del)
+        p3 = mock.patch.object(AO, "audit", return_value=None)
+        p4 = mock.patch.object(B, "get_binding", side_effect=lambda c: self._binds.get(str(c)))
+        for p in (p1, p2, p3, p4):
+            p.start()
+            self.addCleanup(p.stop)
+
+    # ---------- 桩 ----------
+    def _fake_ban(self, uid):
+        self.banned.append(str(uid))
+        return True
+
+    def _fake_del(self, key):
+        self.deleted.append(str(key))
+        return {"name": str(key)}
+
+    def _cfg(self, enabled=True):
+        vals = {"force_join_enable": enabled, "force_join_chats": self.CHATS,
+                "force_join_links": self.LINKS, "gate_require_safecode": True,
+                "gate_admin_exempt": True, "gate_notice_cooldown": 60,
+                "gate_sweep_interval": 600}
+        from app.core.config import cfg as CFG
+        return mock.patch.object(CFG, "get", side_effect=lambda k, d=None: vals.get(k, d))
+
+    def _seed_binding(self, cid, uid, username, e1=None, e2=None):
+        from app.core.database import query_db
+        query_db(
+            "INSERT OR REPLACE INTO tg_bindings "
+            "(chat_id, user_id, username, bound_at, emby_src, emby1_id, emby2_id) "
+            "VALUES (?,?,?,?,?,?,?)",
+            (str(cid), str(uid), str(username), "2026-01-01", "1",
+             e1 or str(uid), e2))
+        self._binds[str(cid)] = {
+            "chat_id": str(cid), "user_id": str(uid), "username": str(username),
+            "emby_src": "1", "emby1_id": e1 or str(uid), "emby2_id": e2,
+        }
+
+    def _binding_count(self, cid=None):
+        from app.core.database import query_db
+        if cid is None:
+            r = query_db("SELECT COUNT(*) c FROM tg_bindings", one=True)
+        else:
+            r = query_db("SELECT COUNT(*) c FROM tg_bindings WHERE chat_id = ?", (str(cid),), one=True)
+        return int(r["c"] if r else 0)
+
+    # ---------- 已绑定退群：封禁 + 删除 + 解绑 + 提示 ----------
+    def test_bound_user_leave_purges_account_binding_and_prompts(self):
+        from app.services import bot_user as B
+        self._seed_binding("1001", "U1", "alice")
+        with self._cfg(), mock.patch.object(B, "_is_admin", return_value=False), \
+                mock.patch.object(B, "_fj_chat_info", return_value={}):
+            res = self.G.on_member_left(
+                self.bot, "1001", chat_id="-1004362551388", chat_title="茉莉emby")
+        self.assertEqual(res.get("action"), "purged")
+        self.assertEqual(self.banned, ["U1"])
+        self.assertEqual(self.deleted, ["U1"])
+        self.assertEqual(self._binding_count("1001"), 0)
+        text = self.bot.send_message.call_args[0][1]
+        self.assertIn("未加入指定群组", text)
+        self.assertIn("alice", text)
+        self.assertIn("封禁并删除", text)
+        self.assertIn("茉莉emby", text)
+        kb = self.bot.send_message.call_args[1]["reply_markup"]
+        flat = [b for row in kb["inline_keyboard"] for b in row]
+        self.assertTrue(any(b.get("callback_data") == "u_fj_check" for b in flat))
+
+        # 处置后继续使用 Bot：门禁按「未加入指定群组」拦截
+        self.bot.reset_mock()
+        with self._cfg(), mock.patch.object(B, "_is_admin", return_value=False), \
+                mock.patch.object(B, "_fj_check3", return_value=("not_joined", [("茉莉emby", "4362551388")], "")), \
+                mock.patch.object(B, "_fj_chat_info", return_value={}):
+            self.assertFalse(B._require_join(self.bot, "1001", "tg", cmd="latest"))
+        self.assertIn("未加入指定群组", self.bot.send_message.call_args[0][1])
+
+    def test_non_required_chat_leave_is_ignored(self):
+        self._seed_binding("1001", "U1", "alice")
+        with self._cfg():
+            res = self.G.on_member_left(
+                self.bot, "1001", chat_id="-1009999999", chat_title="随便一个群")
+        self.assertEqual(res.get("action"), "ignored_chat")
+        self.assertEqual(self.banned, [])
+        self.assertEqual(self.deleted, [])
+        self.assertEqual(self._binding_count("1001"), 1)
+        self.bot.send_message.assert_not_called()
+
+    def test_disabled_or_admin_exempt_does_not_purge(self):
+        from app.services import bot_user as B
+        self._seed_binding("1001", "U1", "alice")
+        with self._cfg(enabled=False):
+            self.assertEqual(self.G.on_member_left(self.bot, "1001", chat_id="-1004362551388").get("action"), "disabled")
+        with self._cfg(), mock.patch.object(B, "_is_admin", return_value=True):
+            self.assertEqual(self.G.on_member_left(self.bot, "1001", chat_id="-1004362551388").get("action"), "admin_exempt")
+        self.assertEqual(self.banned, [])
+        self.assertEqual(self.deleted, [])
+        self.assertEqual(self._binding_count("1001"), 1)
+
+    # ---------- 未绑定退群：不立即处理；绑定完成时校验并处置 ----------
+    def test_unbound_user_leave_not_handled_until_bind_check(self):
+        from app.services import bot_user as B
+        with self._cfg():
+            res = self.G.on_member_left(
+                self.bot, "1002", chat_id="-1004362551388", chat_title="茉莉emby")
+        self.assertEqual(res.get("action"), "unbound_left")
+        self.assertEqual(self.banned, [])
+        self.assertEqual(self.deleted, [])
+        self.bot.send_message.assert_not_called()
+
+        # 后续完成绑定：立即校验，仍未加入 → 封禁并删除刚绑定的账号
+        self._seed_binding("1002", "U2", "bob")
+        with self._cfg(), \
+                mock.patch.object(B, "_fj_check3", return_value=("not_joined", [("茉莉emby", "4362551388")], "")), \
+                mock.patch.object(B, "_fj_chat_info", return_value={}):
+            out = self.G.on_bind_complete(self.bot, "1002", "tg", uid="U2", username="bob")
+        self.assertTrue(out.get("purged"))
+        self.assertEqual(self.banned, ["U2"])
+        self.assertEqual(self.deleted, ["U2"])
+        self.assertEqual(self._binding_count("1002"), 0)
+        text = self.bot.send_message.call_args[0][1]
+        self.assertIn("未加入指定群组", text)
+        self.assertIn("bob", text)
+
+    def test_bind_when_still_joined_keeps_binding_and_silent(self):
+        from app.services import bot_user as B
+        self._seed_binding("1002", "U2", "bob")
+        with self._cfg(), \
+                mock.patch.object(B, "_fj_check3", return_value=("joined", [], "")), \
+                mock.patch.object(B, "_fj_chat_info", return_value={}):
+            out = self.G.on_bind_complete(self.bot, "1002", "tg", uid="U2", username="bob")
+        self.assertFalse(out.get("purged"))
+        self.assertEqual(self.banned, [])
+        self.assertEqual(self.deleted, [])
+        self.assertEqual(self._binding_count("1002"), 1)
+        self.bot.send_message.assert_not_called()
+
+    def test_bind_when_membership_unknown_does_not_delete(self):
+        from app.services import bot_user as B
+        self._seed_binding("1002", "U2", "bob")
+        with self._cfg(), \
+                mock.patch.object(B, "_fj_check3", return_value=("unknown", [], "net:Timeout")), \
+                mock.patch.object(B, "_fj_chat_info", return_value={}):
+            out = self.G.on_bind_complete(self.bot, "1002", "tg", uid="U2", username="bob")
+        self.assertFalse(out.get("purged"))
+        self.assertEqual(self.banned, [])
+        self.assertEqual(self.deleted, [])
+        self.assertEqual(self._binding_count("1002"), 1)
+
+    # ---------- 门禁发现 active→未加入：同样联动处置 ----------
+    def test_gate_transition_active_to_not_joined_purges(self):
+        from app.services import bot_user as B
+        self._seed_binding("1001", "U1", "alice")
+        with self._cfg(), mock.patch.object(B, "_is_admin", return_value=False), \
+                mock.patch.object(B, "_fj_check3", side_effect=[("joined", [], ""), ("not_joined", [("茉莉emby", "4362551388")], "")]), \
+                mock.patch.object(B, "_sec_get", return_value={"hash": "x"}), \
+                mock.patch.object(B, "_fj_chat_info", return_value={}):
+            self.assertTrue(B._require_join(self.bot, "1001", "tg"))
+            self.assertFalse(B._require_join(self.bot, "1001", "tg"))
+        self.assertEqual(self.banned, ["U1"])
+        self.assertEqual(self.deleted, ["U1"])
+        self.assertEqual(self._binding_count("1001"), 0)
+        texts = [c[0][1] for c in self.bot.send_message.call_args_list]
+        self.assertTrue(any("未加入指定群组" in t for t in texts))
+
+    # ---------- 后台巡检发现已绑定但未加入：联动处置 ----------
+    def test_sweep_purges_bound_not_joined_user(self):
+        from app.services import bot_user as B
+        from app.core.database import query_db
+        self._seed_binding("9001", "U9", "u9")
+        self.G.ensure_schema()
+        query_db("INSERT OR REPLACE INTO user_gate (user_id, chat_id, state, pause_reason, "
+                 "member_state, created_at, updated_at) VALUES (?,?,?,?,?,?,?)",
+                 ("U9", "9001", "active", "none", "joined", "2026-01-01", "2026-01-01"))
+        with self._cfg(), mock.patch.object(B, "_is_admin", return_value=False), \
+                mock.patch.object(B, "_fj_check3", return_value=("not_joined", [("茉莉emby", "4362551388")], "")), \
+                mock.patch.object(B, "_sec_get", return_value={"hash": "x"}), \
+                mock.patch.object(B, "_fj_chat_info", return_value={}):
+            out = self.G._sweep_once(self.bot, limit=20)
+        self.assertGreaterEqual(out.get("purged", 0), 1)
+        self.assertEqual(self.banned, ["U9"])
+        self.assertEqual(self.deleted, ["U9"])
+        self.assertEqual(self._binding_count("9001"), 0)
+        texts = [c[0][1] for c in self.bot.send_message.call_args_list]
+        self.assertTrue(any("未加入指定群组" in t for t in texts))
+
+    # ---------- chat_member 更新解析 ----------
+    def test_chat_member_update_routes_leave_to_gate(self):
+        from app.services import bot_service as BS
+        from app.services import user_gate as G
+        b = BS.NotificationBot()
+        upd = {"chat": {"id": -1004362551388, "title": "茉莉emby"},
+               "old_chat_member": {"status": "member", "user": {"id": 1001}},
+               "new_chat_member": {"status": "left", "user": {"id": 1001, "is_bot": False}}}
+        with mock.patch.object(G, "on_member_left", return_value={"action": "purged"}) as om:
+            b._handle_chat_member_update(upd)
+        om.assert_called_once_with(
+            b, "1001", chat_id="-1004362551388", chat_title="茉莉emby", source="chat_member")
+        # 加入事件 / bot 自身 / 非成员状态不触发
+        with mock.patch.object(G, "on_member_left") as om2:
+            b._handle_chat_member_update({"chat": {"id": -1004362551388},
+                                          "old_chat_member": {"status": "left", "user": {"id": 1001}},
+                                          "new_chat_member": {"status": "member", "user": {"id": 1001}}})
+            b._handle_chat_member_update({"chat": {"id": -1004362551388},
+                                          "old_chat_member": {"status": "member", "user": {"id": 1, "is_bot": True}},
+                                          "new_chat_member": {"status": "left", "user": {"id": 1, "is_bot": True}}})
+        om2.assert_not_called()
+
+    # ---------- 绑定完成出口均已接入校验 ----------
+    def test_all_binding_paths_call_post_bind_gate(self):
+        from app.services import bot_user as B
+        with open(B.__file__, encoding="utf-8") as _f:
+            src = _f.read()
+        self.assertGreaterEqual(src.count("if _post_bind_gate(bot, cid, platform"), 8)
+        # 开关关闭时直接放行
+        with mock.patch.object(B, "_fj_enabled", return_value=False):
+            self.assertFalse(B._post_bind_gate(self.bot, "1002", "tg", "U2", "bob"))
+        # 未加入时返回 True 拦截
+        with mock.patch.object(B, "_fj_enabled", return_value=True), \
+                mock.patch.object(self.G, "on_bind_complete", return_value={"purged": True}):
+            self.assertTrue(B._post_bind_gate(self.bot, "1002", "tg", "U2", "bob"))
+
+
 class PolicyWriteSafetyTest(unittest.TestCase):
     """权限「被改回原样」修复：统一锁内读最新 Policy 再合并回写。
 

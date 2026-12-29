@@ -378,9 +378,9 @@ def _send_card(bot, cid, platform, res, force=False):
             chats = []
         lines, rows = _chat_lines(chats)
         body = [
-            "⏸ <b>账号已暂停：尚未加入指定的群 / 频道</b>",
+            "⏸ <b>账号已暂停：未加入指定群组</b>",
             "",
-            "本 Bot 只对已加入以下群 / 频道的用户开放，你目前还没有加入：",
+            "本 Bot 只对已加入以下指定群组的用户开放，你当前尚未加入：",
             "",
         ] + lines + [""]
         missing = res.get("missing") or []
@@ -467,6 +467,24 @@ def enforce(bot, cid, platform="tg", force=False, cmd="") -> bool:
         if res.get("prev_state") and res.get("prev_state") != "active":
             _notify_recovered(bot, cid, platform, res)
         return True
+
+    # 已绑定用户从正常状态变为「未加入指定群组」：按退群联动规则封禁并删除绑定账号
+    if (res.get("bound") and res.get("member_state") == "not_joined"
+            and res.get("prev_state") == "active"):
+        try:
+            pres = _purge_bound_account(cid, source="gate_leave", reason="not_joined")
+            logger.info(
+                f"[强制加群] 门禁发现用户退群，已处置 cid={cid} uid={pres.get('uid')} "
+                f"banned={pres.get('banned')} deleted={pres.get('deleted')}")
+            _send_blocked_card(bot, cid, platform, username=pres.get("username") or "",
+                               purged=pres, missing=res.get("missing"))
+        except Exception as e:
+            logger.warning(f"[强制加群] 退群联动处置失败 cid={cid}: {e}")
+            try:
+                _send_blocked_card(bot, cid, platform, missing=res.get("missing"))
+            except Exception:
+                pass
+        return False
 
     try:
         _send_card(bot, cid, platform, res)
@@ -574,7 +592,7 @@ def _sweep_once(bot=None, limit: int = 60):
     except Exception as e:
         logger.warning(f"[门禁] 巡检读取待查列表失败: {e}")
         return {"checked": 0, "recovered": 0, "paused": 0}
-    checked = recovered = paused = 0
+    checked = recovered = paused = purged = 0
     for r in rows:
         cid = str(r["chat_id"] or "").strip()
         if not cid:
@@ -591,9 +609,26 @@ def _sweep_once(bot=None, limit: int = 60):
                 if bot is not None:
                     _notify_recovered(bot, cid, "tg", res)
         else:
+            # 已绑定且确认未加入指定群组：封禁并删除绑定账号（覆盖离线期间退群/漏事件）
+            if res.get("bound") and res.get("member_state") == "not_joined":
+                try:
+                    pres = _purge_bound_account(cid, source="sweep_leave", reason="not_joined")
+                    purged += 1
+                    logger.info(
+                        f"[门禁] 巡检发现已绑定用户未加入指定群组，已处置 cid={cid} "
+                        f"uid={pres.get('uid')} banned={pres.get('banned')} deleted={pres.get('deleted')}")
+                    if bot is not None:
+                        try:
+                            _send_blocked_card(bot, cid, "tg", username=pres.get("username") or "",
+                                               purged=pres, missing=res.get("missing"))
+                        except Exception as e:
+                            logger.warning(f"[门禁] 退群提示发送失败 cid={cid}: {e}")
+                except Exception as e:
+                    logger.warning(f"[门禁] 巡检退群处置失败 cid={cid}: {e}")
+                continue
             paused += 1
             if res.get("prev_state") == "active":
-                # 由正常变为受限（例如退群）：主动提示一次
+                # 由正常变为受限（例如安全码缺失）：主动提示一次
                 if bot is not None:
                     try:
                         _send_card(bot, cid, "tg", res)
@@ -601,8 +636,8 @@ def _sweep_once(bot=None, limit: int = 60):
                         logger.warning(f"[门禁] 巡检提示发送失败 cid={cid}: {e}")
         time.sleep(0.05)
     if checked:
-        logger.info(f"[门禁] 巡检 {checked} 个已绑定账号：恢复 {recovered}，仍受限 {paused}")
-    return {"checked": checked, "recovered": recovered, "paused": paused}
+        logger.info(f"[门禁] 巡检 {checked} 个已绑定账号：恢复 {recovered}，仍受限 {paused}，退群处置 {purged}")
+    return {"checked": checked, "recovered": recovered, "paused": paused, "purged": purged}
 
 
 def _sweep_loop(bot):
@@ -636,3 +671,246 @@ def on_bot_start(bot=None):
         start_sweeper(bot)
     except Exception as e:
         logger.warning(f"[门禁] 启动初始化失败: {e}")
+
+
+# ---------------------------------------------------------------- 退群联动处置
+#
+# 需求：
+#   · 用户退出「必须加入的指定群组」时，若已绑定账号 → 自动封禁并删除对应
+#     Emby 账号 + 解除绑定 + 禁止继续使用 Bot，并提示「未加入指定群组」；
+#   · 尚未绑定的用户退群时不立即处理；等其后续完成绑定（/bind、注册、赠予
+#     注册、安全码重置自动绑定等）时立即校验，仍未加入则同样封禁删除；
+#   · 已加入指定群组的用户保持正常使用。
+# 触发入口：Telegram chat_member 实时事件 / 后台巡检 / 门禁状态 active→暂停 /
+#           各绑定完成出口（on_bind_complete）。
+
+def is_required_chat(chat_id) -> bool:
+    """判断某个群/频道 chat_id 是否属于 force_join_chats（兼容 -100 前缀）。"""
+    if not _membership_required():
+        return False
+    cid = str(chat_id or "").strip()
+    if not cid:
+        return False
+    try:
+        from app.services import bot_user as BU
+        for _label, raw in BU._fj_chat_list():
+            raw = str(raw)
+            if cid == raw:
+                return True
+            try:
+                if cid in [str(x) for x in BU._fj_candidates(raw)]:
+                    return True
+            except Exception:
+                pass
+            try:
+                resolved = BU._FJ_RESOLVE.get(raw)
+                if resolved and cid == str(resolved):
+                    return True
+            except Exception:
+                pass
+    except Exception:
+        pass
+    return False
+
+
+def _remove_binding_rows(cid, b) -> None:
+    """删除 tg_bindings 中该 TG / 该账号（含两台 raw id）的全部绑定记录。"""
+    uid = ""
+    ids = set()
+    try:
+        from app.services import bot_user as BU
+        uid = str(BU._bget(b, "user_id", "") or "").strip()
+        if uid:
+            ids.add(uid)
+        for k in ("emby1_id", "emby2_id"):
+            v = str(BU._bget(b, k, "") or "").strip()
+            if v:
+                ids.add(v)
+    except Exception:
+        uid = str((b or {}).get("user_id") or "") if isinstance(b, dict) else ""
+        if uid:
+            ids.add(uid)
+    try:
+        query_db("DELETE FROM tg_bindings WHERE chat_id = ?", (str(cid),))
+        for i in ids:
+            if i:
+                query_db("DELETE FROM tg_bindings WHERE user_id = ?", (i,))
+    except Exception as e:
+        logger.warning(f"[强制加群] 清理绑定记录失败 cid={cid}: {e}")
+    try:
+        from app.services import bot_user as BU
+        BU._BIND_SYNC_AT.pop(str(cid), None)
+        BU._pending_clear(str(cid))
+    except Exception:
+        pass
+
+
+def _purge_bound_account(cid, b=None, source="leave", reason="") -> dict:
+    """封禁并删除绑定账号 + 解除 TG 绑定。返回处置结果 dict。"""
+    from app.services import bot_user as BU
+    if b is None:
+        try:
+            b = BU.get_binding(cid)
+        except Exception:
+            b = None
+    if not b:
+        return {"purged": False, "reason": "unbound", "uid": "",
+                "username": "", "banned": False, "deleted": False, "errors": []}
+    try:
+        b = dict(b)
+    except Exception:
+        pass
+    uid = str(BU._bget(b, "user_id", "") or "").strip()
+    username = str(BU._bget(b, "username", "") or "").strip()
+    out = {"uid": uid, "username": username, "banned": False, "deleted": False,
+           "purged": False, "errors": []}
+    if not uid and not username:
+        out["errors"].append("missing_account")
+        return out
+
+    # 1) 封禁：停用 + 踢在线会话（失败不阻塞删除）
+    try:
+        from app.services import risk_service as _rs
+        out["banned"] = bool(_rs.ban_user(uid or username))
+    except Exception as e:
+        out["errors"].append(f"ban:{e}")
+        logger.warning(f"[强制加群] 封禁退群用户失败 cid={cid} uid={uid}: {e}")
+
+    # 2) 删除账号：两台同名账号一并删除，并清理资料 / 关联
+    try:
+        from app.services import admin_ops as _ao
+        _ao.delete_user(uid or username)
+        out["deleted"] = True
+    except Exception as e:
+        if "找不到用户" in str(e):
+            out["deleted"] = True
+        else:
+            out["errors"].append(f"delete:{e}")
+            logger.warning(
+                f"[强制加群] 删除退群用户账号失败 cid={cid} uid={uid} user={username}: {e}")
+
+    # 3) 解除绑定（已封禁或已删除均不能再让该 TG 继续操作原账号）
+    if out["deleted"] or out["banned"]:
+        _remove_binding_rows(cid, b)
+        out["purged"] = True
+
+    try:
+        from app.services import admin_ops as _ao
+        _ao.audit(
+            "gate_leave_purge", username or uid,
+            f"tg={cid} src={source} banned={1 if out['banned'] else 0} "
+            f"deleted={1 if out['deleted'] else 0} {reason}".strip(),
+            source="bot",
+        )
+    except Exception:
+        pass
+    return out
+
+
+def _send_blocked_card(bot, cid, platform="tg", username="", purged=None,
+                       missing=None) -> None:
+    """退群处置后的提示卡片：明确「未加入指定群组」并列出需加入的群/频道。"""
+    from app.services import bot_user as BU
+    try:
+        chats = BU._fj_chat_list()
+    except Exception:
+        chats = []
+    lines, rows = _chat_lines(chats)
+    body = ["⛔ <b>未加入指定群组</b>", ""]
+    if purged is not None:
+        uname = str((purged or {}).get("username") or username or "").strip()
+        who = f"：<b>{BU._e(uname)}</b>" if uname else ""
+        body += [
+            f"系统检测到你已退出必须加入的指定群组，已自动<b>封禁并删除</b>你绑定的账号{who}，",
+            "并暂停该 Telegram 号继续使用 Bot。",
+            "",
+        ]
+    body += ["本 Bot 仅对已加入以下指定群组的用户开放：", ""] + lines + [""]
+    miss = [(lb, rw) for lb, rw in (missing or []) if lb or rw]
+    if miss:
+        body.append("⚠️ 尚未加入：" + "、".join(BU._e(lb or str(rw)) for lb, rw in miss))
+        body.append("")
+    body.append("重新加入后点下方「✅ 我已加入，验证」；账号已被删除的用户需重新注册或绑定。")
+    rows.append([BU._btn("✅ 我已加入，验证", "u_fj_check")])
+    BU._say(bot, cid, "\n".join(body), platform or "tg", {"inline_keyboard": rows})
+
+
+def on_member_left(bot, tg_uid, chat_id=None, chat_title="", source="chat_member") -> dict:
+    """处理用户退出指定群事件（chat_member 实时事件入口）。
+
+    · 未绑定：只记录日志，不做处置；等后续绑定时由 on_bind_complete 校验。
+    · 已绑定：封禁并删除绑定账号 + 解绑，并私聊提示「未加入指定群组」。
+    """
+    if not _membership_required():
+        return {"action": "disabled"}
+    if chat_id not in (None, "") and not is_required_chat(chat_id):
+        return {"action": "ignored_chat"}
+    cid = str(tg_uid or "").strip()
+    if not cid:
+        return {"action": "ignored"}
+    from app.services import bot_user as BU
+    try:
+        if admin_exempt() and BU._is_admin(cid):
+            return {"action": "admin_exempt"}
+    except Exception:
+        pass
+    try:
+        b = BU.get_binding(cid)
+    except Exception:
+        b = None
+    if not b:
+        logger.info(
+            f"[强制加群] 未绑定用户退群，暂不立即处理（后续绑定时再校验） "
+            f"tg={cid} chat={chat_id or '-'} src={source}")
+        return {"action": "unbound_left", "tg": cid}
+
+    missing = []
+    if chat_id not in (None, ""):
+        missing = [(chat_title or str(chat_id), str(chat_id))]
+    res = _purge_bound_account(cid, b, source=source, reason=f"left:{chat_id or '-'}")
+    try:
+        _send_blocked_card(bot, cid, "tg", username=res.get("username") or "",
+                           purged=res, missing=missing)
+    except Exception as e:
+        logger.warning(f"[强制加群] 退群提示发送失败 cid={cid}: {e}")
+    logger.info(
+        f"[强制加群] 已绑定用户退群联动处置 tg={cid} uid={res.get('uid')} "
+        f"banned={res.get('banned')} deleted={res.get('deleted')} src={source}")
+    return {"action": "purged", "tg": cid, "purged": res}
+
+
+def on_bind_complete(bot, cid, platform="tg", uid="", username="") -> dict:
+    """绑定完成后立即按强制加群规则校验；未加入则封禁并删除刚绑定的账号。"""
+    if not _membership_required():
+        return {"checked": False, "purged": False, "state": "na"}
+    from app.services import bot_user as BU
+    c = str(cid or "").strip()
+    if not c or c.startswith("-"):
+        return {"checked": False, "purged": False, "state": "na"}
+    try:
+        state, missing, err = BU._fj_check3(c, force=True)
+    except Exception as e:
+        state, missing, err = "unknown", [], f"{type(e).__name__}"
+    if state == "not_joined":
+        try:
+            b = BU.get_binding(c)
+        except Exception:
+            b = None
+        if not b:
+            b = {"user_id": str(uid or ""), "username": str(username or "")}
+        res = _purge_bound_account(c, b, source="bind_check", reason="not_joined")
+        try:
+            _send_blocked_card(bot, c, platform or "tg",
+                               username=str(username or res.get("username") or ""),
+                               purged=res, missing=missing)
+        except Exception as e:
+            logger.warning(f"[强制加群] 绑定校验提示发送失败 cid={c}: {e}")
+        logger.info(
+            f"[强制加群] 绑定完成后校验未加入指定群组，已处置 tg={c} uid={res.get('uid')} "
+            f"banned={res.get('banned')} deleted={res.get('deleted')}")
+        return {"checked": True, "state": state, "missing": missing,
+                "purged": True, "result": res}
+    if state == "unknown":
+        logger.warning(
+            f"[强制加群] 绑定完成后无法确认成员资格，暂不删号（门禁保持受限） cid={c} err={err}")
+    return {"checked": True, "state": state, "missing": missing, "purged": False}
