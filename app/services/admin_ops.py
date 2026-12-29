@@ -1314,10 +1314,15 @@ def kick_user_sessions(user_id: str, reason: str = "管理员操作", which: int
 
 
 def list_devices(user_id: str, which: int = 1) -> list:
-    """读取某用户用过的设备。"""
+    """读取某用户用过的设备。
+
+    注意：Emby 的 /Devices?UserId= 只认旧版数字 ID，传 32 位 GUID 会直接 500
+    （"The input string ... was not in a correct format."）。这里改为拉全量设备
+    再按 LastUserId 过滤，兼容所有 Emby 版本。
+    """
     _require_media_server(which)
     try:
-        res = _api(which).get("/Devices", params={"UserId": user_id}, timeout=10)
+        res = _api(which).get("/Devices", timeout=15)
     except Exception as e:
         raise OpError(f"读取设备失败: {e}")
     if res.status_code != 200:
@@ -1326,7 +1331,15 @@ def list_devices(user_id: str, which: int = 1) -> list:
     items = res.json()
     if isinstance(items, dict):  # 部分版本返回 {Items: [...]}
         items = items.get("Items", [])
-    return items or []
+    target = str(user_id or "").replace("-", "").lower()
+    if not target:
+        return []
+    out = []
+    for d in (items or []):
+        lu = str(d.get("LastUserId") or "").replace("-", "").lower()
+        if lu and lu == target:
+            out.append(d)
+    return out
 
 
 def get_device_state(user_id: str, which: int = 1) -> dict:

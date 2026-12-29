@@ -56,9 +56,12 @@ const niceMax = computed(() => {
 
 const yTicks = computed(() => {
   const out = []
+  const small = niceMax.value < 4
   for (let i = 0; i <= 4; i++) {
     const v = (niceMax.value / 4) * i
-    out.push({ v: Math.round(v), y: PAD.t + plotH.value - (plotH.value * i) / 4 })
+    // 小数值（如峰值 1~3 次）时按一位小数显示，避免四舍五入后出现 2、2、1、1、0 这种重复刻度
+    const label = small ? (Math.round(v * 10) / 10) : Math.round(v)
+    out.push({ v: label, y: PAD.t + plotH.value - (plotH.value * i) / 4 })
   }
   return out
 })

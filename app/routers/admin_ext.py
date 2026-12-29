@@ -275,7 +275,7 @@ def ext_devices(user: str, request: Request):
             "id": d.get("Id"),
             "name": d.get("Name") or d.get("DeviceName"),
             "app": d.get("AppName"),
-            "last_activity": d.get("LastActivityDate"),
+            "last_activity": d.get("DateLastActivity") or d.get("LastActivityDate"),
             "allowed": st["allow_all"] or str(d.get("Id")) in allowed,
         } for d in devices]
         return _ok({"user": u.get("Name"), "state": st, "devices": rows})
