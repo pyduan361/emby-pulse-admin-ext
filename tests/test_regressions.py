@@ -13591,7 +13591,8 @@ class ForceJoinLeavePurgeTest(unittest.TestCase):
         self.assertIn('<a href="https://t.me/bob_tg">@bob_tg</a>', msg)
         self.assertIn("已退群", msg)
         self.assertNotIn("emby_secret_user", msg)
-        self.assertEqual(self.bot.send_message.call_args[0][0], "4362551388")
+        self.assertEqual(self.bot.send_message.call_args[0][0], "-1004362551388",
+                         "配置里纯数字群ID要补 -100 前缀才能发到群里")
 
     def test_purge_failure_posts_generic_notice_without_claiming_deleted(self):
         from app.services import bot_user as B, risk_service as RS, admin_ops as AO

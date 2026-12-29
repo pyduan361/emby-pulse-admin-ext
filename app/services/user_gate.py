@@ -774,23 +774,30 @@ def _tg_username_of(cid, hint="", b=None) -> str:
     return ""
 
 
-def _leave_notice_chat(chat_id="") -> str:
-    """退群通知发到哪里：优先退出的那个群；没有时用指定群组列表里第一个群。"""
+def _leave_notice_chats(chat_id="") -> list:
+    """退群通知发到哪里：优先退出的那个群；没有时用指定群组列表里第一个群。
+
+    配置里的群 ID 常写成纯数字（如 4362551388），Bot API 需要 -100 前缀的 chat_id，
+    所以这里返回候选列表，发送时逐个尝试。
+    """
     c = str(chat_id or "").strip()
     if c.startswith("-"):
-        return c
+        return [c]
     try:
         from app.services import bot_user as BU
-        chats = [str(cid or "").strip() for _lb, cid in (BU._fj_chat_list() or [])]
-        chats = [x for x in chats if x]
-        for cc in chats:          # 优先负数的群/超级群 ID
-            if cc.startswith("-"):
-                return cc
-        if chats:
-            return chats[0]
+        for _label, cid in (BU._fj_chat_list() or []):
+            raw = str(cid or "").strip()
+            if not raw:
+                continue
+            try:
+                cands = [str(x) for x in (BU._fj_candidates(raw) or []) if str(x).strip()]
+            except Exception:
+                cands = [raw]
+            if cands:
+                return cands
     except Exception:
         pass
-    return ""
+    return []
 
 
 def _notify_group_leave(bot, tg_uid, res=None, chat_id="", source="chat_member",
@@ -807,8 +814,8 @@ def _notify_group_leave(bot, tg_uid, res=None, chat_id="", source="chat_member",
         from app.services import bot_user as BU
     except Exception:
         return 0
-    target = _leave_notice_chat(chat_id)
-    if not target:
+    targets = _leave_notice_chats(chat_id)
+    if not targets:
         logger.info(
             f"[强制加群] 无可用通知群，跳过退群通知 tg={tg_uid} src={source}")
         return 0
@@ -825,13 +832,14 @@ def _notify_group_leave(bot, tg_uid, res=None, chat_id="", source="chat_member",
         text += "，其绑定的账号已同步删除。"
     else:
         text += "。"
-    try:
-        bot.send_message(target, text, platform="tg")
-        return 1
-    except Exception as e:
-        logger.warning(
-            f"[强制加群] 退群通知发群失败 chat={target} tg={tg_uid}: {e}")
-        return 0
+    for target in targets:
+        try:
+            bot.send_message(target, text, platform="tg")
+            return 1
+        except Exception as e:
+            logger.warning(
+                f"[强制加群] 退群通知发群失败 chat={target} tg={tg_uid}: {e}")
+    return 0
 
 
 def _purge_bound_account(cid, b=None, source="leave", reason="") -> dict:
