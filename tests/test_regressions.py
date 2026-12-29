@@ -15560,3 +15560,123 @@ class BlacklistAuditFixesTest(unittest.TestCase):
             rr = AO.release_device_deny_for_app("infuselibrary")
         self.assertEqual(calls, ["devA"])
         self.assertEqual(rr["released"], 1)
+
+
+class NotificationScopeTest(unittest.TestCase):
+    """站内通知按身份隔离：会员只看到发给本人的；管理端全局通知（收到新求片 / 任务完成 / 卡密等）
+    不再下发给用户端，也不允许会员标已读 / 清空管理端通知。"""
+
+    def setUp(self):
+        import sqlite3 as _sq
+        from app.routers import notifications as N
+        self.N = N
+        fd, self.db = tempfile.mkstemp(prefix="ep_notif_scope_", suffix=".db")
+        os.close(fd)
+        conn = _sq.connect(self.db)
+        conn.execute(
+            "CREATE TABLE sys_notifications (id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT, "
+            "title TEXT, message TEXT, is_read INTEGER DEFAULT 0, action_url TEXT, "
+            "created_at DATETIME DEFAULT CURRENT_TIMESTAMP, is_cleared INTEGER DEFAULT 0, "
+            "user_id TEXT DEFAULT '')")
+        conn.execute("INSERT INTO sys_notifications (type,title,message,action_url,user_id) "
+                     "VALUES ('request','收到新求片: X','用户 a 提交','/requests_admin','')")
+        conn.execute("INSERT INTO sys_notifications (type,title,message,action_url,user_id) "
+                     "VALUES ('system','任务完成: Refresh','ok','/tasks','')")
+        conn.execute("INSERT INTO sys_notifications (type,title,message,action_url,user_id) "
+                     "VALUES ('request','求片已通过','正在下载','/me','u-member-1')")
+        conn.commit()
+        conn.close()
+        self._p1 = mock.patch("app.core.database.DB_PATH", self.db)
+        self._p2 = mock.patch.object(N, "DB_PATH", self.db)
+        self._p1.start()
+        self._p2.start()
+        # query_db 的线程本地连接按首次连接缓存，切库时须重置，否则还会读旧库
+        from app.core import database as _db
+        self._db = _db
+        self._old_conn = getattr(_db._TLI, "conn", None)
+        _db._TLI.conn = None
+
+    def tearDown(self):
+        conn = getattr(self._db._TLI, "conn", None)
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+        self._db._TLI.conn = self._old_conn
+        self._p1.stop()
+        self._p2.stop()
+        try:
+            os.unlink(self.db)
+        except Exception:
+            pass
+
+    @staticmethod
+    def _req(session):
+        class _R:
+            pass
+        r = _R()
+        r.session = session
+        return r
+
+    def _rows(self):
+        import sqlite3 as _sq
+        c = _sq.connect(self.db)
+        c.row_factory = _sq.Row
+        rows = [dict(r) for r in c.execute("SELECT id, title, is_read, is_cleared FROM sys_notifications ORDER BY id")]
+        c.close()
+        return rows
+
+    def test_member_only_sees_own_notifications(self):
+        import asyncio
+        req = self._req({"req_user": {"Id": "u-member-1", "Name": "alice"}})
+        with mock.patch.object(self.N, "_viewer_uid", return_value="u-member-1"):
+            d = asyncio.run(self.N.get_notifications(req))
+        self.assertTrue(d["success"])
+        titles = [x["title"] for x in d["items"]]
+        self.assertEqual(titles, ["求片已通过"])
+        self.assertEqual(d["unread_count"], 1)
+
+    def test_admin_sees_global_and_own(self):
+        import asyncio
+        req = self._req({"user": {"is_admin": True, "id": "adm"}})
+        with mock.patch.object(self.N, "_viewer_uid", return_value=""):
+            d = asyncio.run(self.N.get_notifications(req))
+        titles = [x["title"] for x in d["items"]]
+        self.assertEqual(sorted(titles), sorted(["收到新求片: X", "任务完成: Refresh"]))
+        self.assertEqual(d["unread_count"], 2)
+
+    def test_anonymous_gets_nothing(self):
+        import asyncio
+        d = asyncio.run(self.N.get_notifications(self._req({})))
+        self.assertEqual(d["items"], [])
+        self.assertEqual(d["unread_count"], 0)
+
+    def test_member_cannot_mark_or_clear_admin_notifications(self):
+        import asyncio
+        req = self._req({"req_user": {"Id": "u-member-1", "Name": "alice"}})
+        with mock.patch.object(self.N, "_viewer_uid", return_value="u-member-1"):
+            # 指定全局通知 id 也标不动
+            asyncio.run(self.N.mark_as_read(self.N.MarkReadReq(id=1), req))
+            # 会员自己的未读被自己标已读
+            asyncio.run(self.N.mark_as_read(self.N.MarkReadReq(id=3), req))
+            rows = {r["id"]: r for r in self._rows()}
+            self.assertEqual(rows[1]["is_read"], 0)
+            self.assertEqual(rows[2]["is_read"], 0)
+            self.assertEqual(rows[3]["is_read"], 1)
+            # 全部已读 / 清空只影响自己的
+            asyncio.run(self.N.mark_as_read(self.N.MarkReadReq(), req))
+            asyncio.run(self.N.clear_notifications(req))
+        rows = {r["id"]: r for r in self._rows()}
+        self.assertEqual(rows[1]["is_read"], 0)
+        self.assertEqual(rows[2]["is_read"], 0)
+        self.assertEqual(rows[1]["is_cleared"], 0)
+        self.assertEqual(rows[2]["is_cleared"], 0)
+        self.assertEqual(rows[3]["is_cleared"], 1)
+
+    def test_test_push_admin_only(self):
+        import asyncio
+        member = self._req({"req_user": {"Id": "u-member-1", "Name": "alice"}})
+        r = asyncio.run(self.N.test_push_notification(member))
+        self.assertFalse(r.get("success"))
+

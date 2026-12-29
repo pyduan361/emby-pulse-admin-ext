@@ -12,6 +12,17 @@ router = APIRouter(prefix="/api/notifications", tags=["系统通知"])
 class MarkReadReq(BaseModel):
     id: Optional[int] = None
 
+def _is_admin(request) -> bool:
+    """后台管理员会话（session.user.is_admin）。只有管理端可见全局运维通知。"""
+    try:
+        u = (request.session or {}).get("user") or {}
+        if isinstance(u, dict):
+            return bool(u.get("is_admin"))
+        return bool(getattr(u, "get", lambda *a: None)("is_admin"))
+    except Exception:
+        return False
+
+
 def _viewer_uid(request) -> str:
     """当前登录用户 ID：req_user（求片会员）优先，其次后台 session 的 user。
 
@@ -72,12 +83,21 @@ async def get_notifications(request: Request, limit: int = 10, history: bool = F
     ensure_table_exists()
     try:
         uid = _viewer_uid(request)
-        if uid:
-            vis = "(user_id IS NULL OR user_id = '' OR user_id = ?)"
-            vargs = (uid,)
+        is_admin = _is_admin(request)
+        # 全局通知（user_id 为空：收到新求片 / 任务完成 / 卡密兑换 / 风控告警等）只属于管理端；
+        # 普通会员只能看到「发给本人」的那一条（求片进度、积分调整等按原始 uid 写入）。
+        if not is_admin and not uid:
+            return {"success": True, "unread_count": 0, "items": []}
+        if is_admin:
+            if uid:
+                vis = "(user_id IS NULL OR user_id = '' OR user_id = ?)"
+                vargs = (uid,)
+            else:
+                vis = "(user_id IS NULL OR user_id = '')"
+                vargs = ()
         else:
-            vis = "(user_id IS NULL OR user_id = '')"
-            vargs = ()
+            vis = "user_id = ?"
+            vargs = (uid,)
 
         # 未读数量只统计没被清空的、当前用户能看到的
         count_res = query_db("SELECT COUNT(*) as c FROM sys_notifications WHERE is_read = 0 AND is_cleared = 0 AND " + vis, vargs)
@@ -110,15 +130,23 @@ async def get_notifications(request: Request, limit: int = 10, history: bool = F
 async def mark_as_read(req: MarkReadReq, request: Request):
     try:
         uid = _viewer_uid(request)
+        is_admin = _is_admin(request)
         conn = sqlite3.connect(DB_PATH, timeout=15)
         cur = conn.cursor()
         if req.id:
-            cur.execute("UPDATE sys_notifications SET is_read = 1 WHERE id = ?", (req.id,))
+            if is_admin:
+                cur.execute("UPDATE sys_notifications SET is_read = 1 WHERE id = ?", (req.id,))
+            elif uid:
+                # 会员只能标自己的通知，不能顺手把管理端全局通知标成已读
+                cur.execute("UPDATE sys_notifications SET is_read = 1 WHERE id = ? AND user_id = ?", (req.id, uid))
         else:
-            if uid:
-                cur.execute("UPDATE sys_notifications SET is_read = 1 WHERE is_read = 0 AND is_cleared = 0 AND (user_id IS NULL OR user_id = '' OR user_id = ?)", (uid,))
-            else:
-                cur.execute("UPDATE sys_notifications SET is_read = 1 WHERE is_read = 0 AND is_cleared = 0 AND (user_id IS NULL OR user_id = '')")
+            if is_admin:
+                if uid:
+                    cur.execute("UPDATE sys_notifications SET is_read = 1 WHERE is_read = 0 AND is_cleared = 0 AND (user_id IS NULL OR user_id = '' OR user_id = ?)", (uid,))
+                else:
+                    cur.execute("UPDATE sys_notifications SET is_read = 1 WHERE is_read = 0 AND is_cleared = 0 AND (user_id IS NULL OR user_id = '')")
+            elif uid:
+                cur.execute("UPDATE sys_notifications SET is_read = 1 WHERE is_read = 0 AND is_cleared = 0 AND user_id = ?", (uid,))
         conn.commit()
         conn.close()
         return {"success": True}
@@ -129,13 +157,18 @@ async def mark_as_read(req: MarkReadReq, request: Request):
 async def clear_notifications(request: Request):
     try:
         uid = _viewer_uid(request)
+        is_admin = _is_admin(request)
         conn = sqlite3.connect(DB_PATH, timeout=15)
         cur = conn.cursor()
         # 🔥 核心逻辑：不再是 DELETE FROM，而是软删除（同时标记为已读并隐藏）
-        if uid:
-            cur.execute("UPDATE sys_notifications SET is_cleared = 1, is_read = 1 WHERE is_cleared = 0 AND (user_id IS NULL OR user_id = '' OR user_id = ?)", (uid,))
-        else:
-            cur.execute("UPDATE sys_notifications SET is_cleared = 1, is_read = 1 WHERE is_cleared = 0 AND (user_id IS NULL OR user_id = '')")
+        if is_admin:
+            if uid:
+                cur.execute("UPDATE sys_notifications SET is_cleared = 1, is_read = 1 WHERE is_cleared = 0 AND (user_id IS NULL OR user_id = '' OR user_id = ?)", (uid,))
+            else:
+                cur.execute("UPDATE sys_notifications SET is_cleared = 1, is_read = 1 WHERE is_cleared = 0 AND (user_id IS NULL OR user_id = '')")
+        elif uid:
+            # 会员清空只清自己的；管理端全局通知不受影响
+            cur.execute("UPDATE sys_notifications SET is_cleared = 1, is_read = 1 WHERE is_cleared = 0 AND user_id = ?", (uid,))
         conn.commit()
         conn.close()
         return {"success": True}
@@ -143,8 +176,10 @@ async def clear_notifications(request: Request):
         return {"success": False, "msg": str(e)}
 
 @router.get("/test_push")
-async def test_push_notification():
+async def test_push_notification(request: Request):
     ensure_table_exists()
+    if not _is_admin(request):
+        return {"success": False, "msg": "无权操作"}
     try:
         from app.core.database import add_sys_notification
         add_sys_notification(
