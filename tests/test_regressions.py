@@ -16144,3 +16144,64 @@ class GiftTargetedTest(unittest.TestCase):
         kb = self.BU._start_kb("2002")
         datas = [b.get("callback_data") for row in kb["inline_keyboard"] for b in row]
         self.assertNotIn(f"u_gift:{token}", datas)
+
+    # ---------- 群内 /kk <TGID> 模式 + 自动删除指令消息 ----------
+
+    def test_group_kk_by_tgid_creates_gift_and_deletes_command(self):
+        self.assertTrue(self._kk(text="/kk 49815168", reply=False))
+        rows = self._rows()
+        self.assertEqual(len(rows), 1)
+        r = rows[0]
+        self.assertEqual(r["target_id"], "49815168")
+        self.assertEqual(r["target_name"], "TG 49815168")
+        self.assertEqual(r["status"], "pending")
+        self.assertEqual(r["group_chat_id"], "-100555")
+        text, kb = self._last_sent()
+        self.assertIn("专属注册资格", text)
+        datas = [b["callback_data"] for row in kb["inline_keyboard"] for b in row]
+        self.assertEqual(datas, [f"gf_claim:{r['token']}"])
+        # 发放成功后自动删除 /kk 指令消息（message_id=10）
+        dels = [p for m, p in self.api_calls if m == "deleteMessage"]
+        self.assertTrue(dels)
+        self.assertEqual(dels[-1], {"chat_id": "-100555", "message_id": 10})
+
+    def test_group_kk_reply_mode_also_deletes_command(self):
+        self._kk(text="/kk", target="2002")
+        dels = [p for m, p in self.api_calls if m == "deleteMessage"]
+        self.assertTrue(dels)
+        self.assertEqual(dels[-1], {"chat_id": "-100555", "message_id": 10})
+
+    def test_group_kk_by_tgid_with_days_scope(self):
+        with mock.patch.object(self.BU, "_em2_on", return_value=True):
+            self._kk(text="/kk 49815168 90 通用", reply=False)
+        r = self._rows()[-1]
+        self.assertEqual(r["target_id"], "49815168")
+        self.assertEqual(int(r["days"]), 90)
+        self.assertEqual(r["emby_scope"], "both")
+
+    def test_group_kk_tgid_rejects_self_bad_format_and_bound(self):
+        self._kk(text="/kk 9001", reply=False)
+        self.assertIn("自己", self._last_sent()[0])
+        self._kk(text="/kk abc", reply=False)
+        self.assertIn("TG ID", self._last_sent()[0])
+        self._kk(text="/kk 30", reply=False)
+        self.assertIn("TG ID", self._last_sent()[0])
+        self.bindings["49815168"] = {"user_id": "u1", "username": "old"}
+        self._kk(text="/kk 49815168", reply=False)
+        self.assertIn("已绑定", self._last_sent()[0])
+        self.assertEqual(self._rows(), [])
+
+    def test_group_kk_reply_with_explicit_tgid_overrides_target(self):
+        # 回复了别人但显式给了 TG ID（5 位以上数字）：按 TG ID 发放
+        self._kk(text="/kk 49815168", target="2002")
+        rows = self._rows()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["target_id"], "49815168")
+
+    def test_group_kk_no_reply_no_args_mentions_tgid(self):
+        self._kk(text="/kk", reply=False)
+        text, _ = self._last_sent()
+        self.assertIn("回复", text)
+        self.assertIn("TG ID", text)
+        self.assertIn("/kk 49815168", text)
+        self.assertEqual(self._rows(), [])

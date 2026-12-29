@@ -11197,10 +11197,13 @@ def handle_gift_command(bot, text: str, cid, platform="tg") -> bool:
         _say(
             bot, cid,
             "🎁 <b>定向赠予</b>\n\n"
-            "请在<b>群聊</b>里<b>回复</b>目标成员的消息，然后发送 <code>/kk</code>。\n\n"
-            "用法：<code>/kk [天数] [线路]</code>\n"
-            "例：<code>/kk</code>（默认 30 天 · 仅常规）\n"
-            "　　<code>/kk 90 通用</code>",
+            "请在<b>群聊</b>里使用，两种方式任选：\n"
+            "① 回复目标成员的消息后发送 <code>/kk</code>\n"
+            "② 直接指定 TG ID：<code>/kk 49815168</code>\n\n"
+            "用法：<code>/kk</code> / <code>/kk &lt;TGID&gt;</code>，均可追加 [天数] [线路]\n"
+            "例：<code>/kk</code>（回复模式，默认 30 天 · 仅常规）\n"
+            "　　<code>/kk 49815168</code>（指定 TG ID）\n"
+            "　　<code>/kk 90 通用</code>（回复模式 + 90 天 + 通用线路）",
             platform,
         )
         return True
@@ -11214,19 +11217,51 @@ def handle_gift_command(bot, text: str, cid, platform="tg") -> bool:
         return True
 
     reply = meta.get("reply") or {}
-    target_id = str(reply.get("from_id") or "")
-    if not reply or not target_id:
-        _say(bot, cid, "🎁 请先<b>回复</b>目标成员的消息，再发送 <code>/kk</code>。", platform)
-        return True
-    if (reply.get("is_bot") or reply.get("sender_chat") or reply.get("is_anonymous")
-            or target_id == _GIFT_GROUP_ANON_ID):
-        _say(bot, cid, "⛔ 不能赠予机器人、频道或匿名管理员，请回复真实成员的消息。", platform)
+    reply_uid = str(reply.get("from_id") or "")
+    first_arg = str(args[0]).strip() if args else ""
+    # 天数上限 3650，所以大于 3650 的纯数字一定不是天数，按 TG ID 处理：
+    #   /kk 49815168        → 指定 TG ID（无需回复）
+    #   /kk 49815168 90 通用 → 指定 TG ID + 90 天 + 通用线路
+    #   回复消息 + /kk [天数] [线路] → 受赠人取被回复者
+    use_tgid = bool(first_arg.isdigit() and int(first_arg) > 3650)
+    if use_tgid:
+        target_id = first_arg
+        arg_offset = 1
+        if target_id == _GIFT_GROUP_ANON_ID:
+            _say(bot, cid, "⛔ 不能赠予机器人、频道或匿名管理员。", platform)
+            return True
+        tname = f"TG {target_id}"
+        tuser = ""
+    elif reply_uid:
+        target_id = reply_uid
+        arg_offset = 0
+        if (reply.get("is_bot") or reply.get("sender_chat") or reply.get("is_anonymous")
+                or target_id == _GIFT_GROUP_ANON_ID):
+            _say(bot, cid, "⛔ 不能赠予机器人、频道或匿名管理员，请回复真实成员的消息。", platform)
+            return True
+        tname = str(reply.get("name") or reply.get("username") or target_id)
+        tuser = str(reply.get("username") or "")
+    else:
+        if not args:
+            _say(
+                bot, cid,
+                "🎁 请<b>回复</b>目标成员的消息后发送 <code>/kk</code>，"
+                "或直接指定 TG ID：<code>/kk 49815168</code>。",
+                platform,
+            )
+            return True
+        _say(
+            bot, cid,
+            "❌ TG ID 格式不对：应为纯数字，例如 <code>/kk 49815168</code>。\n"
+            "（回复目标成员消息时，参数第一位是天数，例如 <code>/kk 90 通用</code>）",
+            platform,
+        )
         return True
     if target_id == sender_id:
         _say(bot, cid, "⛔ 不能给自己发放赠予资格。", platform)
         return True
 
-    days, scope, err = _gift_parse_args(args)
+    days, scope, err = _gift_parse_args(args[arg_offset:])
     if err:
         _say(bot, cid, f"❌ {err}", platform)
         return True
@@ -11258,8 +11293,6 @@ def handle_gift_command(bot, text: str, cid, platform="tg") -> bool:
     token = secrets.token_hex(8)
     now = _now()
     exp = _gift_expire(_gift_cfg_num("gift_claim_ttl_hours", 24))
-    tname = str(reply.get("name") or reply.get("username") or target_id)
-    tuser = str(reply.get("username") or "")
     try:
         ok = query_db(
             f"INSERT INTO {GIFT_TABLE} (token, group_chat_id, group_title, grant_by, grant_by_name, "
@@ -11287,6 +11320,8 @@ def handle_gift_command(bot, text: str, cid, platform="tg") -> bool:
         bot, cid, _gift_card_text(row, "pending"), platform,
         {"inline_keyboard": [[_btn("🎁 点击领取", f"gf_claim:{token}")]]},
     )
+    # 发放成功后自动删除群里的 /kk 指令消息（避免刷屏；bot 无删消息权限时静默跳过）
+    _gift_delete_cmd(cid, meta.get("message_id"))
     try:
         from app.services import admin_ops
         admin_ops.audit(
@@ -11297,6 +11332,41 @@ def handle_gift_command(bot, text: str, cid, platform="tg") -> bool:
         pass
     logger.info(f"[定向赠予] 发放 id={row['id']} target={target_id} days={days} scope={scope} by={sender_id} group={cid}")
     return True
+
+
+def _gift_delete_cmd(chat_id, mid) -> bool:
+    """删除群里的 /kk 指令消息（两种触发方式都会调用）。
+
+    群内删除他人消息需要 bot 是群管理员且有删除权限；删不掉只记日志，不影响已发出的赠予卡片。
+    """
+    try:
+        if not mid:
+            return False
+        token = str(cfg.get("tg_bot_token") or "").strip()
+        if not token:
+            return False
+        r, err = _tg_api_post(
+            "deleteMessage",
+            {"chat_id": chat_id, "message_id": int(mid)},
+            token=token, timeout=(3, 5), retries=1,
+        )
+        if err is not None or r is None:
+            logger.info(f"[定向赠予] 删除 /kk 指令消息失败 chat={chat_id} mid={mid}: {_safe_err(err)}")
+            return False
+        try:
+            data = r.json() if getattr(r, "content", b"") else {}
+        except Exception:
+            data = {}
+        if getattr(r, "status_code", 0) == 200 and data.get("ok"):
+            return True
+        logger.info(
+            f"[定向赠予] 删除 /kk 指令消息未成功 chat={chat_id} mid={mid}: "
+            f"{str(data.get('description') or '')[:80]}"
+        )
+        return False
+    except Exception as e:
+        logger.warning(f"[定向赠予] 删除 /kk 指令消息异常: {_safe_err(e)}")
+        return False
 
 
 def _handle_gift_callback(cq, bot) -> bool:
