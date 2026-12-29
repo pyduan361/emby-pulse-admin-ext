@@ -30,8 +30,8 @@ function isActive(item) {
   return route.path === item.to || route.path.startsWith(item.to + '/')
 }
 function openLegacy() {
-  const p = route.path
-  window.location.href = p === '/me' ? '/me' : p
+  // 与旧版 Jinja 页面路径一一对应（少数路径不同时在路由 meta.legacy 里声明）
+  window.location.href = route.meta.legacy || route.path || '/'
 }
 
 watch(() => route.fullPath, () => { menuOpen.value = false })
@@ -89,7 +89,7 @@ watch(() => route.fullPath, () => { menuOpen.value = false })
           <button type="button" class="icon-btn" :aria-label="ui.theme === 'dark' ? '切换为浅色' : '切换为深色'" @click="ui.toggleTheme()">
             <i class="fa-solid" :class="ui.theme === 'dark' ? 'fa-sun' : 'fa-moon'" aria-hidden="true" />
           </button>
-          <button type="button" class="icon-btn" aria-label="旧版界面" title="旧版界面" @click="openLegacy">
+          <button type="button" class="icon-btn" aria-label="旧版界面" title="切到旧版界面对比" @click="openLegacy">
             <i class="fa-solid fa-clock-rotate-left" aria-hidden="true" />
           </button>
           <button type="button" class="icon-btn" aria-label="退出登录" title="退出登录" @click="auth.logout()">
@@ -103,9 +103,14 @@ watch(() => route.fullPath, () => { menuOpen.value = false })
       <!-- 移动端顶栏 -->
       <header class="m-top">
         <span class="m-top-title">{{ pageTitle }}</span>
-        <button type="button" class="icon-btn" :aria-label="ui.theme === 'dark' ? '切换为浅色' : '切换为深色'" @click="ui.toggleTheme()">
-          <i class="fa-solid" :class="ui.theme === 'dark' ? 'fa-sun' : 'fa-moon'" aria-hidden="true" />
-        </button>
+        <div class="m-top-actions">
+          <button type="button" class="icon-btn" aria-label="切到旧版界面对比" title="旧版界面（对比用）" @click="openLegacy">
+            <i class="fa-solid fa-clock-rotate-left" aria-hidden="true" />
+          </button>
+          <button type="button" class="icon-btn" :aria-label="ui.theme === 'dark' ? '切换为浅色' : '切换为深色'" @click="ui.toggleTheme()">
+            <i class="fa-solid" :class="ui.theme === 'dark' ? 'fa-sun' : 'fa-moon'" aria-hidden="true" />
+          </button>
+        </div>
       </header>
 
       <main class="shell-content">
@@ -151,6 +156,9 @@ watch(() => route.fullPath, () => { menuOpen.value = false })
             </template>
           </div>
         </section>
+        <button type="button" class="menu-legacy" @click="openLegacy">
+          <i class="fa-solid fa-clock-rotate-left" aria-hidden="true" /> 切到旧版界面（对比当前页）
+        </button>
         <div class="menu-account">
           <span class="menu-account-name"><i class="fa-solid fa-circle-user" aria-hidden="true" /> {{ userName }}</span>
           <button type="button" class="ep-btn ep-btn--sm ep-btn--danger" @click="auth.logout()">
@@ -325,6 +333,7 @@ watch(() => route.fullPath, () => { menuOpen.value = false })
     border-bottom: 1px solid var(--j-line-soft);
   }
   .m-top-title { font-family: var(--j-serif); font-size: 17px; font-weight: 700; letter-spacing: .01em; }
+  .m-top-actions { display: flex; align-items: center; gap: 6px; }
 
   .m-dock {
     position: fixed;
@@ -404,6 +413,11 @@ watch(() => route.fullPath, () => { menuOpen.value = false })
   border-top: 1px solid var(--j-line-soft);
 }
 .menu-account-name { font-size: 12.5px; font-weight: 700; color: var(--j-ink-2); }
+.menu-legacy {
+  display: flex; align-items: center; justify-content: center; gap: 7px; width: 100%; min-height: 42px;
+  border: 1px solid var(--j-line); border-radius: 13px; background: var(--j-card-2); color: var(--j-ink-2);
+  font-size: 12.5px; font-weight: 700;
+}
 
 @media (min-width: 768px) {
   .menu-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }

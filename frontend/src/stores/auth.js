@@ -5,6 +5,7 @@ export const useAuthStore = defineStore('auth', {
   state: () => ({
     ready: false,
     role: null, // 'admin' | 'member' | null
+    version: '', // 后端版本号（关于页展示）
     profile: null, // /api/requests/check 的 user 字段
     source: null, // 当前 Emby 来源
     sources: [] // 可切换的 Emby 实例列表
@@ -21,6 +22,7 @@ export const useAuthStore = defineStore('auth', {
     async bootstrap() {
       const s = await api.fetchSession()
       this.role = s ? s.role : null
+      this.version = (s && s.version) || this.version
       this.ready = true
       if (this.role) {
         this.loadProfile().catch(() => {})

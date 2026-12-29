@@ -13,26 +13,26 @@ export const memberGroups = [
       { key: 'me-libraries', label: '媒体库排序', icon: 'fa-layer-group', to: '/me/libraries' },
       { key: 'myfreq', label: '请求频率', icon: 'fa-wave-square', to: '/myfreq' },
       { key: 'me-reqs', label: '我的求片', icon: 'fa-clapperboard', to: '/me/reqs' },
-      { key: 'me-favs', label: '我的收藏', icon: 'fa-heart', href: '/me/favs' },
+      { key: 'me-favs', label: '我的收藏', icon: 'fa-heart', to: '/me/favs' },
       { key: 'me-coins', label: '茉莉币', icon: 'fa-wallet', to: '/me/coins' },
-      { key: 'me-lines', label: 'Emby 线路', icon: 'fa-server', href: '/me/lines' },
+      { key: 'me-lines', label: 'Emby 线路', icon: 'fa-server', to: '/me/lines' },
       { key: 'me-pwd', label: '修改密码', icon: 'fa-key', to: '/me/pwd' }
     ]
   },
   {
     title: '发现',
     items: [
-      { key: 'reqs', label: '求片', icon: 'fa-film', href: '/reqs' },
-      { key: 'rank', label: '频率排行', icon: 'fa-chart-line', href: '/rank' },
-      { key: 'playreport', label: '播放报表', icon: 'fa-chart-column', href: '/playreport' },
-      { key: 'calendar', label: '追剧排期', icon: 'fa-calendar-days', href: '/calendar' }
+      { key: 'reqs', label: '求片', icon: 'fa-film', to: '/reqs' },
+      { key: 'rank', label: '频率排行', icon: 'fa-chart-line', to: '/rank' },
+      { key: 'playreport', label: '播放报表', icon: 'fa-chart-column', to: '/playreport' },
+      { key: 'calendar', label: '追剧排期', icon: 'fa-calendar-days', to: '/calendar' }
     ]
   },
   {
     title: '服务与设置',
     items: [
       { key: 'tickets', label: '工单反馈', icon: 'fa-headset', to: '/tickets' },
-      { key: 'menu', label: '账号设置', icon: 'fa-sliders', href: '/menu' },
+      { key: 'menu', label: '账号设置', icon: 'fa-sliders', to: '/menu' },
       { key: 'about', label: '关于与支持', icon: 'fa-circle-info', href: '/about' }
     ]
   }
@@ -43,7 +43,7 @@ export const adminGroups = [
     title: '概览',
     items: [
       { key: 'dashboard', label: '仪表盘', icon: 'fa-chart-line', href: '/' },
-      { key: 'playreport', label: '播放报表', icon: 'fa-chart-column', href: '/playreport' },
+      { key: 'playreport', label: '播放报表', icon: 'fa-chart-column', to: '/playreport' },
       { key: 'reqfreq', label: '请求频率', icon: 'fa-wave-square', href: '/reqfreq' },
       { key: 'loadtriage', label: '负载排查', icon: 'fa-gauge-high', href: '/loadtriage' },
       { key: 'content', label: '内容排行', icon: 'fa-film', href: '/content' },

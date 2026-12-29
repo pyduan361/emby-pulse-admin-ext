@@ -1,3 +1,4 @@
+import os
 import sqlite3
 import requests
 import datetime
@@ -460,7 +461,7 @@ async def api_session(request: Request):
             headers={"Cache-Control": "no-store"},
         )
     return JSONResponse(
-        {"status": "success", "role": role},
+        {"status": "success", "role": role, "version": os.environ.get("APP_VERSION", "1.2.0.Dev")},
         headers={"Cache-Control": "no-store"},
     )
 

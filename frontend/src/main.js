@@ -14,9 +14,8 @@ app.use(router)
 if (typeof window !== 'undefined') {
   window.addEventListener('ep:unauthorized', () => {
     const p = window.location.pathname
-    if (p.startsWith('/ui/') && !p.startsWith('/ui/login')) {
-      const next = p.replace(/^\/ui/, '') + window.location.search
-      window.location.replace('/ui/login?next=' + encodeURIComponent(next))
+    if (p.startsWith('/ui/')) {
+      window.location.replace('/login')
     }
   })
 }

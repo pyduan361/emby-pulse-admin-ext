@@ -340,6 +340,11 @@ window.epCopy = function (text, onOk, onFail) {
         {'key': 'users',          'url': '/users_manage',   'icon': 'fa-users-gear',   'text': '用户'},
         {'key': 'settings',       'url': '/settings',       'icon': 'fa-gear',         'text': '设置'}
     ] %}
+    <a href="{{ ui_href|default('/ui/me') }}" id="ep-ui-switch" title="切换到新版界面（对比用）" aria-label="切换到新版界面"
+       style="position:fixed;right:12px;bottom:calc(72px + env(safe-area-inset-bottom,0px));z-index:65;display:none;align-items:center;gap:5px;padding:6px 12px;border-radius:999px;background:var(--j-ink,#1E241F);color:#FBF7EE;font-size:11.5px;font-weight:700;text-decoration:none;box-shadow:0 8px 20px -8px rgba(20,30,22,.6);opacity:.9;">
+        <i class="fa-solid fa-wand-sparkles" style="font-size:10px"></i><span>新版</span>
+    </a>
+    <style>@media (max-width:767px){ #ep-ui-switch{ display:inline-flex !important; } }</style>
     <div id="ep-mobile-dock">
         <div class="ep-dock-inner">
             {% if is_admin %}
@@ -476,7 +481,7 @@ window.epCopy = function (text, onOk, onFail) {
         </nav>
 
         <div class="p-side-foot">
-            <a href="/ui/me" class="p-btn p-btn-ghost w-full" title="切换到新版界面（Vue 3）"><i class="fa-solid fa-wand-sparkles"></i> 新版界面</a>
+            <a href="{{ ui_href|default('/ui/me') }}" class="p-btn p-btn-ghost w-full" title="切换到新版界面（Vue 3，对比用）"><i class="fa-solid fa-wand-sparkles"></i> 新版界面</a>
             <button type="button" id="side-theme-btn" class="p-side-theme" onclick="toggleThemeSync()" aria-label="切换深色模式" title="切换深色 / 浅色模式">
                 <i class="fa-solid fa-moon dark:hidden"></i>
                 <i class="fa-solid fa-sun hidden dark:block"></i>

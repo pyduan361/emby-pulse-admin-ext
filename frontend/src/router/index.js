@@ -2,7 +2,6 @@ import { createRouter, createWebHistory } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 
 /* 视图按路由懒加载：首屏只下登录/个人中心所需代码 */
-const LoginView = () => import('../views/LoginView.vue')
 const MeView = () => import('../views/MeView.vue')
 const MeLibrariesView = () => import('../views/MeLibrariesView.vue')
 const MyFreqView = () => import('../views/MyFreqView.vue')
@@ -10,9 +9,18 @@ const TicketsView = () => import('../views/TicketsView.vue')
 const MePwdView = () => import('../views/MePwdView.vue')
 const MeCoinsView = () => import('../views/MeCoinsView.vue')
 const MeReqsView = () => import('../views/MeReqsView.vue')
+const MeFavsView = () => import('../views/MeFavsView.vue')
+const MeLinesView = () => import('../views/MeLinesView.vue')
+const ReqsView = () => import('../views/ReqsView.vue')
+const RankView = () => import('../views/RankView.vue')
+const PlayReportView = () => import('../views/PlayReportView.vue')
+const CalendarView = () => import('../views/CalendarView.vue')
+const MenuView = () => import('../views/MenuView.vue')
+const AboutView = () => import('../views/AboutView.vue')
 
 const routes = [
-  { path: '/login', name: 'login', component: LoginView, meta: { public: true, bare: true, title: '登录' } },
+  // 登录页保持旧版（/login，Jinja 页面），新版不提供独立登录页，统一跳过去
+  { path: '/login', name: 'login-legacy', beforeEnter() { window.location.replace('/login'); return false } },
   { path: '/', redirect: '/me' },
   { path: '/me', name: 'me', component: MeView, meta: { title: '个人中心' } },
   { path: '/me/libraries', name: 'me-libraries', component: MeLibrariesView, meta: { title: '媒体库排序' } },
@@ -21,6 +29,16 @@ const routes = [
   { path: '/me/pwd', name: 'me-pwd', component: MePwdView, meta: { title: '修改密码' } },
   { path: '/me/coins', name: 'me-coins', component: MeCoinsView, meta: { title: '茉莉币流水' } },
   { path: '/me/reqs', name: 'me-reqs', component: MeReqsView, meta: { title: '我的求片' } },
+  { path: '/me/favs', name: 'me-favs', component: MeFavsView, meta: { title: '我的收藏' } },
+  { path: '/me/lines', name: 'me-lines', component: MeLinesView, meta: { title: 'Emby 线路' } },
+  { path: '/reqs', name: 'reqs', component: ReqsView, meta: { title: '求片' } },
+  { path: '/request', name: 'reqs-alias', redirect: '/reqs' },
+  { path: '/requests', name: 'reqs-alias2', redirect: '/reqs' },
+  { path: '/rank', name: 'rank', component: RankView, meta: { title: '频率排行' } },
+  { path: '/playreport', name: 'playreport', component: PlayReportView, meta: { title: '播放报表' } },
+  { path: '/calendar', name: 'calendar', component: CalendarView, meta: { title: '追剧排期' } },
+  { path: '/menu', name: 'menu', component: MenuView, meta: { title: '账号设置' } },
+  { path: '/about', name: 'about', component: AboutView, meta: { title: '关于与支持' } },
   { path: '/:pathMatch(.*)*', redirect: '/me' }
 ]
 
@@ -37,13 +55,10 @@ router.beforeEach(async (to) => {
   const auth = useAuthStore()
   if (!auth.ready) await auth.bootstrap()
 
-  if (to.meta.public) {
-    // 已登录用户访问登录页 → 直接进新版个人中心
-    if (auth.role) return '/me'
-    return true
-  }
   if (!auth.role) {
-    return { path: '/login', query: { next: to.fullPath } }
+    // 未登录一律走旧版登录页；登录成功后由旧版页面进入站内
+    window.location.replace('/login')
+    return false
   }
   return true
 })

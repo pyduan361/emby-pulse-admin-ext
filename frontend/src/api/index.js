@@ -11,7 +11,7 @@ import { api } from './client'
 export async function fetchSession() {
   try {
     const d = await api.get('/api/session', { skipAuthEvent: true })
-    if (d && d.status === 'success' && d.role) return { role: d.role }
+    if (d && d.status === 'success' && d.role) return { role: d.role, version: d.version || '' }
   } catch (e) {
     /* 401 / 网络异常都按未登录处理 */
   }

@@ -210,9 +210,33 @@ def get_common_vars(request: Request, active_page: str, extra_vars: dict = None)
         "user": _ctx_user(request),
         # 侧栏/底栏两套菜单靠它切：管理员看全量，会员只看个人中心与求片
         "is_admin": bool((request.session.get("user") or {}).get("is_admin")),
+        # 顶部/底栏「新版界面」入口，按当前页面映射到新版对应路由（对比用）
+        "ui_href": ui_href_for(request.url.path if getattr(request, "url", None) else "/"),
     }
     if extra_vars: vars_dict.update(extra_vars)
     return vars_dict
+
+
+# 旧版 Jinja 路径 → 新版 Vue 路由（保留新旧切换入口，方便逐页对比）
+_UI_PATH_MAP = {
+    "/": "/ui/dashboard",
+    "/users_manage": "/ui/users",
+    "/users": "/ui/users",
+    "/system": "/ui/settings",
+    "/request": "/ui/reqs",
+    "/requests": "/ui/reqs",
+}
+
+
+def ui_href_for(path: str) -> str:
+    """把当前旧版页面路径映射到对应的新版 `/ui/...` 地址。"""
+    p = (path or "/").rstrip("/") or "/"
+    if p in _UI_PATH_MAP:
+        return _UI_PATH_MAP[p]
+    if p in ("/register", "/invite") or p.startswith("/invite/"):
+        return "/ui/me"
+    return "/ui" + p
+
 
 @router.get("/apple-touch-icon.png")
 @router.get("/apple-touch-icon-precomposed.png")
