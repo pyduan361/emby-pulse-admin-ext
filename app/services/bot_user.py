@@ -234,6 +234,55 @@ def get_tg_from() -> dict:
     return getattr(_TG_CTX, "from_user", None) or {}
 
 
+def set_tg_msg(meta) -> None:
+    """把本条消息的会话上下文（chat.type / reply_to_message 等）挂到当前线程。
+
+    群聊里的 /kk 要靠它识别「被回复者」；普通私聊命令不依赖它。
+    """
+    try:
+        _TG_CTX.msg = dict(meta or {})
+    except Exception:
+        _TG_CTX.msg = {}
+
+
+def get_tg_msg() -> dict:
+    return getattr(_TG_CTX, "msg", None) or {}
+
+
+def extract_msg_meta(msg) -> dict:
+    """从 Telegram message 对象里抽出定向赠予需要的只读上下文。"""
+    try:
+        if not isinstance(msg, dict):
+            return {}
+        chat = msg.get("chat") or {}
+        meta = {
+            "chat_type": str(chat.get("type") or ""),
+            "chat_title": str(chat.get("title") or ""),
+            "message_id": msg.get("message_id"),
+            "reply": None,
+        }
+        rep = msg.get("reply_to_message")
+        if isinstance(rep, dict):
+            rf = rep.get("from") or {}
+            fname = (str(rf.get("first_name") or "").strip() + " " +
+                     str(rf.get("last_name") or "").strip()).strip()
+            meta["reply"] = {
+                "message_id": rep.get("message_id"),
+                "from_id": str(rf.get("id") or ""),
+                "is_bot": bool(rf.get("is_bot")),
+                "username": str(rf.get("username") or ""),
+                "name": fname or str(rf.get("username") or ""),
+                # 匿名管理员在群里以 GroupAnonymousBot(1087968824) 身份出现，不能当受赠人
+                "is_anonymous": bool(str(rf.get("id") or "") == "1087968824"),
+                "sender_chat": bool(rep.get("sender_chat")),
+                "is_forward": bool(rep.get("forward_origin") or rep.get("forward_from")
+                                   or rep.get("forward_date")),
+            }
+        return meta
+    except Exception:
+        return {}
+
+
 def _tg_profile(from_user=None):
     f = from_user if from_user is not None else get_tg_from()
     if not isinstance(f, dict):
@@ -1040,6 +1089,10 @@ def reset_thread_ctx() -> None:
     except Exception:
         pass
     try:
+        _TG_CTX.msg = {}
+    except Exception:
+        pass
+    try:
         _EDIT_CTX.ctx = None
     except Exception:
         pass
@@ -1369,7 +1422,15 @@ def _start_kb(cid, bound=None) -> dict:
         # 放在这里点了必然失败，属于无效按钮。
         # 注册入口权限：「创建账户」始终展示；未开放普通注册时点击由后端 _flow_create
         # 拒绝并提示统一文案，凭邀请码的「使用注册码」始终可用。
-        rows = [
+        rows = []
+        # 群内已领取的定向赠予资格：在私聊主面板置顶给出完成注册入口
+        try:
+            _g = _gift_claimed_for(cid)
+        except Exception:
+            _g = None
+        if _g:
+            rows.append([("🎁 使用赠予资格注册", f"u_gift:{_g['token']}")])
+        rows += [
             [("🎟 使用注册码", "u_reg_code"), ("👑 创建账户", "u_create")],
             [("🔍 绑定TG", "u_bind_help")],
         ]
@@ -5685,12 +5746,22 @@ def _panel_text(cid) -> str:
     )
     # 未绑定：只留「用户ID」「当前状态」两栏信息（注册状态/席位等不再展示）
     if not bound:
-        return (
+        _base = (
             f"{greet}\n"
             f"━━━━━━━━━━━━━━\n"
             f"🆔 用户のID | <code>{_e(str(cid))}</code>\n"
             f"🪪 当前状态 | {state}"
         )
+        try:
+            _g = _gift_claimed_for(cid)
+        except Exception:
+            _g = None
+        if _g:
+            _base += (
+                f"\n🎁 赠予资格 | <b>{int(_g['days'] or 30)}</b> 天 · "
+                f"{_e(_scope_label(_g['emby_scope']))}（待完成注册）"
+            )
+        return _base
     # 到期时间直接取后台 users_meta.expire_date（与网页个人中心/后台一致），
     # 首页不再显示线路栏。
     exp_txt = _e(_expire_display(_shared_uid(b)))
@@ -5712,6 +5783,15 @@ def _panel_text(cid) -> str:
 
 
 def cmd_start(bot, cid, args, platform="tg"):
+    # 深链：t.me/<bot>?start=gift_<token> → 直接进入赠予资格注册流程
+    if args:
+        _a0 = str(args[0] or "").strip()
+        if _a0.startswith("gift_"):
+            try:
+                if _gift_start_register(bot, cid, _a0[5:], platform):
+                    return
+            except Exception as e:
+                logger.warning(f"[定向赠予] /start 深链处理异常 cid={cid}: {e}")
     _say_photo(bot, cid, _panel_text(cid), platform, _start_kb(cid))
 
 
@@ -9703,7 +9783,7 @@ def handle_pending(text, cid, platform, bot) -> bool:
         _consume_msg(cid, int(_page_mid))
     # 未绑定只允许「创建账户」「绑定时设安全码」这两条注册/绑定流程；
     # 其它功能流程（求片、工单、改密、续期等）一律拦下。
-    if action not in ("create", "bind_safe") and not str(action or "").startswith("a_"):
+    if action not in ("create", "bind_safe", "gift_reg") and not str(action or "").startswith("a_"):
         try:
             _bound = bool(get_binding(cid))
         except Exception:
@@ -9720,6 +9800,8 @@ def handle_pending(text, cid, platform, bot) -> bool:
             _flow_passwd(bot, cid, platform, text)
         elif action == "create":
             _flow_create(bot, cid, platform, text)
+        elif action == "gift_reg":
+            _flow_gift_reg(bot, cid, platform, text, st.get("extra") or {})
         elif action == "upgrade_code":
             _upgrade_code_flow(bot, cid, platform, text, st.get("extra") or {})
         elif action == "upgrade_pw":
@@ -9860,7 +9942,7 @@ PUBLIC_CMDS = set(UNBOUND_ALLOWED_CMDS)
 
 # 未绑定账号在面板按钮里也只允许注册/绑定/返回入口；其它按钮一律拦下
 UNBOUND_ALLOWED_PANEL = {"home", "help", "reg_code", "bind_help", "create", "cancel", "noop", "forgot"}
-UNBOUND_ALLOWED_U_ACTIONS = {"reg_code", "create", "bind_help", "help", "fj_check", "gate_check", "gate_sec"}
+UNBOUND_ALLOWED_U_ACTIONS = {"reg_code", "create", "bind_help", "help", "fj_check", "gate_check", "gate_sec", "gift"}
 
 
 def handle_command(text: str, cid, platform: str, bot) -> bool:
@@ -10313,6 +10395,10 @@ def _answer_cb_query_async(cq_id, text: str = "", token: str = "") -> None:
 def handle_callback(cq, bot) -> bool:
     """处理菜单按钮回调。返回 True 表示已消费。"""
     data = (cq.get("data") or "")
+    # 定向赠予（群内领取卡片 gf_claim:<token>）：回调发生在群聊里，chat_id 是群号而不是
+    # 用户号，必须在用户门禁/前缀分流之前处理，否则会被误判为受限用户直接拦掉。
+    if data.startswith("gf_"):
+        return _handle_gift_callback(cq, bot)
     # 双门禁（成员资格 + 安全码）：受限用户点任何功能按钮都先拦下并回引导卡片；
     # 引导类按钮本身放行（验证已加入 / 重试验证 / 看安全码怎么设），否则点「我已加入」也会被拦。
     if data not in ("u_fj_check", "u_gate_check", "u_gate_sec"):
@@ -10405,7 +10491,7 @@ def handle_callback(cq, bot) -> bool:
         _edit_begin(cid, _u_mid, "tg", photo=bool(_u_msg.get("photo")))
     try:
         # 未绑定账号只允许入口类按钮；旧消息里的功能按钮一律拦下
-        if action not in UNBOUND_ALLOWED_U_ACTIONS:
+        if action not in UNBOUND_ALLOWED_U_ACTIONS and action.split(":", 1)[0] not in UNBOUND_ALLOWED_U_ACTIONS:
             try:
                 _ubound = bool(get_binding(cid))
             except Exception:
@@ -10462,6 +10548,9 @@ def handle_callback(cq, bot) -> bool:
         elif action == "create":
             _pending_clear(cid)
             _flow_create(bot, cid, "tg", "")
+        elif action.startswith("gift:"):
+            _pending_clear(cid)
+            _gift_start_register(bot, cid, action.split(":", 1)[1], "tg")
         elif action == "rebind":
             _rebind(bot, cid, "tg")
         elif action == "devices":
@@ -10666,3 +10755,844 @@ CMD_HINTS = {
     "search": " 关键词",
     "passwd": " 旧密码 新密码",
 }
+
+# ==============================================================
+# 定向赠予（群聊回复 /kk → 受赠人专属注册资格）
+#
+# 交互链路：
+#   1) 管理员在群聊里「回复」目标成员的消息并发送 /kk [天数] [线路]
+#   2) bot 识别被回复者（reply_to_message.from），落一条 pending 资格并在群内发领取卡片
+#   3) 只有受赠人本人点击「🎁 点击领取」才流转为 claimed（群卡片原地更新，给出私聊深链）
+#   4) 受赠人私聊 bot：/start 深链或主面板「🎁 使用赠予资格注册」→ 填用户名 → 原子流转 used
+#      建号成功后沿用现有注册流程（随机强密码 + 安全码 + 自动绑定）
+# 权限/防重复/防冒领：
+#   - 仅管理员（tg_chat_id 白名单 或 绑定的 Emby 管理员）可发放
+#   - 受赠人必须是群内真实成员（非机器人/频道/匿名管理员），不能是自己，不能已绑定
+#   - 同一受赠人同时只允许一份未完成资格（DB 部分唯一索引兜底）
+#   - 领取校验 clicker == target_id 且回调来自发放群；私聊注册校验 cid == target_id
+#   - 所有状态流转都是带前置状态条件的原子 UPDATE，重复点击/重复提交幂等
+# ==============================================================
+
+GIFT_TABLE = "tg_gifts"
+_GIFT_SCHEMA_READY = set()
+_GIFT_SCHEMA_LOCK = threading.Lock()
+_GIFT_BOT_USERNAME = {"name": "", "at": 0.0}
+_GIFT_GROUP_ANON_ID = "1087968824"  # Telegram GroupAnonymousBot
+
+
+def ensure_gift_schema() -> None:
+    """建赠予表（按 DB_PATH 进程内只建一次，和 ensure_bind_schema 同款）。"""
+    key = str(DB_PATH)
+    if key in _GIFT_SCHEMA_READY:
+        return
+    with _GIFT_SCHEMA_LOCK:
+        if key in _GIFT_SCHEMA_READY:
+            return
+        conn = None
+        try:
+            from app.core.database import DB_WRITE_LOCK
+            with DB_WRITE_LOCK:
+                conn = sqlite3.connect(DB_PATH, timeout=15)
+                c = conn.cursor()
+                c.execute(
+                    f"""CREATE TABLE IF NOT EXISTS {GIFT_TABLE} (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        token TEXT NOT NULL UNIQUE,
+                        group_chat_id TEXT DEFAULT '',
+                        group_title TEXT DEFAULT '',
+                        grant_msg_id INTEGER,
+                        grant_by TEXT DEFAULT '',
+                        grant_by_name TEXT DEFAULT '',
+                        target_id TEXT NOT NULL,
+                        target_username TEXT DEFAULT '',
+                        target_name TEXT DEFAULT '',
+                        days INTEGER DEFAULT 30,
+                        emby_scope TEXT DEFAULT '1',
+                        status TEXT DEFAULT 'pending',
+                        created_at TEXT DEFAULT '',
+                        expire_at TEXT DEFAULT '',
+                        claim_at TEXT DEFAULT '',
+                        used_at TEXT DEFAULT '',
+                        used_uid TEXT DEFAULT '',
+                        used_username TEXT DEFAULT '',
+                        note TEXT DEFAULT ''
+                    )"""
+                )
+                c.execute(f"CREATE INDEX IF NOT EXISTS idx_gift_target ON {GIFT_TABLE}(target_id)")
+                c.execute(f"CREATE INDEX IF NOT EXISTS idx_gift_group ON {GIFT_TABLE}(group_chat_id)")
+                try:
+                    c.execute(
+                        f"CREATE UNIQUE INDEX IF NOT EXISTS idx_gift_active_target "
+                        f"ON {GIFT_TABLE}(target_id) WHERE status IN ('pending','claimed')"
+                    )
+                except Exception as e:
+                    logger.warning(f"[定向赠予] 唯一索引创建失败: {e}")
+                conn.commit()
+            _GIFT_SCHEMA_READY.add(key)
+        except Exception as e:
+            logger.error(f"[定向赠予] 赠予表初始化失败: {e}")
+        finally:
+            try:
+                if conn is not None:
+                    conn.close()
+            except Exception:
+                pass
+
+
+def _gift_cfg_num(key: str, default: float) -> float:
+    try:
+        v = cfg.get(key, default)
+        return float(v)
+    except Exception:
+        return float(default)
+
+
+def _gift_dt_now() -> datetime.datetime:
+    tz = datetime.timezone(datetime.timedelta(hours=8))
+    return datetime.datetime.now(tz).replace(tzinfo=None)
+
+
+def _gift_fmt(dt: datetime.datetime) -> str:
+    return dt.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _gift_expire(hours) -> str:
+    try:
+        h = max(0.1, float(hours))
+    except Exception:
+        h = 24.0
+    return _gift_fmt(_gift_dt_now() + datetime.timedelta(hours=h))
+
+
+def _gift_exec(sql: str, args=()) -> int:
+    """执行赠予相关写语句并返回影响行数（用于原子状态流转）。失败返回 0。"""
+    ensure_gift_schema()
+    from app.core.database import DB_WRITE_LOCK
+    conn = None
+    try:
+        conn = sqlite3.connect(DB_PATH, timeout=15)
+        with DB_WRITE_LOCK:
+            cur = conn.execute(sql, args)
+            conn.commit()
+            return int(cur.rowcount or 0)
+    except Exception as e:
+        logger.warning(f"[定向赠予] 写库失败: {e}")
+        try:
+            if conn is not None and conn.in_transaction:
+                conn.rollback()
+        except Exception:
+            pass
+        return 0
+    finally:
+        try:
+            if conn is not None:
+                conn.close()
+        except Exception:
+            pass
+
+
+def _gift_row_dict(row) -> dict:
+    if row is None:
+        return {}
+    if isinstance(row, dict):
+        return dict(row)
+    try:
+        return dict(row)
+    except Exception:
+        return {}
+
+
+def _gift_get(token):
+    try:
+        if not token:
+            return None
+        ensure_gift_schema()
+        return query_db(f"SELECT * FROM {GIFT_TABLE} WHERE token = ?", (str(token),), one=True)
+    except Exception as e:
+        logger.warning(f"[定向赠予] 读取资格失败: {e}")
+        return None
+
+
+def _gift_sweep_expired(target_id=None) -> None:
+    """把到期的 pending/claimed 资格惰性标记为 expired。"""
+    now = _now()
+    try:
+        if target_id is not None:
+            _gift_exec(
+                f"UPDATE {GIFT_TABLE} SET status='expired' "
+                "WHERE target_id = ? AND status IN ('pending','claimed') AND expire_at <= ?",
+                (str(target_id), now),
+            )
+        else:
+            _gift_exec(
+                f"UPDATE {GIFT_TABLE} SET status='expired' "
+                "WHERE status IN ('pending','claimed') AND expire_at <= ?",
+                (now,),
+            )
+    except Exception:
+        pass
+
+
+def _gift_refresh_expired(row):
+    """读取时顺手处理过期：返回刷新后的行。"""
+    if not row:
+        return row
+    try:
+        st = str(row["status"] or "")
+        if st in ("pending", "claimed"):
+            exp = str(row["expire_at"] or "")
+            if not exp or exp <= _now():
+                _gift_exec(
+                    f"UPDATE {GIFT_TABLE} SET status='expired' WHERE id = ? AND status = ?",
+                    (row["id"], st),
+                )
+                fresh = _gift_get(row["token"])
+                if fresh is not None:
+                    return fresh
+    except Exception:
+        pass
+    return row
+
+
+def _gift_active_for(target_id):
+    try:
+        return query_db(
+            f"SELECT * FROM {GIFT_TABLE} WHERE target_id = ? AND status IN ('pending','claimed') "
+            "ORDER BY id DESC LIMIT 1",
+            (str(target_id),),
+            one=True,
+        )
+    except Exception:
+        return None
+
+
+def _gift_claimed_for(target_id):
+    """受赠人当前可用的「已领取待注册」资格；没有返回 None。"""
+    try:
+        if not os.path.exists(DB_PATH):
+            return None
+        _gift_sweep_expired(target_id)
+        row = query_db(
+            f"SELECT * FROM {GIFT_TABLE} WHERE target_id = ? AND status = 'claimed' "
+            "ORDER BY id DESC LIMIT 1",
+            (str(target_id),),
+            one=True,
+        )
+        if not row:
+            return None
+        row = _gift_refresh_expired(row)
+        return row if row and str(row["status"] or "") == "claimed" else None
+    except Exception:
+        return None
+
+
+def _gift_name(row) -> str:
+    try:
+        n = str(row["target_name"] or "").strip()
+        u = str(row["target_username"] or "").strip()
+        if n and u:
+            return f"{n} (@{u})"
+        if n:
+            return n
+        if u:
+            return f"@{u}"
+        return str(row["target_id"] or "")
+    except Exception:
+        return ""
+
+
+def _gift_scope_label(scope) -> str:
+    return _scope_label(scope)
+
+
+def _gift_card_text(row, state=None) -> str:
+    """群内赠予卡片文案。state 不传则按行内 status。"""
+    st = str(state or row["status"] or "pending")
+    name = _e(_gift_name(row))
+    days = int(row["days"] or 30)
+    scope_txt = _e(_gift_scope_label(row["emby_scope"]))
+    exp = _e(str(row["expire_at"] or ""))
+    if st == "pending":
+        ttl_h = _gift_cfg_num("gift_claim_ttl_hours", 24)
+        ttl_txt = f"{ttl_h:g}"
+        return (
+            "🎁 <b>专属注册资格</b>\n\n"
+            f"👤 受赠人：{name}\n"
+            f"🎟 资格内容：<b>{days}</b> 天 · <b>{scope_txt}</b>\n"
+            f"⏰ 领取截止：{exp}（{ttl_txt} 小时内有效）\n\n"
+            "仅受赠人本人可点击下方按钮领取，领取后请前往私聊 bot 完成注册。"
+        )
+    if st == "claimed":
+        reg_h = _gift_cfg_num("gift_register_ttl_hours", 168)
+        reg_txt = f"{reg_h:g}"
+        return (
+            "✅ <b>专属注册资格已领取</b>\n\n"
+            f"👤 受赠人：{name}\n"
+            f"🎟 资格内容：<b>{days}</b> 天 · <b>{scope_txt}</b>\n"
+            f"⏰ 注册截止：{exp}（领取后 {reg_txt} 小时内完成）\n\n"
+            "请受赠人前往私聊 bot 完成注册；资格仅限本人使用，不可转让。"
+        )
+    if st == "used":
+        return (
+            "🎉 <b>专属注册资格已使用</b>\n\n"
+            f"👤 受赠人：{name}\n"
+            f"🎟 资格内容：<b>{days}</b> 天 · <b>{scope_txt}</b>\n"
+            "✅ 已完成注册"
+        )
+    if st == "expired":
+        return (
+            "⌛ <b>专属注册资格已过期</b>\n\n"
+            f"👤 受赠人：{name}\n"
+            f"🎟 资格内容：<b>{days}</b> 天 · <b>{scope_txt}</b>"
+        )
+    note = str(row["note"] or "").strip()
+    tail = f"\n原因：{_e(note)}" if note else ""
+    return (
+        "❌ <b>专属注册资格已作废</b>\n\n"
+        f"👤 受赠人：{name}\n"
+        f"🎟 资格内容：<b>{days}</b> 天 · <b>{scope_txt}</b>" + tail
+    )
+
+
+def _gift_edit_card(row, state=None, kb=None) -> bool:
+    """原地更新群内的赠予卡片。失败返回 False，由调用方决定是否补发提示。"""
+    try:
+        row = _gift_row_dict(row)
+        mid = row.get("grant_msg_id")
+        gcid = row.get("group_chat_id")
+        token = str(cfg.get("tg_bot_token") or "").strip()
+        if not mid or not gcid or not token:
+            return False
+        payload = {
+            "chat_id": gcid,
+            "message_id": int(mid),
+            "text": _gift_card_text(row, state),
+            "parse_mode": "HTML",
+            "reply_markup": kb if kb is not None else {"inline_keyboard": []},
+            "disable_web_page_preview": True,
+        }
+        r, err = _tg_api_post("editMessageText", payload, token=token, timeout=(3, 6), retries=2)
+        if err is not None or r is None:
+            logger.warning(f"[定向赠予] 更新群卡片失败 id={row.get('id')}: {_safe_err(err)}")
+            return False
+        try:
+            data = r.json() if getattr(r, "content", b"") else {}
+        except Exception:
+            data = {}
+        if getattr(r, "status_code", 0) == 200 and data.get("ok"):
+            return True
+        desc = str(data.get("description") or "")
+        if "message is not modified" in desc.lower():
+            return True
+        logger.warning(f"[定向赠予] 更新群卡片 HTTP {getattr(r, 'status_code', '?')}: {desc[:120]}")
+        return False
+    except Exception as e:
+        logger.warning(f"[定向赠予] 更新群卡片异常: {_safe_err(e)}")
+        return False
+
+
+def _gift_bot_username() -> str:
+    """bot 自己的 @username（用于生成私聊深链 t.me/<bot>?start=gift_<token>）。"""
+    try:
+        forced = str(cfg.get("tg_bot_username") or "").strip().lstrip("@")
+        if forced:
+            return forced
+    except Exception:
+        pass
+    now = time.time()
+    if _GIFT_BOT_USERNAME["name"] and now - _GIFT_BOT_USERNAME["at"] < 3600:
+        return _GIFT_BOT_USERNAME["name"]
+    token = str(cfg.get("tg_bot_token") or "").strip()
+    if not token:
+        return ""
+    try:
+        r, err = _tg_api_post("getMe", {}, token=token, timeout=(3, 5), retries=1)
+        if err is None and r is not None and getattr(r, "status_code", 0) == 200:
+            name = str(((r.json() or {}).get("result") or {}).get("username") or "").strip()
+            if name:
+                _GIFT_BOT_USERNAME["name"] = name
+                _GIFT_BOT_USERNAME["at"] = now
+                return name
+    except Exception:
+        pass
+    return ""
+
+
+def _gift_parse_args(args):
+    """解析 /kk [天数] [线路]。返回 (days, scope, err)。"""
+    days = 30
+    try:
+        days = int(cfg.get("gift_days") or 30)
+    except Exception:
+        days = 30
+    scope = str(cfg.get("gift_scope") or "1").strip().lower()
+    scope = _SCOPE_TOKENS.get(scope, "1")
+    if args:
+        a0 = str(args[0]).strip()
+        unit = {"月": 30, "季": 90, "半年": 180, "年": 365}.get(a0)
+        if unit:
+            days = unit
+        elif a0.isdigit():
+            days = int(a0)
+        else:
+            return 0, scope, "时长格式不对：填天数（如 <code>30</code>）或 月/季/半年/年。"
+    if len(args) > 1:
+        raw_s = str(args[1]).strip()
+        tok = _SCOPE_TOKENS.get(raw_s.lower()) or _SCOPE_TOKENS.get(raw_s)
+        if not tok:
+            return 0, scope, "线路只支持：常规 / 追新 / 通用。"
+        scope = tok
+    if days < 1 or days > 3650:
+        return 0, scope, "天数需在 1–3650 天之间。"
+    try:
+        em2 = bool(_em2_on())
+    except Exception:
+        em2 = False
+    if scope == "2" and not em2:
+        return 0, scope, "追新 Emby 未配置，不能发放「仅追新」资格。"
+    if scope == "both" and not em2:
+        scope = "1"
+    return days, scope, ""
+
+
+def _gift_void(row, note: str = "") -> int:
+    try:
+        n = _gift_exec(
+            f"UPDATE {GIFT_TABLE} SET status='void', note=? "
+            "WHERE id = ? AND status IN ('pending','claimed')",
+            (str(note or ""), row["id"]),
+        )
+        if n:
+            try:
+                from app.services import admin_ops
+                admin_ops.audit("gift_void", _gift_name(row), f"id={row['id']} {note}")
+            except Exception:
+                pass
+        return n
+    except Exception:
+        return 0
+
+
+def handle_gift_command(bot, text: str, cid, platform="tg") -> bool:
+    """群聊 /kk 定向赠予命令入口。返回 True 表示已消费。
+
+    必须在用户门禁 / 绑定校验之前调用：群聊 cid 是群号，不是用户号。
+    """
+    raw = (text or "").strip()
+    if not raw.startswith("/"):
+        return False
+    parts = raw.split()
+    cmd = parts[0][1:].split("@")[0].lower()
+    if cmd != "kk":
+        return False
+    args = parts[1:]
+
+    meta = get_tg_msg() or {}
+    frm = get_tg_from() or {}
+    chat_type = str(meta.get("chat_type") or "")
+    is_group = chat_type in ("group", "supergroup") or (
+        not chat_type and str(cid).strip().startswith("-")
+    )
+    if not is_group:
+        _say(
+            bot, cid,
+            "🎁 <b>定向赠予</b>\n\n"
+            "请在<b>群聊</b>里<b>回复</b>目标成员的消息，然后发送 <code>/kk</code>。\n\n"
+            "用法：<code>/kk [天数] [线路]</code>\n"
+            "例：<code>/kk</code>（默认 30 天 · 仅常规）\n"
+            "　　<code>/kk 90 通用</code>",
+            platform,
+        )
+        return True
+
+    sender_id = str(frm.get("id") or "")
+    if not sender_id or frm.get("is_bot"):
+        _say(bot, cid, "⛔ 无法识别发送者身份，不能发放赠予资格。", platform)
+        return True
+    if not _can_manage(sender_id):
+        _say(bot, cid, "⛔ 仅管理员可以发放赠予资格。", platform)
+        return True
+
+    reply = meta.get("reply") or {}
+    target_id = str(reply.get("from_id") or "")
+    if not reply or not target_id:
+        _say(bot, cid, "🎁 请先<b>回复</b>目标成员的消息，再发送 <code>/kk</code>。", platform)
+        return True
+    if (reply.get("is_bot") or reply.get("sender_chat") or reply.get("is_anonymous")
+            or target_id == _GIFT_GROUP_ANON_ID):
+        _say(bot, cid, "⛔ 不能赠予机器人、频道或匿名管理员，请回复真实成员的消息。", platform)
+        return True
+    if target_id == sender_id:
+        _say(bot, cid, "⛔ 不能给自己发放赠予资格。", platform)
+        return True
+
+    days, scope, err = _gift_parse_args(args)
+    if err:
+        _say(bot, cid, f"❌ {err}", platform)
+        return True
+
+    try:
+        if get_binding(target_id):
+            _say(bot, cid, "ℹ️ 对方已绑定账号，无需赠予。", platform)
+            return True
+    except Exception:
+        pass
+
+    try:
+        ensure_gift_schema()
+        _gift_sweep_expired(target_id)
+        active = _gift_active_for(target_id)
+    except Exception as e:
+        logger.warning(f"[定向赠予] 查重失败: {e}")
+        active = None
+    if active:
+        st_txt = "待领取" if str(active["status"]) == "pending" else "已领取待注册"
+        _say(
+            bot, cid,
+            f"⚠️ 对方已有一份未完成的赠予资格（#{active['id']}，{st_txt}，"
+            f"截止 {_e(str(active['expire_at']))}），请勿重复发放。",
+            platform,
+        )
+        return True
+
+    token = secrets.token_hex(8)
+    now = _now()
+    exp = _gift_expire(_gift_cfg_num("gift_claim_ttl_hours", 24))
+    tname = str(reply.get("name") or reply.get("username") or target_id)
+    tuser = str(reply.get("username") or "")
+    try:
+        ok = query_db(
+            f"INSERT INTO {GIFT_TABLE} (token, group_chat_id, group_title, grant_by, grant_by_name, "
+            "target_id, target_username, target_name, days, emby_scope, status, created_at, expire_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                token, str(cid), str(meta.get("chat_title") or ""), sender_id,
+                str(frm.get("first_name") or frm.get("username") or sender_id),
+                target_id, tuser, tname, int(days), str(scope), "pending", now, exp,
+            ),
+        )
+    except Exception as e:
+        logger.warning(f"[定向赠予] 写入资格失败: {e}")
+        ok = None
+    if not ok:
+        # 唯一索引冲突（并发重复发放）或写库失败
+        _say(bot, cid, "❌ 发放失败：对方可能已有未完成的赠予资格，请稍后重试。", platform)
+        return True
+
+    row = _gift_get(token)
+    if not row:
+        _say(bot, cid, "❌ 发放失败：资格记录未落库，请稍后重试。", platform)
+        return True
+    _say(
+        bot, cid, _gift_card_text(row, "pending"), platform,
+        {"inline_keyboard": [[_btn("🎁 点击领取", f"gf_claim:{token}")]]},
+    )
+    try:
+        from app.services import admin_ops
+        admin_ops.audit(
+            "gift_grant", tname,
+            f"id={row['id']} target={target_id} days={days} scope={scope} by={sender_id} group={cid}",
+        )
+    except Exception:
+        pass
+    logger.info(f"[定向赠予] 发放 id={row['id']} target={target_id} days={days} scope={scope} by={sender_id} group={cid}")
+    return True
+
+
+def _handle_gift_callback(cq, bot) -> bool:
+    """群内赠予卡片回调（gf_claim:<token>）：只允许受赠人本人领取。"""
+    data = str(cq.get("data") or "")
+    cq_id = cq.get("id")
+    parts = data.split(":", 1)
+    action = parts[0]
+    token = parts[1] if len(parts) > 1 else ""
+    if action != "gf_claim":
+        try:
+            _answer_cb_query_async(cq_id, "")
+        except Exception:
+            pass
+        return True
+
+    msg = cq.get("message") or {}
+    chat = msg.get("chat") or {}
+    gcid = str(chat.get("id") or "")
+    mid = msg.get("message_id")
+    clicker = str((cq.get("from") or {}).get("id") or "")
+
+    row = _gift_get(token)
+    if not row:
+        _answer_cb_query_async(cq_id, "该赠予资格不存在或已失效")
+        return True
+    row = _gift_refresh_expired(row)
+    status = str(row["status"] or "")
+
+    # 冒领拦截：非受赠人本人点击不改任何状态，也不泄露资格细节
+    if not clicker or clicker != str(row["target_id"]):
+        logger.info(f"[定向赠予] 拒绝冒领 id={row['id']} clicker={clicker} target={row['target_id']}")
+        _answer_cb_query_async(cq_id, "⛔ 这是专属赠予，仅受赠人本人可领取")
+        return True
+    # 必须在发放该资格的群聊里领取（防止卡片被转发/迁移到别的群）
+    if gcid and str(row["group_chat_id"] or "") and gcid != str(row["group_chat_id"]):
+        _answer_cb_query_async(cq_id, "⛔ 请在发放该资格的群聊中领取")
+        return True
+
+    if status == "pending":
+        try:
+            already_bound = bool(get_binding(clicker))
+        except Exception:
+            already_bound = False
+        if already_bound:
+            _gift_void(row, "受赠人已绑定账号")
+            fresh = _gift_get(token)
+            if fresh is not None:
+                _gift_edit_card(fresh, "void")
+            _answer_cb_query_async(cq_id, "你已绑定账号，无需领取该资格")
+            return True
+        claim_at = _now()
+        exp = _gift_expire(_gift_cfg_num("gift_register_ttl_hours", 168))
+        n = _gift_exec(
+            f"UPDATE {GIFT_TABLE} SET status='claimed', claim_at=?, expire_at=?, "
+            "grant_msg_id=COALESCE(?, grant_msg_id), "
+            "group_chat_id=COALESCE(NULLIF(?, ''), group_chat_id) "
+            "WHERE id = ? AND status = 'pending' AND target_id = ?",
+            (claim_at, exp, mid, gcid, row["id"], clicker),
+        )
+        if n != 1:
+            fresh = _gift_get(token)
+            st2 = str(fresh["status"]) if fresh else ""
+            tip = {
+                "claimed": "✅ 你已领取，请前往私聊 bot 完成注册",
+                "used": "该资格已完成注册",
+                "expired": "该资格已过期",
+                "void": "该资格已作废",
+            }.get(st2, "该资格状态已变化，请稍后重试")
+            _answer_cb_query_async(cq_id, tip)
+            return True
+        fresh = _gift_get(token)
+        uname = _gift_bot_username()
+        if uname:
+            kb = {"inline_keyboard": [[
+                _view_btn("➡️ 前往私聊完成注册", f"https://t.me/{uname}?start=gift_{token}")
+            ]]}
+        else:
+            kb = {"inline_keyboard": []}
+        if not _gift_edit_card(fresh, "claimed", kb):
+            _say(
+                bot, gcid,
+                f"✅ {_e(_gift_name(fresh or row))} 已领取专属注册资格，请私聊 bot 完成注册。",
+                "tg",
+            )
+        _answer_cb_query_async(cq_id, "✅ 领取成功，请前往私聊 bot 完成注册")
+        try:
+            from app.services import admin_ops
+            admin_ops.audit("gift_claim", _gift_name(fresh or row), f"id={row['id']} target={clicker}")
+        except Exception:
+            pass
+        logger.info(f"[定向赠予] 领取 id={row['id']} target={clicker} group={gcid}")
+        return True
+
+    if status == "claimed":
+        _answer_cb_query_async(cq_id, "✅ 你已领取，请前往私聊 bot 完成注册")
+        return True
+    if status == "used":
+        _answer_cb_query_async(cq_id, "该资格已完成注册")
+        return True
+    if status == "expired":
+        _answer_cb_query_async(cq_id, "该资格已过期")
+        return True
+    _answer_cb_query_async(cq_id, "该资格已作废")
+    return True
+
+
+def _gift_start_register(bot, cid, token: str, platform="tg") -> bool:
+    """受赠人在私聊发起注册：校验本人身份与资格状态，进入用户名输入。"""
+    token = str(token or "").strip()
+    if not token:
+        return False
+    # 群聊里不能完成注册：绑定关系以私聊 chat_id（= 用户 TG ID）为准
+    if str(cid).strip().startswith("-"):
+        _say(bot, cid, "🎁 赠予资格需要在<b>私聊 bot</b> 中完成注册，请点 bot 头像进入私聊。", platform)
+        return True
+    row = _gift_get(token)
+    if not row:
+        _say(bot, cid, "❌ 赠予资格不存在或链接已失效。", platform, _start_kb(cid))
+        return True
+    row = _gift_refresh_expired(row)
+    if str(row["target_id"]) != str(cid):
+        # 深链被转发给他人：拒绝且不泄露资格详情
+        _say(bot, cid, "⛔ 该赠予资格仅限受赠人本人使用。", platform)
+        return True
+    status = str(row["status"] or "")
+    if status == "pending":
+        _say(bot, cid, "🎁 你还没有在群内领取该资格，请先在群聊里点击「🎁 点击领取」。", platform)
+        return True
+    if status == "claimed":
+        try:
+            already_bound = bool(get_binding(cid))
+        except Exception:
+            already_bound = False
+        if already_bound:
+            _gift_void(row, "受赠人已绑定账号")
+            fresh = _gift_get(token)
+            if fresh is not None:
+                _gift_edit_card(fresh, "void")
+            _say(bot, cid, "ℹ️ 你已绑定账号，不能再使用赠予资格注册。", platform, _start_kb(cid))
+            return True
+        days = int(row["days"] or 30)
+        scope_txt = _scope_label(row["emby_scope"])
+        text = (
+            "🎁 <b>专属注册资格</b>\n\n"
+            f"📅 有效期：<b>{days}</b> 天\n"
+            f"🌐 线路：<b>{_e(scope_txt)}</b>\n"
+            f"⏰ 使用截止：{_e(str(row['expire_at'] or ''))}\n\n"
+            "请回复你想使用的<b>用户名</b>（例：<code>zhangsan</code>）：\n"
+            "无需自己设密码，bot 会为新账号随机生成强密码并发给你。"
+        )
+        _ask(bot, cid, platform, "gift_reg", text, token=token)
+        return True
+    if status == "used":
+        _say(bot, cid, "该赠予资格已完成注册，不能重复使用。", platform, _start_kb(cid))
+        return True
+    if status == "expired":
+        _say(bot, cid, "⌛ 该赠予资格已过期。", platform, _start_kb(cid))
+        return True
+    _say(bot, cid, "该赠予资格已作废。", platform, _start_kb(cid))
+    return True
+
+
+def _flow_gift_reg(bot, cid, platform, text, extra):
+    """赠予资格注册：用户名 → 原子消费资格 → 建号 → 沿用安全码+自动绑定流程。"""
+    token = str((extra or {}).get("token") or "").strip()
+    row = _gift_get(token)
+    if not row:
+        return _say(bot, cid, "❌ 赠予资格不存在或已失效。", platform, _start_kb(cid))
+    row = _gift_refresh_expired(row)
+    if str(row["target_id"]) != str(cid):
+        return _say(bot, cid, "⛔ 该赠予资格仅限受赠人本人使用。", platform)
+    status = str(row["status"] or "")
+    if status != "claimed":
+        msg = {
+            "pending": "🎁 你还没有在群内领取该资格。",
+            "used": "该赠予资格已完成注册，不能重复使用。",
+            "expired": "⌛ 该赠予资格已过期。",
+            "void": "该赠予资格已作废。",
+        }.get(status, "该赠予资格已失效。")
+        return _say(bot, cid, msg, platform, _start_kb(cid))
+    try:
+        already_bound = bool(get_binding(cid))
+    except Exception:
+        already_bound = False
+    if already_bound:
+        _gift_void(row, "受赠人已绑定账号")
+        fresh = _gift_get(token)
+        if fresh is not None:
+            _gift_edit_card(fresh, "void")
+        return _say(bot, cid, "ℹ️ 你已绑定账号，不能再使用赠予资格注册。", platform, _start_kb(cid))
+
+    parts = (text or "").split()
+    if not parts:
+        return _ask(bot, cid, platform, "gift_reg",
+                    "请回复你想使用的<b>用户名</b>（例：<code>zhangsan</code>）：", token=token)
+    username = parts[0].strip()
+    if len(username) < 2 or len(username) > 32 or any(ch.isspace() for ch in username):
+        return _ask(
+            bot, cid, platform, "gift_reg",
+            "❌ 用户名格式不合适（2–32 位，不能含空格）。\n\n请重新回复用户名：",
+            token=token,
+        )
+
+    days = int(row["days"] or 30)
+    scope = str(row["emby_scope"] or "1")
+    password = _gen_strong_password(username)
+    used_at = _now()
+    # 原子消费：只有 claimed 且未过期才能流转为 used（防重复提交/并发冒用）
+    n = _gift_exec(
+        f"UPDATE {GIFT_TABLE} SET status='used', used_at=?, used_username=?, note='' "
+        "WHERE id = ? AND target_id = ? AND status = 'claimed' AND expire_at > ?",
+        (used_at, username, row["id"], str(cid), used_at),
+    )
+    if n != 1:
+        fresh = _gift_get(token)
+        st2 = str(fresh["status"]) if fresh else ""
+        if st2 == "expired":
+            return _say(bot, cid, "⌛ 该赠予资格已过期。", platform, _start_kb(cid))
+        return _say(bot, cid, "该赠予资格已被使用或状态已变化，请发 /start 查看。",
+                    platform, _start_kb(cid))
+
+    ok, res = _create_emby_user(username, password, days, scope=scope)
+    if not ok:
+        # 建号失败（如用户名已被占用）：回滚为已领取，允许换个用户名重试
+        _gift_exec(
+            f"UPDATE {GIFT_TABLE} SET status='claimed', used_at='', used_username='' "
+            "WHERE id = ? AND status = 'used' AND used_at = ? AND used_username = ?",
+            (row["id"], used_at, username),
+        )
+        return _ask(
+            bot, cid, platform, "gift_reg",
+            f"❌ 创建失败：{_e(res)}\n\n换个用户名再发一次：<code>用户名</code>",
+            token=token,
+        )
+    _gift_exec(f"UPDATE {GIFT_TABLE} SET used_uid = ? WHERE id = ?", (str(res), row["id"]))
+
+    head = (
+        "🎉 <b>赠予资格已使用，账号已创建</b>\n\n"
+        f"👤 账号：<b>{_e(username)}</b>\n"
+        f"🔑 密码：<code>{_e(password)}</code>\n"
+        "（已随机生成强密码，请妥善保存）\n"
+        f"📅 有效期：<b>{days}</b> 天\n"
+        f"线路：<b>{_e(_scope_label(scope))}</b>\n"
+        "最后一步：设置安全码后自动绑定本 Telegram 号。"
+    )
+    # 群卡片更新为「已使用」、记审计、通知管理员
+    try:
+        fresh = _gift_get(token)
+        if fresh is not None:
+            _gift_edit_card(fresh, "used")
+    except Exception:
+        pass
+    try:
+        from app.services import admin_ops
+        admin_ops.audit(
+            "gift_used", username,
+            f"id={row['id']} target={cid} days={days} scope={scope} by={row['grant_by']}",
+        )
+    except Exception:
+        pass
+    try:
+        _notify_admins(
+            bot,
+            "🎁 <b>赠予资格已使用</b>\n\n"
+            f"👤 受赠人：{_e(_gift_name(row))}\n"
+            f"🆔 TG：<code>{_e(str(cid))}</code>\n"
+            f"👤 账号：<b>{_e(username)}</b>\n"
+            f"📅 {days} 天 · {_e(_scope_label(scope))}",
+        )
+    except Exception:
+        pass
+
+    scope_s = str(scope or "1").strip().lower()
+    which = "2" if scope_s == "2" else "1"
+    try:
+        has_sec = _has_safecode(res)
+    except Exception:
+        has_sec = False
+    if not has_sec:
+        return _ask_bind_safecode(
+            bot, cid, platform,
+            {
+                "mode": "register",
+                "uid": res,
+                "username": username,
+                "which": which,
+                "scope": scope,
+                "password": password,
+                "days": days,
+            },
+            head=head,
+        )
+    _save_binding_src(cid, res, username, scope)
+    _say(
+        bot, cid,
+        head + "\n\n🔐 安全码：<b>已设置</b>\n已自动为你绑定。\n\n现在可以在 Emby 客户端登录观看了。",
+        platform, _start_kb(cid),
+    )

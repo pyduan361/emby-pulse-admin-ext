@@ -1213,13 +1213,13 @@ class NotificationBot:
 
     # ---------- 会话任务投递 ----------
 
-    def _submit_message(self, text, cid, platform="tg", frm=None):
+    def _submit_message(self, text, cid, platform="tg", frm=None, meta=None):
         """把一条消息投进该用户的会话队列：同会话按到达顺序执行，跨会话并行。"""
         d = self._dispatcher
         if d is None:
-            self._process_queued_message(text, cid, platform, frm)
+            self._process_queued_message(text, cid, platform, frm, meta)
             return True
-        return d.submit(str(cid), lambda: self._process_queued_message(text, cid, platform, frm),
+        return d.submit(str(cid), lambda: self._process_queued_message(text, cid, platform, frm, meta),
                         kind="msg", meta={"text": str(text)[:24]})
 
     def _submit_callback(self, cq):
@@ -1249,13 +1249,15 @@ class NotificationBot:
         return d.submit(str(cid), lambda: self._process_queued_callback(cq),
                         kind="cb", meta={"data": str(cq.get("data") or "")[:30]})
 
-    def _process_queued_message(self, text, cid, platform, frm=None):
+    def _process_queued_message(self, text, cid, platform, frm=None, meta=None):
         try:
             bot_user.reset_thread_ctx()
             if frm:
                 bot_user.set_tg_from(frm)
                 # TG 用户名/昵称刷新放到工作线程做，轮询线程只负责收消息
                 bot_user.touch_tg_profile(cid, frm)
+            # 群聊 / 回复上下文：定向赠予 /kk 靠它识别 chat.type 与被回复者
+            bot_user.set_tg_msg(meta or {})
         except Exception:
             pass
         t0 = time.time()
@@ -3503,8 +3505,14 @@ class NotificationBot:
                             # 入队给独立工作线程处理：即使查库/请求 Emby 偶发慢，
                             # 轮询线程也不会被卡住，后续消息与按钮还能继续收。
                             _frm_q = _frm if isinstance(_frm, dict) else {}
+                            # 群聊类型 / 被回复者（reply_to_message）随消息一起入队，
+                            # 供群聊定向赠予 /kk 使用
                             try:
-                                self._submit_message(_mt, cid, "tg", _frm_q)
+                                _meta_q = bot_user.extract_msg_meta(u["message"])
+                            except Exception:
+                                _meta_q = {}
+                            try:
+                                self._submit_message(_mt, cid, "tg", _frm_q, _meta_q)
                             except Exception as _qe:
                                 logger.warning(f"[Bot轮询] 投递消息失败，降级同步处理 cid={cid}: {_safe_err(_qe)}")
                                 self._handle_message(_mt, cid, "tg")
@@ -3784,6 +3792,15 @@ class NotificationBot:
         if text.startswith("/") and "@" in text.split()[0]:
             head, _, rest = text.partition(" ")
             text = (head.split("@")[0] + (" " + rest if rest else "")).strip()
+
+        # 群聊定向赠予 /kk：群 chat_id 不是用户 chat_id，必须在用户门禁 / 绑定校验之前处理
+        if platform == "tg" and text.startswith("/"):
+            try:
+                if bot_user.handle_gift_command(self, text, cid, platform):
+                    return
+            except Exception as _ge:
+                logger.warning(f"[定向赠予] 处理异常 cid={cid}: {_safe_err(_ge)}")
+                return
 
         # 收到会处理的消息才提示「正在输入」；括号里刚才的闲聊不会再触发。
         if platform == "tg" and self._needs_typing(cid, text):

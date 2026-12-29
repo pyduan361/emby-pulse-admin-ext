@@ -3187,7 +3187,8 @@ class BotAutoStrongPasswordTest(unittest.TestCase):
     def test_bot_source_has_two_auto_password_calls_and_no_manual_register_password(self):
         with open(os.path.join("app", "services", "bot_user.py"), encoding="utf-8") as f:
             src = f.read()
-        self.assertEqual(src.count("password = _gen_strong_password(username)"), 2)
+        # 三个自动建号入口：注册码注册 / 创建账户 / 定向赠予资格注册，全部由 bot 随机生成强密码
+        self.assertEqual(src.count("password = _gen_strong_password(username)"), 3)
         self.assertNotIn("/register 邀请码 用户名 密码", src)
         self.assertNotIn("请回一句话：<code>用户名 密码</code>", src)
         self.assertNotIn("382751", src)
@@ -11805,7 +11806,7 @@ class BotLatencyOptimizationTest(unittest.TestCase):
         gate = threading.Event()
         got_cq = []
 
-        def fake_msg(text, cid, platform, frm=None):
+        def fake_msg(text, cid, platform, frm=None, meta=None):
             gate.wait(2.0)
             order.append("msg")
 
@@ -15680,3 +15681,466 @@ class NotificationScopeTest(unittest.TestCase):
         r = asyncio.run(self.N.test_push_notification(member))
         self.assertFalse(r.get("success"))
 
+
+
+class GiftTargetedTest(unittest.TestCase):
+    """定向赠予（群聊回复 /kk → 受赠人专属领取资格 → 私聊完成注册）。
+
+    覆盖：触发条件（群聊 + 回复 + 管理员）、受赠人绑定（reply_to_message.from）、
+    领取状态流转（pending→claimed→used / expired / void）、权限校验（防冒领）、
+    防重复（同目标唯一活跃资格 + 原子流转 + 幂等点击）、注册失败回滚与深链校验。
+    """
+
+    def setUp(self):
+        import sqlite3 as _sq
+        from app.services import bot_user as BU
+        from app.core import database as _db
+        self.BU = BU
+        self._sq = _sq
+        fd, self.db = tempfile.mkstemp(prefix="ep_gift_", suffix=".db")
+        os.close(fd)
+        self._p1 = mock.patch("app.core.database.DB_PATH", self.db)
+        self._p2 = mock.patch.object(BU, "DB_PATH", self.db)
+        self._p1.start()
+        self._p2.start()
+        self._old_conn = getattr(_db._TLI, "conn", None)
+        _db._TLI.conn = None
+        BU.ensure_gift_schema()
+
+        # 绑定表：测试内用内存 dict 模拟
+        self.bindings = {}
+        self._p3 = mock.patch.object(BU, "get_binding",
+                                     side_effect=lambda cid: self.bindings.get(str(cid)))
+        self._p3.start()
+        # 管理员：仅 9001
+        self._p4 = mock.patch.object(BU, "_can_manage", side_effect=lambda cid: str(cid) == "9001")
+        self._p4.start()
+        # 门禁/回调应答/管理员通知/发图等外部依赖
+        self._p5 = mock.patch.object(BU, "_require_join", return_value=True)
+        self._p5.start()
+        self._p6 = mock.patch.object(BU, "_answer_cb_query_async")
+        self.ack = self._p6.start()
+        self._p7 = mock.patch.object(BU, "_notify_admins", return_value=1)
+        self.notify_admins = self._p7.start()
+        self._p8 = mock.patch.object(BU, "_gift_bot_username", return_value="testbot")
+        self._p8.start()
+        self._p9 = mock.patch.object(BU, "_say_photo")
+        self.say_photo = self._p9.start()
+        # 收掉旧页/删消息会真打 Telegram（超时 8s），测试里直接短路
+        self._p9b = mock.patch.object(BU, "_consume_msg")
+        self._p9b.start()
+
+        # Telegram 出网接口：统一记录并返回成功
+        self.api_calls = []
+        test_case = self
+
+        class _OkResp:
+            status_code = 200
+            content = b'{"ok": true}'
+
+            def json(self):
+                return {"ok": True, "result": {"message_id": 501, "username": "testbot"}}
+
+        def _fake_api(method, payload, token=None, timeout=(3, 6), retries=2):
+            test_case.api_calls.append((method, payload))
+            return _OkResp(), None
+
+        self._p10 = mock.patch.object(BU, "_tg_api_post", side_effect=_fake_api)
+        self._p10.start()
+
+        orig_get = BU.cfg.get
+
+        def _fake_get(key, default=None):
+            if key == "tg_bot_token":
+                return "123456:TEST-TOKEN"
+            return orig_get(key, default)
+
+        self._p11 = mock.patch.object(BU.cfg, "get", side_effect=_fake_get)
+        self._p11.start()
+
+        self.bot = mock.Mock()
+
+    def tearDown(self):
+        from app.core import database as _db
+        try:
+            self.BU.reset_thread_ctx()
+        except Exception:
+            pass
+        conn = getattr(_db._TLI, "conn", None)
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+        _db._TLI.conn = self._old_conn
+        for p in (self._p11, self._p10, self._p9b, self._p9, self._p8, self._p7, self._p6,
+                  self._p5, self._p4, self._p3, self._p2, self._p1):
+            try:
+                p.stop()
+            except Exception:
+                pass
+        try:
+            os.unlink(self.db)
+        except Exception:
+            pass
+
+    # ---------- helpers ----------
+
+    def _kk(self, text="/kk", sender="9001", target="2002", chat="-100555",
+            chat_type="supergroup", reply=True, target_is_bot=False, target_anon=False,
+            target_sender_chat=False, chat_title="测试群"):
+        BU = self.BU
+        BU.reset_thread_ctx()
+        BU.set_tg_from({"id": int(sender), "first_name": "Admin", "username": "admin"})
+        meta = {"chat_type": chat_type, "chat_title": chat_title, "message_id": 10, "reply": None}
+        if reply:
+            meta["reply"] = {
+                "message_id": 5, "from_id": str(target), "is_bot": target_is_bot,
+                "username": "tuser", "name": "Target", "is_anonymous": target_anon,
+                "sender_chat": target_sender_chat, "is_forward": False,
+            }
+        BU.set_tg_msg(meta)
+        return BU.handle_gift_command(self.bot, text, chat, "tg")
+
+    def _rows(self):
+        conn = self._sq.connect(self.db)
+        conn.row_factory = self._sq.Row
+        rows = [dict(r) for r in conn.execute("SELECT * FROM tg_gifts ORDER BY id")]
+        conn.close()
+        return rows
+
+    def _row(self, token):
+        conn = self._sq.connect(self.db)
+        conn.row_factory = self._sq.Row
+        r = conn.execute("SELECT * FROM tg_gifts WHERE token = ?", (token,)).fetchone()
+        conn.close()
+        return dict(r) if r else None
+
+    def _create_gift(self, target="2002", text="/kk"):
+        self.assertTrue(self._kk(text=text, target=target))
+        rows = [r for r in self._rows() if r["target_id"] == str(target)]
+        self.assertTrue(rows, "应已写入赠予资格")
+        return rows[-1]
+
+    def _claim(self, token, clicker="2002", chat="-100555", mid=77):
+        cq = {
+            "id": "cb-gift", "data": f"gf_claim:{token}",
+            "from": {"id": int(clicker)},
+            "message": {"chat": {"id": int(chat)}, "message_id": mid},
+        }
+        return self.BU.handle_callback(cq, self.bot)
+
+    def _last_sent(self):
+        calls = self.bot.send_message.call_args_list
+        self.assertTrue(calls)
+        return calls[-1][0][1], calls[-1][1].get("reply_markup")
+
+    def _last_ack(self):
+        self.assertTrue(self.ack.call_args_list)
+        return self.ack.call_args_list[-1][0][1]
+
+    # ---------- 触发条件 / 权限 ----------
+
+    def test_private_chat_kk_gives_guidance_and_creates_nothing(self):
+        self.assertTrue(self._kk(chat="2002", chat_type="private"))
+        text, _ = self._last_sent()
+        self.assertIn("群聊", text)
+        self.assertIn("/kk", text)
+        self.assertEqual(self._rows(), [])
+
+    def test_group_kk_requires_reply_to_member(self):
+        self.assertTrue(self._kk(reply=False))
+        text, _ = self._last_sent()
+        self.assertIn("回复", text)
+        self.assertEqual(self._rows(), [])
+
+    def test_group_kk_requires_admin(self):
+        self.assertTrue(self._kk(sender="8000"))
+        text, _ = self._last_sent()
+        self.assertIn("仅管理员", text)
+        self.assertEqual(self._rows(), [])
+
+    def test_group_kk_rejects_bot_anonymous_and_self_target(self):
+        self._kk(target="2002", target_is_bot=True)
+        self.assertIn("机器人", self._last_sent()[0])
+        self._kk(target="1087968824", target_anon=True)
+        self.assertIn("机器人", self._last_sent()[0])
+        self._kk(target="9001")
+        self.assertIn("自己", self._last_sent()[0])
+        self.assertEqual(self._rows(), [])
+
+    def test_group_kk_rejects_bound_target(self):
+        self.bindings["2002"] = {"user_id": "u1", "username": "old"}
+        self._kk(target="2002")
+        self.assertIn("已绑定", self._last_sent()[0])
+        self.assertEqual(self._rows(), [])
+
+    # ---------- 发放 / 受赠人绑定 / 防重复 ----------
+
+    def test_group_kk_creates_pending_gift_bound_to_replied_member(self):
+        self._kk(target="2002")
+        rows = self._rows()
+        self.assertEqual(len(rows), 1)
+        r = rows[0]
+        self.assertEqual(r["status"], "pending")
+        self.assertEqual(r["target_id"], "2002")
+        self.assertEqual(r["target_name"], "Target")
+        self.assertEqual(r["target_username"], "tuser")
+        self.assertEqual(r["group_chat_id"], "-100555")
+        self.assertEqual(r["grant_by"], "9001")
+        self.assertEqual(int(r["days"]), 30)
+        self.assertEqual(r["emby_scope"], "1")
+        self.assertTrue(r["expire_at"])
+        text, kb = self._last_sent()
+        self.assertIn("专属注册资格", text)
+        self.assertIn("Target", text)
+        datas = [b["callback_data"] for row in kb["inline_keyboard"] for b in row]
+        self.assertEqual(datas, [f"gf_claim:{r['token']}"])
+
+    def test_kk_args_days_scope_and_validation(self):
+        self._kk(text="/kk 90 通用", target="2002")
+        r = self._rows()[-1]
+        self.assertEqual(int(r["days"]), 90)
+        # 追新未配置时「通用」降级为仅常规（与 gen_invites 口径一致）
+        self.assertEqual(r["emby_scope"], "1")
+
+        self._kk(text="/kk 0", target="2003")
+        self.assertIn("1–3650", self._last_sent()[0])
+        self._kk(text="/kk abc", target="2003")
+        self.assertIn("时长格式", self._last_sent()[0])
+        self._kk(text="/kk 30 追新", target="2003")
+        self.assertIn("追新", self._last_sent()[0])
+        self.assertEqual(len([x for x in self._rows() if x["target_id"] == "2003"]), 0)
+
+    def test_kk_rejects_duplicate_active_gift(self):
+        self._create_gift(target="2002")
+        self._kk(target="2002")
+        self.assertIn("请勿重复发放", self._last_sent()[0])
+        self.assertEqual(len([r for r in self._rows() if r["target_id"] == "2002"]), 1)
+
+    def test_db_unique_index_blocks_second_active_gift(self):
+        r = self._create_gift(target="2002")
+        with self.assertRaises(Exception):
+            conn = self._sq.connect(self.db)
+            try:
+                conn.execute(
+                    "INSERT INTO tg_gifts (token, target_id, status, created_at, expire_at) "
+                    "VALUES ('tok2', '2002', 'claimed', '', '')")
+                conn.commit()
+            finally:
+                conn.close()
+        self.assertEqual(len(self._rows()), 1)
+        self.assertEqual(r["status"], "pending")
+
+    # ---------- 群内领取 / 防冒领 / 状态流转 ----------
+
+    def test_claim_only_target_can_claim_and_other_user_blocked(self):
+        r = self._create_gift(target="2002")
+        token = r["token"]
+        self._claim(token, clicker="3003")
+        self.assertEqual(self._row(token)["status"], "pending")
+        self.assertIn("仅受赠人本人", self._last_ack())
+        # 本人领取：pending → claimed，卡片原地更新为已领取 + 私聊深链
+        self._claim(token, clicker="2002", mid=77)
+        row = self._row(token)
+        self.assertEqual(row["status"], "claimed")
+        self.assertTrue(row["claim_at"])
+        self.assertGreater(row["expire_at"], r["expire_at"])
+        self.assertEqual(int(row["grant_msg_id"]), 77)
+        self.assertIn("领取成功", self._last_ack())
+        edits = [p for m, p in self.api_calls if m == "editMessageText"]
+        self.assertTrue(edits)
+        payload = edits[-1]
+        self.assertEqual(payload["message_id"], 77)
+        self.assertIn("已领取", payload["text"])
+        kb = payload["reply_markup"]["inline_keyboard"]
+        self.assertEqual(kb[0][0]["url"], f"https://t.me/testbot?start=gift_{token}")
+
+    def test_claim_idempotent_for_target(self):
+        r = self._create_gift(target="2002")
+        token = r["token"]
+        self._claim(token, clicker="2002")
+        self._claim(token, clicker="2002")
+        self.assertEqual(self._row(token)["status"], "claimed")
+        self.assertIn("已领取", self._last_ack())
+
+    def test_claim_wrong_group_rejected(self):
+        r = self._create_gift(target="2002")
+        token = r["token"]
+        self._claim(token, clicker="2002", chat="-100999")
+        self.assertEqual(self._row(token)["status"], "pending")
+        self.assertIn("群聊", self._last_ack())
+
+    def test_claim_expired_gift_marks_expired(self):
+        r = self._create_gift(target="2002")
+        token = r["token"]
+        conn = self._sq.connect(self.db)
+        conn.execute("UPDATE tg_gifts SET expire_at = '2000-01-01 00:00:00' WHERE token = ?", (token,))
+        conn.commit()
+        conn.close()
+        self._claim(token, clicker="2002")
+        self.assertEqual(self._row(token)["status"], "expired")
+        self.assertIn("过期", self._last_ack())
+
+    def test_claim_voids_when_target_already_bound(self):
+        r = self._create_gift(target="2002")
+        token = r["token"]
+        self.bindings["2002"] = {"user_id": "u1", "username": "old"}
+        self._claim(token, clicker="2002")
+        row = self._row(token)
+        self.assertEqual(row["status"], "void")
+        self.assertIn("已绑定", self._last_ack())
+
+    # ---------- 私聊完成注册 ----------
+
+    def test_deeplink_rejects_other_user_and_unclaimed(self):
+        r = self._create_gift(target="2002")
+        token = r["token"]
+        # 未领取时受赠人走深链：提示先去群里点领取
+        self.BU.cmd_start(self.bot, "2002", [f"gift_{token}"], "tg")
+        self.say_photo.assert_not_called()
+        self.assertIn("先在群聊", self.bot.send_message.call_args_list[-1][0][1])
+        # 已领取但别人走深链：拒绝且不泄露详情
+        self._claim(token, clicker="2002")
+        self.BU.cmd_start(self.bot, "3003", [f"gift_{token}"], "tg")
+        self.assertIn("仅限受赠人本人", self.bot.send_message.call_args_list[-1][0][1])
+        self.assertIsNone(self.BU._pending_get("3003"))
+
+    def test_private_start_shows_gift_entry_and_asks_username(self):
+        r = self._create_gift(target="2002")
+        token = r["token"]
+        self._claim(token, clicker="2002")
+        kb = self.BU._start_kb("2002")
+        flat = [(b.get("text"), b.get("callback_data")) for row in kb["inline_keyboard"] for b in row]
+        self.assertIn(("🎁 使用赠予资格注册", f"u_gift:{token}"), flat)
+        panel = self.BU._panel_text("2002")
+        self.assertIn("赠予资格", panel)
+        self.assertIn("30", panel)
+        # 点主面板按钮 → 进入用户名输入
+        cq = {"id": "cb-u", "data": f"u_gift:{token}", "from": {"id": 2002},
+              "message": {"chat": {"id": 2002}, "message_id": 900}}
+        with mock.patch.object(self.BU, "_consume_msg"):
+            self.assertTrue(self.BU.handle_callback(cq, self.bot))
+        st = self.BU._pending_get("2002")
+        self.assertIsNotNone(st)
+        self.assertEqual(st["action"], "gift_reg")
+        self.assertEqual(st["extra"]["token"], token)
+        texts = [c[0][1] for c in self.bot.send_message.call_args_list]
+        texts += [p.get("text", "") for _m, p in self.api_calls]
+        self.assertTrue(any("用户名" in t for t in texts), texts)
+
+    def test_gift_registration_consumes_gift_and_updates_card(self):
+        BU = self.BU
+        r = self._create_gift(target="2002")
+        token = r["token"]
+        self._claim(token, clicker="2002")
+        self.assertTrue(BU._gift_start_register(self.bot, "2002", token, "tg"))
+        captured = {}
+
+        def fake_ask_safe(bot, cid, platform, extra, head=""):
+            captured["extra"] = dict(extra)
+            captured["head"] = head
+
+        with mock.patch.object(BU, "_create_emby_user", return_value=(True, "uid-gift-1")) as cu, \
+                mock.patch.object(BU, "_gen_strong_password", return_value="Str0ngPass!x"), \
+                mock.patch.object(BU, "_has_safecode", return_value=False), \
+                mock.patch.object(BU, "_ask_bind_safecode", side_effect=fake_ask_safe):
+            self.assertTrue(BU.handle_pending("newuser", "2002", "tg", self.bot))
+        cu.assert_called_once_with("newuser", "Str0ngPass!x", 30, scope="1")
+        row = self._row(token)
+        self.assertEqual(row["status"], "used")
+        self.assertEqual(row["used_username"], "newuser")
+        self.assertEqual(row["used_uid"], "uid-gift-1")
+        self.assertEqual(captured["extra"]["mode"], "register")
+        self.assertEqual(captured["extra"]["uid"], "uid-gift-1")
+        self.assertIn("赠予资格已使用", captured["head"])
+        edits = [p for m, p in self.api_calls if m == "editMessageText"]
+        self.assertIn("已使用", edits[-1]["text"])
+        self.assertTrue(self.notify_admins.called)
+        self.assertIn("赠予资格已使用", self.notify_admins.call_args[0][1])
+
+    def test_gift_registration_failure_reverts_and_allows_retry(self):
+        BU = self.BU
+        r = self._create_gift(target="2002")
+        token = r["token"]
+        self._claim(token, clicker="2002")
+        BU._gift_start_register(self.bot, "2002", token, "tg")
+        with mock.patch.object(BU, "_create_emby_user", return_value=(False, "用户名已被使用")), \
+                mock.patch.object(BU, "_gen_strong_password", return_value="Str0ngPass!x"), \
+                mock.patch.object(BU, "_has_safecode", return_value=False), \
+                mock.patch.object(BU, "_ask_bind_safecode") as ask_safe:
+            self.assertTrue(BU.handle_pending("taken", "2002", "tg", self.bot))
+        ask_safe.assert_not_called()
+        row = self._row(token)
+        self.assertEqual(row["status"], "claimed")
+        self.assertEqual(row["used_username"] or "", "")
+        texts = [c[0][1] for c in self.bot.send_message.call_args_list]
+        texts += [p.get("text", "") for _m, p in self.api_calls]
+        self.assertTrue(any("创建失败" in t for t in texts), texts)
+        # 换个用户名重试成功
+        self.assertEqual(BU._pending_get("2002")["action"], "gift_reg")
+        with mock.patch.object(BU, "_create_emby_user", return_value=(True, "uid-gift-2")), \
+                mock.patch.object(BU, "_gen_strong_password", return_value="Str0ngPass!x"), \
+                mock.patch.object(BU, "_has_safecode", return_value=False), \
+                mock.patch.object(BU, "_ask_bind_safecode"):
+            self.assertTrue(BU.handle_pending("newname", "2002", "tg", self.bot))
+        row = self._row(token)
+        self.assertEqual(row["status"], "used")
+        self.assertEqual(row["used_username"], "newname")
+
+    def test_gift_registration_rejects_bound_target_and_wrong_user(self):
+        BU = self.BU
+        r = self._create_gift(target="2002")
+        token = r["token"]
+        self._claim(token, clicker="2002")
+        # 其他人拿到 token 也不能用
+        self.assertTrue(BU._gift_start_register(self.bot, "3003", token, "tg"))
+        self.assertIn("仅限受赠人本人", self.bot.send_message.call_args_list[-1][0][1])
+        self.assertIsNone(BU._pending_get("3003"))
+        # 受赠人在领取后自己绑定了账号 → 资格作废
+        self.bindings["2002"] = {"user_id": "u9", "username": "selfbound"}
+        self.assertTrue(BU._gift_start_register(self.bot, "2002", token, "tg"))
+        self.assertEqual(self._row(token)["status"], "void")
+        self.assertIn("已绑定", self.bot.send_message.call_args_list[-1][0][1])
+
+    # ---------- 上下文抽取 / 入口分流 ----------
+
+    def test_extract_msg_meta_reads_reply_target(self):
+        msg = {
+            "message_id": 11,
+            "chat": {"id": -100555, "type": "supergroup", "title": "测试群"},
+            "from": {"id": 9001, "first_name": "Admin"},
+            "text": "/kk",
+            "reply_to_message": {
+                "message_id": 5,
+                "from": {"id": 2002, "is_bot": False, "username": "tuser",
+                         "first_name": "Tar", "last_name": "Get"},
+            },
+        }
+        meta = self.BU.extract_msg_meta(msg)
+        self.assertEqual(meta["chat_type"], "supergroup")
+        self.assertEqual(meta["chat_title"], "测试群")
+        self.assertEqual(meta["reply"]["from_id"], "2002")
+        self.assertEqual(meta["reply"]["name"], "Tar Get")
+        self.assertFalse(meta["reply"]["is_bot"])
+        self.assertFalse(meta["reply"]["is_anonymous"])
+        self.assertEqual(self.BU.extract_msg_meta({"chat": {"id": 1, "type": "private"}})["reply"], None)
+
+    def test_handle_message_routes_kk_before_user_gate(self):
+        from app.services import bot_service as BS
+        b = BS.NotificationBot()
+        with mock.patch.object(BS.bot_user, "handle_gift_command", return_value=True) as h, \
+                mock.patch.object(BS.bot_user, "_require_join") as gate:
+            b._handle_message("/kk@moli_pulse_bot", "-100555", "tg")
+        h.assert_called_once()
+        self.assertEqual(h.call_args[0][1], "/kk")
+        gate.assert_not_called()
+
+    def test_start_panel_for_bound_user_has_no_gift_entry(self):
+        r = self._create_gift(target="2002")
+        token = r["token"]
+        self._claim(token, clicker="2002")
+        self.bindings["2002"] = {"user_id": "u1", "username": "bound"}
+        kb = self.BU._start_kb("2002")
+        datas = [b.get("callback_data") for row in kb["inline_keyboard"] for b in row]
+        self.assertNotIn(f"u_gift:{token}", datas)

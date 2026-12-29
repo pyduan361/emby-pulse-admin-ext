@@ -56,6 +56,12 @@ DEFAULT_CONFIG = {
     "hidden_users": [],
     "tg_bot_token": "",
     "tg_chat_id": "",     
+    # ===== 定向赠予（群聊回复 /kk 发放专属注册资格）=====
+    # 默认有效期天数 / 线路（1=仅常规 2=仅追新 both=通用）/ 群内领取时限 / 领取后完成注册时限
+    "gift_days": 30,
+    "gift_scope": "1",
+    "gift_claim_ttl_hours": 24,
+    "gift_register_ttl_hours": 168,
     "enable_bot": False,  
     "enable_notify": False,
     "enable_library_notify": False,

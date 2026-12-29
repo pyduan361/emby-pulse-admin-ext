@@ -186,6 +186,32 @@ def init_db():
         try: c.execute("CREATE INDEX IF NOT EXISTS idx_sub_series ON watch_subs(series_id)")
         except: pass
 
+        # ===== 定向赠予：群聊回复 /kk 给目标成员发专属注册资格 =====
+        # 状态流转：pending(待群内领取) → claimed(已领取待私聊注册) → used(已完成注册)
+        #           旁路：expired(超时) / void(作废，如受赠人已绑定账号)
+        c.execute('''CREATE TABLE IF NOT EXISTS tg_gifts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            token TEXT NOT NULL UNIQUE,
+            group_chat_id TEXT DEFAULT '', group_title TEXT DEFAULT '',
+            grant_msg_id INTEGER, grant_by TEXT DEFAULT '', grant_by_name TEXT DEFAULT '',
+            target_id TEXT NOT NULL, target_username TEXT DEFAULT '', target_name TEXT DEFAULT '',
+            days INTEGER DEFAULT 30, emby_scope TEXT DEFAULT '1',
+            status TEXT DEFAULT 'pending',
+            created_at TEXT DEFAULT '', expire_at TEXT DEFAULT '',
+            claim_at TEXT DEFAULT '', used_at TEXT DEFAULT '', used_uid TEXT DEFAULT '',
+            used_username TEXT DEFAULT '', note TEXT DEFAULT ''
+        )''')
+        try: c.execute("CREATE INDEX IF NOT EXISTS idx_gift_target ON tg_gifts(target_id)")
+        except: pass
+        try: c.execute("CREATE INDEX IF NOT EXISTS idx_gift_group ON tg_gifts(group_chat_id)")
+        except: pass
+        # 同一受赠人同时只能有一份未完成（待领取/已领取）的资格，数据库层兜底防重复发放
+        try:
+            c.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_gift_active_target "
+                      "ON tg_gifts(target_id) WHERE status IN ('pending','claimed')")
+        except Exception as _ge:
+            print(f"⚠️ 赠予资格唯一索引创建失败（继续）: {_ge}")
+
         conn.commit()
         conn.close()
         print("✅ 数据库结构初始化完成.")
