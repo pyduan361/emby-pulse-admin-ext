@@ -900,6 +900,7 @@ async def submit_media_request(request: Request):
         unlimted_quota = quota < 0
         if quota == 0:
             conn.close()
+            logger.info(f"[求片] 提交被拒绝(额度已用完) user={uname} title={title!r} tmdb={tmdb_id}")
             return {"status": "error", "message": "你的求片额度已用完，请联系管理员追加额度后再来。"}
 
         if enable_cost and not unlimted_quota:
@@ -909,6 +910,7 @@ async def submit_media_request(request: Request):
 
             if current_points < req_cost:
                 conn.close()
+                logger.info(f"[求片] 提交被拒绝(茉莉币不足) user={uname} title={title!r} tmdb={tmdb_id} cost={req_cost} points={current_points}")
                 return {"status": "error", "message": f"茉莉币不足！求片需消耗 {req_cost} 茉莉币，当前仅有 {current_points} 茉莉币。请前往首页签到。"}
 
         c.execute("SELECT status FROM media_requests WHERE tmdb_id = ? AND season = ?", (tmdb_id, season))
@@ -916,6 +918,7 @@ async def submit_media_request(request: Request):
         if existing:
             conn.close()
             status_map = {0: "待处理", 1: "已通过待下载", 2: "已入库", 3: "已拒绝", 4: "已接单，正在上片"}
+            logger.info(f"[求片] 提交被拒绝(工单已存在) user={uname} title={title!r} tmdb={tmdb_id} status={existing[0]}")
             return {"status": "error", "message": f"该资源工单已存在，当前状态：{status_map.get(existing[0], '未知')}"}
 
         if enable_cost and not unlimted_quota and req_cost > 0:
@@ -947,6 +950,7 @@ async def submit_media_request(request: Request):
 
         conn.commit()
         conn.close()
+        logger.info(f"[求片] 网页提交成功(旧表单) user={uname} title={title!r} tmdb={tmdb_id} season={season} cost={charged}")
         
         try:
             add_sys_notification("request", f"收到新求片: {title}", f"用户 {uname} 提交了新的心愿单", "/requests_admin")
@@ -1094,6 +1098,7 @@ async def app_submit_request(request: Request):
             typ = "电影"
         vres = check_request_policy(title, note)
         if vres.get("blocked"):
+            logger.warning(f"[求片] 新表单被拦截 category={vres.get('category')} user={uname} title={title!r}")
             return {"status": "error", "message": _req_policy_block_message(False)}
 
         mtype = _APP_TYPE_MAP.get(typ, "movie")
@@ -1156,6 +1161,7 @@ async def app_submit_request(request: Request):
             cost = 0
         if cost > 0 and points_before < cost:
             conn.close()
+            logger.info(f"[求片] 新表单被拒绝(茉莉币不足) user={uname} title={title!r} cost={cost} points={points_before}")
             return {"status": "error", "message": "茉莉币不足，明天签到再来求片"}
 
         if meta and int(meta.get("tmdb_id") or 0) > 0:
@@ -1200,10 +1206,13 @@ async def app_submit_request(request: Request):
         tc = c.fetchone(); total = int(tc[0] or 0) if tc else 1
         submitted_at = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         conn.commit(); conn.close()
+        logger.info(f"[求片] 新表单提交成功 user={uname} title={title!r} tmdb={req_tid} type={typ} cost={cost}")
 
         try:
             add_sys_notification("request", "收到新求片: " + title, "用户 " + uname + " 提交了新的求片", "/requests_admin")
-            bot_user._notify_new_request(req_tid, 0, title, uname, mtype)
+            _notify_res = bot_user._notify_new_request(req_tid, 0, title, uname, mtype)
+            if isinstance(_notify_res, dict) and _notify_res.get("failed"):
+                logger.warning(f"[求片] 新表单管理员通知未完全送达 user={uname} title={title!r}: {_notify_res}")
         except Exception as e:
             logger.warning(f"[求片] 新表单通知异常: {e}")
 

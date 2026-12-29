@@ -48,6 +48,8 @@
     .req-submit { width: 100%; height: 52px; margin-top: 14px; border: none; border-radius: 999px; background: var(--j-ink); color: #FBF7EE; font-size: 15px; font-weight: 700; cursor: pointer; transition: transform .24s cubic-bezier(.34, 1.56, .64, 1); position: relative; overflow: hidden; }
     .req-submit:active { transform: scale(.97); }
     .req-submit.disabled { opacity: .45; }
+    .req-submit-err { display: none; margin: 10px 2px 0; padding: 9px 12px; border-radius: 12px; background: #fdecec; border: 1px solid #f3c2c2; color: #b42323; font-size: 12.5px; font-weight: 600; line-height: 1.55; text-align: left; }
+    .req-submit-err.show { display: block; }
     .req-form-note { margin: 9px 0 0; text-align: center; font-size: 12px; color: var(--j-ink-3); font-variant-numeric: tabular-nums; }
 
     .hot-sub { margin-top: 4px; font-size: 12.5px; color: var(--j-ink-3); }
@@ -194,6 +196,7 @@
             <textarea id="reqNote" class="req-txt" placeholder="例如：2026 年的，想要 4K 杜比视界版"></textarea>
         </div>
         <button type="submit" class="req-submit" id="submitBtn">提交求片</button>
+        <p class="req-submit-err" id="submitErr" role="alert"></p>
         <p class="req-form-note"><span id="formNote">提交消耗 5 茉莉币 · 当前余额 —</span><span class="req-quota hidden" id="reqQuota"></span></p>
     </form>
 
@@ -389,6 +392,7 @@ function pickTypeByValue(label) {
 function onTitleInput() {
     const inp = document.getElementById('reqTitle');
     const q = String(inp.value || '').trim();
+    showSubmitErr('');
     document.getElementById('titleCount').textContent = String(inp.value.length) + ' / 40';
     document.getElementById('titleCheck').classList.toggle('show', q.length >= 1);
     document.getElementById('titleField').classList.remove('invalid');
@@ -429,18 +433,27 @@ function pickType(btn) {
     btn.classList.add('on');
     REQ_TYPE = btn.dataset.type || '电影';
 }
+function showSubmitErr(msg) {
+    const el = document.getElementById('submitErr');
+    if (!el) return;
+    el.textContent = String(msg || '');
+    el.classList.toggle('show', !!msg);
+}
 async function doSubmit(ev) {
     if (ev && ev.preventDefault) ev.preventDefault();
+    const btn = document.getElementById('submitBtn');
+    if (btn && btn.classList.contains('disabled')) return;
     const inp = document.getElementById('reqTitle');
-    const title = String(inp.value || '').trim();
+    showSubmitErr('');
+    const title = String(inp && inp.value || '').trim();
     if (!title) {
         document.getElementById('titleField').classList.add('invalid');
         try { inp.focus(); } catch (e) {}
         return;
     }
-    if (COINS < 5) { toast('茉莉币不足，明天签到再来求片'); return; }
-    const note = String(document.getElementById('reqNote').value || '').trim();
-    const btn = document.getElementById('submitBtn');
+    // 余额以服务端为准：前端不再用本地 COINS 拦截，避免接口慢/失败时把正常提交误判成「币不足」
+    const noteEl = document.getElementById('reqNote');
+    const note = String(noteEl && noteEl.value || '').trim();
     btn.classList.add('disabled');
     btn.textContent = '提交中…';
     const payload = { title: title, type: REQ_TYPE, note: note };
@@ -454,12 +467,18 @@ async function doSubmit(ev) {
     const d = await postJSON('/api/requests/app_submit', payload);
     btn.classList.remove('disabled');
     btn.textContent = '提交求片';
-    if (!d || d.status !== 'success') { toast((d && d.message) || '提交失败，请重试'); return; }
+    if (!d || d.status !== 'success') {
+        const msg = (d && d.message) || '网络异常或服务正在重启，本次未提交成功，请稍后再点「提交求片」重试';
+        showSubmitErr(msg);
+        toast(msg);
+        return;
+    }
+    showSubmitErr('');
     const t = d.ticket || {};
     COINS = Number(t.points_after == null ? d.coins : t.points_after);
     document.getElementById('formNote').textContent = '提交消耗 5 茉莉币 · 当前余额 ' + COINS;
     document.getElementById('reqTitle').value = '';
-    document.getElementById('reqNote').value = '';
+    if (noteEl) noteEl.value = '';
     PICKED = null;
     hideSuggest();
     onTitleInput();
