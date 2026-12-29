@@ -1313,6 +1313,26 @@ def kick_user_sessions(user_id: str, reason: str = "管理员操作", which: int
     return n
 
 
+def _all_devices_cached(which: int = 1, ttl: float = 60.0) -> list:
+    """全量设备列表（Emby /Devices 一次要拉几千条，约 5 秒）：进程内缓存 60 秒。"""
+    now = time.time()
+    hit = _DEVICES_CACHE.get(which)
+    if hit and now - hit[0] < ttl:
+        return hit[1]
+    res = _api(which).get("/Devices", timeout=15)
+    if res.status_code != 200:
+        raise OpError(f"读取设备失败 (HTTP {res.status_code})")
+    items = res.json()
+    if isinstance(items, dict):  # 部分版本返回 {Items: [...]}
+        items = items.get("Items", [])
+    items = items or []
+    _DEVICES_CACHE[which] = (now, items)
+    return items
+
+
+_DEVICES_CACHE: dict = {}
+
+
 def list_devices(user_id: str, which: int = 1) -> list:
     """读取某用户用过的设备。
 
@@ -1322,20 +1342,17 @@ def list_devices(user_id: str, which: int = 1) -> list:
     """
     _require_media_server(which)
     try:
-        res = _api(which).get("/Devices", timeout=15)
+        items = _all_devices_cached(which)
+    except OpError:
+        raise
     except Exception as e:
         raise OpError(f"读取设备失败: {e}")
-    if res.status_code != 200:
-        raise OpError(f"读取设备失败 (HTTP {res.status_code})")
 
-    items = res.json()
-    if isinstance(items, dict):  # 部分版本返回 {Items: [...]}
-        items = items.get("Items", [])
     target = str(user_id or "").replace("-", "").lower()
     if not target:
         return []
     out = []
-    for d in (items or []):
+    for d in items:
         lu = str(d.get("LastUserId") or "").replace("-", "").lower()
         if lu and lu == target:
             out.append(d)
