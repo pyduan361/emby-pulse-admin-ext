@@ -15912,6 +15912,27 @@ class GiftTargetedTest(unittest.TestCase):
         self.assertIn("追新", self._last_sent()[0])
         self.assertEqual(len([x for x in self._rows() if x["target_id"] == "2003"]), 0)
 
+    def test_kk_default_scope_is_universal_for_reply_and_tgid(self):
+        # 出厂默认赠送「通用」：追新线路已配置时，回复模式与 TG ID 模式不带线路都落 both
+        from app.core.config import DEFAULT_CONFIG
+        dft = DEFAULT_CONFIG.get("gift_scope")
+        self.assertEqual(dft, "both")
+        orig_get = self.BU.cfg.get
+
+        def _fresh_get(key, default=None):
+            if key == "gift_scope":
+                return dft
+            return orig_get(key, default)
+
+        with mock.patch.object(self.BU, "_em2_on", return_value=True), \
+                mock.patch.object(self.BU.cfg, "get", side_effect=_fresh_get):
+            self._kk(text="/kk", target="2002")
+            self._kk(text="/kk 49815168", reply=False)
+        rows = {r["target_id"]: r for r in self._rows()}
+        self.assertEqual(rows["2002"]["emby_scope"], "both")
+        self.assertEqual(rows["49815168"]["emby_scope"], "both")
+        self.assertIn("通用", self.BU._gift_card_text(rows["2002"], "pending"))
+
     def test_kk_rejects_duplicate_active_gift(self):
         self._create_gift(target="2002")
         self._kk(target="2002")

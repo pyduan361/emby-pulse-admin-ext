@@ -11125,8 +11125,8 @@ def _gift_parse_args(args):
         days = int(cfg.get("gift_days") or 30)
     except Exception:
         days = 30
-    scope = str(cfg.get("gift_scope") or "1").strip().lower()
-    scope = _SCOPE_TOKENS.get(scope, "1")
+    scope = str(cfg.get("gift_scope") or "both").strip().lower()
+    scope = _SCOPE_TOKENS.get(scope, "both")
     if args:
         a0 = str(args[0]).strip()
         unit = {"月": 30, "季": 90, "半年": 180, "年": 365}.get(a0)
@@ -11201,7 +11201,7 @@ def handle_gift_command(bot, text: str, cid, platform="tg") -> bool:
             "① 回复目标成员的消息后发送 <code>/kk</code>\n"
             "② 直接指定 TG ID：<code>/kk 49815168</code>\n\n"
             "用法：<code>/kk</code> / <code>/kk &lt;TGID&gt;</code>，均可追加 [天数] [线路]\n"
-            "例：<code>/kk</code>（回复模式，默认 30 天 · 仅常规）\n"
+            "例：<code>/kk</code>（回复模式，默认 30 天 · 通用）\n"
             "　　<code>/kk 49815168</code>（指定 TG ID）\n"
             "　　<code>/kk 90 通用</code>（回复模式 + 90 天 + 通用线路）",
             platform,
