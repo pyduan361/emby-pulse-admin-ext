@@ -92,11 +92,25 @@ def _do_quality_scan():
         headers = {"X-Emby-Token": key, "Accept": "application/json"}
         query_params = "Recursive=true&IncludeItemTypes=Movie&Fields=MediaSources,Path,Name,ProductionYear"
         url = f"{host}/emby/Items?{query_params}"
-        response = requests.get(url, headers=headers, timeout=100)
-        if response.status_code != 200:
-            _SCAN_ERR = f"Emby HTTP {response.status_code}"
-            return
-        items = response.json().get("Items", [])
+        # Emby 片库大时单次响应容易 IncompleteRead / 连接中断，直接判死会让整次盘点失败：
+        # 改为最多重试 3 次（指数级退避），并同时兜住读取与 JSON 解析阶段的异常。
+        items = None
+        last_err = None
+        for attempt in range(3):
+            try:
+                response = requests.get(url, headers=headers, timeout=100)
+                if response.status_code != 200:
+                    _SCAN_ERR = f"Emby HTTP {response.status_code}"
+                    return
+                items = response.json().get("Items", [])
+                break
+            except Exception as exc:
+                last_err = exc
+                logger.warning(f"质量盘点拉取失败（第 {attempt + 1}/3 次）: {exc}")
+                if attempt < 2:
+                    time.sleep(1.5 * (attempt + 1))
+        if items is None:
+            raise last_err
         stats = {
             "total_count": len(items),
             "scan_time_str": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),

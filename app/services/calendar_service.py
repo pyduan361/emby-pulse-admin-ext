@@ -5,7 +5,7 @@ import threading
 import time
 import sqlite3
 import json
-from concurrent.futures import ThreadPoolExecutor, as_completed, wait as futures_wait
+from concurrent.futures import ThreadPoolExecutor, wait as futures_wait
 from app.core.config import cfg
 from app.core.database import DB_PATH
 
@@ -171,52 +171,7 @@ class CalendarService:
         if (not has_db_data) or force_refresh:
             refreshing = self._trigger_refresh(week_offset, start_of_week, end_of_week, api_key)
 
-        # 5. 兜底同步抓取实现（已停用，仅保留作离线参考；线上统一走 _refresh_week 后台线程）
-        if False and (not has_db_data or force_refresh):
-            week_data = {i: [] for i in range(7)} # 重置结果集
-            proxies = self._get_proxies()
-            
-            with ThreadPoolExecutor(max_workers=20) as executor:
-                future_to_series = {
-                    executor.submit(self._fetch_series_status, s, api_key, start_of_week, end_of_week, proxies): s 
-                    for s in continuing_series
-                }
-                
-                for future in as_completed(future_to_series):
-                    try:
-                        results = future.result()
-                        if results:
-                            for item in results:
-                                idx = item['day_index']
-                                if 0 <= idx <= 6:
-                                    week_data[idx].append(item['data'])
-                    except Exception as e:
-                        logger.error(f"TMDB Fetcher Task Error: {e}")
-            
-            # 🔥 数据持久化：将新抓取的数据存入 SQLite
-            try:
-                conn = sqlite3.connect(DB_PATH, timeout=15)
-                c = conn.cursor()
-                for i in range(7):
-                    for data_dict in week_data[i]:
-                        s_id = data_dict.get("series_id")
-                        sn = data_dict.get("season")
-                        en = data_dict.get("episode")
-                        air_d = data_dict.get("air_date")
-                        stat = data_dict.get("status")
-                        
-                        if s_id and sn is not None and en is not None:
-                            id_key = f"{s_id}_{sn}_{en}"
-                            c.execute('''INSERT OR REPLACE INTO tv_calendar_cache 
-                                         (id, series_id, season, episode, air_date, status, data_json) 
-                                         VALUES (?, ?, ?, ?, ?, ?, ?)''', 
-                                      (id_key, s_id, sn, en, air_d, stat, json.dumps(data_dict)))
-                conn.commit()
-                conn.close()
-            except Exception as e:
-                logger.error(f"SQLite 写入异常: {e}")
-
-        # 6. 智能去重与多集聚合逻辑 (例如 S01E01-E02)
+        # 5. 智能去重与多集聚合逻辑 (例如 S01E01-E02)
         for i in range(7):
             raw_items = week_data[i]
             if not raw_items: continue

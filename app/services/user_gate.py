@@ -601,7 +601,11 @@ def _sweep_once(bot=None, limit: int = 60):
     ensure_schema()
     try:
         rows = query_db(
-            "SELECT user_id, chat_id, state FROM user_gate WHERE chat_id IS NOT NULL AND chat_id <> '' "
+            # 只巡检私聊会话：群/频道 chat_id 为负数（如 -100…），对它调 getChatMember
+            # 必报 member:not_private_chat，既刷告警又白占每轮随机巡检的 60 个名额。
+            "SELECT user_id, chat_id, state FROM user_gate "
+            "WHERE chat_id IS NOT NULL AND chat_id <> '' "
+            "AND chat_id NOT LIKE '-%' AND chat_id NOT LIKE 'tg:-%' "
             "ORDER BY RANDOM() LIMIT ?", (int(limit),)) or []
     except Exception as e:
         logger.warning(f"[门禁] 巡检读取待查列表失败: {e}")
@@ -928,33 +932,6 @@ def _purge_bound_account(cid, b=None, source="leave", reason="") -> dict:
         pass
     return out
 
-
-def _send_blocked_card(bot, cid, platform="tg", username="", purged=None,
-                       missing=None) -> None:
-    """退群处置后的提示卡片：明确「未加入指定群组」并列出需加入的群/频道。"""
-    from app.services import bot_user as BU
-    try:
-        chats = BU._fj_chat_list()
-    except Exception:
-        chats = []
-    lines, rows = _chat_lines(chats)
-    body = ["⛔ <b>未加入指定群组</b>", ""]
-    if purged is not None:
-        uname = str((purged or {}).get("username") or username or "").strip()
-        who = f"：<b>{BU._e(uname)}</b>" if uname else ""
-        body += [
-            f"系统检测到你已退出必须加入的指定群组，已自动<b>封禁并删除</b>你绑定的账号{who}，",
-            "并暂停该 Telegram 号继续使用 Bot。",
-            "",
-        ]
-    body += ["本 Bot 仅对已加入以下指定群组的用户开放：", ""] + lines + [""]
-    miss = [(lb, rw) for lb, rw in (missing or []) if lb or rw]
-    if miss:
-        body.append("⚠️ 尚未加入：" + "、".join(BU._e(lb or str(rw)) for lb, rw in miss))
-        body.append("")
-    body.append("重新加入后点下方「✅ 我已加入，验证」；账号已被删除的用户需重新注册或绑定。")
-    rows.append([BU._btn("✅ 我已加入，验证", "u_fj_check")])
-    BU._say(bot, cid, "\n".join(body), platform or "tg", {"inline_keyboard": rows})
 
 
 # ---------------------------------------------------------------- 退群宽限期（3 天重新加入）

@@ -10,7 +10,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel
 from typing import List, Optional
 from app.core.config import cfg, templates
-from app.core.database import DB_PATH, query_db, add_sys_notification, get_notify_prefs
+from app.core.database import DB_PATH, query_db, add_sys_notification, get_notify_prefs, init_db
 from app.core import personal as _personal
 from app.core.media_adapter import media_api
 from app.services.bot_service import bot
@@ -26,6 +26,15 @@ def ensure_points_schema():
         c = conn.cursor()
         c.execute("PRAGMA table_info(users_meta)")
         cols = [col[1] for col in c.fetchall()]
+        if not cols:
+            # 首次启动时 main.py 还没跑到 init_db()（points 路由先被 import），
+            # users_meta 尚不存在：先建全量基础表，再回来补茉莉币相关列。
+            conn.close()
+            init_db()
+            conn = sqlite3.connect(DB_PATH, timeout=15)
+            c = conn.cursor()
+            c.execute("PRAGMA table_info(users_meta)")
+            cols = [col[1] for col in c.fetchall()]
         if 'points' not in cols: c.execute("ALTER TABLE users_meta ADD COLUMN points INTEGER DEFAULT 0")
         # 茉莉号是否花币换过个性号（按来源独立保存；旧数据一次性从流水回填）
         _added_jc = False

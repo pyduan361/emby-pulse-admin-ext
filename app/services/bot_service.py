@@ -3527,7 +3527,7 @@ class NotificationBot:
                             except Exception as _qe:
                                 logger.warning(f"[Bot轮询] 投递回调失败: {_safe_err(_qe)}")
                         elif "chat_member" in u:
-                            # 群成员变更（退群/被踢）：实时联动封禁并删除绑定账号。
+                            # 群成员变更（退群/被踢）：进入 3 天重新加入宽限期，逾期才封禁删除。
                             # 放到独立线程执行，避免 Emby 接口较慢时阻塞轮询影响其他消息。
                             _cm_upd = u.get("chat_member") or {}
                             try:

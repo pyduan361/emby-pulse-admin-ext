@@ -5,7 +5,7 @@
 - 记一条 weak_pw_guard（pending + 截止时间 = 现在 + 3 天）；
 - 绑定回复里立刻给出「3 天内改成强密码」的提醒；
 - 期间每天提醒一次（私聊 + 站内通知）；
-- 到期仍未改（没有走 /passwd、/resetpw、管理员重置等改强密码路径）=>
+- 到期仍未改（没有走面板改密、/resetpw、管理员重置等改强密码路径）=>
   由后台守护线程调用 admin_ops.disable_weak_password 自动封禁该账号，并记录审计。
 - 一旦通过任意改密路径改成强密码，状态标记 cleared，不再提醒也不会封禁；
   全程没有弱密码记录的强密码用户完全不受影响。
@@ -274,7 +274,8 @@ def warning_text(rec: dict, why: str = "") -> str:
         + (f"原因：{why_t}\n" if why_t else "")
         + f"\n账号 <b>{name}</b> 已<b>绑定成功</b>，现在可以正常使用。\n\n"
         + f"⏰ 请在 <b>{n} 天内</b>（截止 <b>{dead}</b>）改成强密码：\n"
-        + "• 改密：<code>/passwd 旧密码 新密码</code>\n"
+        + "• 改密：私聊 Bot 发 <code>/start</code> → 点「👤 个人中心」→「🔑 改密码」"
+          "（主菜单「🔐 修改密码」同样可以）\n"
         + "• 忘记旧密码：<code>/safecode set 当前密码 安全码</code> 后发 "
           "<code>/resetpw 安全码 新密码</code>\n"
         + "• 也可以让管理员帮你重置密码\n\n"
@@ -291,7 +292,7 @@ def remint_text(rec: dict) -> str:
         "⏰ <b>弱密码修改提醒</b>\n\n"
         f"账号 <b>{name}</b> 仍在使用弱密码，"
         f"请在 <b>{dead}</b> 前（约剩 <b>{left}</b> 天）改成强密码。\n\n"
-        "改密：<code>/passwd 旧密码 新密码</code>\n\n"
+        "改密：私聊 Bot 发 <code>/start</code> → 点「👤 个人中心」→「🔑 改密码」\n\n"
         "逾期未改将被<b>自动封禁</b>。"
     )
 

@@ -14535,8 +14535,9 @@ class UnifiedPaginationAndReadabilityTest(unittest.TestCase):
         src = self._read("app", "services", "calendar_service.py")
         self.assertIn("_trigger_refresh", src)
         self.assertIn('"refreshing": bool(refreshing)', src)
-        # 旧同步抓取分支应保持禁用
-        self.assertIn("if False and (not has_db_data or force_refresh)", src)
+        # 旧同步抓取分支（引用未定义变量且会阻塞请求）已整块删除，统一走后台 _refresh_week
+        self.assertNotIn("if False and (not has_db_data or force_refresh)", src)
+        self.assertIn("_refresh_week", src)
         tpl = self._read("templates", "calendar.html")
         self.assertIn('id="cal-refreshing"', tpl)
 
@@ -16995,3 +16996,131 @@ class GiftTargetedTest(unittest.TestCase):
         self.assertIn("TG ID", text)
         self.assertIn("/kk 49815168", text)
         self.assertEqual(self._rows(), [])
+
+
+class BotPanelConsistencyAndRobustnessTest(unittest.TestCase):
+    """全面排查修复：死命令文案、门禁巡检群行噪音、茉莉币商城入口、质量盘权重试。"""
+
+    def test_weak_pw_texts_point_to_panel_not_dead_commands(self):
+        from app.services import weak_pw_guard as WPG
+        rec = {"user_id": "u1", "username": "alice", "chat_id": "c1",
+               "detected_at": "2026-12-18 10:00:00", "dead_at": "2026-12-21 10:00:00",
+               "status": "pending"}
+        with mock.patch.object(WPG.cfg, "get", side_effect=lambda k, default=None: default):
+            txt = WPG.warning_text(rec, "密码至少 8 位")
+            rem = WPG.remint_text(rec)
+        for s in (txt, rem):
+            self.assertNotIn("/passwd", s)
+            self.assertIn("个人中心", s)
+            self.assertIn("改密码", s)
+        # 这两个仍有效的命令要保留
+        self.assertIn("/safecode", txt)
+        self.assertIn("/resetpw", txt)
+
+    def test_bot_user_sources_have_no_retired_command_hints(self):
+        base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        for name in ("bot_user.py", "weak_pw_guard.py"):
+            with open(os.path.join(base, "app", "services", name), encoding="utf-8") as f:
+                src = f.read()
+            for gone in ("/passwd", "/checkin", "/mydevices", "/quota", "/store"):
+                self.assertNotIn(gone, src, f"{name} 仍残留已下线命令 {gone}")
+
+    def test_member_panel_exposes_coins_and_store_entries(self):
+        from app.services import bot_user as BU
+        binding = {"user_id": "u1", "username": "alice", "emby_src": "1",
+                   "active_src": "1", "emby1_id": "u1", "emby2_id": None}
+        with mock.patch.object(BU, "get_binding", return_value=binding), \
+                mock.patch.object(BU, "_expire_info", return_value=("长期有效", None, False)), \
+                mock.patch.object(BU, "_points_balance", return_value=10), \
+                mock.patch.object(BU, "_sec_get", return_value=None):
+            _text, kb = BU._member_panel("c1")
+        flat = [b.get("callback_data") for row in kb["inline_keyboard"] for b in row]
+        self.assertIn("u_coins", flat)
+        self.assertIn("p_store", flat)
+
+    def test_store_panel_callback_reaches_store_panel(self):
+        from app.services import bot_user as BU
+        cq = {"id": "cb-store", "data": "p_store",
+              "message": {"chat": {"id": 10001}, "message_id": 11}}
+        with mock.patch.object(BU, "_answer_cb_query_async"), \
+                mock.patch.object(BU, "_handle_panel_cb") as panel, \
+                mock.patch.object(BU, "_consume_msg") as consume:
+            self.assertTrue(BU.handle_callback(cq, object()))
+        panel.assert_called_once()
+        consume.assert_called_once()
+
+    def test_checkin_result_keyboard_has_store_entry(self):
+        from app.services import bot_user as BU
+        kb = BU._checkin_kb()["inline_keyboard"]
+        flat = [b["callback_data"] for row in kb for b in row]
+        self.assertIn("p_store", flat)
+        self.assertIn("p_home", flat)
+
+    def test_sweep_ignores_group_chat_rows(self):
+        """user_gate 里 chat_id 为负数的群/频道行不参与私聊门禁巡检。"""
+        from app.core.database import query_db, init_db
+        from app.services import user_gate as G
+        init_db()
+        G.ensure_schema()
+        try:
+            query_db("DELETE FROM user_gate")
+        except Exception:
+            pass
+        query_db("INSERT OR REPLACE INTO user_gate (user_id, chat_id, state, pause_reason, created_at, updated_at) "
+                 "VALUES (?,?,?,?,?,?)",
+                 ("GRP1", "-1004362551388", "paused", "check_failed", "2026-01-01", "2026-01-01"))
+        with mock.patch.object(G, "evaluate") as ev:
+            out = G._sweep_once(None, limit=60)
+        ev.assert_not_called()
+        self.assertEqual(out["checked"], 0)
+
+    def test_quality_scan_retries_transient_fetch_error(self):
+        from app.routers import insight as IN
+        ok_resp = mock.Mock(status_code=200)
+        ok_resp.json.return_value = {"Items": []}
+        old_cache = dict(IN.GLOBAL_CACHE)
+        old_err = IN._SCAN_ERR
+        try:
+            with mock.patch.object(IN, "get_emby_auth", return_value=("http://emby", "k")), \
+                    mock.patch.object(IN.requests, "get",
+                                      side_effect=[RuntimeError("IncompleteRead"), ok_resp]) as get, \
+                    mock.patch.object(IN.time, "sleep"):
+                IN._do_quality_scan()
+            self.assertEqual(get.call_count, 2)
+            self.assertEqual(IN._SCAN_ERR, "")
+            self.assertEqual(IN.GLOBAL_CACHE["quality_stats"]["total_count"], 0)
+        finally:
+            IN.GLOBAL_CACHE.clear()
+            IN.GLOBAL_CACHE.update(old_cache)
+            IN._SCAN_ERR = old_err
+            IN._SCANNING = False
+
+    def test_points_schema_bootstraps_missing_users_meta(self):
+        """首次启动 points 路由先于 init_db 导入时，也能把基础表和茉莉币列补齐。"""
+        import tempfile
+        import sqlite3 as _sq
+        from app.routers import points as PT
+        fd, path = tempfile.mkstemp(suffix=".db")
+        os.close(fd)
+        try:
+            def _fake_init():
+                conn = _sq.connect(path)
+                conn.execute("CREATE TABLE users_meta (user_id TEXT PRIMARY KEY)")
+                conn.commit()
+                conn.close()
+            with mock.patch.object(PT, "DB_PATH", path), \
+                    mock.patch.object(PT, "init_db", side_effect=_fake_init) as init:
+                PT.ensure_points_schema()
+            init.assert_called_once()
+            conn = _sq.connect(path)
+            cols = [r[1] for r in conn.execute("PRAGMA table_info(users_meta)")]
+            tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")]
+            conn.close()
+            self.assertIn("points", cols)
+            self.assertIn("point_logs", tables)
+            self.assertIn("point_config", tables)
+        finally:
+            try:
+                os.remove(path)
+            except Exception:
+                pass

@@ -3180,8 +3180,9 @@ def cmd_passwd(bot, cid, args, platform="tg"):
         return _say(
             bot, cid,
             "🔑 <b>修改密码</b>\n\n"
-            "用法：<code>/passwd 旧密码 新密码</code>\n\n"
-            "例：<code>/passwd 旧密码 Jasmine2026!</code>\n\n"
+            "请点主菜单「🔐 修改密码」或「👤 个人中心」→「🔑 改密码」，\n"
+            "按提示回复：<code>旧密码 新密码</code>\n\n"
+            "例：<code>old12345 Jasmine2026!</code>\n\n"
             "<b>新密码要求</b>\n"
             f"{describe_rules()}\n\n"
             "• 改完所有 Emby 客户端要用新密码重新登录\n"
@@ -3198,7 +3199,7 @@ def cmd_passwd(bot, cid, args, platform="tg"):
             bot, cid,
             f"❌ <b>新密码不符合要求</b>\n\n{_e(why)}\n\n"
             f"<b>密码要求</b>\n{describe_rules()}\n\n"
-            f"重新发送：<code>/passwd 旧密码 新密码</code>",
+            f"请重新点主菜单「🔐 修改密码」并回复：<code>旧密码 新密码</code>",
             platform,
         )
     if new_pw == old_pw:
@@ -3327,7 +3328,7 @@ def cmd_me(bot, cid, args, platform="tg"):
             nm = _dev_show(d["name"])
             parts.append(nm if nm == os_name else f"{os_name}·{nm}")
         text += f"\n📱 常用设备：{'、'.join(_e(p) for p in parts)}"
-    text += "\n\n<i>看完整记录发 /mydevices</i>"
+    text += "\n\n<i>看完整记录点主菜单「📁 播放记录」</i>"
 
     _say(bot, cid, text, platform)
 
@@ -3780,6 +3781,14 @@ def cmd_status(bot, cid, args, platform="tg"):
 # 茉莉币签到
 # ==============================================================
 
+def _checkin_kb() -> dict:
+    """签到结果键盘：顺带给出兑换商店入口，领完币能直接花。"""
+    return {"inline_keyboard": [
+        [_btn("🛒 兑换商店", "p_store")],
+        [_btn("♻️ 返回主菜单", "p_home")],
+    ]}
+
+
 def cmd_checkin(bot, cid, args, platform="tg"):
     if not _require_bind(bot, cid, platform):
         return
@@ -3805,7 +3814,7 @@ def cmd_checkin(bot, cid, args, platform="tg"):
         ).fetchone()
         if dup:
             conn.close()
-            return _say(bot, cid, "✅ 今天已经签到过了，明天再来吧～", platform, _cancel_kb())
+            return _say(bot, cid, "✅ 今天已经签到过了，明天再来吧～", platform, _checkin_kb())
 
         lo = int(cfg_rows.get("checkin_min", 10) or 10)
         hi = int(cfg_rows.get("checkin_max", 30) or 30)
@@ -3841,7 +3850,7 @@ def cmd_checkin(bot, cid, args, platform="tg"):
         )
         conn.commit()
         conn.close()
-        _say(bot, cid, f"🎁 <b>签到成功</b>\n\n本次获得 <b>{reward}</b> 茉莉币\n当前余额 <b>{balance}</b> 茉莉币", platform, _cancel_kb())
+        _say(bot, cid, f"🎁 <b>签到成功</b>\n\n本次获得 <b>{reward}</b> 茉莉币\n当前余额 <b>{balance}</b> 茉莉币", platform, _checkin_kb())
     except Exception as e:
         try:
             conn.close()
@@ -4329,16 +4338,16 @@ def cmd_coins(bot, cid, args, platform="tg"):
             when = str(r["created_at"] or "")[5:16]
             lines.append(f"• {_e(r['action'])}  <b>{sign}</b>  → {r['balance']}  <i>{when}</i>")
     else:
-        lines.append("还没有流水，先发 /checkin 领币吧～")
-    lines += ["", "🛒 花币：<code>/store</code>"]
+        lines.append("还没有流水，先点主菜单「✅ 每日签到」领币吧～")
+    lines += ["", "🛒 花币：个人中心 →「🛒 兑换商店」"]
     _say(bot, cid, "\n".join(lines), platform)
 
 
 def cmd_store(bot, cid, args, platform="tg"):
-    """兑换商店入口：默认就是主面板「🏪 兑换商店」那一页。
+    """兑换商店入口（正常从个人中心「🛒 兑换商店」进入）。
 
-    /store all 才看后台 point_config 里配置的商品清单。以前这两页各卖一份
-    同样的续期 / 注册码，等于两个门进两个柜台，货还是一样。
+    传入 all/list 时看后台 point_config 里配置的完整商品清单。以前这两页
+    各卖一份同样的续期 / 注册码，等于两个门进两个柜台，货还是一样。
     """
     if not args or str(args[0]).lower() not in ("all", "全部", "list"):
         text, kb = _store_panel(cid)
@@ -4400,7 +4409,7 @@ def _do_buy(bot, cid, item_id, platform="tg"):
 
     item = next((x for x in _store_items() if str(x.get("id")) == str(item_id)), None)
     if not item:
-        return _say(bot, cid, "❌ 商品不存在或已下架，发 /store 看看最新货架。", platform)
+        return _say(bot, cid, "❌ 商品不存在或已下架，去「个人中心 → 🛒 兑换商店」看看最新货架。", platform)
 
     cost = int(item.get("cost") or 0)
     name = str(item.get("name") or item.get("id"))
@@ -4409,7 +4418,7 @@ def _do_buy(bot, cid, item_id, platform="tg"):
         return _say(
             bot, cid,
             f"❌ <b>余额不足</b>\n\n需要 <b>{cost}</b> 币，你只有 <b>{bal}</b> 币。\n"
-            f"发 /checkin 每天领币，或找管理员充值。",
+            f"点主菜单「✅ 每日签到」每天领币，或找管理员充值。",
             platform,
         )
 
@@ -6468,7 +6477,7 @@ def _create_hint(bot, cid, platform="tg"):
         return _say(
             bot, cid,
             f"ℹ️ 你已经有账号了：<b>{_e(b['username'])}</b>\n\n"
-            f"用 /me 看到期时间，用 /quota 看并发配额。",
+            f"点主菜单「👤 个人中心」可看到期时间与并发配额。",
             platform,
         )
     if not _reg_allowed():
@@ -6494,7 +6503,7 @@ def _create_hint(bot, cid, platform="tg"):
         "① 直接在 Telegram 发\n"
         "<code>/register 邀请码 用户名</code>（自动生成随机强密码）\n\n"
         f"{web_line}\n\n"
-        "注册成功后自动绑定本 Telegram 号，之后用 /me 查看到期时间。",
+        "注册成功后自动绑定本 Telegram 号，之后发 /start 在「👤 个人中心」查看到期时间。",
         platform,
     )
 
@@ -6815,7 +6824,7 @@ def _rebind_user_message(approve, old_name, new_name, kind="account"):
                 f"✅ <b>换绑 TG 申请已通过</b>\n\n"
                 f"你的 Telegram 已成功绑定 Emby 账号 <b>{_e(new_name)}</b>。\n"
                 f"原 TG 绑定已解除，本次换绑已生效。\n\n"
-                f"直接发 /start 或 /me 即可使用该账号。"
+                f"直接发 /start 即可使用该账号。"
             )
         return (
             f"❌ <b>换绑 TG 申请未通过</b>\n\n"
@@ -6827,7 +6836,7 @@ def _rebind_user_message(approve, old_name, new_name, kind="account"):
             f"✅ <b>换绑申请已通过</b>\n\n"
             f"新账号 <b>{_e(new_name)}</b> 已自动绑定到你的 Telegram。\n"
             f"原账号 <b>{_e(old_name)}</b> 已解除与你的 Telegram 绑定。\n\n"
-            f"无需再发 /bind，直接发 /start 或 /me 就会使用新账号。\n"
+            f"无需再发 /bind，直接发 /start 就会使用新账号。\n"
             f"你的 Emby 账号与到期时间不受影响。"
         )
     return (
@@ -7617,6 +7626,9 @@ def _member_panel(cid) -> tuple:
     rows += [
         [("🔐 安全码", "p_safe"), ("🆘 忘记密码", "p_forgot")],
         [("🔑 改密码", "p_pass"), ("💠 我的设备", "u_devices")],
+        # 主菜单按参考 Bot 精简掉了积分商城，但签到得的币总要有地方花：
+        # 在个人中心留「余额明细 + 兑换商店」两个入口，避免币只能攒不能花。
+        [("🍒 茉莉币", "u_coins"), ("🛒 兑换商店", "p_store")],
         [("♻️ 返回主菜单", "p_home")],
     ]
     return text, {"inline_keyboard": [[_btn(t, d) for t, d in r] for r in rows]}
@@ -9212,7 +9224,7 @@ def _flow_renew(bot, cid, platform, text):
         return _say(
             bot, cid,
             f"❌ <b>余额不足</b>\n\n续 {plan}（{days} 天）需要 <b>{cost}</b> 币，你只有 <b>{bal}</b> 币。\n"
-            f"发 /checkin 每天领币。",
+            f"点主菜单「✅ 每日签到」每天领币。",
             platform, _cancel_kb(),
         )
 
@@ -10772,8 +10784,9 @@ USER_COMMANDS_META = [
     {"command": "help", "description": "❓ 帮助"},
 ]
 
-# 面板按钮已经能做的事，不再单独占菜单位。指令照样能用（_HANDLERS 里都在），
-# 只是不在 /help 和 Telegram 命令列表里重复出现第二遍。
+# 已下线的打字命令（功能全部收敛到 /start 面板按钮）：
+# 仅为兼容_handle_command 里静默忽略旧习惯而保留名单，不再挂 _HANDLERS，
+# /help 与 Telegram 命令列表里也不再出现。
 PANEL_ONLY_CMDS = [
     "checkin", "coins", "store", "rank", "requests", "status",
     "me", "mydevices", "passwd",
