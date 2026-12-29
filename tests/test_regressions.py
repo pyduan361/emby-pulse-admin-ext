@@ -15107,6 +15107,25 @@ class MobileSwitchPerfFixTest(unittest.TestCase):
         self.assertIn("PageScriptScopeMiddleware", self._read("app/main.py"))
         self.assertIn("app.add_middleware(PageScriptScopeMiddleware)", self._read("app/main.py"))
 
+    def test_wrapped_scripts_expose_async_functions_to_window(self):
+        """块作用域会吞掉 async function 的全局可见性（Annex B 只提升普通 function），
+        内联 onsubmit/onclick 调 async 函数必须仍能拿到 window 上的引用。"""
+        from app.core.page_script_scope import wrap_page_scripts
+        html = ('<html><body><!--ep-scripts-begin--><script>'
+                'async function doSubmit(ev) { ev.preventDefault(); }\n'
+                'function syncFn() {}\n'
+                'const notFn = 1;\n'
+                '</script><!--ep-scripts-end--></body></html>')
+        out = wrap_page_scripts(html)
+        self.assertIn("window['doSubmit'] = doSubmit", out)
+        self.assertIn("window['syncFn'] = syncFn", out)
+        self.assertIn("typeof doSubmit === 'function'", out)
+        self.assertNotIn("window['notFn']", out)
+        # 纯变量脚本（无函数声明）不追加暴露代码，保持既有输出形态
+        html2 = ('<html><body><!--ep-scripts-begin--><script>let b = 2;</script>'
+                 '<!--ep-scripts-end--></body></html>')
+        self.assertIn('<script>{\nlet b = 2;\n}</script>', wrap_page_scripts(html2))
+
     def test_member_layout_skips_chart_script(self):
         html = self._read("templates/layout.html")
         self.assertIn("{% if is_admin %}<script src=\"/static/vendor/chart.umd.min.js\" defer></script>{% endif %}", html)

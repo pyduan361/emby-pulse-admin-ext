@@ -25,6 +25,27 @@ _TYPE_RE = re.compile(r"type\s*=\s*[\"']?([^\"'\s>]+)", re.I)
 _BEGIN = "<!--ep-scripts-begin-->"
 _END = "<!--ep-scripts-end-->"
 _JS_TYPES = ("", "text/javascript", "application/javascript", "application/ecmascript", "text/ecmascript")
+# 顶层函数声明（含 async / generator）。块作用域下只有普通 function 能按 Annex B
+# 挂到全局，async function 始终是块内绑定：内联事件 onsubmit="doSubmit(event)"
+# 这类调用会直接 ReferenceError（2026-12-29 求片页提交被原生提交刷新即此因）。
+_FUNC_DECL_RE = re.compile(
+    r"^[ \t]*(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)\s*\(", re.M)
+
+
+def _expose_footer(code: str) -> str:
+    """把块内声明的函数挂回 window，供模板里的内联事件属性调用。"""
+    names = []
+    for n in _FUNC_DECL_RE.findall(code):
+        if n not in names:
+            names.append(n)
+    if not names:
+        return ""
+    lines = ["", ";void function(){"]
+    for n in names:
+        lines.append(
+            "  try{ if (typeof %s === 'function') window[%r] = %s; }catch(e){}" % (n, n, n))
+    lines.append("}();")
+    return "\n".join(lines)
 
 
 def _wrap_region(region: str) -> str:
@@ -37,7 +58,7 @@ def _wrap_region(region: str) -> str:
             return m.group(0)
         if not code.strip():
             return m.group(0)
-        return "<script%s>{\n%s\n}</script>" % (attrs, code)
+        return "<script%s>{\n%s%s\n}</script>" % (attrs, code, _expose_footer(code))
 
     return _SCRIPT_RE.sub(repl, region)
 
