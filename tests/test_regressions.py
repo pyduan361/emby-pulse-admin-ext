@@ -17216,8 +17216,8 @@ class DualEmbyDeleteTest(unittest.TestCase):
         self.assertEqual(self.emby.users[2], {})
         self.assertIsNone(self.db.link("alice"))
 
-    def test_batch_delete_ignores_single_instance_scope(self):
-        """批量删除即便带了按台参数（which=1），也必须两台一起删。"""
+    def test_batch_delete_with_scope_deletes_single_account_only(self):
+        """网页端允许单账号删除：常规标签页（which=1）批量删除只删常规台账号，追新台保留。"""
         from app.routers import users as U
         from app.core import emby_multi as em
         self.emby.add(1, "alice", uid="e1_alice")
@@ -17231,8 +17231,55 @@ class DualEmbyDeleteTest(unittest.TestCase):
             out = U._run_batch_sync(
                 U.BatchActionModelLocal(user_ids=["e1_alice"], action="delete", which=1), None)
         self.assertEqual(out["status"], "success", out)
+        self.assertIsNone(self.emby.find(1, "alice"))
+        self.assertIsNotNone(self.emby.find(2, "alice"), "单账号删除不得动另一台")
+        self.assertIsNotNone(self.db.link("alice"), "另一台账号还在，映射需保留")
+
+    def test_web_delete_with_which_deletes_single_instance(self):
+        """网页注销带 which 时只删该台账号并更新映射，另一台保留。"""
+        from app.routers import users as U
+        from app.core import emby_multi as em
+        self.emby.add(1, "alice", uid="e1_alice")
+        self.emby.add(2, "alice", uid="e2_alice")
+        with self._ctx():
+            em._save_link("alice", emby1_id="e1_alice", emby2_id="e2_alice",
+                          primary_id="e1_alice", q=self.db.q)
+            out = U.api_manage_user_delete("e1_alice", self._req(), which=1)
+        self.assertEqual(out["status"], "success", out)
+        self.assertIsNone(self.emby.find(1, "alice"))
+        self.assertIsNotNone(self.emby.find(2, "alice"), "带 which 的单账号删除不动另一台")
+        link = self.db.link("alice")
+        self.assertIsNotNone(link)
+        self.assertFalse(link.get("emby1_id"))
+        self.assertEqual(link.get("emby2_id"), "e2_alice")
+
+    def test_users_page_delete_passes_which_per_instance_tab(self):
+        base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(base, "templates", "users.html"), encoding="utf-8") as f:
+            tpl = f.read()
+        self.assertIn("currentCategory === 'regular' ? '?which=1'", tpl)
+        self.assertIn("currentCategory === 'fresh' ? '?which=2'", tpl)
+
+    def test_grace_purge_deletes_both_accounts(self):
+        """绑定了 Bot 的用户退出指定群组、过了 3 天宽限期：清理时两台 Emby 账号一起删。"""
+        from app.services import user_gate as G, admin_ops as AO, risk_service as RS, bot_user as BU
+        from app.core import emby_multi as em
+        self.emby.add(1, "alice", uid="e1_alice")
+        self.emby.add(2, "alice", uid="e2_alice")
+        binding = {"chat_id": "1001", "user_id": "e1_alice", "username": "alice",
+                   "emby_src": "both", "emby1_id": "e1_alice", "emby2_id": "e2_alice"}
+        with self._ctx():
+            em._save_link("alice", emby1_id="e1_alice", emby2_id="e2_alice",
+                          primary_id="e1_alice", q=self.db.q)
+            with mock.patch.object(AO, "query_db", side_effect=self.db.q), \
+                    mock.patch.object(RS, "ban_user", return_value=True), \
+                    mock.patch.object(AO, "audit"), \
+                    mock.patch.object(G, "_remove_binding_rows"):
+                res = G._purge_bound_account("1001", binding, source="grace_expired")
+        self.assertTrue(res["deleted"], res)
+        self.assertTrue(res["purged"], res)
         self.assertEqual(self.emby.users[1], {})
-        self.assertEqual(self.emby.users[2], {}, "按台参数不得让删号只删一台")
+        self.assertEqual(self.emby.users[2], {}, "宽限期满必须两台账号一起删")
         self.assertIsNone(self.db.link("alice"))
 
     def test_batch_delete_partial_failure_keeps_link(self):

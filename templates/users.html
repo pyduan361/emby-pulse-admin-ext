@@ -1406,14 +1406,16 @@ function updateStickyBar() {
 
 async function deleteUser(uid) {
     if (!confirm('物理删除，确认注销？')) return;
+    // 常规 / 追新标签页下只注销该台的这一个账号（单账号删除）；通用标签页两台一起删
+    const q = currentCategory === 'regular' ? '?which=1' : (currentCategory === 'fresh' ? '?which=2' : '');
     try {
-        const res = await fetch("/api/manage/user/" + uid, { method: 'DELETE' });
+        const res = await fetch("/api/manage/user/" + uid + q, { method: 'DELETE' });
         const json = await res.json();
         if (json.status === 'success') {
             selectedUsers.delete(uid);
             loadUsers();
         } else {
-            alert('失败');
+            alert(json.message || '失败');
         }
     } catch(e) {}
 }

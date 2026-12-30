@@ -1801,10 +1801,53 @@ def api_manage_user_new(data: NewUserModelEx, request: Request):
     except Exception as e: return {"status": "error", "message": str(e)}
 
 @router.delete("/api/manage/user/{user_id}")
-def api_manage_user_delete(user_id: str, request: Request):
+def api_manage_user_delete(user_id: str, request: Request, which: int = 0):
+    """网页端注销账号。
+
+    带 which=1/2（常规 / 追新标签页点注销）：只删该台上的这一个账号，另一台账号与共享
+    权益保留，符合「网页端可以单账号删除」。
+    不带 which：整个账号注销，两台 Emby 一起删（admin_ops.delete_user 统一保证，
+    任一台连不上 / 删失败都不清理面板数据与映射，保留以便重试补删）。
+    """
     if not request.session.get("user"): return {"status": "error"}
-    # 多 Emby：注销 = 该账号在两台 Emby 上一起删（统一走 admin_ops.delete_user，
-    # 任一台连不上 / 删失败都不清理面板数据与映射，保留以便重试补删）
+    if which in (1, 2):
+        members = [(w, mu) for w, mu in _member_ids(user_id) if int(w) == which]
+        others = [(w, mu) for w, mu in _member_ids(user_id) if int(w) != which]
+        if not members:
+            return {"status": "error", "message": "该 Emby 上没有这个账号"}
+        ok = False
+        for w, mu in members:
+            try:
+                r = _adapter(w).delete(f"/Users/{mu}")
+                sc = 200 if r is None else int(getattr(r, "status_code", 200) or 0)
+                if sc in (200, 204, 404):
+                    ok = True
+            except Exception:
+                pass
+        if not ok:
+            return {"status": "error", "message": "删除失败，请稍后重试"}
+        name = _fetch_name_for_uid(user_id)
+        if not others:
+            # 该账号已无另一台记录 → 等同整个注销，清面板数据与映射
+            try:
+                from app.core import personal as _pm
+                _pm.purge_rows(user_id, extra=[mu for _w, mu in members], q=query_db)
+            except Exception:
+                query_db("DELETE FROM users_meta WHERE user_id = ?", (user_id,))
+            if name:
+                em._forget_link(name, query_db)
+        elif name:
+            # 另一台还有账号：只把这一台的 id 从映射里摘掉
+            try:
+                if which == 1:
+                    em._save_link(name, emby1_id=None, q=query_db)
+                else:
+                    em._save_link(name, emby2_id=None, q=query_db)
+            except Exception:
+                pass
+        invalidate_users()
+        return {"status": "success", "which": which}
+
     from app.services import admin_ops as _ao
     try:
         _ao.delete_user(user_id, q=query_db)
@@ -2038,13 +2081,12 @@ def _run_batch_sync(data: BatchActionModelLocal, progress=None):
                         # uid 本身可能就是该台的 Id
                         members = [(_scope_which, uid)]
                 if data.action == "delete":
-                    # 删号永远两台一起删：即便在常规 / 追新标签页点删除，也把同名账号从两台
-                    # 全部删掉，避免只删一台、另一台还能继续登录。任一台失败保留面板数据/映射，
-                    # 下次重试按映射把剩下那台补删。
+                    # 网页端允许按台单账号删除：从常规 / 追新标签页删除（which=1/2）只删那一台，
+                    # 另一台账号与映射保留（下次同步会自动校正映射）；通用类别（不带 which）才删两台。
                     name = _fetch_name_for_uid(uid)
                     any_ok = False
                     all_ok = True
-                    for w, mu in _all_members:
+                    for w, mu in members:
                         sc = 0
                         try:
                             r = _adapter(w).delete(f"/Users/{mu}")
@@ -2055,15 +2097,23 @@ def _run_batch_sync(data: BatchActionModelLocal, progress=None):
                             any_ok = True
                         else:
                             all_ok = False
-                    if all_ok:
-                        try:
-                            from app.core import personal as _pm
-                            _pm.purge_rows(uid, extra=[mu for _w, mu in _all_members], q=query_db)
-                        except Exception:
-                            query_db("DELETE FROM users_meta WHERE user_id = ?", (uid,))
-                        if name:
-                            em._forget_link(name, query_db)
-                    uid_ok = all_ok and any_ok
+                    _partial = bool(_scope_which is not None and len(members) < len(_all_members))
+                    if _partial:
+                        # 网页端单账号删除：只删这一台账号，另一台账号、共享权益与映射保留，
+                        # 由下次同步按真实账号情况校正映射
+                        uid_ok = any_ok
+                    else:
+                        # 删两台（通用类别）：必须两台都删成功才清理面板数据与映射，
+                        # 有一台失败就保留映射，重试时能把剩下那台补删，避免孤儿账号
+                        uid_ok = all_ok and any_ok
+                        if uid_ok:
+                            try:
+                                from app.core import personal as _pm
+                                _pm.purge_rows(uid, extra=[mu for _w, mu in members], q=query_db)
+                            except Exception:
+                                query_db("DELETE FROM users_meta WHERE user_id = ?", (uid,))
+                            if name:
+                                em._forget_link(name, query_db)
                 elif data.action in ["enable", "disable"]:
                     from app.core import policy_io as _pio
                     _want_dis = (data.action == "disable")
