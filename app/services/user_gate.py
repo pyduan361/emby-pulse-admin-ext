@@ -828,12 +828,12 @@ def _leave_notice_chats(chat_id="") -> list:
 
 
 def _notify_group_leave(bot, tg_uid, res=None, chat_id="", source="chat_member",
-                        tg_username="", b=None) -> int:
+                        tg_username="", b=None, tg_name="") -> int:
     """退群联动后在群内发一条退群通知（不发管理员私聊）。
 
     隐私要求：通知里**绝不出现 Emby 用户名**。
-    · 找得到 TG @用户名 → 可点击的 @XXX 提及：「用户 @XXX 已退群」；
-    · 找不到 → 不含任何账号信息的通用文案：「有一位用户已退群」。
+    · 有 TG 昵称或 @用户名 → 蓝色可点击的 TG 提及（tg://user?id=TGID），点击打开其资料页；
+    · 都没有 → 不含任何账号信息的通用文案：「有一位用户已退群」。
     """
     if bot is None:
         return 0
@@ -850,8 +850,14 @@ def _notify_group_leave(bot, tg_uid, res=None, chat_id="", source="chat_member",
     if not hint and isinstance(res, dict):
         hint = str(res.get("tg_username") or "").strip()
     uname = _tg_username_of(tg_uid, hint, b)
-    if uname:
-        who = f'<a href="https://t.me/{BU._e(uname)}">@{BU._e(uname)}</a>'
+    dname = str(tg_name or "").strip()
+    if dname or uname:
+        label = dname or f"@{uname}"
+        tid = str(tg_uid or "").strip()
+        if tid.isdigit():
+            who = f'<a href="tg://user?id={tid}">{BU._e(label)}</a>'
+        else:
+            who = f'<a href="https://t.me/{BU._e(uname)}">{BU._e(label)}</a>'
         text = f"🚪 用户 {who} 已退群"
     else:
         text = "🚪 有一位用户已退群"
@@ -1517,7 +1523,7 @@ def on_member_left(bot, tg_uid, chat_id=None, chat_title="", source="chat_member
         }
         try:
             _notify_group_leave(bot, cid, res_notify, chat_id=chat_id, source=source,
-                                tg_username=tg_username, b=b)
+                                tg_username=tg_username, b=b, tg_name=tg_name)
         except Exception as e:
             logger.warning(f"[强制加群] 退群群通知发送失败 cid={cid}: {e}")
     logger.info(

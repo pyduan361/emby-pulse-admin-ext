@@ -1078,6 +1078,26 @@ def _e(s) -> str:
     return html.escape(str(s or ""), quote=False)
 
 
+def _mention_html(tg_id="", name="", username="", default="用户") -> str:
+    """TG 用户提及链接：显示名字为蓝色可点击，点击直接打开该用户的 TG 资料页。
+
+    优先用 tg://user?id=<TGID>（不依赖对方是否设置 @用户名，显示为蓝色名字）；
+    缺 TGID 时退回 https://t.me/<username>；都没有则只显示名字文本。
+    """
+    try:
+        tid = str(tg_id or "").strip()
+        nm = str(name or "").strip()
+        un = str(username or "").strip().lstrip("@")
+        label = nm or (f"@{un}" if un else str(default or "用户"))
+        if tid.isdigit():
+            return f'<a href="tg://user?id={tid}">{_e(label)}</a>'
+        if un:
+            return f'<a href="https://t.me/{_e(un)}">{_e(label)}</a>'
+        return _e(label)
+    except Exception:
+        return _e(str(name or default or "用户"))
+
+
 _EDIT_CTX = threading.local()
 
 
@@ -11057,6 +11077,23 @@ def _gift_name(row) -> str:
         return ""
 
 
+def _gift_mention(row, default="受赠人") -> str:
+    """受赠人的可点击提及（蓝色名字 → 打开其 TG 资料页）。"""
+    try:
+        return _mention_html(row["target_id"], row["target_name"],
+                             row["target_username"], default=default)
+    except Exception:
+        return _e(_gift_name(row))
+
+
+def _gift_grantor_mention(row) -> str:
+    """发放该资格的管理员的可点击提及。"""
+    try:
+        return _mention_html(row["grant_by"], row["grant_by_name"], "", default="管理员")
+    except Exception:
+        return "管理员"
+
+
 def _gift_scope_label(scope) -> str:
     return _scope_label(scope)
 
@@ -11064,7 +11101,8 @@ def _gift_scope_label(scope) -> str:
 def _gift_card_text(row, state=None) -> str:
     """群内赠予卡片文案。state 不传则按行内 status。"""
     st = str(state or row["status"] or "pending")
-    name = _e(_gift_name(row))
+    name = _gift_mention(row, "受赠人")
+    grantor = _gift_grantor_mention(row)
     days = int(row["days"] or 30)
     scope_txt = _e(_gift_scope_label(row["emby_scope"]))
     exp = _e(str(row["expire_at"] or ""))
@@ -11074,6 +11112,7 @@ def _gift_card_text(row, state=None) -> str:
         return (
             "🎁 <b>专属注册资格</b>\n\n"
             f"👤 受赠人：{name}\n"
+            f"👮 发放管理员：{grantor}\n"
             f"🎟 资格内容：<b>{days}</b> 天 · <b>{scope_txt}</b>\n"
             f"⏰ 领取截止：{exp}（{ttl_txt} 小时内有效）\n\n"
             "仅受赠人本人可点击下方按钮领取，领取后请前往私聊 bot 完成注册。"
@@ -11084,6 +11123,7 @@ def _gift_card_text(row, state=None) -> str:
         return (
             "✅ <b>专属注册资格已领取</b>\n\n"
             f"👤 受赠人：{name}\n"
+            f"👮 发放管理员：{grantor}\n"
             f"🎟 资格内容：<b>{days}</b> 天 · <b>{scope_txt}</b>\n"
             f"⏰ 注册截止：{exp}（领取后 {reg_txt} 小时内完成）\n\n"
             "请受赠人前往私聊 bot 完成注册；资格仅限本人使用，不可转让。"
@@ -11092,6 +11132,7 @@ def _gift_card_text(row, state=None) -> str:
         return (
             "🎉 <b>专属注册资格已使用</b>\n\n"
             f"👤 受赠人：{name}\n"
+            f"👮 发放管理员：{grantor}\n"
             f"🎟 资格内容：<b>{days}</b> 天 · <b>{scope_txt}</b>\n"
             "✅ 已完成注册"
         )
@@ -11099,6 +11140,7 @@ def _gift_card_text(row, state=None) -> str:
         return (
             "⌛ <b>专属注册资格已过期</b>\n\n"
             f"👤 受赠人：{name}\n"
+            f"👮 发放管理员：{grantor}\n"
             f"🎟 资格内容：<b>{days}</b> 天 · <b>{scope_txt}</b>"
         )
     note = str(row["note"] or "").strip()
@@ -11106,6 +11148,7 @@ def _gift_card_text(row, state=None) -> str:
     return (
         "❌ <b>专属注册资格已作废</b>\n\n"
         f"👤 受赠人：{name}\n"
+        f"👮 发放管理员：{grantor}\n"
         f"🎟 资格内容：<b>{days}</b> 天 · <b>{scope_txt}</b>" + tail
     )
 
@@ -11505,7 +11548,7 @@ def _handle_gift_callback(cq, bot) -> bool:
         if not _gift_edit_card(fresh, "claimed", kb):
             _say(
                 bot, gcid,
-                f"✅ {_e(_gift_name(fresh or row))} 已领取专属注册资格，请私聊 bot 完成注册。",
+                f"✅ {_gift_mention(fresh or row)} 已领取专属注册资格，请私聊 bot 完成注册。",
                 "tg",
             )
         _answer_cb_query_async(cq_id, "✅ 领取成功，请前往私聊 bot 完成注册")
@@ -11688,7 +11731,7 @@ def _flow_gift_reg(bot, cid, platform, text, extra):
         _notify_admins(
             bot,
             "🎁 <b>赠予资格已使用</b>\n\n"
-            f"👤 受赠人：{_e(_gift_name(row))}\n"
+            f"👤 受赠人：{_gift_mention(row)}\n"
             f"🆔 TG：<code>{_e(str(cid))}</code>\n"
             f"👤 账号：<b>{_e(username)}</b>\n"
             f"📅 {days} 天 · {_e(_scope_label(scope))}",

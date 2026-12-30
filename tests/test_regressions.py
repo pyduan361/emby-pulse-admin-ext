@@ -13415,7 +13415,7 @@ class ForceJoinLeavePurgeTest(unittest.TestCase):
         # 群内退群通知：只说明已退群，不提前说已删除、不泄露 Emby 用户名
         self.assertEqual(self.bot.send_message.call_args[0][0], "-1004362551388")
         gmsg = self.bot.send_message.call_args[0][1]
-        self.assertIn('<a href="https://t.me/alice_tg">@alice_tg</a>', gmsg)
+        self.assertIn('<a href="tg://user?id=1001">@alice_tg</a>', gmsg)
         self.assertIn("已退群", gmsg)
         self.assertNotIn("已同步删除", gmsg, "宽限期内不能声称已删除")
         self.assertNotIn("emby_secret", gmsg)
@@ -13888,17 +13888,18 @@ class ForceJoinLeavePurgeTest(unittest.TestCase):
         na.assert_not_called()
         self.assertEqual(self.bot.send_message.call_args[0][0], "-1004362551388")
         msg = self.bot.send_message.call_args[0][1]
-        self.assertIn('<a href="https://t.me/tgsuper">@tgsuper</a>', msg)
+        self.assertIn('<a href="tg://user?id=49815168">Alice</a>', msg,
+                      "有 TG 昵称时显示蓝色昵称，点击打开该用户 TG 资料页")
         self.assertIn("已退群", msg)
         self.assertNotIn("已同步删除", msg)
         self.assertNotIn("emby_secret_user", msg, "群通知绝不能出现 emby 用户名")
-        self.assertNotIn("49815168", msg, "不要把 TG 数字 ID 明文发到群里")
+        self.assertNotIn(">49815168<", msg, "TG 数字 ID 只在 tg://user 链接里，可见文本不得出现")
 
     def test_leave_group_notice_uses_bound_tg_username_when_event_has_none(self):
         self._seed_binding("49815169", "U10", "emby_secret_user", tg_username="@db_tg_user")
         self._leave("49815169")
         msg = self.bot.send_message.call_args[0][1]
-        self.assertIn('<a href="https://t.me/db_tg_user">@db_tg_user</a>', msg)
+        self.assertIn('<a href="tg://user?id=49815169">@db_tg_user</a>', msg)
         self.assertNotIn("emby_secret_user", msg)
         self.assertNotIn("已同步删除", msg)
 
@@ -16666,6 +16667,44 @@ class GiftTargetedTest(unittest.TestCase):
         self.assertIn("Target", text)
         datas = [b["callback_data"] for row in kb["inline_keyboard"] for b in row]
         self.assertEqual(datas, [f"gf_claim:{r['token']}"])
+
+    def test_gift_card_names_are_clickable_tg_profile_links(self):
+        # 受赠人与发放管理员都渲染为蓝色可点击的 TG 资料链接（tg://user?id=TGID）
+        self._kk(target="2002", sender="9001")
+        r = self._rows()[0]
+        text, _ = self._last_sent()
+        self.assertIn('<a href="tg://user?id=2002">Target</a>', text,
+                      "受赠人昵称应可点击打开其 TG 资料页")
+        self.assertIn('<a href="tg://user?id=9001">Admin</a>', text,
+                      "发放管理员昵称应可点击打开其 TG 资料页")
+        self.assertIn("发放管理员", text)
+        for st in ("pending", "claimed", "used", "expired", "void"):
+            card = self.BU._gift_card_text(r, st)
+            self.assertIn('<a href="tg://user?id=2002">Target</a>', card,
+                          f"{st} 卡片受赠人应为可点击链接")
+        # 管理员通知中同样使用可点击提及
+        with mock.patch.object(self.BU, "_create_emby_user", return_value=(True, "uid9")), \
+                mock.patch.object(self.BU, "_has_safecode", return_value=True), \
+                mock.patch.object(self.BU, "_save_binding_src"), \
+                mock.patch.object(self.BU, "_post_bind_gate", return_value=False):
+            self.BU.reset_thread_ctx()
+            self.bindings.pop("2002", None)
+            tok = r["token"]
+            from app.core.database import query_db
+            query_db("UPDATE tg_gifts SET status='claimed', expire_at='2099-01-01 00:00:00' "
+                     "WHERE token = ?", (tok,))
+            self.BU._flow_gift_reg(self.bot, "2002", "tg", "newuser", {"token": tok})
+        sent = self.notify_admins.call_args[0][1]
+        self.assertIn('<a href="tg://user?id=2002">Target</a>', sent,
+                      "管理员通知里的受赠人应可点击打开其 TG 资料页")
+        # 助手兜底：无 TGID 退回 t.me/@用户名；无昵称用 @用户名；全无则只显示默认文案
+        self.assertIn('<a href="https://t.me/alice">@alice</a>',
+                      self.BU._mention_html("", "", "alice"))
+        self.assertIn('<a href="tg://user?id=123">@alice</a>',
+                      self.BU._mention_html("123", "", "alice"))
+        self.assertIn('<a href="tg://user?id=123">小明</a>',
+                      self.BU._mention_html("123", "小明", "alice"))
+        self.assertNotIn("<a ", self.BU._mention_html("", "", ""))
 
     def test_kk_args_days_scope_and_validation(self):
         self._kk(text="/kk 90 通用", target="2002")
