@@ -11099,58 +11099,31 @@ def _gift_scope_label(scope) -> str:
 
 
 def _gift_card_text(row, state=None) -> str:
-    """群内赠予卡片文案。state 不传则按行内 status。"""
+    """群内赠予卡片文案（精简版，对齐参考样式）。
+
+    只保留「谁给谁赠予了资格 + 下一步动作」；状态变化用一行短句，
+    名字均为蓝色可点击的 TG 资料链接。有效期/线路/截止时间等细节由受赠人
+    私聊 bot 完成注册时查看，不在群卡片里刷屏。
+    """
     st = str(state or row["status"] or "pending")
     name = _gift_mention(row, "受赠人")
     grantor = _gift_grantor_mention(row)
-    days = int(row["days"] or 30)
-    scope_txt = _e(_gift_scope_label(row["emby_scope"]))
-    exp = _e(str(row["expire_at"] or ""))
     if st == "pending":
-        ttl_h = _gift_cfg_num("gift_claim_ttl_hours", 24)
-        ttl_txt = f"{ttl_h:g}"
         return (
-            "🎁 <b>专属注册资格</b>\n\n"
-            f"👤 受赠人：{name}\n"
-            f"👮 发放管理员：{grantor}\n"
-            f"🎟 资格内容：<b>{days}</b> 天 · <b>{scope_txt}</b>\n"
-            f"⏰ 领取截止：{exp}（{ttl_txt} 小时内有效）\n\n"
-            "仅受赠人本人可点击下方按钮领取，领取后请前往私聊 bot 完成注册。"
+            f"🌟 <b>好的，管理员 {grantor} 已为 {name} 赠予资格。"
+            "前往bot进行下一步操作：</b>"
         )
     if st == "claimed":
-        reg_h = _gift_cfg_num("gift_register_ttl_hours", 168)
-        reg_txt = f"{reg_h:g}"
         return (
-            "✅ <b>专属注册资格已领取</b>\n\n"
-            f"👤 受赠人：{name}\n"
-            f"👮 发放管理员：{grantor}\n"
-            f"🎟 资格内容：<b>{days}</b> 天 · <b>{scope_txt}</b>\n"
-            f"⏰ 注册截止：{exp}（领取后 {reg_txt} 小时内完成）\n\n"
-            "请受赠人前往私聊 bot 完成注册；资格仅限本人使用，不可转让。"
+            f"✅ <b>{name} 已领取赠予资格。</b>请前往私聊 bot 完成注册："
         )
     if st == "used":
-        return (
-            "🎉 <b>专属注册资格已使用</b>\n\n"
-            f"👤 受赠人：{name}\n"
-            f"👮 发放管理员：{grantor}\n"
-            f"🎟 资格内容：<b>{days}</b> 天 · <b>{scope_txt}</b>\n"
-            "✅ 已完成注册"
-        )
+        return f"🎉 <b>{name} 已使用赠予资格完成注册。</b>"
     if st == "expired":
-        return (
-            "⌛ <b>专属注册资格已过期</b>\n\n"
-            f"👤 受赠人：{name}\n"
-            f"👮 发放管理员：{grantor}\n"
-            f"🎟 资格内容：<b>{days}</b> 天 · <b>{scope_txt}</b>"
-        )
+        return f"⌛ <b>{name} 的赠予资格已过期。</b>"
     note = str(row["note"] or "").strip()
-    tail = f"\n原因：{_e(note)}" if note else ""
-    return (
-        "❌ <b>专属注册资格已作废</b>\n\n"
-        f"👤 受赠人：{name}\n"
-        f"👮 发放管理员：{grantor}\n"
-        f"🎟 资格内容：<b>{days}</b> 天 · <b>{scope_txt}</b>" + tail
-    )
+    tail = f"（原因：{_e(note)}）" if note else ""
+    return f"❌ <b>{name} 的赠予资格已作废。</b>{tail}"
 
 
 def _gift_edit_card(row, state=None, kb=None) -> bool:

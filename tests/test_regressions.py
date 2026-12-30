@@ -16663,8 +16663,11 @@ class GiftTargetedTest(unittest.TestCase):
         self.assertEqual(r["emby_scope"], "1")
         self.assertTrue(r["expire_at"])
         text, kb = self._last_sent()
-        self.assertIn("专属注册资格", text)
-        self.assertIn("Target", text)
+        self.assertIn("管理员", text)
+        self.assertIn("已为", text)
+        self.assertIn("前往bot进行下一步操作", text)
+        self.assertIn('<a href="tg://user?id=2002">Target</a>', text)
+        self.assertNotIn("资格内容", text, "群卡片改为精简文案，不再堆时长/截止时间")
         datas = [b["callback_data"] for row in kb["inline_keyboard"] for b in row]
         self.assertEqual(datas, [f"gf_claim:{r['token']}"])
 
@@ -16677,7 +16680,8 @@ class GiftTargetedTest(unittest.TestCase):
                       "受赠人昵称应可点击打开其 TG 资料页")
         self.assertIn('<a href="tg://user?id=9001">Admin</a>', text,
                       "发放管理员昵称应可点击打开其 TG 资料页")
-        self.assertIn("发放管理员", text)
+        self.assertIn("管理员", text)
+        self.assertIn("前往bot进行下一步操作", text)
         for st in ("pending", "claimed", "used", "expired", "void"):
             card = self.BU._gift_card_text(r, st)
             self.assertIn('<a href="tg://user?id=2002">Target</a>', card,
@@ -16740,7 +16744,9 @@ class GiftTargetedTest(unittest.TestCase):
         rows = {r["target_id"]: r for r in self._rows()}
         self.assertEqual(rows["2002"]["emby_scope"], "both")
         self.assertEqual(rows["49815168"]["emby_scope"], "both")
-        self.assertIn("通用", self.BU._gift_card_text(rows["2002"], "pending"))
+        card = self.BU._gift_card_text(rows["2002"], "pending")
+        self.assertIn("赠予资格", card)
+        self.assertNotIn("资格内容", card, "精简卡片不展示线路明细，避免过长")
 
     def test_kk_rejects_duplicate_active_gift(self):
         self._create_gift(target="2002")
@@ -16987,7 +16993,9 @@ class GiftTargetedTest(unittest.TestCase):
         self.assertEqual(r["status"], "pending")
         self.assertEqual(r["group_chat_id"], "-100555")
         text, kb = self._last_sent()
-        self.assertIn("专属注册资格", text)
+        self.assertIn("赠予资格", text)
+        self.assertIn('<a href="tg://user?id=49815168">TG 49815168</a>', text,
+                      "TGID 模式受赠人也渲染为可点击资料链接")
         datas = [b["callback_data"] for row in kb["inline_keyboard"] for b in row]
         self.assertEqual(datas, [f"gf_claim:{r['token']}"])
         # 发放成功后自动删除 /kk 指令消息（message_id=10）
