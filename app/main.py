@@ -163,6 +163,12 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         print(f"[个人数据] 权益回填失败（不影响启动）: {e}")
     bot.start()
+    # 🎯 求片自动入库：接单后定时比对片库，命中自动标记「已入库」并通知求片人
+    try:
+        from app.services import request_auto_arrive as _raa
+        _raa.start_worker(bot)
+    except Exception as _e:
+        print(f"[求片自动入库] 后台线程启动失败（不影响启动）: {_e}")
     # 🔥 唤醒风控天眼
     start_risk_monitor()
     # ▶️ 播放并发守卫：同账号常规+追新合计限额，先校验再放行；断开 10 分钟释放

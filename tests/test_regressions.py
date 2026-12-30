@@ -17296,3 +17296,169 @@ class DualEmbyDeleteTest(unittest.TestCase):
                     U.BatchActionModelLocal(user_ids=["e1_alice"], action="delete"), None)
             self.assertEqual(out.get("failed"), 1, out)
             self.assertIsNotNone(self.db.link("alice"), "有台没删掉时映射必须保留")
+
+
+class RequestAutoArriveTest(unittest.TestCase):
+    """求片自动入库：接单后片库已存在时自动推进到已入库，未入库不动，等待期内不误判。"""
+
+    def setUp(self):
+        import tempfile
+        import sqlite3
+        fd, self.db_path = tempfile.mkstemp(suffix=".db")
+        os.close(fd)
+        c = sqlite3.connect(self.db_path)
+        c.execute(
+            "CREATE TABLE media_requests (tmdb_id INTEGER, media_type TEXT, title TEXT, "
+            "year TEXT, poster_path TEXT, status INTEGER DEFAULT 0, season INTEGER DEFAULT 0, "
+            "reject_reason TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP, "
+            "updated_at DATETIME DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (tmdb_id, season))")
+        c.commit()
+        c.close()
+
+    def tearDown(self):
+        try:
+            os.remove(self.db_path)
+        except Exception:
+            pass
+
+    def _q(self, sql, args=(), one=False):
+        import sqlite3
+        conn = sqlite3.connect(self.db_path, timeout=10)
+        conn.row_factory = sqlite3.Row
+        try:
+            cur = conn.execute(sql, args)
+            if sql.strip().upper().startswith("SELECT"):
+                rows = cur.fetchall()
+                return (rows[0] if rows else None) if one else rows
+            conn.commit()
+            return True
+        finally:
+            conn.close()
+
+    def _insert(self, tid, status, season=0, title="沙丘2", year="2024",
+                mtype="movie", age_sql="-600 seconds"):
+        import sqlite3
+        c = sqlite3.connect(self.db_path)
+        c.execute(
+            "INSERT INTO media_requests (tmdb_id, media_type, title, year, season, status, "
+            "created_at, updated_at) VALUES (?,?,?,?,?,?, datetime('now', ?), datetime('now', ?))",
+            (tid, mtype, title, year, season, status, age_sql, age_sql))
+        c.commit()
+        c.close()
+
+    def test_scan_auto_arrives_when_library_has_title(self):
+        from app.services import request_auto_arrive as RA
+        self._insert(693134, 4)
+        with mock.patch.object(RA, "query_db", side_effect=self._q), \
+                mock.patch.object(RA, "_target_whichs", return_value=[1]), \
+                mock.patch("app.routers.media_request._library_hit_on",
+                           return_value={"name": "沙丘2", "kind": "movie", "which": 1}), \
+                mock.patch.object(RA.BU, "change_request_status",
+                                  return_value={"ok": True, "changed": True}) as chg, \
+                mock.patch("app.services.admin_ops.audit") as aud:
+            out = RA._scan_once(bot=None, delay=120)
+        self.assertEqual(out, {"checked": 1, "arrived": 1, "failed": 0})
+        chg.assert_called_once()
+        a = chg.call_args[0]
+        self.assertEqual((a[0], a[1], a[2]), (693134, 0, 2))
+        self.assertEqual(chg.call_args[1].get("source"), "auto_arrive")
+        self.assertTrue(aud.called)
+        self.assertEqual(aud.call_args[0][0], "求片自动入库")
+
+    def test_scan_leaves_not_arrived_ticket_alone(self):
+        from app.services import request_auto_arrive as RA
+        self._insert(100, 4)
+        with mock.patch.object(RA, "query_db", side_effect=self._q), \
+                mock.patch.object(RA, "_target_whichs", return_value=[1]), \
+                mock.patch("app.routers.media_request._library_hit_on", return_value={}), \
+                mock.patch.object(RA.BU, "change_request_status") as chg:
+            out = RA._scan_once(delay=120)
+        self.assertEqual(out, {"checked": 1, "arrived": 0, "failed": 0})
+        chg.assert_not_called()
+
+    def test_scan_skips_rows_inside_delay_window(self):
+        from app.services import request_auto_arrive as RA
+        self._insert(200, 4, age_sql="-30 seconds")
+        with mock.patch.object(RA, "query_db", side_effect=self._q), \
+                mock.patch.object(RA, "_target_whichs", return_value=[1]), \
+                mock.patch("app.routers.media_request._library_hit_on",
+                           return_value={"name": "x", "kind": "movie"}), \
+                mock.patch.object(RA.BU, "change_request_status") as chg:
+            out = RA._scan_once(delay=120)
+        self.assertEqual(out["checked"], 0)
+        chg.assert_not_called()
+
+    def test_scan_checks_both_instances_until_hit(self):
+        from app.services import request_auto_arrive as RA
+        self._insert(300, 1)
+        calls = []
+
+        def _hit(w, tid, mt, sea, title, year):
+            calls.append(w)
+            return {} if w == 1 else {"name": "沙丘2", "kind": "movie", "which": 2}
+
+        with mock.patch.object(RA, "query_db", side_effect=self._q), \
+                mock.patch.object(RA, "_target_whichs", return_value=[1, 2]), \
+                mock.patch("app.routers.media_request._library_hit_on", side_effect=_hit), \
+                mock.patch.object(RA.BU, "change_request_status",
+                                  return_value={"ok": True, "changed": True}) as chg, \
+                mock.patch("app.services.admin_ops.audit"):
+            out = RA._scan_once(delay=120)
+        self.assertEqual(calls, [1, 2])
+        self.assertEqual(out["arrived"], 1)
+        chg.assert_called_once()
+        self.assertEqual(chg.call_args[0][2], 2)
+
+    def test_scan_handles_series_season_arguments(self):
+        from app.services import request_auto_arrive as RA
+        self._insert(93241, 4, season=2, title="漫长的季节", year="2023", mtype="tv")
+        seen = {}
+
+        def _hit(w, tid, mt, sea, title, year):
+            seen.update(tid=tid, mt=mt, sea=sea, title=title, year=year)
+            return {"name": "漫长的季节", "kind": "series"}
+
+        with mock.patch.object(RA, "query_db", side_effect=self._q), \
+                mock.patch.object(RA, "_target_whichs", return_value=[1]), \
+                mock.patch("app.routers.media_request._library_hit_on", side_effect=_hit), \
+                mock.patch.object(RA.BU, "change_request_status",
+                                  return_value={"ok": True, "changed": True}) as chg, \
+                mock.patch("app.services.admin_ops.audit"):
+            RA._scan_once(delay=120)
+        self.assertEqual(seen, {"tid": 93241, "mt": "tv", "sea": 2,
+                                "title": "漫长的季节", "year": "2023"})
+        self.assertEqual(chg.call_args[0][:3], (93241, 2, 2))
+
+    def test_policy_blocked_change_not_counted_failed(self):
+        from app.services import request_auto_arrive as RA
+        self._insert(400, 4)
+        with mock.patch.object(RA, "query_db", side_effect=self._q), \
+                mock.patch.object(RA, "_target_whichs", return_value=[1]), \
+                mock.patch("app.routers.media_request._library_hit_on",
+                           return_value={"name": "x", "kind": "movie"}), \
+                mock.patch.object(RA.BU, "change_request_status",
+                                  return_value={"ok": False, "policy_blocked": True, "error": "限制"}):
+            out = RA._scan_once(delay=120)
+        self.assertEqual(out, {"checked": 1, "arrived": 0, "failed": 0})
+
+    def test_disabled_toggle_blocks_scan_if_due(self):
+        from app.services import request_auto_arrive as RA
+        with mock.patch.object(RA.cfg, "get", side_effect=lambda k, d=None: False if k == "request_auto_arrive" else d):
+            self.assertFalse(RA.enabled())
+            self.assertIsNone(RA.scan_if_due())
+        with mock.patch.object(RA.cfg, "get", side_effect=lambda k, d=None: d):
+            self.assertTrue(RA.enabled())
+
+    def test_worker_and_admin_panel_trigger_wired(self):
+        base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(base, "app", "main.py"), encoding="utf-8") as f:
+            main_src = f.read()
+        self.assertIn("request_auto_arrive", main_src)
+        self.assertIn("start_worker(bot)", main_src)
+        with open(os.path.join(base, "app", "services", "bot_user.py"), encoding="utf-8") as f:
+            bu_src = f.read()
+        self.assertIn("scan_if_due", bu_src)
+        # 管理端「接单」动作沿用现有状态服务，自动入库走同一通知链路
+        with open(os.path.join(base, "app", "services", "request_auto_arrive.py"),
+                  encoding="utf-8") as f:
+            self.assertIn('source="auto_arrive"', f.read())

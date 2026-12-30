@@ -10157,6 +10157,12 @@ def _admin_cb(sub: str, cid, bot, platform="tg"):
             _say(bot, cid, _format_rebind_list(rows), platform, kb)
     elif sub == "req":
         _pending_clear(cid)
+        # 打开求片审核面板时顺手比对一次片库（节流），接单后已入库的会立刻变成「已入库」
+        try:
+            from app.services import request_auto_arrive as _raa
+            _raa.scan_if_due(bot=bot, min_gap=25.0, limit=20)
+        except Exception:
+            pass
         _panel_send(bot, cid, platform, _admin_req_panel())
     elif sub == "reqlist" or sub.startswith("reqlist:") or sub.startswith("rli:"):
         try:
@@ -10168,6 +10174,11 @@ def _admin_cb(sub: str, cid, bot, platform="tg"):
     elif sub.startswith("rld:"):
         tid, sea = _req_key_parse(sub.split(":", 1)[1])
         _pending_clear(cid)
+        try:
+            from app.services import request_auto_arrive as _raa
+            _raa.scan_if_due(bot=bot, min_gap=25.0, limit=20)
+        except Exception:
+            pass
         _panel_send(bot, cid, platform, _admin_req_detail_panel(tid, sea))
     elif sub.startswith("rlu:"):
         tid, sea = _req_key_parse(sub.split(":", 1)[1])

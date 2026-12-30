@@ -91,6 +91,11 @@ DEFAULT_CONFIG = {
     "stats_push_week_time": "",
     # 榜单走哪些渠道（JSON 字符串）：["tg_bot","tg_channel","wecom"]
     "stats_push_channels": '["tg_channel"]',
+    # ===== 求片自动入库识别 =====
+    # 管理员点「接单」后定时比对 Emby 片库：命中即自动把工单推进到「已入库」
+    "request_auto_arrive": True,
+    "request_auto_arrive_interval": 180,   # 后台巡检间隔（秒）
+    "request_auto_arrive_delay": 120,      # 接单后至少等待多少秒才判入库（秒）
     # ===== 求片自然语言识别 / 多数据源匹配 =====
     "request_intent_enabled": False,          # 自然语言求片总开关
     "request_intent_plain_text": True,       # 允许绑定用户直接发片名（无需「求片」前缀）
