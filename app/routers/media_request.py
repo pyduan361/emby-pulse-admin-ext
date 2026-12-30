@@ -1234,6 +1234,45 @@ async def app_submit_request(request: Request):
         return {"status": "error", "message": "提交失败: " + str(e)}
 
 
+@router.post("/api/requests/app_cancel")
+async def app_cancel_request(request: Request):
+    """会员端自助取消待审核求片（网页版「我的求片」）。"""
+    user = request.session.get("req_user")
+    if not user:
+        return {"status": "error", "message": "请先绑定 Emby 账号"}
+    uid, _canon, _which = _member_data(request, user)
+    shared_id = _canon or uid
+    uname = ""
+    try:
+        uname = user.get("Name") or ""
+    except Exception:
+        uname = ""
+    try:
+        data = await request.json()
+    except Exception:
+        return {"status": "error", "message": "参数错误"}
+    if not uname:
+        try:
+            r0 = query_db("SELECT username FROM request_users WHERE user_id = ? LIMIT 1", (shared_id,), one=True)
+            uname = str(r0["username"] or "") if r0 else ""
+        except Exception:
+            pass
+    res = bot_user.cancel_user_request(
+        shared_id, uname, data.get("tmdb_id"), data.get("season") or 0, source="web")
+    if not res.get("ok"):
+        return {"status": "error", "message": res.get("message") or "取消失败"}
+    msg = "已取消求片"
+    if res.get("refund_quota"):
+        msg += "，已退回 1 次求片额度"
+    if res.get("refund_points"):
+        msg += "，已退回 %d 茉莉币" % int(res["refund_points"])
+    logger.info(f"[求片] 网页取消成功 user={uname} tmdb={data.get('tmdb_id')} season={data.get('season') or 0} "
+                f"full={res.get('full_deleted')} remaining={res.get('remaining')}")
+    return {"status": "success", "message": msg,
+            "refund_quota": int(res.get("refund_quota") or 0),
+            "refund_points": int(res.get("refund_points") or 0)}
+
+
 def _app_req_all_scope(uid: str = ""):
     """管理员账号在求片页切「全站求片」时用的全站列表（字段与会员端「我的求片」一致）。"""
     try:

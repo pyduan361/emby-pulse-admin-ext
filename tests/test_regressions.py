@@ -18049,3 +18049,194 @@ class RequestSeasonMatchTest(unittest.TestCase):
                 mock.patch.object(B.requests, "get", side_effect=fake_get):
             got = B._lib_series_seasons("95480")
         self.assertEqual(got, {1, 2})
+
+
+class RequestUserCancelTest(unittest.TestCase):
+    """用户端取消求片：待审核可取消，整单删除/保留他人记录、退额度与茉莉币、非待审核拦截。"""
+
+    def setUp(self):
+        import sqlite3 as _sq
+        import tempfile
+        from app.services import bot_user as B
+        self.B = B
+        fd, self.dbpath = tempfile.mkstemp(suffix=".db")
+        os.close(fd)
+        conn = _sq.connect(self.dbpath)
+        conn.executescript("""
+            CREATE TABLE media_requests (tmdb_id INTEGER, media_type TEXT, title TEXT, year TEXT,
+                poster_path TEXT, status INTEGER DEFAULT 0, season INTEGER DEFAULT 0,
+                reject_reason TEXT, created_at TEXT);
+            CREATE TABLE request_users (tmdb_id INTEGER, user_id TEXT, username TEXT,
+                season INTEGER DEFAULT 0, requested_at TEXT);
+            CREATE TABLE app_requests (id INTEGER PRIMARY KEY AUTOINCREMENT, tmdb_id INTEGER,
+                user_id TEXT, username TEXT, title TEXT, type TEXT, note TEXT,
+                season INTEGER DEFAULT 0, created_at TEXT);
+            CREATE TABLE users_meta (user_id TEXT PRIMARY KEY, points INTEGER DEFAULT 0,
+                req_quota INTEGER DEFAULT 0, growth INTEGER DEFAULT 0);
+            CREATE TABLE point_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT,
+                username TEXT, action TEXT, amount INTEGER, balance INTEGER, created_at TEXT);
+            CREATE TABLE admin_audit (id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT,
+                target TEXT, detail TEXT, source TEXT, created_at TEXT);
+            CREATE TABLE request_admin_messages (tmdb_id INTEGER, season INTEGER,
+                admin_chat_id TEXT, message_id INTEGER, base_text TEXT, updated_at TEXT);
+            CREATE TABLE request_notification_log (tmdb_id INTEGER, season INTEGER,
+                event TEXT, recipient TEXT, status TEXT, attempts INTEGER, updated_at TEXT);
+        """)
+        conn.commit()
+        conn.close()
+        self._patch_db = mock.patch.object(B, "DB_PATH", self.dbpath)
+        self._patch_db.start()
+        self._patch_notify = mock.patch.object(B, "_notify_request_canceled")
+        self.mock_notify = self._patch_notify.start()
+
+        def fake_mirror(uid, fields, cur=None):
+            if cur is None:
+                return
+            for k, v in fields.items():
+                cur.execute(f"UPDATE users_meta SET {k} = ? WHERE user_id = ?", (v, uid))
+
+        self._patch_mirror = mock.patch.object(B, "_mirror_shared", side_effect=fake_mirror)
+        self._patch_mirror.start()
+        self.conn = _sq.connect(self.dbpath)
+        self.conn.row_factory = _sq.Row
+        self.conn.execute("INSERT INTO users_meta (user_id, points, req_quota) VALUES ('u1', 50, 2)")
+        self.conn.execute(
+            "INSERT INTO media_requests (tmdb_id, media_type, title, status, season, created_at) "
+            "VALUES (101, 'movie', '求错的片', 0, 0, '2026-12-30 10:00:00')")
+        self.conn.execute(
+            "INSERT INTO request_users (tmdb_id, user_id, username, season, requested_at) "
+            "VALUES (101, 'u1', 'alice', 0, '2026-12-30 10:00:00')")
+        self.conn.execute(
+            "INSERT INTO app_requests (tmdb_id, user_id, username, title, type, note, season) "
+            "VALUES (101, 'u1', 'alice', '求错的片', '电影', '', 0)")
+        self.conn.execute(
+            "INSERT INTO point_logs (user_id, username, action, amount, balance) "
+            "VALUES ('u1', 'alice', '提交求片: 求错的片', -5, 55)")
+        self.conn.commit()
+
+    def tearDown(self):
+        try:
+            self.conn.close()
+        except Exception:
+            pass
+        for p in (self._patch_mirror, self._patch_notify, self._patch_db):
+            try:
+                p.stop()
+            except Exception:
+                pass
+        try:
+            os.remove(self.dbpath)
+        except Exception:
+            pass
+
+    def test_cancel_own_pending_request_deletes_and_refunds(self):
+        res = self.B.cancel_user_request("u1", "alice", 101, 0, source="bot")
+        self.assertTrue(res.get("ok"))
+        self.assertTrue(res.get("full_deleted"))
+        self.assertEqual(res.get("remaining"), 0)
+        self.assertEqual(res.get("refund_quota"), 1)
+        self.assertEqual(res.get("refund_points"), 5)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM media_requests WHERE tmdb_id=101").fetchone()[0], 0)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM request_users WHERE tmdb_id=101").fetchone()[0], 0)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM app_requests WHERE tmdb_id=101").fetchone()[0], 0)
+        meta = self.conn.execute("SELECT points, req_quota FROM users_meta WHERE user_id='u1'").fetchone()
+        self.assertEqual((meta["points"], meta["req_quota"]), (55, 3))
+        refund_log = self.conn.execute(
+            "SELECT amount, balance FROM point_logs WHERE action='取消求片退回: 求错的片'").fetchone()
+        self.assertEqual((refund_log["amount"], refund_log["balance"]), (5, 55))
+        audit = self.conn.execute("SELECT action, source FROM admin_audit ORDER BY id DESC LIMIT 1").fetchone()
+        self.assertEqual((audit["action"], audit["source"]), ("用户取消求片", "bot"))
+        self.mock_notify.assert_called_once_with(101, 0, "求错的片", "alice", 0)
+
+    def test_cancel_non_pending_status_is_blocked(self):
+        self.conn.execute("UPDATE media_requests SET status = 4 WHERE tmdb_id = 101")
+        self.conn.commit()
+        res = self.B.cancel_user_request("u1", "alice", 101, 0, source="bot")
+        self.assertFalse(res.get("ok"))
+        self.assertIn("接单", res.get("message") or "")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM media_requests WHERE tmdb_id=101").fetchone()[0], 1)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM request_users WHERE tmdb_id=101").fetchone()[0], 1)
+        meta = self.conn.execute("SELECT points, req_quota FROM users_meta WHERE user_id='u1'").fetchone()
+        self.assertEqual((meta["points"], meta["req_quota"]), (50, 2))
+        self.mock_notify.assert_not_called()
+
+    def test_cancel_other_users_request_is_rejected(self):
+        res = self.B.cancel_user_request("u2", "bob", 101, 0, source="bot")
+        self.assertFalse(res.get("ok"))
+        self.assertIn("不是你", res.get("message") or "")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM media_requests WHERE tmdb_id=101").fetchone()[0], 1)
+
+    def test_cancel_with_co_requester_keeps_request_and_non_creator_not_refunded(self):
+        self.conn.execute(
+            "INSERT INTO request_users (tmdb_id, user_id, username, season, requested_at) "
+            "VALUES (101, 'u2', 'bob', 0, '2026-12-30 10:05:00')")
+        self.conn.execute("INSERT INTO users_meta (user_id, points, req_quota) VALUES ('u2', 30, 2)")
+        self.conn.commit()
+        res = self.B.cancel_user_request("u2", "bob", 101, 0, source="bot")
+        self.assertTrue(res.get("ok"))
+        self.assertFalse(res.get("full_deleted"))
+        self.assertEqual(res.get("remaining"), 1)
+        self.assertEqual(res.get("refund_quota"), 0)
+        self.assertEqual(res.get("refund_points"), 0)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM media_requests WHERE tmdb_id=101").fetchone()[0], 1)
+        left_uid = self.conn.execute("SELECT user_id FROM request_users WHERE tmdb_id=101").fetchone()["user_id"]
+        self.assertEqual(left_uid, "u1")
+        meta2 = self.conn.execute("SELECT points, req_quota FROM users_meta WHERE user_id='u2'").fetchone()
+        self.assertEqual((meta2["points"], meta2["req_quota"]), (30, 2))
+        self.mock_notify.assert_called_once_with(101, 0, "求错的片", "bob", 1)
+
+    def test_panel_only_offers_cancel_button_for_pending_requests(self):
+        rows = [
+            {"tmdb_id": 101, "title": "求错的片", "season": 0, "status": 0,
+             "created_at": "2026-12-30 10:00:00", "reject_reason": "", "media_type": "movie"},
+            {"tmdb_id": 102, "title": "已入库片", "season": 0, "status": 2,
+             "created_at": "2026-12-30 09:00:00", "reject_reason": "", "media_type": "movie"},
+        ]
+        with mock.patch.object(self.B, "get_binding", return_value={"user_id": "u1", "username": "alice"}), \
+                mock.patch.object(self.B, "_shared_uid", return_value="u1"), \
+                mock.patch.object(self.B, "_req_quota", return_value=2), \
+                mock.patch.object(self.B, "_my_req_rows", return_value=rows):
+            text, kb = self.B._req_panel("cid")
+        datas = [b.get("callback_data") for row in kb.get("inline_keyboard", []) for b in row]
+        self.assertIn("u_req_cancel:101:0", datas)
+        self.assertNotIn("u_req_cancel:102:0", datas)
+        self.assertIn("取消第1条", text)
+        self.assertIn("u_req_cancel_do", open(os.path.join(APP_ROOT, "app", "services", "bot_user.py"), encoding="utf-8").read())
+
+    def test_web_cancel_route_requires_login_and_forwards_shared_uid(self):
+        import asyncio
+        from app.routers import media_request as M
+
+        class ReqAnon:
+            session = {}
+        d0 = asyncio.run(M.app_cancel_request(ReqAnon()))
+        self.assertEqual(d0.get("status"), "error")
+
+        class ReqUser:
+            session = {"req_user": {"Id": "raw1", "Name": "alice"}}
+
+            async def json(self):
+                return {"tmdb_id": 101, "season": 0}
+
+        fake_res = {"ok": True, "title": "求错的片", "full_deleted": True, "remaining": 0,
+                    "refund_quota": 1, "refund_points": 5}
+        with mock.patch.object(M, "_member_data", return_value=("raw1", "u1", 1)), \
+                mock.patch.object(M.bot_user, "cancel_user_request", return_value=fake_res) as cc:
+            d = asyncio.run(M.app_cancel_request(ReqUser()))
+        cc.assert_called_once_with("u1", "alice", 101, 0, source="web")
+        self.assertEqual(d.get("status"), "success")
+        self.assertIn("退回 1 次求片额度", d.get("message"))
+        self.assertIn("退回 5 茉莉币", d.get("message"))
+
+    def test_me_reqs_page_has_cancel_button_and_api_hook(self):
+        with open(os.path.join(TEMPLATES_DIR, "me_reqs.html"), encoding="utf-8") as f:
+            page = f.read()
+        for k in ("/api/requests/app_cancel", "function mrCancel(", "取消求片", "mr-cancel",
+                  "data-tid", "st === 0 && MR_SCOPE === 'mine'"):
+            self.assertIn(k, page)
+        with open(os.path.join(APP_ROOT, "app", "services", "bot_user.py"), encoding="utf-8") as f:
+            src = f.read()
+        for k in ("def cancel_user_request(", "def _notify_request_canceled(",
+                  "def _req_cancel_ask(", "def _req_cancel_apply(",
+                  "req_cancel:", "req_cancel_do:"):
+            self.assertIn(k, src)

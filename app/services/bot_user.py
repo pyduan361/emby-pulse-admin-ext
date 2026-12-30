@@ -4706,11 +4706,240 @@ def _req_panel(cid) -> tuple:
                 lines.append(f"　 🕘 提交时间：{_e(created)}")
             if status == 3 and "reject_reason" in r.keys() and r["reject_reason"]:
                 lines.append(f"　 <i>原因：{_e(str(r['reject_reason']))}</i>")
+            if status == 0:
+                lines.append("　 <i>未审核前可在下方点「取消第%d条」自助取消</i>" % (i + 1))
             lines.append("")
         lines.append("状态变化会在 Telegram 主动通知你。")
     lines.append("")
     lines.append("📜 内容限制：不受理 18+、三级片、肉番、里番及其他成人色情向资源；不接受短剧。")
-    return "\n".join(lines), _req_kb(cid)
+    kb_rows = []
+    for i, r in enumerate(rows):
+        status = int((r["status"] if "status" in r.keys() else 0) or 0)
+        if status != 0:
+            continue
+        tid_v = int((r["tmdb_id"] if "tmdb_id" in r.keys() else 0) or 0)
+        sea_v = int((r["season"] if "season" in r.keys() else 0) or 0)
+        kb_rows.append([_btn(f"❌ 取消第{i + 1}条", f"u_req_cancel:{tid_v}:{sea_v}")])
+    kb_rows.append([_btn("🎬 继续求片", "p_req_new"), _btn("♻️ 返回主菜单", "p_home")])
+    return "\n".join(lines), {"inline_keyboard": kb_rows}
+
+
+def cancel_user_request(uid, username, tmdb_id, season=0, source="bot"):
+    """用户自助取消待审核求片：只允许 status=0，且只移除本人的 request_users 记录。
+
+    - 还有其他用户求同一部：只退出这条求片，工单保留；
+    - 没有其他用户了：整单删除（media_requests / app_requests 等），并清理管理员通知记录；
+    - 发起人（最早登记者）取消时退回 1 次求片额度，以及网页端已扣但未退过的茉莉币。
+    """
+    uid = str(uid or "").strip()
+    if not uid:
+        return {"ok": False, "message": "未登录"}
+    try:
+        tid = int(tmdb_id)
+        sea = int(season or 0)
+    except Exception:
+        return {"ok": False, "message": "参数错误"}
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    conn.row_factory = sqlite3.Row
+    c = conn.cursor()
+    try:
+        row = c.execute(
+            "SELECT title, year, status, media_type FROM media_requests WHERE tmdb_id = ? AND season = ?",
+            (tid, sea)).fetchone()
+        if not row:
+            conn.close()
+            return {"ok": False, "message": "这条求片已经不存在了（可能已被管理员处理）"}
+        mine = c.execute(
+            "SELECT rowid AS rid FROM request_users WHERE tmdb_id = ? AND season = ? AND user_id = ? "
+            "ORDER BY requested_at ASC, rowid ASC LIMIT 1", (tid, sea, uid)).fetchone()
+        if not mine:
+            conn.close()
+            return {"ok": False, "message": "这不是你提交的求片，无法取消"}
+        st = int(row["status"] or 0)
+        if st != 0:
+            conn.close()
+            msg = {
+                1: "这条求片已通过审核，正在自动下载，无法自行取消。如需撤销请联系管理员。",
+                4: "这条求片已被接单，管理员正在上片，无法自行取消。如需撤销请联系管理员。",
+                2: "这条求片已经入库，无法取消。",
+                3: "这条求片已被拒绝，无需取消。",
+            }.get(st, "这条求片正在处理中，无法自行取消。")
+            return {"ok": False, "message": msg}
+        title = str(row["title"] or "")
+        first = c.execute(
+            "SELECT user_id FROM request_users WHERE tmdb_id = ? AND season = ? "
+            "ORDER BY requested_at ASC, rowid ASC LIMIT 1", (tid, sea)).fetchone()
+        is_creator = bool(first and str(first["user_id"] or "") == uid)
+        c.execute("DELETE FROM request_users WHERE tmdb_id = ? AND season = ? AND user_id = ?", (tid, sea, uid))
+        c.execute("DELETE FROM app_requests WHERE tmdb_id = ? AND season = ? AND user_id = ?", (tid, sea, uid))
+        left = c.execute("SELECT COUNT(*) AS n FROM request_users WHERE tmdb_id = ? AND season = ?", (tid, sea)).fetchone()
+        remaining = int(left["n"] or 0) if left else 0
+        full_deleted = remaining == 0
+        if full_deleted:
+            c.execute("DELETE FROM media_requests WHERE tmdb_id = ? AND season = ?", (tid, sea))
+            c.execute("DELETE FROM app_requests WHERE tmdb_id = ? AND season = ?", (tid, sea))
+            for _sql in ("DELETE FROM request_admin_messages WHERE tmdb_id = ? AND season = ?",
+                         "DELETE FROM request_notification_log WHERE tmdb_id = ? AND season = ?"):
+                try:
+                    c.execute(_sql, (tid, sea))
+                except Exception:
+                    pass
+        refund_quota = 0
+        refund_points = 0
+        if is_creator:
+            qrow = c.execute("SELECT req_quota FROM users_meta WHERE user_id = ?", (uid,)).fetchone()
+            if qrow is not None and qrow["req_quota"] is not None:
+                try:
+                    qv = int(qrow["req_quota"])
+                except Exception:
+                    qv = -1
+                if qv >= 0:
+                    _mirror_shared(uid, {"req_quota": qv + 1}, cur=c)
+                    refund_quota = 1
+            # 网页端提交扣过的茉莉币退回（只退还没退过的部分）
+            try:
+                titles = {title}
+                for t in c.execute("SELECT title FROM app_requests WHERE tmdb_id = ? AND season = ?", (tid, sea)).fetchall():
+                    if t["title"]:
+                        titles.add(str(t["title"]))
+                charges = 0
+                refunds = 0
+                for t in titles:
+                    for pref in ("提交求片: ", "提交求片心愿: "):
+                        r1 = c.execute(
+                            "SELECT COALESCE(SUM(-amount),0) AS s FROM point_logs WHERE user_id = ? AND action = ? AND amount < 0",
+                            (uid, pref + t)).fetchone()
+                        charges += int(r1["s"] or 0) if r1 else 0
+                    r2 = c.execute(
+                        "SELECT COALESCE(SUM(amount),0) AS s FROM point_logs WHERE user_id = ? AND action = ? AND amount > 0",
+                        (uid, "取消求片退回: " + t)).fetchone()
+                    refunds += int(r2["s"] or 0) if r2 else 0
+                extra = max(0, charges - refunds)
+                if extra > 0:
+                    prow = c.execute("SELECT points FROM users_meta WHERE user_id = ?", (uid,)).fetchone()
+                    pnow = int((prow["points"] if prow else 0) or 0)
+                    newp = pnow + extra
+                    _mirror_shared(uid, {"points": newp}, cur=c)
+                    c.execute(
+                        "INSERT INTO point_logs (user_id, username, action, amount, balance) VALUES (?, ?, ?, ?, ?)",
+                        (uid, str(username or ""), "取消求片退回: " + title, extra, newp))
+                    refund_points = extra
+            except Exception as e:
+                logger.warning(f"[求片] 取消退回茉莉币异常: {e}")
+        try:
+            c.execute(
+                "INSERT INTO admin_audit (action, target, detail, source, created_at) VALUES (?,?,?,?,?)",
+                ("用户取消求片", title,
+                 f"user={username} uid={uid} tmdb={tid} season={sea} 整单删除={full_deleted} 剩余={remaining} 退额度={refund_quota} 退币={refund_points}",
+                 source, datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
+        except Exception:
+            pass
+        conn.commit()
+    except Exception as e:
+        try: conn.rollback()
+        except Exception: pass
+        try: conn.close()
+        except Exception: pass
+        logger.warning(f"[求片] 用户取消求片失败: {e}")
+        return {"ok": False, "message": "取消失败，请稍后再试"}
+    try: conn.close()
+    except Exception: pass
+    try:
+        _notify_request_canceled(tid, sea, title, username, remaining)
+    except Exception as e:
+        logger.warning(f"[求片] 取消通知管理员异常: {e}")
+    return {"ok": True, "title": title, "full_deleted": full_deleted, "remaining": remaining,
+            "refund_quota": refund_quota, "refund_points": refund_points}
+
+
+def _notify_request_canceled(tid, season, title, username, remaining=0):
+    """用户取消求片后同步告知管理员，避免继续处理已撤销的工单。"""
+    tail = ("ℹ️ 还有其他用户求这部，工单保留继续处理。" if remaining > 0
+            else "✅ 已无其他用户求这部，工单已从队列移除，无需再处理。")
+    body = (
+        "🗑 <b>用户取消求片</b>\n"
+        "━━━━━━━━━━━━━━\n"
+        f"👤 用户：{_e(username)}\n"
+        f"📺 内容：<b>{_e(title)}</b>{' 第%d季' % season if season else ''}\n"
+        f"{tail}"
+    )
+    for aid in dict.fromkeys(_admin_ids()):
+        try:
+            _send_raw(aid, body, None)
+        except Exception as e:
+            logger.warning(f"[求片] 取消通知管理员 {aid} 失败: {e}")
+
+
+def _req_cancel_target(cid, tmdb_id, season):
+    b = get_binding(cid)
+    if not b:
+        return None, None, ("🔒 请先绑定账号。", _start_kb(cid))
+    uid = _shared_uid(b)
+    try:
+        tid = int(tmdb_id)
+        sea = int(season or 0)
+    except Exception:
+        return None, None, ("参数错误。", _req_kb(cid))
+    try:
+        row = query_db(
+            "SELECT m.title, m.year, m.status, m.media_type, m.season, m.tmdb_id FROM media_requests m "
+            "JOIN request_users u ON u.tmdb_id = m.tmdb_id AND u.season = m.season "
+            "WHERE u.user_id = ? AND m.tmdb_id = ? AND m.season = ?",
+            (uid, tid, sea), one=True)
+    except Exception:
+        row = None
+    if not row:
+        return None, None, ("这条求片已经不存在了（可能已被管理员处理或删除）。", _req_kb(cid))
+    return b, row, None
+
+
+def _req_cancel_ask(bot, cid, platform, tid, sea):
+    b, row, err = _req_cancel_target(cid, tid, sea)
+    if err:
+        return _say(bot, cid, err[0], platform, err[1])
+    st = int(row["status"] or 0)
+    if st != 0:
+        msg = {1: "已通过审核，正在自动下载", 4: "已被接单，管理员正在上片", 2: "已入库", 3: "已被拒绝"}.get(st, "正在处理中")
+        return _say(bot, cid, f"⚠️ 这条求片{msg}，无法自助取消。\n如需撤销请联系管理员。", platform, _req_kb(cid))
+    title = str(row["title"] or "")
+    sea_v = int((row["season"] if "season" in row.keys() else sea) or 0)
+    tid_v = int((row["tmdb_id"] if "tmdb_id" in row.keys() else tid) or 0)
+    label = _req_label(title, sea_v, tid_v, str(row["media_type"] or "movie"))
+    refund_txt = ""
+    if _req_quota(_shared_uid(b)) >= 0:
+        refund_txt = "\n\n🎟 取消后会退回 1 次求片额度。"
+    kb = {"inline_keyboard": [
+        [_btn("✅ 确认取消", f"u_req_cancel_do:{tid_v}:{sea_v}")],
+        [_btn("↩️ 不取消，返回我的求片", "u_requests")],
+    ]}
+    return _say(
+        bot, cid,
+        "⚠️ <b>确认取消这条求片？</b>\n\n"
+        f"📺 <b>{_e(label)}</b>\n\n"
+        "取消后会从你的求片列表移除，管理员不会再处理它。" + refund_txt,
+        platform, kb,
+    )
+
+
+def _req_cancel_apply(bot, cid, platform, tid, sea):
+    b, row, err = _req_cancel_target(cid, tid, sea)
+    if err:
+        return _say(bot, cid, err[0], platform, err[1])
+    uid = _shared_uid(b)
+    res = cancel_user_request(uid, b["username"], tid, sea, source="bot")
+    if not res.get("ok"):
+        return _say(bot, cid, f"⚠️ {_e(str(res.get('message') or '取消失败'))}", platform, _req_kb(cid))
+    lines = ["✅ <b>已取消求片</b>", "", f"📺 <b>{_e(str(res.get('title') or ''))}</b>"]
+    if res.get("remaining"):
+        lines.append(f"\n你已退出这条求片（还有 {int(res['remaining'])} 位用户也在求）。")
+    else:
+        lines.append("\n已从求片队列移除，管理员不会再处理。")
+    if res.get("refund_quota"):
+        lines.append(f"🎟 已退回求片额度 1 次，当前额度：{_req_quota_txt(_req_quota(uid))}")
+    if res.get("refund_points"):
+        lines.append(f"🪙 已退回 {int(res['refund_points'])} 茉莉币")
+    lines.append("\n求错了的话，点「🎬 继续求片」重新提交就行。")
+    return _say(bot, cid, "\n".join(lines), platform, _req_kb(cid))
 
 
 def _norm_name(s: str) -> str:
@@ -11012,6 +11241,22 @@ def handle_callback(cq, bot) -> bool:
             cmd_mysubs(bot, cid, [], "tg")
         elif action == "rank":
             cmd_rank(bot, cid, [], "tg")
+        elif action.startswith("req_cancel:"):
+            _pending_clear(cid)
+            _cp = action.split(":")
+            try:
+                _ctid = int(_cp[1]); _csea = int(_cp[2]) if len(_cp) > 2 else 0
+            except Exception:
+                _ctid, _csea = 0, 0
+            _req_cancel_ask(bot, cid, "tg", _ctid, _csea)
+        elif action.startswith("req_cancel_do:"):
+            _pending_clear(cid)
+            _cp = action.split(":")
+            try:
+                _ctid = int(_cp[1]); _csea = int(_cp[2]) if len(_cp) > 2 else 0
+            except Exception:
+                _ctid, _csea = 0, 0
+            _req_cancel_apply(bot, cid, "tg", _ctid, _csea)
         elif action in ("requests", "request_progress", "req_progress", "req_query"):
             cmd_requests(bot, cid, [], "tg")
         elif action == "reqrules":
