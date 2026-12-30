@@ -3,8 +3,9 @@ import io
 import requests
 import datetime
 from app.core.config import cfg, FONT_PATH, FONT_URL, THEMES
-from app.core.database import query_db, get_base_filter
+from app.core.database import query_db, get_base_filter, playback_source
 from app.core.database import DB_PATH 
+from app.services import playback_merge
 
 try:
     from PIL import Image, ImageDraw, ImageFont, ImageFilter
@@ -12,6 +13,53 @@ try:
 except ImportError:
     HAS_PIL = False
     print("⚠️ Pillow not found. Report generation disabled.")
+
+
+def collect_report_stats(user_id, date_filter):
+    """统计报表用的 (plays, dur_secs, top_list)。
+
+    双服合并模式（API 穿透 + 追新已配置）下两台相加：次数/时长直接相加，
+    内容榜按片名合并；指定用户时按映射表折算成两台各自的 UserId 再分别统计。
+    """
+    if not playback_merge.dual_enabled():
+        where_base, params = get_base_filter(user_id)
+        full_where = where_base + date_filter
+        plays_res = query_db(f"SELECT COUNT(*) as c FROM PlaybackActivity {full_where}", params)
+        plays = plays_res[0]['c'] if plays_res else 0
+        dur_res = query_db(f"SELECT SUM(PlayDuration) as c FROM PlaybackActivity {full_where}", params)
+        dur = dur_res[0]['c'] or 0
+        top_list = []
+        if plays > 0:
+            sql = (f"SELECT ItemName, ItemId, COUNT(*) as C, SUM(PlayDuration) as D "
+                   f"FROM PlaybackActivity {full_where} GROUP BY ItemName ORDER BY C DESC LIMIT 8")
+            top_list = query_db(sql, params) or []
+        return plays, dur, top_list
+
+    is_all = (not user_id) or user_id == 'all'
+    ids = {} if is_all else playback_merge.member_user_ids(user_id)
+    plays, dur = 0, 0
+    agg = {}
+    for w in (1, 2):
+        wb, params = get_base_filter('all' if is_all else ids.get(w))
+        fw = wb + date_filter
+        with playback_source(w):
+            pr = query_db(f"SELECT COUNT(*) as c FROM PlaybackActivity {fw}", params) or []
+            dr = query_db(f"SELECT SUM(PlayDuration) as c FROM PlaybackActivity {fw}", params) or []
+            tr = query_db(f"SELECT ItemName, COUNT(*) as C, SUM(PlayDuration) as D "
+                          f"FROM PlaybackActivity {fw} GROUP BY ItemName ORDER BY C DESC LIMIT 20", params) or []
+        if pr:
+            plays += int(playback_merge.cell(pr[0], "c", 0) or 0)
+        if dr:
+            dur += int(playback_merge.cell(dr[0], "c", 0) or 0)
+        for it in tr:
+            nm = str(playback_merge.cell(it, "ItemName", "") or "").strip()
+            if not nm:
+                continue
+            slot = agg.setdefault(nm, {"ItemName": nm, "C": 0, "D": 0})
+            slot["C"] += int(playback_merge.cell(it, "C", 0) or 0)
+            slot["D"] += int(playback_merge.cell(it, "D", 0) or 0)
+    top_list = sorted(agg.values(), key=lambda x: -(x.get("C") or 0))[:8]
+    return plays, dur, top_list
 
 def get_user_map_internal():
     user_map = {}
@@ -47,7 +95,6 @@ class ReportGenerator:
         theme = THEMES.get(theme_name, THEMES["black_gold"])
         width, height = 800, 1200
         
-        where_base, params = get_base_filter(user_id)
         date_filter = ""
         title_period = "全量"
         
@@ -70,22 +117,11 @@ class ReportGenerator:
         else: 
             title_period = "全量观影报告"
 
-        full_where = where_base + date_filter
-        
-        plays_res = query_db(f"SELECT COUNT(*) as c FROM PlaybackActivity {full_where}", params)
-        plays = plays_res[0]['c'] if plays_res else 0
-        
-        dur_res = query_db(f"SELECT SUM(PlayDuration) as c FROM PlaybackActivity {full_where}", params)
-        dur = dur_res[0]['c'] or 0
+        plays, dur, top_list = collect_report_stats(user_id, date_filter)
         hours = round(dur / 3600, 1)
         
         user_name = "Emby Server"
         if user_id != 'all': user_name = get_user_map_internal().get(user_id, "User")
-        
-        top_list = []
-        if plays > 0:
-            sql = f"SELECT ItemName, ItemId, COUNT(*) as C, SUM(PlayDuration) as D FROM PlaybackActivity {full_where} GROUP BY ItemName ORDER BY C DESC LIMIT 8"
-            top_list = query_db(sql, params)
 
         try: font_lg = ImageFont.truetype(FONT_PATH, 60); font_md = ImageFont.truetype(FONT_PATH, 40); font_sm = ImageFont.truetype(FONT_PATH, 28); font_xs = ImageFont.truetype(FONT_PATH, 22)
         except: font_lg = font_md = font_sm = font_xs = ImageFont.load_default()

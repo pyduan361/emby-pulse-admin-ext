@@ -17511,3 +17511,233 @@ class RequestAutoArriveTest(unittest.TestCase):
         with open(os.path.join(base, "app", "services", "request_auto_arrive.py"),
                   encoding="utf-8") as f:
             self.assertIn('source="auto_arrive"', f.read())
+
+
+class DualPlaybackMergeTest(unittest.TestCase):
+    """双 Emby 播放统计合并：日报/周报/榜单/海报两台数据相加，口径统一。"""
+
+    def setUp(self):
+        from app.services import playback_merge as PM
+        self.PM = PM
+        PM.clear_cache()
+
+    def _dual_cfg(self):
+        cm = {"playback_data_mode": "api", "emby_host": "http://e1", "emby_api_key": "k1",
+              "emby2_host": "http://e2", "emby2_api_key": "k2"}
+        return mock.patch.object(self.PM.cfg, "get",
+                                 side_effect=lambda k, d=None: cm.get(k, d))
+
+    @staticmethod
+    def _which():
+        from app.core.database import playback_which_default
+        return playback_which_default()
+
+    def test_dual_enabled_only_when_api_and_second_configured(self):
+        PM = self.PM
+        def patcher(vals):
+            return mock.patch.object(PM.cfg, "get", side_effect=lambda k, d=None: vals.get(k, d))
+        with patcher({"playback_data_mode": "api", "emby2_host": "http://e2", "emby2_api_key": "k2"}):
+            self.assertTrue(PM.dual_enabled())
+        with patcher({"playback_data_mode": "sqlite", "emby2_host": "http://e2", "emby2_api_key": "k2"}):
+            self.assertFalse(PM.dual_enabled(), "SQLite 模式只有一张本地表，不能再逐台相加")
+        with patcher({"playback_data_mode": "api", "emby2_host": "", "emby2_api_key": ""}):
+            self.assertFalse(PM.dual_enabled(), "追新未配置时保持单台行为")
+
+    def test_sum_field_adds_both_servers_and_switches_source(self):
+        seen = []
+        def fake_q(sql, args=()):
+            w = self._which()
+            seen.append(w)
+            return [{"c": 10 if w == 1 else 3}]
+        with self._dual_cfg():
+            out = self.PM.sum_field("SELECT COUNT(*) AS c FROM PlaybackActivity WHERE 1=1", q=fake_q)
+        self.assertEqual(out, 13)
+        self.assertEqual(seen, [1, 2], "必须分别以常规/追新两个来源各查一次")
+
+    def test_single_mode_queries_once(self):
+        seen = []
+        def fake_q(sql, args=()):
+            seen.append(self._which())
+            return [{"c": 10}]
+        with mock.patch.object(self.PM.cfg, "get",
+                               side_effect=lambda k, d=None: "sqlite" if k == "playback_data_mode" else d):
+            out = self.PM.sum_field("SELECT COUNT(*) AS c FROM PlaybackActivity", q=fake_q)
+        self.assertEqual(out, 10)
+        self.assertEqual(len(seen), 1, "单服模式不能重复统计")
+
+    def test_users_merge_same_name_across_servers(self):
+        PM = self.PM
+        nm_map = {"u1a": "Alice", "u1b": "Bob", "u2a": "alice", "u2b": "Bob"}
+        def fake_q(sql, args=()):
+            w = self._which()
+            if "DISTINCT UserId" in sql:
+                return [{"uid": "u1a"}, {"uid": "u1b"}] if w == 1 else [{"uid": "u2a"}, {"uid": "u2b"}]
+            if "GROUP BY UserId ORDER BY t DESC" in sql:
+                return [{"uid": "u1a", "t": 3600}, {"uid": "u1b", "t": 100}] if w == 1 else \
+                       [{"uid": "u2a", "t": 7200}, {"uid": "u2b", "t": 200}]
+            return []
+        with self._dual_cfg(), mock.patch.object(PM, "user_name_map", return_value=nm_map):
+            users = PM.active_users("WHERE 1=1", q=fake_q)
+            top = PM.top_users("WHERE 1=1", limit=5, q=fake_q)
+        self.assertEqual(users, 2, "同名用户两台只算 1 人")
+        self.assertEqual([(x["name"].lower(), x["secs"]) for x in top],
+                         [("alice", 10800), ("bob", 300)],
+                         "同一个人的两台时长要相加")
+
+    def test_top_items_merge_by_title(self):
+        PM = self.PM
+        def fake_q(sql, args=()):
+            w = self._which()
+            if w == 1:
+                return [{"nm": "三体", "c": 5}, {"nm": "狂飙", "c": 2}]
+            return [{"nm": "三体", "c": 3}, {"nm": "繁花", "c": 4}]
+        with self._dual_cfg():
+            tops = PM.top_items("WHERE 1=1", limit=10, q=fake_q)
+        self.assertEqual(tops, [("三体", 8), ("繁花", 4), ("狂飙", 2)])
+
+    def test_window_duration_adds_both_servers(self):
+        import datetime as _dt
+        PM = self.PM
+        def fake_q(sql, args=()):
+            w = self._which()
+            if w == 1:
+                return [{"DateCreated": "2026-12-17 10:00:00", "PlayDuration": 600}]
+            return [{"DateCreated": "2026-12-17 18:58:00", "PlayDuration": 9999}]
+        S = _dt.datetime.strptime("2026-12-17 00:00:00", "%Y-%m-%d %H:%M:%S")
+        E = _dt.datetime.strptime("2026-12-17 19:00:00", "%Y-%m-%d %H:%M:%S")
+        with self._dual_cfg():
+            got = PM.window_duration(S, E, q=fake_q)
+        self.assertEqual(got, 600 + 120, "两台各自按重叠秒数裁剪后相加")
+
+    def _report_fake_q(self, captured=None):
+        def fake_q(sql, args=()):
+            w = self._which()
+            if captured is not None:
+                captured.append((w, sql, tuple(args or ())))
+            if "COUNT(*) as c" in sql and "SUM(" not in sql:
+                return [{"c": 10 if w == 1 else 5}]
+            if "SUM(PlayDuration) as c" in sql:
+                return [{"c": 3600 if w == 1 else 7200}]
+            if "DISTINCT UserId" in sql:
+                return [{"uid": "u1a"}] if w == 1 else [{"uid": "u2a"}]
+            if "GROUP BY UserId ORDER BY t DESC" in sql:
+                return [{"uid": "u1a", "t": 3600}] if w == 1 else [{"uid": "u2a", "t": 7200}]
+            if "SELECT ItemName AS nm" in sql:
+                return [{"nm": "三体", "c": 4}] if w == 1 else [{"nm": "三体", "c": 6}]
+            return []
+        return fake_q
+
+    def test_cmd_stats_weekly_caption_merges_both_servers(self):
+        from app.services import bot_service as BS
+        nb = BS.NotificationBot()
+        sent = []
+        nm_map = {"u1a": "Alice", "u2a": "alice"}
+        fake_q = self._report_fake_q()
+        with self._dual_cfg(), \
+                mock.patch.object(BS, "query_db", side_effect=fake_q), \
+                mock.patch.object(self.PM, "user_name_map", return_value=nm_map), \
+                mock.patch.object(BS, "HAS_PIL", False), \
+                mock.patch.object(nb, "send_photo", side_effect=lambda cid, img, cap, platform="tg": sent.append(cap)):
+            nb._cmd_stats("-1001", "week", platform="tg")
+        self.assertEqual(len(sent), 1)
+        cap = sent[0]
+        self.assertIn("总播放量：15 次", cap, "次数两台相加")
+        self.assertIn("总播放时长：3.0 小时", cap, "时长两台相加")
+        self.assertIn("活跃人数：1 人", cap, "同名用户两台去重")
+        self.assertIn("🥇 Alice (3.0h)", cap, "同一用户两台时长合并")
+        self.assertIn("🥇 三体 (10次)", cap, "同片两台次数相加")
+
+    def test_build_stats_report_merges_ranks_and_keeps_source_for_details(self):
+        from app.services import bot_service as BS
+        nb = BS.NotificationBot()
+        nm_map = {"u1a": "Alice", "u2a": "alice"}
+        detail_which = {}
+
+        def fake_detail(iid):
+            w = BS._src_which()
+            detail_which[(w, iid)] = True
+            if iid == "i1":
+                return {"Type": "Episode", "SeriesId": "S1", "Name": "e1"}
+            if iid == "j1":
+                return {"Type": "Episode", "SeriesId": "S2", "Name": "e1"}
+            if iid in ("S1", "S2"):
+                return {"Name": "三体"}
+            return {}
+
+        def fake_q(sql, args=()):
+            w = self._which()
+            if "GROUP BY ItemName, ItemId" in sql:
+                if w == 1:
+                    return [{"ItemName": "三体 - s01e01", "ItemId": "i1", "c": 2, "d": 1200}]
+                return [{"ItemName": "三体 - s01e01", "ItemId": "j1", "c": 3, "d": 1800}]
+            if "SUM(PlayDuration) AS c" in sql:
+                return [{"c": 3600 if w == 1 else 7200}]
+            if "COUNT(*) AS c" in sql:
+                return [{"c": 10 if w == 1 else 5}]
+            if "DISTINCT UserId" in sql:
+                return [{"uid": "u1a"}] if w == 1 else [{"uid": "u2a"}]
+            return []
+
+        with self._dual_cfg(), \
+                mock.patch.object(BS, "query_db", side_effect=fake_q), \
+                mock.patch.object(self.PM, "user_name_map", return_value=nm_map), \
+                mock.patch.object(nb, "_lib_detail", side_effect=fake_detail), \
+                mock.patch.object(nb, "_render_stats_poster", return_value=None), \
+                mock.patch.object(BS, "HAS_PIL", False):
+            caption, img = nb.build_stats_report("week")
+        self.assertIn("【", caption)
+        self.assertIn("1. 三体", caption)
+        self.assertIn("播放次数: 5  时长: 50 分钟", caption, "同名剧两台合并后次数/时长相加")
+        self.assertTrue(detail_which.get((2, "j1")), "追新榜条的详情必须去追新那台取")
+        self.assertTrue(detail_which.get((2, "S2")))
+        self.assertIsNone(img)
+
+    def test_single_mode_build_stats_report_unchanged(self):
+        from app.services import bot_service as BS
+        nb = BS.NotificationBot()
+        calls = []
+        def fake_q(sql, args=()):
+            calls.append(sql)
+            if "COUNT(*) AS c" in sql:
+                return [{"c": 10}]
+            if "SUM(PlayDuration) AS c" in sql:
+                return [{"c": 3600}]
+            if "DISTINCT UserId" in sql:
+                return [{"c": 2}]
+            return []
+        with mock.patch.object(self.PM.cfg, "get",
+                               side_effect=lambda k, d=None: "sqlite" if k == "playback_data_mode" else d), \
+                mock.patch.object(BS, "query_db", side_effect=fake_q), \
+                mock.patch.object(nb, "_rank_entries", return_value={"movie": [], "series": [], "variety": []}), \
+                mock.patch.object(nb, "_render_stats_poster", return_value=None), \
+                mock.patch.object(BS, "HAS_PIL", False):
+            caption, img = nb.build_stats_report("week")
+        self.assertIn("【", caption)
+        self.assertTrue(all("PlaybackActivity" in c for c in calls if c.strip()))
+
+    def test_report_service_collect_stats_merges_and_maps_user(self):
+        from app.services import report_service as RS
+        captured = []
+        def fake_q(sql, args=()):
+            w = self._which()
+            captured.append((w, sql, tuple(args or ())))
+            if "COUNT(*) as c" in sql and "SUM(" not in sql:
+                return [{"c": 8 if w == 1 else 4}]
+            if "SUM(PlayDuration) as c" in sql:
+                return [{"c": 1800 if w == 1 else 3600}]
+            if "GROUP BY ItemName" in sql:
+                return [{"ItemName": "三体", "C": 2, "D": 600}] if w == 1 else \
+                       [{"ItemName": "三体", "C": 3, "D": 900}]
+            return []
+        with self._dual_cfg(), \
+                mock.patch.object(RS, "query_db", side_effect=fake_q), \
+                mock.patch.object(self.PM, "member_user_ids", return_value={1: "id1", 2: "id2"}):
+            plays, dur, top = RS.collect_report_stats("panel_uid", " AND DateCreated > '2026-12-01'")
+        self.assertEqual((plays, dur), (12, 5400))
+        self.assertEqual(top[0]["ItemName"], "三体")
+        self.assertEqual(top[0]["C"], 5)
+        self.assertEqual(top[0]["D"], 1500)
+        # 指定用户时两台要用各自的 UserId 过滤
+        self.assertNotIn(("panel_uid",), [c[2] for c in captured])
+        self.assertIn(("id1",), [c[2] for c in captured])
+        self.assertIn(("id2",), [c[2] for c in captured])

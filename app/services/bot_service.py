@@ -23,6 +23,7 @@ from app.core.event_bus import bus
 from app.services import bot_admin
 from app.services import bot_user
 from app.services import admin_ops
+from app.services import playback_merge
 
 # 禁用 HTTPS 测速时的无用警告
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
@@ -2888,8 +2889,8 @@ class NotificationBot:
         chat_id = "sys_notify"
         # 🔥 时区修复：强制增加 'localtime'，与本地北京时间保持严格对齐
         where = "WHERE DateCreated >= date('now', 'localtime', '-1 day', 'start of day') AND DateCreated < date('now', 'localtime', 'start of day')"
-        res = query_db(f"SELECT COUNT(*) as c FROM PlaybackActivity {where}")
-        count = res[0]['c'] if res else 0
+        # 双服合并：两台昨天的播放次数相加，任一有播放就发日报
+        count = playback_merge.sum_field(f"SELECT COUNT(*) as c FROM PlaybackActivity {where}", q=query_db)
         if count == 0:
             yesterday_str = (datetime.date.today() - datetime.timedelta(days=1)).strftime("%Y-%m-%d")
             msg = (f"📅 <b>昨日日报 ({yesterday_str})</b>\n\n😴 昨天服务器静悄悄，大家都去现充了吗？\n\n📊 活跃用户：0 人\n⏳ 播放时长：0 小时")
@@ -4115,10 +4116,16 @@ class NotificationBot:
         elif period == 'yesterday': where += " AND DateCreated >= date('now', 'localtime', '-1 day', 'start of day') AND DateCreated < date('now', 'localtime', 'start of day')"
         else: where += " AND DateCreated > date('now', 'localtime', 'start of day')"
         
+        dual = playback_merge.dual_enabled()
         try:
-            plays_res = query_db(f"SELECT COUNT(*) as c FROM PlaybackActivity {where}", params)
-            if not plays_res: raise Exception("DB Error")
-            plays = plays_res[0]['c']
+            if dual:
+                # 双服合并：次数/时长直接相加，人数与榜单按「同名同人 / 同名同片」合并
+                plays = playback_merge.sum_field(
+                    f"SELECT COUNT(*) as c FROM PlaybackActivity {where}", params, "c", q=query_db)
+            else:
+                plays_res = query_db(f"SELECT COUNT(*) as c FROM PlaybackActivity {where}", params)
+                if not plays_res: raise Exception("DB Error")
+                plays = plays_res[0]['c']
             if period in ("day", "yesterday"):
                 # 日/昨日都按实际重叠秒数裁剪，跨零点的会话不再整条算给开始那天
                 _nd = datetime.datetime.now()
@@ -4129,30 +4136,52 @@ class NotificationBot:
                 else:
                     _ed = _nd
                 dur = self._window_duration_seconds(_sd, _ed)
+            elif dual:
+                dur = playback_merge.sum_field(
+                    f"SELECT SUM(PlayDuration) as c FROM PlaybackActivity {where}", params, "c", q=query_db)
             else:
                 dur_res = query_db(f"SELECT SUM(PlayDuration) as c FROM PlaybackActivity {where}", params)
                 dur = dur_res[0]['c'] if dur_res and dur_res[0]['c'] else 0
             hours = round(dur / 3600, 1)
-            users_res = query_db(f"SELECT COUNT(DISTINCT UserId) as c FROM PlaybackActivity {where}", params)
-            users = users_res[0]['c'] if users_res else 0
-            
-            top_users = query_db(f"SELECT UserId, SUM(PlayDuration) as t FROM PlaybackActivity {where} GROUP BY UserId ORDER BY t DESC LIMIT 5", params)
+            if dual:
+                users = playback_merge.active_users(where, params, q=query_db)
+            else:
+                users_res = query_db(f"SELECT COUNT(DISTINCT UserId) as c FROM PlaybackActivity {where}", params)
+                users = users_res[0]['c'] if users_res else 0
+
             user_str = ""
-            if top_users:
-                for i, u in enumerate(top_users):
-                    name = self._get_username(u['UserId'])
-                    h = round(u['t'] / 3600, 1)
+            if dual:
+                top_merged = playback_merge.top_users(where, params, limit=5, q=query_db)
+                for i, u in enumerate(top_merged):
+                    h = round(u['secs'] / 3600, 1)
                     prefix = ['🥇','🥈','🥉'][i] if i < 3 else f"{i+1}."
-                    user_str += f"{prefix} {name} ({h}h)\n"
-            else: user_str = "暂无数据\n"
-            
-            tops = query_db(f"SELECT ItemName, COUNT(*) as c FROM PlaybackActivity {where} GROUP BY ItemName ORDER BY c DESC LIMIT 10", params)
-            top_content = ""
-            if tops:
-                for i, item in enumerate(tops):
+                    user_str += f"{prefix} {u['name']} ({h}h)\n"
+                if not top_merged: user_str = "暂无数据\n"
+            else:
+                top_users = query_db(f"SELECT UserId, SUM(PlayDuration) as t FROM PlaybackActivity {where} GROUP BY UserId ORDER BY t DESC LIMIT 5", params)
+                if top_users:
+                    for i, u in enumerate(top_users):
+                        name = self._get_username(u['UserId'])
+                        h = round(u['t'] / 3600, 1)
+                        prefix = ['🥇','🥈','🥉'][i] if i < 3 else f"{i+1}."
+                        user_str += f"{prefix} {name} ({h}h)\n"
+                else: user_str = "暂无数据\n"
+
+            if dual:
+                tops_merged = playback_merge.top_items(where, params, limit=10, q=query_db)
+                top_content = ""
+                for i, (nm, c) in enumerate(tops_merged):
                     prefix = ['🥇','🥈','🥉'][i] if i < 3 else f"{i+1}."
-                    top_content += f"{prefix} {item['ItemName']} ({item['c']}次)\n"
-            else: top_content = "暂无数据\n"
+                    top_content += f"{prefix} {nm} ({c}次)\n"
+                if not tops_merged: top_content = "暂无数据\n"
+            else:
+                tops = query_db(f"SELECT ItemName, COUNT(*) as c FROM PlaybackActivity {where} GROUP BY ItemName ORDER BY c DESC LIMIT 10", params)
+                top_content = ""
+                if tops:
+                    for i, item in enumerate(tops):
+                        prefix = ['🥇','🥈','🥉'][i] if i < 3 else f"{i+1}."
+                        top_content += f"{prefix} {item['ItemName']} ({item['c']}次)\n"
+                else: top_content = "暂无数据\n"
             
             yesterday_date = (datetime.date.today() - datetime.timedelta(days=1)).strftime("%m-%d")
             title_display = f"{title_cn} ({yesterday_date})" if period == 'yesterday' else title_cn
@@ -4253,73 +4282,88 @@ class NotificationBot:
     def _rank_entries(self, where, params, want=10, pool=60):
         """按「电影 / 剧集 / 综艺」聚合，按播放次数降序。
 
-        每一项：{kind, name, plays, secs, item_id, series_id}
+        每一项：{kind, name, plays, secs, item_id, series_id, which}
+        双服合并：两台各自按自己的播放记录排序，详情也按各自实例取
+        （ItemId 在两台不通用），最后同名同类合并成一行，播放次数/时长相加。
         """
         empty = {"movie": [], "series": [], "variety": []}
         try:
-            raw = query_db(
-                f"SELECT ItemName, ItemId, COUNT(*) AS c, SUM(PlayDuration) AS d "
-                f"FROM PlaybackActivity {where} "
-                f"GROUP BY ItemName, ItemId ORDER BY c DESC LIMIT 120", params) or []
+            tagged = []
+            for w, rows in playback_merge.each(
+                    f"SELECT ItemName, ItemId, COUNT(*) AS c, SUM(PlayDuration) AS d "
+                    f"FROM PlaybackActivity {where} "
+                    f"GROUP BY ItemName, ItemId ORDER BY c DESC LIMIT 120", params, q=query_db):
+                for row in (rows or [])[:pool]:
+                    tagged.append((w, row))
         except Exception as e:
             logger.warning(f"[榜单推送] 榜单查询失败: {e}")
             return empty
-        if not raw:
+        if not tagged:
             return empty
-        raw = raw[:pool]
 
         from concurrent.futures import ThreadPoolExecutor
 
         details = {}
 
-        def fetch(row):
-            iid = str(row.get("ItemId") or "")
-            return iid, (self._lib_detail(iid) or {})
+        def fetch(pair):
+            w, row = pair
+            iid = str(playback_merge.cell(row, "ItemId", "") or "")
+            with _use_which(w):
+                return (w, iid), (self._lib_detail(iid) or {})
         try:
             with ThreadPoolExecutor(max_workers=8) as ex:
-                for iid, det in ex.map(fetch, raw):
-                    details[iid] = det
+                for key, det in ex.map(fetch, tagged):
+                    details[key] = det
         except Exception as e:
             logger.warning(f"[榜单推送] 详情并发失败，改为串行: {type(e).__name__}")
-            for row in raw:
-                iid = str(row.get("ItemId") or "")
-                details[iid] = self._lib_detail(iid) or {}
+            for w, row in tagged:
+                iid = str(playback_merge.cell(row, "ItemId", "") or "")
+                with _use_which(w):
+                    details[(w, iid)] = self._lib_detail(iid) or {}
 
         # 单集没有题材，得再取一次所属剧集才知道是不是综艺
-        sids = {str(d.get("SeriesId")) for d in details.values()
-                if (d.get("Type") or "") == "Episode" and d.get("SeriesId")}
+        sids = set()
+        for (w, _iid), d in details.items():
+            if (d.get("Type") or "") == "Episode" and d.get("SeriesId"):
+                sids.add((w, str(d.get("SeriesId"))))
         sdetails = {}
         if sids:
-            def sfetch(sid):
-                return sid, (self._lib_detail(sid) or {})
+            def sfetch(pair):
+                w, sid = pair
+                with _use_which(w):
+                    return pair, (self._lib_detail(sid) or {})
             try:
                 with ThreadPoolExecutor(max_workers=8) as ex:
-                    for sid, sd in ex.map(sfetch, sids):
-                        sdetails[sid] = sd
+                    for key, sd in ex.map(sfetch, sorted(sids)):
+                        sdetails[key] = sd
             except Exception as e:
                 logger.warning(f"[榜单推送] 剧集详情失败: {type(e).__name__}")
 
         agg = {}
-        for row in raw:
-            iid = str(row.get("ItemId") or "")
-            det = details.get(iid) or {}
+        for w, row in tagged:
+            iid = str(playback_merge.cell(row, "ItemId", "") or "")
+            det = details.get((w, iid)) or {}
             if det:
-                kind, key, name = self._rank_key(det, sdetails.get(str(det.get("SeriesId") or "")))
+                kind, key, name = self._rank_key(
+                    det, sdetails.get((w, str(det.get("SeriesId") or ""))))
             else:
                 # 详情取不到就按播放记录里的名字兜底，把「剧 - s01e01 - 集名」切回剧名
-                nm = str(row.get("ItemName") or "未知内容")
+                nm = str(playback_merge.cell(row, "ItemName", "") or "未知内容")
                 if " - " in nm:
                     nm = nm.split(" - ")[0]
                 kind, key, name = "series", "n:" + nm, nm
-            slot = agg.setdefault(key, {"kind": kind, "name": name, "item_id": iid,
-                                        "plays": 0, "secs": 0, "series_id": det.get("SeriesId") or ""})
-            slot["plays"] += int(row.get("c") or 0)
-            slot["secs"] += int(row.get("d") or 0)
+            # 两台 ItemId/SeriesId 各自独立，聚合键带台号，最后再按名字合并
+            slot = agg.setdefault((w, key), {
+                "kind": kind, "name": name, "item_id": iid,
+                "plays": 0, "secs": 0,
+                "series_id": det.get("SeriesId") or "", "which": w})
+            slot["plays"] += int(playback_merge.cell(row, "c", 0) or 0)
+            slot["secs"] += int(playback_merge.cell(row, "d", 0) or 0)
             if det.get("SeriesId"):
                 slot["series_id"] = det["SeriesId"]
 
         # 同片多版本（4K / 1080p 两条 Movie）在 Emby 里是两个条目，
-        # 直接列会同一个名字出现两行，按「类型 + 名称」再合并一次
+        # 两台里同一部片也各自独立：都按「类型 + 名称」合并成一行
         merged = {}
         for slot in agg.values():
             k2 = (slot["kind"], slot["name"])
@@ -4331,6 +4375,7 @@ class NotificationBot:
             hit["secs"] += slot["secs"]
             if not hit.get("series_id") and slot.get("series_id"):
                 hit["series_id"] = slot["series_id"]
+                hit["which"] = slot.get("which", 1)
 
         out = {"movie": [], "series": [], "variety": []}
         for slot in merged.values():
@@ -4350,38 +4395,13 @@ class NotificationBot:
         播到次日 00:02 的记录会整条进前一天，第二天零点后的部分就漏掉了。
         这里回溯取边界附近的行，按 max(0, min(结束, 窗口末) - max(开始, 窗口初))
         裁剪后相加；未跨界的行与 SUM(PlayDuration) 结果一致。
+        双服合并模式下两台各自裁剪后相加（口径一致）。
         """
-        S = start_dt.timestamp()
-        E = end_dt.timestamp()
-        if E <= S:
-            return 0
         try:
-            lo = datetime.datetime.fromtimestamp(S - 6 * 3600).strftime("%Y-%m-%d %H:%M:%S")
-            hi = end_dt.strftime("%Y-%m-%d %H:%M:%S")
-            rows = query_db(
-                "SELECT DateCreated, PlayDuration FROM PlaybackActivity "
-                "WHERE DateCreated >= ? AND DateCreated <= ? "
-                "ORDER BY DateCreated LIMIT 4000", (lo, hi)) or []
+            return playback_merge.window_duration(start_dt, end_dt, q=query_db)
         except Exception as e:
             logger.warning(f"[榜单推送] 时长窗口查询失败: {type(e).__name__}: {e}")
             return 0
-        total = 0.0
-        for r in rows:
-            try:
-                t = datetime.datetime.strptime(
-                    str(r["DateCreated"])[:19], "%Y-%m-%d %H:%M:%S").timestamp()
-                d = float(r["PlayDuration"] or 0)
-            except Exception:
-                continue
-            if d <= 0:
-                continue
-            a = t if t > S else S
-            b = t + d
-            if b > E:
-                b = E
-            if b > a:
-                total += b - a
-        return int(round(total))
 
     def build_stats_report(self, period="day"):
         """算出榜单文案 + 海报，返回 (caption, BytesIO|None)。
@@ -4391,12 +4411,21 @@ class NotificationBot:
         """
         where, params, span = self._stats_range(period)
         title = self._STATS_TITLES.get(period, "播放榜单")
+        dual = playback_merge.dual_enabled()
         try:
-            plays = (query_db(f"SELECT COUNT(*) AS c FROM PlaybackActivity {where}", params) or [{}])[0].get("c") or 0
-            dur = (query_db(f"SELECT SUM(PlayDuration) AS c FROM PlaybackActivity {where}", params) or [{}])[0].get("c") or 0
-            users = (query_db(f"SELECT COUNT(DISTINCT UserId) AS c FROM PlaybackActivity {where}", params) or [{}])[0].get("c") or 0
+            if dual:
+                # 双服合并：两台次数/时长相加，活跃人数同名去重
+                plays = playback_merge.sum_field(
+                    f"SELECT COUNT(*) AS c FROM PlaybackActivity {where}", params, "c", q=query_db)
+                dur = playback_merge.sum_field(
+                    f"SELECT SUM(PlayDuration) AS c FROM PlaybackActivity {where}", params, "c", q=query_db)
+                users = playback_merge.active_users(where, params, q=query_db)
+            else:
+                plays = (query_db(f"SELECT COUNT(*) AS c FROM PlaybackActivity {where}", params) or [{}])[0].get("c") or 0
+                dur = (query_db(f"SELECT SUM(PlayDuration) AS c FROM PlaybackActivity {where}", params) or [{}])[0].get("c") or 0
+                users = (query_db(f"SELECT COUNT(DISTINCT UserId) AS c FROM PlaybackActivity {where}", params) or [{}])[0].get("c") or 0
             if period == "day":
-                # 日榜：把跨零点续播的会话按实际落入今天的秒数计算
+                # 日榜：把跨零点续播的会话按实际落入今天的秒数计算（双服各自裁剪后相加）
                 _now = datetime.datetime.now()
                 _sd = _now.replace(hour=0, minute=0, second=0, microsecond=0)
                 dur = self._window_duration_seconds(_sd, _now)
@@ -4504,10 +4533,12 @@ class NotificationBot:
         if not slot:
             return None
         try:
-            if slot.get("kind") in ("series", "variety"):
-                sid = slot.get("series_id") or slot.get("item_id")
-                return self._download_emby_image(sid, "Primary")
-            return self._download_emby_image(slot.get("item_id"), "Primary")
+            # 合并榜里每项带着来源台号（ItemId 两台不通用），取图必须跟着切过去
+            with _use_which(slot.get("which") or 1):
+                if slot.get("kind") in ("series", "variety"):
+                    sid = slot.get("series_id") or slot.get("item_id")
+                    return self._download_emby_image(sid, "Primary")
+                return self._download_emby_image(slot.get("item_id"), "Primary")
         except Exception:
             return None
 
@@ -4568,8 +4599,9 @@ class NotificationBot:
         if blocks:
             lead = blocks[0][1][0]
             bg_id = lead.get("series_id") or lead.get("item_id")
-            bg_io = (self._download_emby_image(bg_id, "Backdrop")
-                     or self._download_emby_image(bg_id, "Primary"))
+            with _use_which(lead.get("which") or 1):
+                bg_io = (self._download_emby_image(bg_id, "Backdrop")
+                         or self._download_emby_image(bg_id, "Primary"))
             if bg_io is not None:
                 try:
                     bg_io.seek(0)
