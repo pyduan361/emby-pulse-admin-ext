@@ -17458,6 +17458,8 @@ class RequestAutoArriveTest(unittest.TestCase):
         with open(os.path.join(base, "app", "services", "bot_user.py"), encoding="utf-8") as f:
             bu_src = f.read()
         self.assertIn("scan_if_due", bu_src)
+        from app.services import request_auto_arrive as RA
+        self.assertEqual(RA.logger.name, "uvicorn", "日志必须挂 uvicorn logger，否则后台巡检日志会被静默吞掉")
         # 管理端「接单」动作沿用现有状态服务，自动入库走同一通知链路
         with open(os.path.join(base, "app", "services", "request_auto_arrive.py"),
                   encoding="utf-8") as f:

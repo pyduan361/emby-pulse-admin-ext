@@ -14,7 +14,8 @@ from app.core.config import cfg
 from app.core.database import query_db
 from app.services import bot_user as BU
 
-logger = logging.getLogger(__name__)
+# 项目日志统一走 uvicorn logger（root 未配置 handler，用 __name__ 会静默丢日志）
+logger = logging.getLogger("uvicorn")
 
 _STARTED = [False]
 _START_LOCK = threading.Lock()
