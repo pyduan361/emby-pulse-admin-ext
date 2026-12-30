@@ -803,36 +803,138 @@ def disable_weak_password(user_id: str, username: str = "", dead_at: str = "",
     return {"disabled": True, "already": already, "name": username}
 
 
-def delete_user(key: str, which=None) -> dict:
-    w, user = _whom(key, which)
-    uid = user["Id"]
-    if (user.get("Policy") or {}).get("IsAdministrator"):
-        raise OpError("拒绝删除管理员账号")
+def _delete_targets(key: str, q=None):
+    """解析删号目标：返回 (账号名, [(which, user)])。
 
-    targets = [(w, user)] + (_siblings(user, exclude=w) if which is None else [])
+    删号必须两台 Emby 一起删（需求）：优先按面板映射（emby_user_links 的
+    emby1_id / emby2_id）逐台核对账号，映射缺失时再按用户名在每台精确定位。
+    不依赖「上一台还查不查得到这个 uid」—— 上一次只删了一台就失败时，
+    已删那台查不到 uid，重试必须靠映射 / 用户名把另一台删干净。
+    """
+    key = str(key or "").strip()
+    if not key:
+        raise OpError("请提供用户名")
+    _q = q or query_db
+    link = None
+    try:
+        from app.core import emby_multi as _em
+        link = _em.link_row_by_uid(key, q=_q) or _em.link_row(key, q=_q)
+    except Exception:
+        link = None
+    link_name = str((link or {}).get("name") or "").strip()
+    ids = {1: str((link or {}).get("emby1_id") or "").strip(),
+           2: str((link or {}).get("emby2_id") or "").strip()}
+
+    targets = []
+    unreachable = []
+    for w in _instances():
+        try:
+            users = list_emby_users(force=True, which=w)
+        except OpError as e:
+            unreachable.append(f"{_which_label(w)}: {e}")
+            continue
+        found = None
+        want_id = ids.get(w, "")
+        if want_id:
+            for u in users:
+                if str(u.get("Id") or "") == want_id:
+                    found = u
+                    break
+        if found is None and link_name:
+            for u in users:
+                if _norm(u.get("Name")) == _norm(link_name):
+                    found = u
+                    break
+        if found is None:
+            # 入参本身可能就是指这台上的 uid / 精确用户名
+            for u in users:
+                if str(u.get("Id") or "") == key:
+                    found = u
+                    break
+                if not link_name and _norm(u.get("Name")) == _norm(key):
+                    found = u
+                    break
+        if found is not None:
+            targets.append((w, found))
+
+    if unreachable:
+        raise OpError("Emby 暂时无法连接，为避免只删一台留下孤儿账号，本次未删除："
+                      + "；".join(unreachable))
+
+    acct_name = link_name or (str(targets[0][1].get("Name") or "").strip() if targets else "") or key
+
+    if not targets:
+        # 保留旧的唯一模糊匹配（例如管理员只记得部分用户名）
+        w, u = resolve_user_any(key)
+        targets = [(w, u)]
+        for sw, su in _siblings(u, exclude=w):
+            targets.append((sw, su))
+        acct_name = str(u.get("Name") or acct_name)
+    return acct_name, targets
+
+
+def delete_user(key: str, which=None, q=None) -> dict:
+    """删除账号：两台 Emby 上的同名账号必须一起删。
+
+    which 参数仅为兼容旧调用保留，不再按台只删一台 —— 任何入口（网页单删 /
+    批量删除 / Bot 管理命令 / 退群逾期清理）都走这里，保证两台同步删除：
+    - 先确认两台都连得上，任一台连不上就报错不删，避免只删一台留下孤儿账号；
+    - 两台都删成功后，才清理 users_meta / 绑定 / 同名映射；
+    - 某台删除失败时报错并保留映射，下次重试按映射 / 用户名就能把剩下那台删干净。
+    """
+    _q = q or query_db
+    acct_name, targets = _delete_targets(key, q=_q)
+    for _w, _u in targets:
+        if (_u.get("Policy") or {}).get("IsAdministrator"):
+            raise OpError("拒绝删除管理员账号")
+
+    deleted, failed = [], []
     for tw, tu in targets:
-        tuid = tu["Id"]
+        tuid = tu.get("Id")
         try:
             kick_user_sessions(tuid, reason="账号已被删除", which=tw)
         except Exception:
             pass
-        res = _api(tw).delete(f"/Users/{tuid}", timeout=10)
-        if res.status_code not in (200, 204):
-            raise OpError(f"删除失败({_which_label(tw)}) (HTTP {res.status_code})")
-        list_emby_users(force=True, which=tw)
+        sc = 0
+        try:
+            res = _api(tw).delete(f"/Users/{tuid}", timeout=10)
+            sc = int(getattr(res, "status_code", 0) or 0)
+        except Exception:
+            sc = 0
+        if sc in (200, 204, 404):
+            deleted.append((tw, tu))
+            try:
+                list_emby_users(force=True, which=tw)
+            except Exception:
+                pass
+        else:
+            failed.append(f"{_which_label(tw)}(HTTP {sc or 'ERR'})")
 
-    try:
-        from app.core import personal as _pm
-        _pm.purge_rows(_canon_uid(user), extra=[t[1].get("Id") for t in targets] + [user.get("Id")], q=query_db)
-    except Exception:
-        query_db("DELETE FROM users_meta WHERE user_id = ?", (_canon_uid(user),))
+    if failed:
+        done_txt = "、".join(_which_label(w) for w, _ in deleted)
+        raise OpError(
+            "删除失败：" + "、".join(failed)
+            + (f"；已删：{done_txt}，另一台待重试" if done_txt else "")
+            + "。映射已保留，下次重试会继续删剩余那台")
+
+    canon = key
     try:
         from app.core import emby_multi as _em
-        _em._forget_link(str(user.get("Name") or ""), q=query_db)
+        canon = _em.canonical_uid(str(targets[0][1].get("Id") or ""), acct_name, q=_q) or key
+    except Exception:
+        canon = key
+    try:
+        from app.core import personal as _pm
+        _pm.purge_rows(canon, extra=[t[1].get("Id") for t in targets] + [key], q=_q)
+    except Exception:
+        _q("DELETE FROM users_meta WHERE user_id = ?", (canon,))
+    try:
+        from app.core import emby_multi as _em
+        _em._forget_link(acct_name, q=_q)
     except Exception:
         pass
-    audit("delete_user", user.get("Name", key), f"which={w}")
-    return {"name": user.get("Name")}
+    audit("delete_user", acct_name, "which=" + ",".join(str(w) for w, _ in targets))
+    return {"name": acct_name, "deleted": [_which_label(w) for w, _ in targets]}
 
 
 def set_vip(key: str, on: bool, which=None, by: str = "") -> dict:

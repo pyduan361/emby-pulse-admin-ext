@@ -17124,3 +17124,128 @@ class BotPanelConsistencyAndRobustnessTest(unittest.TestCase):
                 os.remove(path)
             except Exception:
                 pass
+
+
+class DualEmbyDeleteTest(unittest.TestCase):
+    """删号必须两台 Emby 一起删：映射兜底、单台不可达不删、失败可重试、批量/单删都走同一规则。"""
+
+    setUp = MultiEmbyMergeTest.setUp
+    tearDown = MultiEmbyMergeTest.tearDown
+    _patch_all = MultiEmbyMergeTest._patch_all
+    _ctx = MultiEmbyMergeTest._ctx
+
+    def _req(self):
+        class Req:
+            session = {"user": {"id": "adm1", "is_admin": True}}
+        return Req()
+
+    def test_delete_user_removes_both_even_when_second_name_differs(self):
+        """追新台用户名与常规台不一致时，靠映射 emby2_id 也能两台一起删掉。"""
+        from app.services import admin_ops as AO
+        from app.core import emby_multi as em
+        self.emby.add(1, "alice", uid="e1_alice")
+        self.emby.add(2, "alice_tx", uid="e2_alice")
+        with self._ctx():
+            em._save_link("alice", emby1_id="e1_alice", emby2_id="e2_alice",
+                          primary_id="e1_alice", q=self.db.q)
+            out = AO.delete_user("e1_alice", q=self.db.q)
+        self.assertEqual(self.emby.users[1], {})
+        self.assertEqual(self.emby.users[2], {}, "映射里登记的追新账号也必须删")
+        self.assertIsNone(self.db.link("alice"))
+        self.assertEqual(out["name"], "alice")
+        self.assertEqual(len(out["deleted"]), 2)
+
+    def test_delete_user_partial_failure_keeps_link_and_retry_finishes(self):
+        """一台删失败：保留映射与面板数据，重试时入口 uid 在已删那台已不存在也能补删另一台。"""
+        from app.services import admin_ops as AO
+        from app.core import emby_multi as em
+        from app.core import media_adapter as MA
+        self.emby.add(1, "alice", uid="e1_alice")
+        self.emby.add(2, "alice", uid="e2_alice")
+        self.db.conn.execute(
+            "INSERT INTO users_meta (user_id, expire_date, created_at) VALUES ('e1_alice', NULL, '2026-01-01')")
+        self.db.conn.commit()
+        with self._ctx():
+            em._save_link("alice", emby1_id="e1_alice", emby2_id="e2_alice",
+                          primary_id="e1_alice", q=self.db.q)
+            with mock.patch.object(MA.media_api2, "delete", return_value=mock.Mock(status_code=500)):
+                with self.assertRaises(AO.OpError) as cm:
+                    AO.delete_user("e1_alice", q=self.db.q)
+            self.assertIn("删除失败", str(cm.exception))
+            self.assertIsNone(self.emby.find(1, "alice"))
+            self.assertIsNotNone(self.emby.find(2, "alice"), "失败那台保留")
+            self.assertIsNotNone(self.db.link("alice"), "映射必须保留以便重试补删")
+            self.assertIsNotNone(self.db.conn.execute(
+                "SELECT * FROM users_meta WHERE user_id='e1_alice'").fetchone())
+            # 重试：常规台按 uid 已查不到，仍要能通过映射把追新台删干净
+            out = AO.delete_user("e1_alice", q=self.db.q)
+        self.assertIsNone(self.emby.find(2, "alice"))
+        self.assertIsNone(self.db.link("alice"))
+        self.assertIsNone(self.db.conn.execute(
+            "SELECT * FROM users_meta WHERE user_id='e1_alice'").fetchone())
+        self.assertEqual(out["name"], "alice")
+
+    def test_delete_user_aborts_when_one_instance_unreachable(self):
+        """任一台连不上就整单不删，绝不只删一台留下孤儿账号。"""
+        from app.services import admin_ops as AO
+        from app.core import emby_multi as em
+        from app.core import media_adapter as MA
+        self.emby.add(1, "alice", uid="e1_alice")
+        self.emby.add(2, "alice", uid="e2_alice")
+        with self._ctx():
+            em._save_link("alice", emby1_id="e1_alice", emby2_id="e2_alice",
+                          primary_id="e1_alice", q=self.db.q)
+            with mock.patch.object(MA.media_api2, "get", side_effect=RuntimeError("timeout")):
+                with self.assertRaises(AO.OpError):
+                    AO.delete_user("alice", q=self.db.q)
+        self.assertIsNotNone(self.emby.find(1, "alice"), "另一台连不上时常规台也不能先删")
+        self.assertIsNotNone(self.emby.find(2, "alice"))
+        self.assertIsNotNone(self.db.link("alice"))
+
+    def test_web_manage_delete_removes_both_and_cleans(self):
+        from app.routers import users as U
+        from app.core import emby_multi as em
+        self.emby.add(1, "alice", uid="e1_alice")
+        self.emby.add(2, "alice", uid="e2_alice")
+        with self._ctx():
+            em._save_link("alice", emby1_id="e1_alice", emby2_id="e2_alice",
+                          primary_id="e1_alice", q=self.db.q)
+            out = U.api_manage_user_delete("e1_alice", self._req())
+        self.assertEqual(out["status"], "success", out)
+        self.assertEqual(self.emby.users[1], {})
+        self.assertEqual(self.emby.users[2], {})
+        self.assertIsNone(self.db.link("alice"))
+
+    def test_batch_delete_ignores_single_instance_scope(self):
+        """批量删除即便带了按台参数（which=1），也必须两台一起删。"""
+        from app.routers import users as U
+        from app.core import emby_multi as em
+        self.emby.add(1, "alice", uid="e1_alice")
+        self.emby.add(2, "alice", uid="e2_alice")
+        self.db.conn.execute(
+            "INSERT INTO users_meta (user_id, expire_date, created_at) VALUES ('e1_alice', NULL, '2026-01-01')")
+        self.db.conn.commit()
+        with self._ctx():
+            em._save_link("alice", emby1_id="e1_alice", emby2_id="e2_alice",
+                          primary_id="e1_alice", q=self.db.q)
+            out = U._run_batch_sync(
+                U.BatchActionModelLocal(user_ids=["e1_alice"], action="delete", which=1), None)
+        self.assertEqual(out["status"], "success", out)
+        self.assertEqual(self.emby.users[1], {})
+        self.assertEqual(self.emby.users[2], {}, "按台参数不得让删号只删一台")
+        self.assertIsNone(self.db.link("alice"))
+
+    def test_batch_delete_partial_failure_keeps_link(self):
+        from app.routers import users as U
+        from app.core import emby_multi as em
+        from app.core import media_adapter as MA
+        self.emby.add(1, "alice", uid="e1_alice")
+        self.emby.add(2, "alice", uid="e2_alice")
+        with self._ctx():
+            em._save_link("alice", emby1_id="e1_alice", emby2_id="e2_alice",
+                          primary_id="e1_alice", q=self.db.q)
+            with mock.patch.object(MA.media_api2, "delete", return_value=mock.Mock(status_code=503)):
+                out = U._run_batch_sync(
+                    U.BatchActionModelLocal(user_ids=["e1_alice"], action="delete"), None)
+            self.assertEqual(out.get("failed"), 1, out)
+            self.assertIsNotNone(self.db.link("alice"), "有台没删掉时映射必须保留")
