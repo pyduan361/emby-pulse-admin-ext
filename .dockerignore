@@ -33,3 +33,12 @@ generate_all.sh
 
 # 7. 忽略本地的数据库文件 (防止覆盖容器内的数据)
 *.db
+*.db-wal
+*.db-shm
+*.db-journal
+
+# 8. 忽略运行期数据与本地配置目录 (运行时由 volume 挂载)
+#    这两处含数据库/备份/海报缓存/密钥，打进构建上下文会让每次 build 传输数百 MB 并卡死
+data/
+config/
+
