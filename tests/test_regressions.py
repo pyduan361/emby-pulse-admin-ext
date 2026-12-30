@@ -18240,3 +18240,56 @@ class RequestUserCancelTest(unittest.TestCase):
                   "def _req_cancel_ask(", "def _req_cancel_apply(",
                   "req_cancel:", "req_cancel_do:"):
             self.assertIn(k, src)
+
+
+class RequestRejectCustomReasonTest(unittest.TestCase):
+    """Bot 拒绝求片支持「✏️ 自定义理由」：输入文本作为拒绝理由并通知用户。"""
+
+    def test_reject_menu_has_custom_reason_button(self):
+        from app.services import bot_user as BU
+        text, kb = BU._admin_req_reject_menu(101, 2)
+        datas = [b.get("callback_data") for row in kb["inline_keyboard"] for b in row]
+        self.assertIn("a_req_xc:101_2", datas)
+        labels = [b.get("text") for row in kb["inline_keyboard"] for b in row]
+        self.assertTrue(any("自定义理由" in (l or "") for l in labels))
+
+    def test_custom_button_enters_pending_input(self):
+        from app.services import bot_user as BU
+        with mock.patch.object(BU, "_admin_ask") as ask, mock.patch.object(BU, "_pending_clear"):
+            BU._admin_cb("req_xc:101_2", "999", mock.Mock(), "tg")
+        ask.assert_called_once()
+        args, kwargs = ask.call_args
+        self.assertEqual(args[3], "a_reqx")
+        self.assertEqual(str(kwargs.get("tmdb_id")), "101")
+        self.assertEqual(str(kwargs.get("season")), "2") if "season" in kwargs else None
+
+    def test_custom_reason_text_saved_and_sanitized(self):
+        from app.services import bot_user as BU
+        with mock.patch.object(BU, "_admin_req_do") as do:
+            BU._admin_req_reject_custom_flow(
+                "bot", "999", "tg", "  只有<标清>片源 & 暂无蓝光  ", {"tmdb_id": 101, "season": 2})
+        do.assert_called_once()
+        self.assertEqual(do.call_args[0][3], "reject")
+        self.assertEqual(str(do.call_args[0][4]), "101")
+        self.assertEqual(str(do.call_args[0][5]), "2")
+        reason = do.call_args[1].get("reason")
+        self.assertEqual(reason, "只有＜标清＞片源 ＆ 暂无蓝光")
+
+    def test_custom_reason_empty_or_too_long_reasks(self):
+        from app.services import bot_user as BU
+        with mock.patch.object(BU, "_admin_req_do") as do, \
+                mock.patch.object(BU, "_admin_ask") as ask:
+            BU._admin_req_reject_custom_flow("bot", "999", "tg", "   ", {"tmdb_id": 101, "season": 0})
+            BU._admin_req_reject_custom_flow("bot", "999", "tg", "长" * 120, {"tmdb_id": 101, "season": 0})
+        do.assert_not_called()
+        self.assertEqual(ask.call_count, 2)
+        self.assertEqual(ask.call_args_list[0][0][3], "a_reqx")
+
+    def test_pending_dispatch_routes_a_reqx(self):
+        from app.services import bot_user as BU
+        with mock.patch.object(BU, "_admin_req_reject_custom_flow") as flow, \
+                mock.patch.object(BU, "_can_manage", return_value=True), \
+                mock.patch.object(BU, "_pending_get", return_value={"action": "a_reqx", "extra": {"tmdb_id": 101, "season": 0}}):
+            BU.handle_pending("自定义理由", "999", "tg", "bot")
+        flow.assert_called_once()
+        self.assertEqual(flow.call_args[0][3], "自定义理由")

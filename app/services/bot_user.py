@@ -9184,8 +9184,28 @@ def _admin_req_reject_menu(tmdb_id, season) -> tuple:
     rows = []
     for i, why in enumerate(_REQ_REJECT_REASONS):
         rows.append([_btn(why, f"a_req_x:{tmdb_id}_{season}_{i}")])
+    rows.append([_btn("✏️ 自定义理由", f"a_req_xc:{tmdb_id}_{season}")])
     rows.append([_btn("♻️ 返回列表", "p_a_req")])
     return text, {"inline_keyboard": rows}
+
+
+def _admin_req_reject_custom_flow(bot, cid, platform, text, extra):
+    """管理员点「✏️ 自定义理由」后输入的文本 → 作为拒绝理由写进工单备注并通知用户。"""
+    raw = " ".join(str(text or "").split()).strip()
+    tid = str((extra or {}).get("tmdb_id") or "0")
+    sea = str((extra or {}).get("season") or "0")
+    if not raw:
+        return _admin_ask(bot, cid, platform, "a_reqx",
+                          "理由不能为空，请重新输入要写进工单并通知用户的拒绝理由。",
+                          tmdb_id=tid, season=sea)
+    if len(raw) > 100:
+        return _admin_ask(bot, cid, platform, "a_reqx",
+                          "理由最多 100 字，请缩短后重新输入。",
+                          tmdb_id=tid, season=sea)
+    # 避免自定义文本里的 HTML 特殊字符破坏 Telegram 消息与管理员卡片解析
+    for a, b in (("<", "＜"), (">", "＞"), ("&", "＆")):
+        raw = raw.replace(a, b)
+    _admin_req_do(bot, cid, platform, "reject", tid, sea, reason=raw)
 
 
 def _admin_req_do(bot, cid, platform, mode: str, tmdb_id, season, reason=None, back: str = "list"):
@@ -10524,6 +10544,8 @@ def handle_pending(text, cid, platform, bot) -> bool:
                 _admin_price_flow(bot, cid, platform, text, (st.get("extra") or {}).get("kind"))
             elif action == "a_reqedit":
                 _admin_req_edit_flow(bot, cid, platform, text, st.get("extra") or {})
+            elif action == "a_reqx":
+                _admin_req_reject_custom_flow(bot, cid, platform, text, st.get("extra") or {})
             else:
                 return False
         else:
@@ -10867,6 +10889,19 @@ def _admin_cb(sub: str, cid, bot, platform="tg"):
         tid, sea = (payload.split("_") + ["0"])[:2]
         _pending_clear(cid)
         _panel_send(bot, cid, platform, _admin_req_reject_menu(tid, sea))
+    elif sub.startswith("req_xc:"):
+        payload = sub.split(":", 1)[1]
+        bits = payload.split("_")
+        tid = bits[0] if bits else "0"
+        sea = bits[1] if len(bits) > 1 else "0"
+        _admin_ask(
+            bot, cid, platform, "a_reqx",
+            "✏️ <b>自定义拒绝理由</b>\n\n"
+            "直接回复要写进工单备注并通知用户的理由（最多 100 字）。\n"
+            "例：<code>只有标清片源，暂不上片</code>\n\n"
+            "发送 /cancel 可取消。",
+            tmdb_id=tid, season=sea,
+        )
     elif sub.startswith("req_x:"):
         payload = sub.split(":", 1)[1]
         bits = payload.split("_")
