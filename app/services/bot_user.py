@@ -4786,8 +4786,78 @@ def _lib_has_title(title: str, year: str = "") -> dict:
         return {
             "name": name, "year": iy or "",
             "kind": "series" if it.get("Type") == "Series" else "movie",
+            "tmdb": str(((it.get("ProviderIds") or {}).get("Tmdb")) or ""),
         }
     return {}
+
+
+def _emby_key(which: int = 1) -> str:
+    try:
+        return str(_emby_headers(2 if int(which) == 2 else 1).get("X-Emby-Token") or "")
+    except Exception:
+        return ""
+
+
+def _lib_series_seasons(tmdb="", title: str = "", year: str = "") -> set:
+    """片库（两台合并）里该剧已有哪几季。
+
+    先按 TMDB id 精确查；查不到且给了片名，再按「同名 + 年份±1」兜底。
+    用于求片按季匹配：已有的季不再拦或直接标 ✅，缺的季放行让用户选。
+    """
+    tid = str(tmdb or "").strip()
+    tlabel = _norm_name(title)
+    try:
+        ty = int(str(year or "")[:4])
+    except Exception:
+        ty = 0
+    got = set()
+    for w in (1, 2):
+        host = _emby_base(w)
+        key = _emby_key(w)
+        if not host or not key:
+            continue
+        if not tid.isdigit() and not tlabel:
+            continue
+        try:
+            params = {"Recursive": "true", "IncludeItemTypes": "Series", "Limit": 5,
+                      "Fields": "ProviderIds,ProductionYear", "api_key": key}
+            if tid.isdigit():
+                params["AnyProviderIdEquals"] = f"tmdb.{tid}"
+            else:
+                params["SearchTerm"] = title
+            r = requests.get(f"{host}/emby/Items", params=params, timeout=8)
+            items = (r.json() or {}).get("Items") or []
+            item = None
+            for it in items:
+                if str(it.get("Type") or "") != "Series":
+                    continue
+                if not tid.isdigit():
+                    if _norm_name(it.get("Name")) != tlabel:
+                        continue
+                    try:
+                        iy = int(it.get("ProductionYear") or 0)
+                    except Exception:
+                        iy = 0
+                    if ty and iy and abs(iy - ty) > 1:
+                        continue
+                item = it
+                break
+            if not item:
+                continue
+            rr = requests.get(f"{host}/emby/Shows/{item.get('Id')}/Seasons",
+                              params={"api_key": key}, timeout=8)
+            if getattr(rr, "status_code", 0) != 200:
+                continue
+            for s in ((rr.json() or {}).get("Items") or []):
+                try:
+                    n = int(s.get("IndexNumber") or 0)
+                except Exception:
+                    n = 0
+                if n > 0:
+                    got.add(n)
+        except Exception as e:
+            logger.warning(f"[求片] 查片库季数失败 which={w} tmdb={tid} title={title!r}: {e}")
+    return got
 
 
 # 搜出来的候选先缓存，点按钮时按序号取（callback_data 只塞一个数字，避开 64 字节上限）
@@ -4795,10 +4865,207 @@ _REQ_CAND = {}
 _REQ_CAND_TTL = 600
 
 
-def _tmdb_search(name: str, limit: int = 5, year: str = "") -> list:
-    """用 Emby 服务端的 TMDB 元数据提供方做远程搜索，拿真实 TMDB id。
+def _tmdb_api_key() -> str:
+    return str(cfg.get("tmdb_api_key") or "").strip()
 
-    不依赖面板里的 tmdb_api_key —— Emby 自身配了 TMDB provider，
+
+def _tmdb_get(path: str, params=None, timeout: float = 5.0):
+    """调 TMDB v3 接口。启动时已装 DoH 解析补丁，能正常连上 api.themoviedb.org。
+
+    失败返回 None（调用方降级用 Emby RemoteSearch）。
+    """
+    key = _tmdb_api_key()
+    if not key:
+        return None
+    q = {"api_key": key, "language": "zh-CN"}
+    q.update(params or {})
+    kw = {"params": q, "timeout": timeout}
+    proxy = str(cfg.get("proxy_url") or "").strip()
+    if proxy:
+        kw["proxies"] = {"http": proxy, "https": proxy}
+    try:
+        r = requests.get(f"https://api.themoviedb.org/3{path}", **kw)
+        if getattr(r, "status_code", 0) == 200:
+            return r.json() or {}
+    except Exception as e:
+        logger.warning(f"[求片] TMDB 接口失败 {path}: {e}")
+    return None
+
+
+_TMDB_ALT_CACHE = {}
+
+
+def _tmdb_alt_titles(tmdb, kind) -> list:
+    """TMDB 别名（如 Slow Horses 的 CN 别名「流人」），缓存 6 小时。"""
+    try:
+        tid = int(str(tmdb or "").strip())
+    except Exception:
+        return []
+    if tid <= 0:
+        return []
+    ck = ("tv" if kind == "tv" else "movie", tid)
+    hit = _TMDB_ALT_CACHE.get(ck)
+    if hit and time.time() - hit[0] < 6 * 3600:
+        return hit[1]
+    path = f"/{'tv' if kind == 'tv' else 'movie'}/{tid}/alternative_titles"
+    data = _tmdb_get(path, timeout=4.0) or {}
+    raw = data.get("results") if kind == "tv" else data.get("titles")
+    names = []
+    for x in (raw or []):
+        t = str((x or {}).get("title") or "").strip()
+        if t and t not in names:
+            names.append(t)
+    names = names[:20]
+    _TMDB_ALT_CACHE[ck] = (time.time(), names)
+    return names
+
+
+_CN_DIGITS = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4,
+              "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
+
+
+def _cn_num(s) -> int:
+    s = str(s or "").strip()
+    if s.isdigit():
+        return int(s)
+    if not s:
+        return 0
+    if s in _CN_DIGITS:
+        return _CN_DIGITS[s]
+    if len(s) == 2 and s[0] == "十":
+        return 10 + _CN_DIGITS.get(s[1], 0)
+    if len(s) == 2 and s[1] == "十":
+        return _CN_DIGITS.get(s[0], 0) * 10
+    if len(s) == 3 and s[1] == "十":
+        return _CN_DIGITS.get(s[0], 0) * 10 + _CN_DIGITS.get(s[2], 0)
+    return 0
+
+
+_SEASON_TAIL_RE = re.compile(
+    r"[\s·\-_]*("
+    r"第\s*([0-9]{1,2}|[零〇一二两三四五六七八九十]{1,3})\s*季"
+    r"|season\s*([0-9]{1,2})"
+    r"|s\s*([0-9]{1,2})"
+    r")\s*$", re.I)
+
+
+def _parse_season_query(title: str) -> tuple:
+    """拆出片名末尾的季号：「流人 第二季」「流人 第5季」「流人 S5」→ ("流人", 5)。
+
+    没写季、或拆完片名太短 → 原样返回 (title, 0)。
+    """
+    raw = str(title or "").strip()
+    m = _SEASON_TAIL_RE.search(raw)
+    if not m:
+        return raw, 0
+    num = m.group(2) or m.group(3) or m.group(4) or ""
+    sea = _cn_num(num)
+    base = raw[:m.start()].strip(" ·-_")
+    if sea <= 0 or sea > 30 or len(base) < 2:
+        return raw, 0
+    return base, sea
+
+
+def _tmdb_api_search(name: str, year: str = "", limit: int = 5):
+    """TMDB 官方搜索（zh-CN）：片名/别名精确匹配 + 年份 + 热度排序。
+
+    返回 None 表示接口不可用（调用方降级用 Emby RemoteSearch）。
+    片名对不上时查别名（TMDB 里 Slow Horses 的 CN 别名是「流人」），
+    这样用户搜中文名也能精确命中剧集本体，而不是被同名老电影截胡。
+    """
+    if not _tmdb_api_key() or not name:
+        return None
+    qn = _norm_name(name)
+    cands = []
+    ok = 0
+    for path, kind in (("/search/movie", "movie"), ("/search/tv", "tv")):
+        data = _tmdb_get(path, {"query": name, "include_adult": "false", "page": 1}, timeout=5.0)
+        if data is None:
+            continue
+        ok += 1
+        for it in ((data.get("results") or [])[:20]):
+            it = it or {}
+            tid = str(it.get("id") or "").strip()
+            if not tid.isdigit():
+                continue
+            if kind == "tv":
+                ttl = str(it.get("name") or it.get("original_name") or "").strip()
+                y = str(it.get("first_air_date") or "")[:4]
+            else:
+                ttl = str(it.get("title") or it.get("original_title") or "").strip()
+                y = str(it.get("release_date") or "")[:4]
+            if not ttl:
+                continue
+            poster = str(it.get("poster_path") or "").strip()
+            cands.append({
+                "tmdb": tid, "title": ttl, "year": y, "kind": kind,
+                "image": (f"https://image.tmdb.org/t/p/w500{poster}" if poster else ""),
+                "overview": str(it.get("overview") or "")[:90],
+                "popularity": float(it.get("popularity") or 0),
+                "_exact": _norm_name(ttl) == qn,
+                "_alt": "",
+            })
+    if not ok:
+        return None
+    todo, tv_n, mv_n = [], 0, 0
+    for c in cands:
+        if c["_exact"]:
+            continue
+        if c["kind"] == "tv" and tv_n < 12:
+            tv_n += 1
+            todo.append(c)
+        elif c["kind"] == "movie" and mv_n < 8:
+            mv_n += 1
+            todo.append(c)
+    if todo:
+        try:
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=8) as ex:
+                alt_lists = list(ex.map(
+                    lambda c: _tmdb_alt_titles(c["tmdb"], c["kind"]), todo))
+        except Exception:
+            alt_lists = [[] for _ in todo]
+        for c, names in zip(todo, alt_lists):
+            for a in names:
+                if _norm_name(a) == qn:
+                    c["_exact"] = True
+                    c["_alt"] = a
+                    break
+    cands.sort(key=lambda x: (
+        0 if x["_exact"] else 1,
+        0 if (year and x["year"] == year) else 1,
+        -(x.get("popularity") or 0),
+        -int(x["year"] or 0),
+    ))
+    seen, out = set(), []
+    for c in cands:
+        k = (c["kind"], c["tmdb"])
+        if k in seen:
+            continue
+        seen.add(k)
+        alt = c.pop("_alt", "")
+        if alt and _norm_name(c["title"]) != qn:
+            c["title"] = alt
+        c.pop("popularity", None)
+        out.append(c)
+    return out[:max(int(limit or 5), 5)]
+
+
+def _tmdb_search(name: str, limit: int = 5, year: str = "") -> list:
+    """求片候选搜索：优先 TMDB 官方接口（带别名/热度），不可用时降级 Emby RemoteSearch。"""
+    try:
+        items = _tmdb_api_search(name, year=year, limit=limit)
+    except Exception as e:
+        logger.warning(f"[求片] TMDB API 搜索异常，降级 Emby 搜索: {e}")
+        items = None
+    if items:
+        return items[:limit]
+    return _tmdb_search_emby(name, limit=limit, year=year)
+
+
+def _tmdb_search_emby(name: str, limit: int = 5, year: str = "") -> list:
+    """降级方案：用 Emby 服务端的 TMDB 元数据提供方做远程搜索，拿真实 TMDB id。
+
     `/Items/RemoteSearch/Movie|Series` 返回的 ProviderIds.Tmdb 就是真实 id。
     """
     host = _emby_base().rstrip("/")
@@ -4869,10 +5136,26 @@ def _ensure_request_search_providers():
 
 
 def _prov_library(query, year, limit, ctx):
-    """Emby 库内精确命中：先于求片，直接告诉用户库里已有。"""
+    """Emby 库内精确命中：先于求片，直接告诉用户库里已有。
+
+    剧集按季判定：要的那季（或整部剧还有季）没入库时不算命中，继续走 TMDB 搜剧选季。
+    """
     hit = _lib_has_title(query, year)
     if not hit:
         return {"status": "empty", "items": []}
+    if hit.get("kind") == "series":
+        try:
+            season = int((ctx or {}).get("season") or 0)
+        except Exception:
+            season = 0
+        have = _lib_series_seasons("", hit.get("name") or query, hit.get("year") or year)
+        if season > 0:
+            if have and season not in have:
+                return {"status": "empty", "items": []}
+        elif have:
+            td = _tmdb_tv_seasons(hit.get("tmdb") or "")
+            if td and not set(td) <= have:
+                return {"status": "empty", "items": []}
     return {
         "status": "hit",
         "items": [{
@@ -5065,6 +5348,8 @@ def handle_request_intent(text: str, cid, platform, bot) -> bool:
             return True
         query = parsed.get("query") or ""
         year = parsed.get("year") or ""
+        # 「流人 第二季 / 流人 S5」→ 片名「流人」+ 目标季号 5（按对应季匹配求片）
+        query, want_season = _parse_season_query(query)
         b = get_binding(cid)
         if not b:
             if parsed.get("plain"):
@@ -5079,7 +5364,7 @@ def handle_request_intent(text: str, cid, platform, bot) -> bool:
             return True
 
         _ensure_request_search_providers()
-        res = request_search.search_request(query, year=year)
+        res = request_search.search_request(query, year=year, ctx={"season": want_season})
         status = res.get("status")
         if status == "terminal":
             _say(bot, cid, _request_intent_library_text(res), platform, _req_kb(cid))
@@ -5112,7 +5397,7 @@ def handle_request_intent(text: str, cid, platform, bot) -> bool:
                 _say(bot, cid, _request_intent_duplicate_text(it0, inf0), platform, _req_kb(cid))
                 return True
 
-        _REQ_CAND[str(cid)] = {"at": time.time(), "items": items}
+        _REQ_CAND[str(cid)] = {"at": time.time(), "items": items, "season": want_season}
         payload = _request_intent_result_text(parsed, res, dup_map)
         _say(bot, cid, payload[0], platform, payload[1])
         return True
@@ -5355,7 +5640,8 @@ def _submit_request(bot, cid, platform, title, kind="movie"):
         logger.warning(f"[求片] 拦截违规搜索词 category={vres.get('category')} user={b['user_id']}")
         return _say(bot, cid, _req_policy_block_message(), platform, _req_block_kb())
 
-    # 「片名 2024」这种写法，把年份拆出来当排序权重
+    # 「流人 第2季 / S2」拆出目标季号；「片名 2024」这种写法把年份拆出来当排序权重
+    title, want_season = _parse_season_query(title)
     want_year = ""
     m = re.search(r"\s((?:19|20)\d{2})$", title)
     if m:
@@ -5384,7 +5670,7 @@ def _submit_request(bot, cid, platform, title, kind="movie"):
             {"inline_keyboard": [[_btn("🔁 重新搜索", "p_req_new"), _btn("♻️ 返回主菜单", "p_home")]]},
         )
 
-    _REQ_CAND[str(cid)] = {"at": time.time(), "items": items}
+    _REQ_CAND[str(cid)] = {"at": time.time(), "items": items, "season": want_season}
     _panel_send(bot, cid, platform, _req_candidates(title, items, filtered_n))
 
 
@@ -5409,8 +5695,73 @@ def _req_candidates(name, items, filtered_n: int = 0) -> tuple:
     return "\n".join(lines), {"inline_keyboard": rows}
 
 
+def _req_cand_index(cid, tmdb) -> int:
+    """从候选缓存里按 TMDB id 找回序号（给季选择按钮拼回调）。"""
+    st = _REQ_CAND.get(str(cid)) or {}
+    for i, it in enumerate(st.get("items") or []):
+        if str((it or {}).get("tmdb") or "") == str(tmdb):
+            return i
+    return -1
+
+
+def _ask_tv_season(bot, cid, platform, item, idx: int = -1, note: str = ""):
+    """剧集选季页：列出总季数 + 片库已有/尚缺，季按钮点一下直接求那一季。
+
+    片库已有的季标 ✅（点了会被按季查重拦下）；只有整部剧都不在片库时才给「全季」按钮。
+    仍然兼容回数字选季（pending=req_season）。
+    """
+    item = item or {}
+    tid = str(item.get("tmdb") or "").strip()
+    title = str(item.get("title") or "").strip()
+    year = str(item.get("year") or "")
+    seas = _tmdb_tv_seasons(tid)
+    have = _lib_series_seasons(tid, title, year)
+    if idx is None or int(idx) < 0:
+        idx = _req_cand_index(cid, tid)
+    missing = [s for s in seas if s not in have]
+    lines = []
+    if note:
+        lines += [note, ""]
+    lines.append(f"📺 <b>{_e(title)}</b>{f'（{_e(year)}）' if year else ''}")
+    if seas:
+        lines.append(f"共 {len(seas)} 季：{_season_span_text(seas)}")
+    else:
+        lines.append("季数暂未取到，可直接回季号数字（<code>1</code> / <code>2</code> …）。")
+    if have:
+        lines.append(f"片库已有：{_season_span_text(sorted(have))}")
+        if missing:
+            lines.append(f"尚缺：{_season_span_text(missing)}")
+    if seas and have and not missing:
+        lines += ["", "这部剧各季片库都有了，无需再求。"]
+    else:
+        lines += ["", "选择要哪一季：点下方按钮（对应季直接下单），或直接回季号数字"
+                      + ("；全季回 <code>0</code>。" if not have else "。")]
+    rows = []
+    if seas and idx is not None and int(idx) >= 0:
+        row = []
+        for s in seas:
+            mark = " ✅" if s in have else ""
+            row.append(_btn(f"第{s}季{mark}", f"p_req_s:{int(idx)}:{s}"))
+            if len(row) == 3:
+                rows.append(row)
+                row = []
+        if row:
+            rows.append(row)
+        if not have:
+            rows.append([_btn("📚 全季（全部 %d 季）" % len(seas), f"p_req_s:{int(idx)}:0")])
+    elif idx is not None and int(idx) >= 0 and not have:
+        rows.append([_btn("📚 全季", f"p_req_s:{int(idx)}:0")])
+    rows.extend(_ask_kb().get("inline_keyboard") or [])
+    mid = _say_page(bot, cid, platform, "\n".join(lines), {"inline_keyboard": rows})
+    extra = {"tmdb": tid, "title": title, "year": year,
+             "image": item.get("image", ""), "seasons": seas, "idx": idx}
+    if mid:
+        extra["page_mid"] = mid
+    _pending_set(cid, "req_season", **extra)
+
+
 def _req_pick(bot, cid, platform, idx: int):
-    """用户点了某条 TMDB 候选。剧集要先问季数。"""
+    """用户点了某条 TMDB 候选。剧集先按季匹配选季；搜索词写明季号时直接求那一季。"""
     st = _REQ_CAND.get(str(cid))
     if not st or time.time() - st.get("at", 0) > _REQ_CAND_TTL:
         return _say(
@@ -5423,65 +5774,66 @@ def _req_pick(bot, cid, platform, idx: int):
 
     item = items[idx]
     if item.get("kind") == "tv":
-        year = item.get("year") or ""
-        _seas = _tmdb_tv_seasons(item.get("tmdb"))
-        if _seas:
-            _ask_txt = (
-                f"这部剧共 {len(_seas)} 季（{_season_span_text(_seas)}）。\n\n"
-                "只求其中一季：回季号数字 <code>1</code> / <code>2</code> / …\n"
-                "全季都要：回 <code>0</code>。"
-            )
-        else:
-            _ask_txt = (
-                "要哪一季？回数字 <code>1</code> / <code>2</code> / …，"
-                "只求那一季；全季都要回 <code>0</code>。"
-            )
-        mid = _say_page(
-            bot, cid, platform,
-            f"📺 <b>{_e(item['title'])}</b>{f'（{year}）' if year else ''}\n\n" + _ask_txt,
-            _ask_kb(),
+        preset = 0
+        try:
+            preset = int(st.get("season") or 0)
+        except Exception:
+            preset = 0
+        if preset > 0:
+            _seas = _tmdb_tv_seasons(item.get("tmdb"))
+            if not _seas or preset in _seas:
+                return _submit_tmdb(bot, cid, platform, item, preset, idx=idx)
+        return _ask_tv_season(bot, cid, platform, item, idx)
+    _submit_tmdb(bot, cid, platform, item, 0, idx=idx)
+
+
+def _req_season_pick(bot, cid, platform, idx: int, season: int):
+    """季按钮回调：p_req_s:{候选序号}:{季号}，0=全季。"""
+    st = _REQ_CAND.get(str(cid))
+    if not st or time.time() - st.get("at", 0) > _REQ_CAND_TTL:
+        return _say(
+            bot, cid, "⏳ 这版候选过期了，重新搜一次片名。", platform,
+            {"inline_keyboard": [[_btn("🔁 重新搜索", "p_req_new"), _btn("♻️ 返回主菜单", "p_home")]]},
         )
-        extra = {"tmdb": item["tmdb"], "title": item["title"],
-                 "year": item.get("year", ""), "image": item.get("image", ""),
-                 "seasons": _seas}
-        if mid:
-            extra["page_mid"] = mid
-        _pending_set(cid, "req_season", **extra)
-        return
-    _submit_tmdb(bot, cid, platform, item, 0)
+    items = st.get("items") or []
+    if not (0 <= idx < len(items)):
+        return _say(bot, cid, "❌ 选项无效，重新搜一次。", platform, _req_kb(cid))
+    item = items[idx]
+    if item.get("kind") != "tv":
+        return _submit_tmdb(bot, cid, platform, item, 0, idx=idx)
+    _submit_tmdb(bot, cid, platform, item, int(season or 0), idx=idx)
 
 
 def _flow_req_season(bot, cid, platform, text, extra):
     raw = (text or "").strip()
-    if not re.fullmatch(r"\d{1,2}", raw) or int(raw) > 30:
-        data = {k: v for k, v in (extra or {}).items() if k != "page_mid"}
-        _seas_opt = (extra or {}).get("seasons") or []
-        _ask_txt = (
-            f"🔢 请回数字：只求哪一季（{_season_span_text(_seas_opt)}）；"
-            "全季都要回 <code>0</code>。"
-            if _seas_opt else
-            "🔢 请回数字：第几季（<code>1</code> / <code>2</code> …），全季都要回 <code>0</code>。"
-        )
-        mid = _say_page(
-            bot, cid, platform,
-            _ask_txt,
-            _ask_kb(),
-        )
+    extra = extra or {}
+    _seas_opt = extra.get("seasons") or []
+    valid = bool(re.fullmatch(r"\d{1,2}", raw)) and int(raw) <= 30
+    if valid and _seas_opt and int(raw) > 0 and int(raw) not in _seas_opt:
+        valid = False
+    item = {
+        "tmdb": extra.get("tmdb"),
+        "title": extra.get("title"),
+        "year": extra.get("year", ""),
+        "image": extra.get("image", ""),
+        "kind": "tv",
+    }
+    if not valid:
+        if _seas_opt:
+            note = (f"❌ 该剧没有第 {raw} 季，请重新选择。"
+                    if re.fullmatch(r"\d{1,2}", raw or "") else "")
+            return _ask_tv_season(bot, cid, platform, item, extra.get("idx", -1), note=note)
+        data = {k: v for k, v in extra.items() if k != "page_mid"}
+        _ask_txt = "🔢 请回数字：第几季（<code>1</code> / <code>2</code> …），全季都要回 <code>0</code>。"
+        mid = _say_page(bot, cid, platform, _ask_txt, _ask_kb())
         if mid:
             data["page_mid"] = mid
         _pending_set(cid, "req_season", **data)
         return
-    item = {
-        "tmdb": (extra or {}).get("tmdb"),
-        "title": (extra or {}).get("title"),
-        "year": (extra or {}).get("year", ""),
-        "image": (extra or {}).get("image", ""),
-        "kind": "tv",
-    }
-    _submit_tmdb(bot, cid, platform, item, int(raw))
+    _submit_tmdb(bot, cid, platform, item, int(raw), idx=extra.get("idx", -1))
 
 
-def _submit_tmdb(bot, cid, platform, item, season: int = 0):
+def _submit_tmdb(bot, cid, platform, item, season: int = 0, idx: int = -1):
     """落到真实 TMDB id 上建单。库里已有就回绝。"""
     b = get_binding(cid)
     if not b:
@@ -5501,19 +5853,59 @@ def _submit_tmdb(bot, cid, platform, item, season: int = 0):
         logger.warning(f"[求片] 拦截违规建单 category={vres.get('category')} user={b['user_id']} tmdb={tid}")
         return _say(bot, cid, _req_policy_block_message(), platform, _req_block_kb())
 
-    # ① 库里已有 → 直接回绝（先按 TMDB id 精确查，再按片名兜底）
-    lib = _lib_has_tmdb(tid) or _lib_has_title(title, year)
-    if lib:
-        nm = lib.get("name") or title
-        y = lib.get("year") or ""
-        icon = "📺" if lib.get("kind") == "series" else "🎬"
-        return _say(
-            bot, cid,
-            "🚫 <b>库里已经有了，不接这个求片</b>\n\n"
-            f"{icon} <b>{_e(str(nm))}</b>{f'（{y}）' if y else ''}\n\n"
-            "在 Emby 里搜索片名就能看，不用求。",
-            platform, _req_kb(cid),
-        )
+    # ① 库里已有 → 回绝；剧集按季匹配（对应季）：该季已在库才拦，缺的季放行去求
+    if kind == "tv":
+        _sea_list = _tmdb_tv_seasons(tid)
+        _item_slim = {"tmdb": tid, "title": title, "year": year, "kind": "tv",
+                      "image": item.get("image", "")}
+        if season > 0 and _sea_list and season not in _sea_list:
+            return _ask_tv_season(bot, cid, platform, _item_slim, idx,
+                                  note=f"❌ 《{_e(title)}》没有第 {season} 季，请重新选择。")
+        _lib = _lib_has_tmdb(tid)
+        if not _lib:
+            _lh = _lib_has_title(title, year)
+            if _lh and _lh.get("kind") == "series":
+                _lib = _lh
+        if _lib:
+            _have = _lib_series_seasons(tid, title, year)
+            if season > 0:
+                if (not _have) or (season in _have):
+                    note = f"🚫 片库已有《{_e(title)}》第 {season} 季，无需重复求片。"
+                    if _have and _sea_list and any(s not in _have for s in _sea_list):
+                        return _ask_tv_season(bot, cid, platform, _item_slim, idx,
+                                              note=note + "\n下面是可以补求的季：")
+                    return _say(bot, cid, note + "\n在 Emby 里直接看这一季就行。",
+                                platform, _req_kb(cid))
+                # 缺这一季 → 放行建单
+            else:
+                _missing = [s for s in (_sea_list or []) if s not in _have]
+                if (not _have) or (not _sea_list) or (not _missing):
+                    return _say(
+                        bot, cid,
+                        "🚫 <b>库里已经有了，不接这个求片</b>\n\n"
+                        f"📺 <b>{_e(_lib.get('name') or title)}</b>"
+                        f"{('（' + str(_lib.get('year')) + '）') if _lib.get('year') else ''}\n\n"
+                        "在 Emby 里搜索片名就能看，不用求。",
+                        platform, _req_kb(cid),
+                    )
+                return _ask_tv_season(
+                    bot, cid, platform, _item_slim, idx,
+                    note=(f"⚠️ 片库已有{_season_span_text(sorted(_have))}，"
+                          f"还缺{_season_span_text(_missing)}，全季不再重复受理，请选择要补的季："))
+    else:
+        # 电影：整个条目在库才算已有（按 TMDB id 精确查，再按片名兜底）
+        lib = _lib_has_tmdb(tid) or _lib_has_title(title, year)
+        if lib:
+            nm = lib.get("name") or title
+            y = lib.get("year") or ""
+            icon = "📺" if lib.get("kind") == "series" else "🎬"
+            return _say(
+                bot, cid,
+                "🚫 <b>库里已经有了，不接这个求片</b>\n\n"
+                f"{icon} <b>{_e(str(nm))}</b>{f'（{y}）' if y else ''}\n\n"
+                "在 Emby 里搜索片名就能看，不用求。",
+                platform, _req_kb(cid),
+            )
 
     # ② 已经有人求过同一部
     dup = query_db(
@@ -10371,6 +10763,16 @@ def _handle_panel_cb(action: str, cid, bot, platform="tg", mid=None):
         except (ValueError, IndexError):
             idx = -1
         _req_pick(bot, cid, platform, idx)
+    elif action.startswith("req_s:"):
+        # 剧集选季按钮：req_s:{候选序号}:{季号}（0=全季）
+        _pending_clear(cid)
+        _parts = action.split(":")
+        try:
+            idx = int(_parts[1])
+            sea = int(_parts[2])
+        except (ValueError, IndexError):
+            idx, sea = -1, 0
+        _req_season_pick(bot, cid, platform, idx, sea)
     elif action == "store":
         if not get_binding(cid):
             return _require_bind(bot, cid, platform)

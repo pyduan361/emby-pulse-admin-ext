@@ -204,7 +204,7 @@ def _norm_item(item: dict, source: str) -> dict:
 
 
 def search_request(query: str, year: str = "", limit: int = None,
-                   min_score: float = None, sources=None) -> dict:
+                   min_score: float = None, sources=None, ctx: dict = None) -> dict:
     """按配置的数据源请求片，返回统一结果结构。
 
     返回 status: ok / not_found / terminal / error
@@ -237,7 +237,7 @@ def search_request(query: str, year: str = "", limit: int = None,
             continue
         used.append(name)
         try:
-            out = prov["fn"](query, year, limit, {}) or {}
+            out = prov["fn"](query, year, limit, dict(ctx or {})) or {}
         except Exception as e:
             errors.append({"source": name, "message": str(e)[:120]})
             continue

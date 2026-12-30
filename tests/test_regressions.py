@@ -3726,12 +3726,16 @@ class BotRequestSinglePageTest(_BotTokenMixin, unittest.TestCase):
             "items": [{"tmdb": "603", "title": "黑客帝国", "year": "1999", "kind": "tv"}],
         }
         try:
-            with mock.patch.object(BU, "_say_page", return_value=999) as sp, \
+            with mock.patch.object(BU, "_tmdb_tv_seasons", return_value=[]), \
+                    mock.patch.object(BU, "_lib_series_seasons", return_value=set()), \
+                    mock.patch.object(BU, "_say_page", return_value=999) as sp, \
                     mock.patch.object(BU, "_pending_set") as pset:
                 BU._req_pick(object(), "10001", "tg", 0)
             kb = sp.call_args[0][4]
-            self.assertEqual([[b["callback_data"] for b in r] for r in kb["inline_keyboard"]],
-                             [["p_cancel"], ["p_home"]])
+            rows = [[b["callback_data"] for b in r] for r in kb["inline_keyboard"]]
+            self.assertEqual(rows[-2:], [["p_cancel"], ["p_home"]])
+            self.assertEqual(rows[0], ["p_req_s:0:0"],
+                             "季数没取到时给一个全季按钮兜底，仍可回数字选季")
             kw = pset.call_args[1]
             self.assertEqual(pset.call_args[0][:2], ("10001", "req_season"))
             self.assertEqual(kw.get("page_mid"), 999)
@@ -12515,9 +12519,14 @@ class RequestNotifyYearAndTmdbLinkTest(unittest.TestCase):
     def test_req_pick_tv_prompt_lists_seasons_and_supports_single_season(self):
         from app.services import bot_user as B
         import time as _t
-        captured = []
+        captured, sent_kb = [], []
+        def _sp(bot, cid, platform, text, kb=None):
+            captured.append(text)
+            sent_kb.append(kb)
+            return 0
         with mock.patch.object(B, "_tmdb_tv_seasons", return_value=[1, 2, 3]), \
-                mock.patch.object(B, "_say_page", side_effect=lambda bot, cid, platform, text, kb=None: (captured.append(text) or 0)), \
+                mock.patch.object(B, "_lib_series_seasons", return_value=set()), \
+                mock.patch.object(B, "_say_page", side_effect=_sp), \
                 mock.patch.object(B, "_ask_kb", return_value={}), \
                 mock.patch.object(B, "_pending_set") as ps:
             B._REQ_CAND["555"] = {"at": _t.time(), "items": [
@@ -12528,7 +12537,11 @@ class RequestNotifyYearAndTmdbLinkTest(unittest.TestCase):
                 B._REQ_CAND.pop("555", None)
         self.assertIn("共 3 季", captured[0])
         self.assertIn("第1–3季", captured[0])
-        self.assertIn("只求其中一季", captured[0])
+        self.assertIn("选择要哪一季", captured[0])
+        btns = [[b["callback_data"] for b in row] for row in sent_kb[0]["inline_keyboard"]]
+        self.assertEqual(btns[0], ["p_req_s:0:1", "p_req_s:0:2", "p_req_s:0:3"],
+                         "季按钮逐个可选，点一下只求对应那一季")
+        self.assertEqual(btns[1], ["p_req_s:0:0"], "整部剧都不在片库时才出现全季按钮")
         args, kwargs = ps.call_args
         self.assertEqual(args[0], "555")
         self.assertEqual(args[1], "req_season")
@@ -17741,3 +17754,298 @@ class DualPlaybackMergeTest(unittest.TestCase):
         self.assertNotIn(("panel_uid",), [c[2] for c in captured])
         self.assertIn(("id1",), [c[2] for c in captured])
         self.assertIn(("id2",), [c[2] for c in captured])
+
+
+class RequestSeasonMatchTest(unittest.TestCase):
+    """Bot 求片按季匹配：TMDB 别名搜索、季按钮、按季查重、搜索词带季号。"""
+
+    def test_parse_season_query_variants(self):
+        from app.services import bot_user as B
+        cases = {
+            "流人 第二季": ("流人", 2),
+            "流人 第5季": ("流人", 5),
+            "流人 S5": ("流人", 5),
+            "流人 season 5": ("流人", 5),
+            "流人 Season 12": ("流人", 12),
+            "流人 第十二季": ("流人", 12),
+            "流人": ("流人", 0),
+            "第二季": ("第二季", 0),
+            "沙丘2 2024": ("沙丘2 2024", 0),
+        }
+        for raw, want in cases.items():
+            self.assertEqual(B._parse_season_query(raw), want, raw)
+
+    def test_tmdb_api_search_matches_zh_alias_and_ranks_series_first(self):
+        from app.services import bot_user as B
+        B._TMDB_ALT_CACHE.clear()
+
+        def fake_get(url, params=None, **kw):
+            resp = mock.MagicMock(status_code=200)
+            if url.endswith("/search/movie"):
+                resp.json.return_value = {"results": [
+                    {"id": 299214, "title": "流人", "release_date": "2004-01-01",
+                     "popularity": 1.8, "overview": "老电影", "poster_path": "/m.jpg"},
+                    {"id": 74769, "title": "流浪神狗人", "release_date": "2007-01-01",
+                     "popularity": 1.5},
+                ]}
+            elif url.endswith("/search/tv"):
+                resp.json.return_value = {"results": [
+                    {"id": 204168, "name": "数风流人物", "first_air_date": "2022-01-01",
+                     "popularity": 1.7},
+                    {"id": 95480, "name": "Slow Horses", "first_air_date": "2022-02-03",
+                     "popularity": 87.5, "overview": "军情五处", "poster_path": "/s.jpg"},
+                ]}
+            elif url.endswith("/tv/95480/alternative_titles"):
+                resp.json.return_value = {"results": [{"iso_3166_1": "CN", "title": "流人"}]}
+            else:
+                resp.json.return_value = {"results": [], "titles": []}
+            return resp
+
+        with mock.patch.object(B, "cfg", {"tmdb_api_key": "k", "proxy_url": ""}), \
+                mock.patch.object(B.requests, "get", side_effect=fake_get) as g, \
+                mock.patch.object(B, "_tmdb_search_emby") as emby:
+            items = B._tmdb_search("流人", limit=5)
+        self.assertEqual(items[0]["kind"], "tv")
+        self.assertEqual(items[0]["tmdb"], "95480")
+        self.assertEqual(items[0]["title"], "流人", "别名精确命中时用中文别名做显示名")
+        self.assertEqual(items[1]["tmdb"], "299214")
+        emby.assert_not_called()
+        self.assertTrue(any("/tv/95480/alternative_titles" in c[0][0] for c in g.call_args_list))
+
+    def test_tmdb_search_falls_back_to_emby_when_api_fails(self):
+        from app.services import bot_user as B
+        with mock.patch.object(B, "_tmdb_api_search", return_value=None), \
+                mock.patch.object(B, "_tmdb_search_emby",
+                                  return_value=[{"tmdb": "1", "title": "x"}]) as em:
+            out = B._tmdb_search("x")
+        self.assertEqual(out, [{"tmdb": "1", "title": "x"}])
+        em.assert_called_once()
+
+    def test_tv_buttons_mark_library_seasons_and_hide_full_series(self):
+        from app.services import bot_user as B
+        captured = {}
+
+        def _sp(bot, cid, platform, text, kb=None):
+            captured["text"] = text
+            captured["kb"] = kb
+            return 0
+
+        with mock.patch.object(B, "_tmdb_tv_seasons", return_value=[1, 2, 3, 4, 5, 6]), \
+                mock.patch.object(B, "_lib_series_seasons", return_value={1, 2, 3, 4}), \
+                mock.patch.object(B, "_say_page", side_effect=_sp), \
+                mock.patch.object(B, "_ask_kb", return_value={}), \
+                mock.patch.object(B, "_pending_set"):
+            B._ask_tv_season(mock.MagicMock(), "777", "tg",
+                             {"tmdb": "95480", "title": "流人", "year": "2022", "kind": "tv"},
+                             idx=2)
+        text = captured["text"]
+        self.assertIn("共 6 季", text)
+        self.assertIn("片库已有：第1–4季", text)
+        self.assertIn("尚缺：第5–6季", text)
+        kb = captured["kb"]["inline_keyboard"]
+        labels = [[b["text"] for b in row] for row in kb]
+        datas = [b["callback_data"] for row in kb for b in row]
+        self.assertIn("第1季 ✅", labels[0])
+        self.assertNotIn("p_req_s:2:0", datas, "片库已有部分季时不再给全季按钮")
+        self.assertIn("p_req_s:2:5", datas)
+        self.assertIn("p_req_s:2:6", datas)
+
+    def test_req_season_pick_submits_exact_season(self):
+        from app.services import bot_user as B
+        import time as _t
+        B._REQ_CAND["888"] = {"at": _t.time(), "items": [
+            {"tmdb": "95480", "title": "流人", "year": "2022", "kind": "tv", "image": ""}]}
+        try:
+            with mock.patch.object(B, "_submit_tmdb") as sub:
+                B._req_season_pick(mock.MagicMock(), "888", "tg", 0, 5)
+            self.assertEqual(sub.call_args[0][3]["tmdb"], "95480")
+            self.assertEqual(sub.call_args[0][4], 5, "点第5季按钮就按第5季建单")
+        finally:
+            B._REQ_CAND.pop("888", None)
+
+    def test_req_pick_tv_with_query_season_submits_directly(self):
+        from app.services import bot_user as B
+        import time as _t
+        B._REQ_CAND["889"] = {"at": _t.time(), "season": 5, "items": [
+            {"tmdb": "95480", "title": "流人", "year": "2022", "kind": "tv", "image": ""}]}
+        try:
+            with mock.patch.object(B, "_tmdb_tv_seasons", return_value=[1, 2, 3, 4, 5, 6]), \
+                    mock.patch.object(B, "_ask_tv_season") as ask, \
+                    mock.patch.object(B, "_submit_tmdb") as sub:
+                B._req_pick(mock.MagicMock(), "889", "tg", 0)
+            ask.assert_not_called()
+            self.assertEqual(sub.call_args[0][4], 5, "搜索词写了第5季，点剧集直接求第5季")
+        finally:
+            B._REQ_CAND.pop("889", None)
+
+    def _submit(self, season, have, seas, lib=True, kind="tv"):
+        from app.services import bot_user as B
+        said, asked, inserted = [], [], []
+
+        def fake_q(sql, params=(), **kw):
+            if "INSERT" in str(sql).upper():
+                inserted.append((sql, tuple(params or ())))
+            return None
+
+        def _say_sp(bot, cid, text, platform="tg", keyboard=None):
+            said.append(text)
+
+        with mock.patch.object(B, "get_binding",
+                               return_value={"user_id": "u1", "username": "alice"}), \
+                mock.patch.object(B, "_shared_uid", return_value="u1"), \
+                mock.patch.object(B, "check_request_policy", return_value={"blocked": False}), \
+                mock.patch.object(B, "_lib_has_tmdb",
+                                  return_value=({"name": "流人", "year": 2022, "kind": "series"} if lib else {})), \
+                mock.patch.object(B, "_lib_has_title", return_value={}), \
+                mock.patch.object(B, "_lib_series_seasons", return_value=set(have)), \
+                mock.patch.object(B, "_tmdb_tv_seasons", return_value=list(seas)), \
+                mock.patch.object(B, "_req_quota", return_value=-1), \
+                mock.patch.object(B, "_notify_new_request"), \
+                mock.patch.object(B, "query_db", side_effect=fake_q), \
+                mock.patch.object(B, "_say", side_effect=_say_sp), \
+                mock.patch.object(B, "_ask_tv_season",
+                                  side_effect=lambda bot, cid, platform, item, idx=-1, note="": asked.append(note)), \
+                mock.patch.object(B, "_req_kb", return_value={}):
+            B._submit_tmdb(mock.MagicMock(), "999", "tg",
+                           {"tmdb": "95480", "title": "流人", "year": "2022",
+                            "kind": kind, "image": ""},
+                           season)
+        return said, asked, inserted
+
+    def test_submit_tv_season_in_library_rejected_missing_season_allowed(self):
+        said, asked, ins = self._submit(2, {1, 2, 3, 4}, [1, 2, 3, 4, 5, 6])
+        self.assertEqual(ins, [], "第2季已在片库，不能再建单")
+        self.assertTrue(asked, "应给出尚缺季的选择")
+        self.assertIn("第 2 季", asked[0])
+        self.assertIn("无需重复求片", asked[0])
+
+        said, asked, ins = self._submit(5, {1, 2, 3, 4}, [1, 2, 3, 4, 5, 6])
+        self.assertEqual(asked, [])
+        self.assertTrue(ins, "缺的第5季应当允许建单")
+        self.assertTrue(any("media_requests" in s for s, _ in ins))
+        row = [p for s, p in ins if "media_requests" in s][0]
+        self.assertEqual(row[-1], 5, "落库季号=5")
+
+    def test_submit_tv_whole_series_partial_library_prompts_missing(self):
+        said, asked, ins = self._submit(0, {1, 2, 3, 4}, [1, 2, 3, 4, 5, 6])
+        self.assertEqual(ins, [], "片库已有部分季时不能再提全季工单")
+        self.assertTrue(asked)
+        self.assertIn("还缺第5–6季", asked[0])
+        self.assertIn("第1–4季", asked[0])
+
+    def test_submit_tv_whole_series_all_in_library_rejected(self):
+        said, asked, ins = self._submit(0, {1, 2, 3, 4, 5, 6}, [1, 2, 3, 4, 5, 6])
+        self.assertEqual(ins, [])
+        self.assertTrue(any("库里已经有了" in s for s in said))
+
+    def test_submit_tv_whole_series_when_not_in_library_creates_ticket(self):
+        said, asked, ins = self._submit(0, set(), [1, 2], lib=False)
+        self.assertEqual(asked, [])
+        self.assertTrue(ins)
+        row = [p for s, p in ins if "media_requests" in s][0]
+        self.assertEqual(row[-1], 0, "新剧求全季仍记 season=0")
+
+    def test_submit_tv_invalid_season_reasks(self):
+        said, asked, ins = self._submit(9, {1, 2}, [1, 2, 3])
+        self.assertEqual(ins, [])
+        self.assertTrue(asked)
+        self.assertIn("没有第 9 季", asked[0])
+
+    def test_submit_movie_in_library_still_rejected(self):
+        said, asked, ins = self._submit(0, set(), [], lib=True, kind="movie")
+        self.assertEqual(ins, [])
+        self.assertEqual(asked, [])
+        self.assertTrue(any("库里已经有了" in s for s in said))
+
+    def test_intent_passes_parsed_season_to_search_and_candidates(self):
+        from app.services import bot_user as B
+        captured = {}
+
+        def fake_search(query, year="", ctx=None, **kw):
+            captured["query"] = query
+            captured["ctx"] = ctx
+            return {"status": "ok", "query": query, "year": year, "sources": ["tmdb"],
+                    "items": [{"title": "流人", "year": "2022", "kind": "tv", "tmdb": "95480",
+                               "score": 1.0, "match": "exact", "overview": "", "source": "tmdb"}],
+                    "fuzzy": False, "filtered": 0}
+
+        with mock.patch.object(B.cfg, "get",
+                               side_effect=lambda k, d=None: True if k in (
+                                   "request_intent_enabled", "request_intent_plain_text") else d), \
+                mock.patch.object(B.request_search, "parse_intent",
+                                  return_value={"query": "流人 第5季", "year": "", "trigger": "片名/关键词",
+                                                "plain": True}), \
+                mock.patch.object(B, "check_request_policy", return_value={"blocked": False}), \
+                mock.patch.object(B, "_ensure_request_search_providers"), \
+                mock.patch.object(B.request_search, "search_request", side_effect=fake_search), \
+                mock.patch.object(B, "get_binding", return_value={"user_id": "u1", "username": "alice"}), \
+                mock.patch.object(B, "_shared_uid", return_value="u1"), \
+                mock.patch.object(B, "_req_existing_info", return_value=None), \
+                mock.patch.object(B, "_say") as say:
+            try:
+                self.assertTrue(B.handle_request_intent("流人 第5季", "321", "tg", mock.MagicMock()))
+                season = B._REQ_CAND["321"]["season"]
+            finally:
+                B._REQ_CAND.pop("321", None)
+        self.assertEqual(captured["query"], "流人", "搜索用去掉季号后的片名")
+        self.assertEqual(captured["ctx"], {"season": 5}, "季号透传给数据源做按季库内判定")
+        self.assertEqual(season, 5, "候选缓存记住目标季号，点剧集后直接按该季下单")
+        say.assert_called_once()
+
+    def test_prov_library_skips_terminal_when_series_has_missing_seasons(self):
+        from app.services import bot_user as B
+        hit = {"name": "流人", "year": 2022, "kind": "series", "tmdb": "95480"}
+        with mock.patch.object(B, "_lib_has_title", return_value=hit), \
+                mock.patch.object(B, "_lib_series_seasons", return_value={1, 2, 3, 4}), \
+                mock.patch.object(B, "_tmdb_tv_seasons", return_value=[1, 2, 3, 4, 5, 6]):
+            self.assertEqual(B._prov_library("流人", "", 5, {})["status"], "empty",
+                             "整剧还缺季，不拦截，让用户选季")
+            self.assertEqual(B._prov_library("流人", "", 5, {"season": 5})["status"], "empty")
+            self.assertEqual(B._prov_library("流人", "", 5, {"season": 2})["status"], "hit")
+        with mock.patch.object(B, "_lib_has_title", return_value=hit), \
+                mock.patch.object(B, "_lib_series_seasons", return_value={1, 2, 3, 4, 5, 6}), \
+                mock.patch.object(B, "_tmdb_tv_seasons", return_value=[1, 2, 3, 4, 5, 6]):
+            self.assertEqual(B._prov_library("流人", "", 5, {})["status"], "hit",
+                             "所有季都已在库才直接拦截")
+
+    def test_flow_req_season_out_of_range_reasks_with_buttons(self):
+        from app.services import bot_user as B
+        with mock.patch.object(B, "_ask_tv_season") as ask, \
+                mock.patch.object(B, "_submit_tmdb") as sub:
+            B._flow_req_season(mock.MagicMock(), "444", "tg", "9",
+                               {"tmdb": "95480", "title": "流人", "seasons": [1, 2], "idx": 0})
+        ask.assert_called_once()
+        self.assertIn("没有第 9 季", ask.call_args[1].get("note", ""))
+        sub.assert_not_called()
+
+    def test_panel_callback_req_s_routes_to_season_pick(self):
+        from app.services import bot_user as B
+        with mock.patch.object(B, "_require_join", return_value=True), \
+                mock.patch.object(B, "get_binding", return_value={"user_id": "u1", "username": "u"}), \
+                mock.patch.object(B, "_pending_clear"), \
+                mock.patch.object(B, "_req_season_pick") as pick:
+            B._handle_panel_cb("req_s:0:5", "777", mock.MagicMock(), "tg")
+        pick.assert_called_once()
+        self.assertEqual(pick.call_args[0][1:], ("777", "tg", 0, 5))
+
+    def test_lib_series_seasons_unions_both_instances(self):
+        from app.services import bot_user as B
+
+        def fake_get(url, params=None, **kw):
+            resp = mock.MagicMock(status_code=200)
+            if url.startswith("http://e1/emby/Items"):
+                resp.json.return_value = {"Items": [{"Type": "Series", "Id": "S1", "Name": "流人"}]}
+            elif url.startswith("http://e2/emby/Items"):
+                resp.json.return_value = {"Items": []}
+            elif url.startswith("http://e1/emby/Shows/S1/Seasons"):
+                resp.json.return_value = {"Items": [{"IndexNumber": 1}, {"IndexNumber": 2}]}
+            else:
+                resp.json.return_value = {"Items": []}
+            return resp
+
+        with mock.patch.object(B, "_emby_base",
+                               side_effect=lambda w=None: {1: "http://e1", 2: "http://e2"}.get(w or 1, "")), \
+                mock.patch.object(B, "_emby_key", return_value="k"), \
+                mock.patch.object(B.requests, "get", side_effect=fake_get):
+            got = B._lib_series_seasons("95480")
+        self.assertEqual(got, {1, 2})
