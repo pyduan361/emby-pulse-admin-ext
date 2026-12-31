@@ -1498,19 +1498,19 @@ def handle_command(text: str, cid, platform: str, bot) -> bool:
 
 
 ADMIN_COMMANDS_META = [
-    {"command": "adminhelp", "description": "🛠 管理帮助（全量：/adminhelp all）"},
+    {"command": "adminhelp", "description": "🛠 管理帮助"},
     {"command": "admin", "description": "🎛 管理员控制台"},
     {"command": "new", "description": "🆕 一键开户"},
     {"command": "open", "description": "⚡ 快速开号"},
     {"command": "users", "description": "👥 账号总览"},
-    {"command": "renew", "description": "📅 续期（自动解停）"},
+    {"command": "renew", "description": "📅 续期"},
     {"command": "ban", "description": "⛔ 封禁用户"},
     {"command": "unban", "description": "♻️ 解封用户"},
     {"command": "del", "description": "🗑 删除账号"},
     {"command": "notify", "description": "📢 群发通知"},
     {"command": "card", "description": "🎫 生成会员卡"},
-    {"command": "reqlist", "description": "📋 求片列表（进度/完成/编辑/删除）"},
-    {"command": "tickets", "description": "📮 用户工单（查看/回复/忽略）"},
+    {"command": "reqlist", "description": "📋 求片列表"},
+    {"command": "tickets", "description": "📮 用户工单"},
     {"command": "sessions", "description": "▶️ 当前播放"},
     {"command": "devices", "description": "📺 设备列表"},
     {"command": "reglimit", "description": "🎟 注册人数上限"},

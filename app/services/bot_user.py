@@ -9080,9 +9080,15 @@ def _mp_subscribe(row) -> tuple:
 
 
 def _req_short(title, season) -> str:
-    s = str(title or "?")
-    s = (s[:5] + "…") if len(s) > 5 else s
-    return f"{s}·S{int(season)}" if int(season or 0) > 0 else s
+    """审核按钮用短标题：保留明确季号，缩短剧名时仍让不同季可区分。"""
+    s = str(title or "?").strip()
+    sea = int(season or 0)
+    suffix = f"·第{sea}季" if sea > 0 else ""
+    # Telegram 按钮有字符上限；优先保留季号，剧名只在必要时截断。
+    room = max(1, 28 - len(suffix))
+    if len(s) > room:
+        s = s[:room - 1] + "…"
+    return f"{s}{suffix}"
 
 
 def _tmdb_link(tmdb_id, media_type="movie") -> str:
@@ -11492,7 +11498,7 @@ _HANDLERS.update({
 
 
 USER_COMMANDS_META = [
-    {"command": "start", "description": "🏠 主面板（功能都在按钮里）"},
+    {"command": "start", "description": "🏠 主面板"},
     {"command": "search", "description": "🔍 搜索影视资源"},
     {"command": "help", "description": "❓ 帮助"},
 ]
