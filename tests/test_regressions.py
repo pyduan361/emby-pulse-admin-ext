@@ -11354,7 +11354,9 @@ class Round6BrandProfileDockGifTest(unittest.TestCase):
             worst = 0.0
             for i in range(0, im.n_frames, 4):
                 im.seek(i)
-                px = list(im.convert("RGB").get_flattened_data())
+                rgb = im.convert("RGB")
+                pixels = getattr(rgb, "get_flattened_data", None)
+                px = pixels() if pixels is not None else list(rgb.getdata())
                 bad = sum(1 for r, g, b in px
                           if (r > 150 and b > 150 and g < 110) or (b > 170 and r < 90))
                 worst = max(worst, bad / max(1, len(px)) * 100.0)
