@@ -805,7 +805,7 @@ def get_clients_data(request: Request):
                for s in active_sigs if s["client"] and s["user_name"]}
 
     table_data = []
-    now_utc = datetime.datetime.utcnow()
+    now_utc = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
 
     for d in devices:
         app_name = d.get("AppName") or "未知客户端"

@@ -180,7 +180,7 @@ async def poll_emby_tasks():
 
                                 # 站内通知始终记录（面板「通知」里可回查），
                                 # 只有 TG/企微推送受 task_config.enable_notify 控制
-                                now_str = (datetime.datetime.utcnow() + datetime.timedelta(hours=8)).strftime("%Y-%m-%d %H:%M:%S")
+                                now_str = (datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None) + datetime.timedelta(hours=8)).strftime("%Y-%m-%d %H:%M:%S")
                                 if status == "Completed":
                                     try: add_sys_notification("system", f"任务完成: {display_name}", f"Emby 后台作业正常执行完毕", "/tasks")
                                     except: pass
@@ -203,7 +203,6 @@ async def poll_emby_tasks():
         except Exception as e: pass
         await asyncio.sleep(5)
 
-@router.on_event("startup")
 async def start_task_poller():
     asyncio.create_task(poll_emby_tasks())
 

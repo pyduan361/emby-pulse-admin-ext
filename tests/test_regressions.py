@@ -19,6 +19,7 @@ python -m unittest discover -s tests）。
     （远端插件不支持，这是饼图长期退化成「按设备数统计 AppName」的根因）；
 14. clients._cc_get/_cc_set —— 设备表/会话/分布各自短 TTL 缓存。
 """
+import datetime
 import os
 import re
 import sys
@@ -2390,14 +2391,17 @@ class WeakPwBindingGuardTest(unittest.TestCase):
                 mock.patch.object(WPG, "_db_get", side_effect=get), \
                 mock.patch.object(WPG, "_db_save", side_effect=save), \
                 mock.patch.object(WPG.cfg, "get", side_effect=lambda k, default=None: cm.get(k, default)), \
+                mock.patch.object(BU, "_pending_rebind", return_value=None), \
                 mock.patch.object(BU, "get_binding", return_value=None), \
                 mock.patch.object(BU, "_emby_auth", return_value=user2), \
                 mock.patch.object(BU, "_save_binding", side_effect=lambda *a: saved.append(a)), \
+                mock.patch.object(BU, "_binding_holder_of_user", return_value=None), \
                 mock.patch.object(BU, "_has_safecode", return_value=False), \
                 mock.patch.object(BU, "_sec_save", return_value=True), \
                 mock.patch.object(BU, "_start_kb", return_value=None):
             BU.cmd_bind(bot, "c2", ["bob", "Pulse2026!@"], "tg")
             self.assertEqual(saved, [])
+            self.assertIn("安全码", bot.sent[-1][1])
             BU.handle_pending("safe7722", "c2", "tg", bot)
         self.assertEqual(saved, [("c2", "u2", "bob")])
         self.assertIn("绑定成功", bot.sent[-1][1])
@@ -8986,9 +8990,10 @@ class MemberSourceSwitchTest(unittest.TestCase):
                 mock.patch.object(A, "resolve_user", return_value={"Id": "e2_alice", "Name": "alice"}), \
                 mock.patch.object(A, "_pol", return_value={}), \
                 mock.patch.object(A, "_spol", return_value=True), \
+                mock.patch.object(A, "_today", return_value=datetime.date(2027, 1, 1)), \
                 mock.patch.object(A, "audit"):
             r = A.renew_user("e2_alice", 30, which=2)
-            self.assertEqual(r["expire"], "2027-01-30")
+            self.assertEqual(r["expire"], "2027-01-31")
             A.set_expire("e2_alice", "2027-08-01", which=2)
             A.set_concurrent("e2_alice", 5, which=2)
             A.set_vip("e2_alice", True, which=2)
@@ -9956,13 +9961,18 @@ class BotDualInstanceTest(unittest.TestCase):
             saved.update(kw, cid=cid, uid=uid)
 
         with self._em2(True), \
+                mock.patch.object(B, "_em2_on", return_value=True), \
+                mock.patch.object(B, "_pending_rebind", return_value=None), \
                 mock.patch.object(B, "get_binding", return_value=None), \
                 mock.patch.object(B, "_emby_auth", side_effect=fake_auth), \
                 mock.patch.object(B, "_save_binding", side_effect=fake_save), \
-                mock.patch.object(B, "_has_safecode", return_value=True), \
+                mock.patch.object(B, "_binding_holder_of_user", return_value=None), \
+                mock.patch.object(B, "_has_safecode", return_value=False), \
+                mock.patch.object(B, "_sec_save", return_value=True), \
                 mock.patch.object(B, "_weak_pw_bind_note", return_value=""), \
                 mock.patch.object(B, "_start_kb", return_value={}):
             B.cmd_bind(bot, "c2", ["bob", "Pulse2026!@"], "tg")
+            B.handle_pending("safe7722", "c2", "tg", bot)
         self.assertEqual(saved.get("emby_src"), "2")
         self.assertIsNone(saved.get("emby1_id"))
         self.assertEqual(saved.get("emby2_id"), "u2")
@@ -11344,7 +11354,7 @@ class Round6BrandProfileDockGifTest(unittest.TestCase):
             worst = 0.0
             for i in range(0, im.n_frames, 4):
                 im.seek(i)
-                px = list(im.convert("RGB").getdata())
+                px = list(im.convert("RGB").get_flattened_data())
                 bad = sum(1 for r, g, b in px
                           if (r > 150 and b > 150 and g < 110) or (b > 170 and r < 90))
                 worst = max(worst, bad / max(1, len(px)) * 100.0)
@@ -18240,6 +18250,23 @@ class RequestUserCancelTest(unittest.TestCase):
                   "def _req_cancel_ask(", "def _req_cancel_apply(",
                   "req_cancel:", "req_cancel_do:"):
             self.assertIn(k, src)
+
+
+class RequestAdminButtonLabelTest(unittest.TestCase):
+    """审核按钮要突出季号，避免长剧名把第几季截掉。"""
+
+    def test_short_label_preserves_season_suffix_and_respects_limit(self):
+        from app.services import bot_user as BU
+        label = BU._req_short("流人：特别行动", 5)
+        self.assertIn("第5季", label)
+        self.assertLessEqual(len(label), 28)
+        long_label = BU._req_short("这是一个特别特别长的剧集名称用来验证审核按钮不会溢出", 12)
+        self.assertIn("第12季", long_label)
+        self.assertLessEqual(len(long_label), 28)
+
+    def test_movie_label_remains_readable_without_season(self):
+        from app.services import bot_user as BU
+        self.assertEqual(BU._req_short("奥本海默", 0), "奥本海默")
 
 
 class RequestRejectCustomReasonTest(unittest.TestCase):

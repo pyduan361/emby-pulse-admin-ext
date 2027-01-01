@@ -215,7 +215,7 @@ except Exception:
 
 
 def _now() -> str:
-    return (datetime.datetime.utcnow() + datetime.timedelta(hours=8)).strftime("%Y-%m-%d %H:%M:%S")
+    return (datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None) + datetime.timedelta(hours=8)).strftime("%Y-%m-%d %H:%M:%S")
 
 # 每条 update 的 from 对象挂在当前线程上：轮询线程与回调线程各 set 各的。
 # 绑定落库时顺手把 TG 用户名带进去，做到「绑完立刻能看到」。
@@ -348,7 +348,7 @@ def sync_tg_usernames(force: bool = False, limit: int = 0) -> dict:
     if not token:
         return {"ok": False, "msg": "未配置会员 bot token", "checked": 0, "got": 0, "updated": 0, "failed": 0}
     ensure_bind_schema()
-    cutoff = ((datetime.datetime.utcnow() + datetime.timedelta(hours=8))
+    cutoff = ((datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None) + datetime.timedelta(hours=8))
               - datetime.timedelta(hours=6)).strftime("%Y-%m-%d %H:%M:%S")
     todo = []
     for r in query_db(f"SELECT chat_id, tg_username, tg_synced_at FROM {BIND_TABLE}") or []:
@@ -2888,7 +2888,7 @@ def _sec_clear(uid) -> bool:
 
 
 def _now_plus_minutes(minutes: int) -> str:
-    return (datetime.datetime.utcnow() + datetime.timedelta(hours=8, minutes=minutes)
+    return (datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None) + datetime.timedelta(hours=8, minutes=minutes)
             ).strftime("%Y-%m-%d %H:%M:%S")
 
 
@@ -3516,7 +3516,7 @@ def _status_snapshot(force: bool = False) -> dict:
             logger.warning(f"[状态] 会话查询失败: {e}")
             _fail(e)
             return
-        now_utc = datetime.datetime.utcnow()
+        now_utc = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
         active = set()
         for s in sessions or []:
             if not isinstance(s, dict):

@@ -36,7 +36,7 @@ def _fmt_dt(dt) -> str:
 
 
 def _beijing_now():
-    return datetime.datetime.utcnow() + datetime.timedelta(hours=8)
+    return datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None) + datetime.timedelta(hours=8)
 
 
 def _now_str() -> str:

@@ -415,7 +415,7 @@ def get_base_filter(user_id_filter):
 def add_sys_notification(notify_type: str, title: str, message: str, action_url: str = "", user_id: str = ""):
     try:
         # 获取精准的北京时间 (UTC+8)
-        now_str = (datetime.datetime.utcnow() + datetime.timedelta(hours=8)).strftime("%Y-%m-%d %H:%M:%S")
+        now_str = (datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None) + datetime.timedelta(hours=8)).strftime("%Y-%m-%d %H:%M:%S")
         
         conn = sqlite3.connect(DB_PATH, timeout=15)
         cur = conn.cursor()

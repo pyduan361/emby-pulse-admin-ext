@@ -163,6 +163,12 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         print(f"[个人数据] 权益回填失败（不影响启动）: {e}")
     bot.start()
+    # 启动 Emby 定时任务轮询器（原任务路由 startup 事件迁移到应用 lifespan）
+    try:
+        from app.routers import tasks as _tasks
+        await _tasks.start_task_poller()
+    except Exception as _e:
+        print(f"[Emby任务] 轮询线程启动失败（不影响启动）: {_e}")
     # 🎯 求片自动入库：接单后定时比对片库，命中自动标记「已入库」并通知求片人
     try:
         from app.services import request_auto_arrive as _raa
